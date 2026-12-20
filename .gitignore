@@ -1,0 +1,11 @@
+node_modules/
+dist/
+assets_raw/
+test-results/
+playwright-report/
+blob-report/
+.DS_Store
+*.log
+.env
+.env.local
+public/wasm/HavokPhysics.wasm

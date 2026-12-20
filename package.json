@@ -1,0 +1,39 @@
+{
+  "name": "superstrike",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "verify:dist": "node scripts/verify-dist.mjs"
+  },
+  "dependencies": {
+    "@babylonjs/addons": "9.40.0",
+    "@babylonjs/core": "9.40.0",
+    "@babylonjs/havok": "1.3.14",
+    "@babylonjs/loaders": "9.40.0",
+    "@babylonjs/materials": "9.40.0",
+    "@recast-navigation/core": "0.44.0",
+    "@recast-navigation/generators": "0.44.0",
+    "trystero": "0.27.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/cli": "4.5.1",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "@playwright/test": "1.52.0",
+    "@types/node": "^22.13.0",
+    "draco3dgltf": "1.5.9",
+    "meshoptimizer": "1.3.0",
+    "sharp": "0.35.6",
+    "typescript": "^5.8.2",
+    "vite": "8.4.4",
+    "vitest": "^3.1.1"
+  }
+}

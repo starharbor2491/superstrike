@@ -1,0 +1,125 @@
+import type { Scene } from '@babylonjs/core/scene';
+import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
+import type { EngineContext } from './renderer';
+
+export interface TelemetrySnapshot {
+  backend: string;
+  rightHanded: boolean;
+  frameGraphActive: boolean;
+  clusteredLightsCount: number;
+  effectiveDpr: number;
+  fps: number;
+  onePercentLowFps: number;
+  avgFrameMs: number;
+  p99FrameMs: number;
+  drawCalls: number;
+  activeMeshes: number;
+  totalMeshes: number;
+  jsHeapMb: number | null;
+  nanTransformCount: number;
+  frameCount: number;
+}
+
+export class PerformanceTelemetry {
+  private readonly historySize = 240;
+  private readonly frameTimes = new Float32Array(240);
+  private readonly sortedScratch = new Float32Array(240);
+  private writeIndex = 0;
+  private filled = 0;
+  private frameCount = 0;
+  private lastTimestamp = performance.now();
+  private instrumentation: SceneInstrumentation;
+  private scene: Scene;
+  private engineCtx: EngineContext;
+  private frameGraphActive: boolean;
+  private clusteredLightsCount: number;
+
+  constructor(
+    scene: Scene,
+    engineCtx: EngineContext,
+    frameGraphActive: boolean,
+    clusteredLightsCount: number,
+  ) {
+    this.scene = scene;
+    this.engineCtx = engineCtx;
+    this.frameGraphActive = frameGraphActive;
+    this.clusteredLightsCount = clusteredLightsCount;
+    this.instrumentation = new SceneInstrumentation(scene);
+    this.instrumentation.captureFrameTime = true;
+  }
+
+  public tick(): number {
+    const now = performance.now();
+    const dtMs = Math.max(0.1, Math.min(250, now - this.lastTimestamp));
+    this.lastTimestamp = now;
+
+    this.frameTimes[this.writeIndex] = dtMs;
+    this.writeIndex = (this.writeIndex + 1) % this.historySize;
+    if (this.filled < this.historySize) this.filled += 1;
+    this.frameCount += 1;
+
+    this.engineCtx.updateDynamicResolution(dtMs);
+    return dtMs;
+  }
+
+  public countNanTransforms(): number {
+    let bad = 0;
+    for (let i = 0; i < this.scene.meshes.length; i++) {
+      const m = this.scene.meshes[i];
+      const p = m.position;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) {
+        bad += 1;
+      }
+    }
+    const cam = this.scene.activeCamera;
+    if (cam) {
+      const p = cam.position;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) {
+        bad += 1;
+      }
+    }
+    return bad;
+  }
+
+  public getSnapshot(): TelemetrySnapshot {
+    const count = Math.max(1, this.filled);
+    let sum = 0;
+    for (let i = 0; i < count; i++) {
+      const v = this.frameTimes[i];
+      sum += v;
+      this.sortedScratch[i] = v;
+    }
+
+    const slice = this.sortedScratch.subarray(0, count);
+    slice.sort();
+
+    const avgMs = sum / count;
+    const p99Idx = Math.min(count - 1, Math.floor(count * 0.99));
+    const p99Ms = slice[p99Idx] || avgMs;
+
+    const perfMem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    const jsHeapMb = perfMem ? Number((perfMem.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
+
+    return {
+      backend: this.engineCtx.backend,
+      rightHanded: this.scene.useRightHandedSystem,
+      frameGraphActive: this.frameGraphActive,
+      clusteredLightsCount: this.clusteredLightsCount,
+      effectiveDpr: Number(this.engineCtx.getEffectiveDpr().toFixed(2)),
+      fps: Math.round(1000 / Math.max(0.1, avgMs)),
+      onePercentLowFps: Math.round(1000 / Math.max(0.1, p99Ms)),
+      avgFrameMs: Number(avgMs.toFixed(2)),
+      p99FrameMs: Number(p99Ms.toFixed(2)),
+      drawCalls: this.instrumentation.drawCallsCounter.current,
+      activeMeshes: this.scene.getActiveMeshes().length,
+      totalMeshes: this.scene.meshes.length,
+      jsHeapMb,
+      nanTransformCount: this.countNanTransforms(),
+      frameCount: this.frameCount,
+    };
+  }
+
+  public dispose(): void {
+    this.instrumentation.dispose();
+  }
+}
