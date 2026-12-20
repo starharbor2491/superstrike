@@ -1,0 +1,682 @@
+import type { Scene } from '@babylonjs/core/scene';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
+import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
+
+import type { InteriorLightSpec } from '../engine/lighting';
+import type { VaultZone, RappelZone } from '../player/fpsController';
+import type { HitZone } from '../weapons/ballisticsMath';
+import type { TargetHitHandler } from '../weapons/weaponController';
+
+export interface TargetDummy {
+  id: string;
+  distanceMeters: number;
+  root: TransformNode;
+  maxHp: number;
+  hp: number;
+  alive: boolean;
+  respawnTimer: number;
+  headMesh: Mesh;
+  torsoMesh: Mesh;
+  limbMeshes: Mesh[];
+  statusBarMesh: Mesh;
+  signMesh: Mesh;
+  statusBarMat: StandardMaterial;
+  headWorldCenter: Vector3;
+  torsoWorldCenter: Vector3;
+}
+
+export interface FiringRangeWorld {
+  spawnFootPos: Vector3;
+  spawnYawRad: number;
+  calibBullseyeWorld: Vector3;
+  lightSpecs: InteriorLightSpec[];
+  shadowCasters: AbstractMesh[];
+  vaultZones: VaultZone[];
+  rappelZones: RappelZone[];
+  dummies: TargetDummy[];
+  hitHandler: TargetHitHandler;
+  setDummyArmorHp: (hp: 100 | 110 | 125) => void;
+  update: (dt: number) => void;
+  dispose: () => void;
+}
+
+export function buildFiringRange(scene: Scene): FiringRangeWorld {
+  const shadowCasters: AbstractMesh[] = [];
+  const disposableMeshes: AbstractMesh[] = [];
+  const aggregates: PhysicsAggregate[] = [];
+  const dummies: TargetDummy[] = [];
+  const dummyByMeshId = new Map<number, TargetDummy>();
+  const decoBuckets = new Map<PBRMaterial | StandardMaterial, Mesh[]>();
+
+  // High-contrast grounded CQB architectural palette
+  const floorTex = createRangeFloorTexture(scene);
+  const floorMat = new PBRMaterial('range_floor_mat', scene);
+  floorMat.albedoTexture = floorTex;
+  floorMat.roughness = 0.68;
+  floorMat.metallic = 0.10;
+  floorMat.usePhysicalLightFalloff = false;
+
+  const lightConcreteMat = makePbr(scene, 'range_light_concrete', [0.56, 0.59, 0.63], 0.84, 0.04);
+  const backWallMat = makePbr(scene, 'range_back_wall_mat', [0.34, 0.38, 0.43], 0.86, 0.06);
+  const coverCharcoalMat = makePbr(scene, 'range_cover_charcoal', [0.16, 0.19, 0.23], 0.55, 0.42);
+  const steelMat = makePbr(scene, 'range_steel_mat', [0.22, 0.25, 0.29], 0.36, 0.78);
+  const accentAmberMat = makePbr(scene, 'range_amber_mat', [0.92, 0.62, 0.14], 0.46, 0.16);
+  const brickTowerMat = makePbr(scene, 'range_brick_mat', [0.52, 0.34, 0.27], 0.86, 0.03);
+  const warmRoomMat = makePbr(scene, 'range_2f_plaster', [0.76, 0.72, 0.64], 0.82, 0.02);
+  const ceilingMat = makePbr(scene, 'range_ceiling_mat', [0.26, 0.29, 0.34], 0.88, 0.06);
+  const woodCrateMat = makePbr(scene, 'range_crate_wood', [0.58, 0.42, 0.24], 0.78, 0.05);
+
+  const fixtureGlowMat = new StandardMaterial('range_led_fixture_mat', scene);
+  fixtureGlowMat.emissiveColor = new Color3(0.96, 0.94, 0.88);
+  fixtureGlowMat.disableLighting = true;
+
+  const addStaticBox = (
+    name: string,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: PBRMaterial | StandardMaterial,
+    castsShadow = false,
+  ): Mesh => {
+    const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+    m.position.set(x, y, z);
+    m.material = mat;
+    m.receiveShadows = true;
+    m.checkCollisions = true;
+    m.metadata = { isWorldCollider: true };
+    const agg = new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.8 }, scene);
+    aggregates.push(agg);
+    disposableMeshes.push(m);
+    if (castsShadow) shadowCasters.push(m);
+    return m;
+  };
+
+  const addDecoBox = (
+    name: string,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: PBRMaterial | StandardMaterial,
+  ): void => {
+    const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+    m.position.set(x, y, z);
+    m.material = mat;
+    let bucket = decoBuckets.get(mat);
+    if (!bucket) {
+      bucket = [];
+      decoBuckets.set(mat, bucket);
+    }
+    bucket.push(m);
+  };
+
+  // --- Main Range Hall Geometry (Right-Handed: player spawns at Z=+4 looking toward -Z) ---
+  // Floor: X [-14, +14] (28m wide), Z [-46, +12] (58m long)
+  addStaticBox('range_floor', 28, 0.4, 58, 0, -0.2, -17, floorMat, false);
+
+  // Full enclosed indoor ceiling over the firing bays + crisp fascia beam transitioning cleanly to east daylight rappel courtyard
+  addStaticBox('range_roof', 21.6, 0.4, 58, -3.4, 6.2, -17, ceilingMat, false);
+  addDecoBox('range_east_courtyard_fascia', 0.45, 1.0, 58, 7.2, 5.9, -17, steelMat);
+  // Subtle sunlit courtyard ceiling soffit strip on east perimeter so no dark unlit seam appears
+  addDecoBox('range_east_soffit', 7.2, 0.3, 58, 10.8, 6.25, -17, lightConcreteMat);
+
+  // Perimeter Walls
+  addStaticBox('range_backstop_wall', 28, 6.4, 0.6, 0, 3.0, -46.3, backWallMat, false);
+  addStaticBox('range_rear_wall', 28, 6.4, 0.6, 0, 3.0, 12.3, lightConcreteMat, false);
+  addStaticBox('range_west_wall', 0.6, 6.4, 58, -14.3, 3.0, -17, lightConcreteMat, false);
+  addStaticBox('range_east_wall', 0.6, 6.4, 58, 14.3, 3.0, -17, lightConcreteMat, false);
+
+  // Firing Line Benches with crisp yellow tactical edge trim (high floor-to-cover contrast!)
+  addStaticBox('firing_bench_left', 4.6, 0.92, 0.8, -3.8, 0.46, 1.4, coverCharcoalMat, true);
+  addDecoBox('firing_bench_left_trim', 4.62, 0.06, 0.84, -3.8, 0.90, 1.4, accentAmberMat);
+  addStaticBox('firing_bench_right', 4.6, 0.92, 0.8, 3.8, 0.46, 1.4, coverCharcoalMat, true);
+  addDecoBox('firing_bench_right_trim', 4.62, 0.06, 0.84, 3.8, 0.90, 1.4, accentAmberMat);
+
+  // Overhead structural trusses + physical glowing LED light bars under each bay (batched per material!)
+  for (let z = 4; z >= -36; z -= 8) {
+    addDecoBox(`ceiling_beam_${z}`, 21.4, 0.28, 0.32, -3.5, 5.88, z, steelMat);
+  }
+  for (let z = -2; z >= -36; z -= 8) {
+    addDecoBox(`led_bar_${z}`, 4.8, 0.08, 0.24, 0, 5.70, z, fixtureGlowMat);
+  }
+
+  // --- Grounded Steel-Mounted Recoil Calibration Target Board at 15m (X = 4.6, Z = -11.0) ---
+  // Heavy floor baseplate + dual steel vertical legs resting cleanly on Y = 0.0 (ZERO floating!)
+  addStaticBox('calib_baseplate', 2.68, 0.08, 0.88, 4.6, 0.04, -11.0, steelMat, true);
+  addDecoBox('calib_leg_l', 0.14, 0.42, 0.18, 3.55, 0.25, -11.0, steelMat);
+  addDecoBox('calib_leg_r', 0.14, 0.42, 0.18, 5.65, 0.25, -11.0, steelMat);
+  addDecoBox('calib_frame_l', 0.08, 2.72, 0.20, 3.38, 1.72, -11.0, coverCharcoalMat);
+  addDecoBox('calib_frame_r', 0.08, 2.72, 0.20, 5.82, 1.72, -11.0, coverCharcoalMat);
+  addDecoBox('calib_frame_top', 2.52, 0.08, 0.20, 4.6, 3.08, -11.0, accentAmberMat);
+
+  const calibBoard = addStaticBox(
+    'recoil_calib_board',
+    2.4,
+    2.64,
+    0.16,
+    4.6,
+    1.72,
+    -11.0,
+    lightConcreteMat,
+    true,
+  );
+  calibBoard.metadata = { isWorldCollider: true, surfaceMaterial: 'drywall' };
+
+  const calibFace = MeshBuilder.CreatePlane('recoil_calib_face', { width: 2.34, height: 2.58 }, scene);
+  calibFace.position.set(4.6, 1.72, -10.916);
+  calibFace.material = createCalibrationMaterial(scene);
+  calibFace.isPickable = true;
+  calibFace.metadata = { isWorldCollider: false, surfaceMaterial: 'drywall' };
+  disposableMeshes.push(calibFace);
+
+  // Bullseye center on 512x512 canvas is at y=280/512 from top -> slightly below board center
+  const calibBullseyeWorld = new Vector3(4.6, 1.60, -10.916);
+
+  // --- 5 Articulated Multi-Zone Humanoid Target Dummies at 5m, 10m, 15m, 25m, 40m ---
+  const dummyPlacements = [
+    { id: 'dummy_5m', dist: 5, x: -2.2, z: -1.0 },
+    { id: 'dummy_10m', dist: 10, x: -0.9, z: -6.0 },
+    { id: 'dummy_15m', dist: 15, x: 0.0, z: -11.0 },
+    { id: 'dummy_25m', dist: 25, x: 1.4, z: -21.0 },
+    { id: 'dummy_40m', dist: 40, x: -1.4, z: -36.0 },
+  ];
+
+  for (const dp of dummyPlacements) {
+    const dummy = createTargetDummy(
+      scene,
+      dp.id,
+      dp.dist,
+      dp.x,
+      0,
+      dp.z,
+      shadowCasters,
+      disposableMeshes,
+    );
+    dummies.push(dummy);
+    registerDummyMeshes(dummy, dummyByMeshId);
+  }
+
+  // --- Movement & Cover Course (West Bay: X = -12 to -6) ---
+  // 1. Waist-high Jersey Barrier for Contextual Vaulting (topY = 0.96m)
+  addStaticBox('vault_barrier_concrete', 3.4, 0.96, 0.45, -8.5, 0.48, -1.5, coverCharcoalMat, true);
+  addDecoBox('vault_barrier_stripe', 3.42, 0.10, 0.47, -8.5, 0.92, -1.5, accentAmberMat);
+
+  const vaultZones: VaultZone[] = [
+    {
+      id: 'range_jersey_barrier',
+      center: new Vector3(-8.5, 0.96, -1.5),
+      normal: new Vector3(0, 0, 1),
+      halfWidth: 1.65,
+      depth: 0.48,
+      topY: 0.96,
+      floorY: 0,
+    },
+  ];
+
+  // 2. High-Contrast CQB Lean Peek Pillar (Z = -6.0, X = -8.5) — zero coplanar overlap with edge trim or wing
+  addStaticBox('lean_peek_pillar', 0.82, 3.1, 0.66, -8.5, 1.55, -6.0, coverCharcoalMat, true);
+  addDecoBox('lean_peek_edge_trim', 0.06, 3.104, 0.68, -8.06, 1.552, -6.0, accentAmberMat);
+  addStaticBox('lean_cover_wing', 2.18, 3.08, 0.30, -10.01, 1.54, -6.0, lightConcreteMat, true);
+
+  // 3. Crouch & Prone Clearance Tunnel (X = -8.5, Z = -12 to -16) — lintels fit strictly inside inner wall faces (X [-10.03..-6.97]) and inset from Z ends
+  addStaticBox('tunnel_wall_left', 0.34, 2.7, 5.2, -10.2, 1.35, -13.5, coverCharcoalMat, true);
+  addStaticBox('tunnel_wall_right', 0.34, 2.7, 5.2, -6.8, 1.35, -13.5, coverCharcoalMat, true);
+  addStaticBox('tunnel_crouch_lintel', 3.04, 1.24, 2.12, -8.5, 2.04, -12.02, lightConcreteMat, true);
+  addStaticBox('tunnel_prone_lintel', 3.04, 1.88, 2.12, -8.5, 1.72, -14.98, accentAmberMat, true);
+
+  // --- 2-Story Exterior Rappel Tower (East Bay: X = +9.8, facing -X) ---
+  // Tall architectural 2F breach window: Y [3.15, 5.05] (1.90m high), Z [-3.45, -1.55] (1.90m wide)
+  addStaticBox('rappel_tower_1f_front', 0.35, 3.15, 8.0, 9.8, 1.575, -2.5, brickTowerMat, true);
+  addStaticBox('rappel_tower_2f_front_south', 0.35, 2.95, 3.05, 9.8, 4.625, -0.025, brickTowerMat, true);
+  addStaticBox('rappel_tower_2f_front_north', 0.35, 2.95, 3.05, 9.8, 4.625, -4.975, brickTowerMat, true);
+  addStaticBox('rappel_tower_2f_lintel', 0.35, 1.05, 1.90, 9.8, 5.575, -2.5, brickTowerMat, true);
+
+  // Crisp steel window frame casing (sill, top header, and non-overlapping vertical jambs) around open 2F breach window
+  addDecoBox('rappel_win_sill', 0.44, 0.10, 1.98, 9.8, 3.16, -2.5, coverCharcoalMat);
+  addDecoBox('rappel_win_header', 0.44, 0.10, 1.98, 9.8, 5.04, -2.5, coverCharcoalMat);
+  addDecoBox('rappel_win_jamb_s', 0.44, 1.78, 0.10, 9.8, 4.10, -1.56, coverCharcoalMat);
+  addDecoBox('rappel_win_jamb_n', 0.44, 1.78, 0.10, 9.8, 4.10, -3.44, coverCharcoalMat);
+
+  // Brightly lit 2F interior room behind the breach window (floor, warm plaster walls, cover crate + target!)
+  addStaticBox('rappel_tower_2f_floor', 4.2, 0.25, 8.0, 11.9, 3.025, -2.5, lightConcreteMat, true);
+  addDecoBox('rappel_tower_2f_ceiling', 4.2, 0.25, 8.0, 11.9, 5.98, -2.5, ceilingMat);
+  addStaticBox('rappel_tower_south_wall', 4.2, 6.0, 0.35, 11.9, 3.0, 1.5, warmRoomMat, true);
+  addStaticBox('rappel_tower_north_wall', 4.2, 6.0, 0.35, 11.9, 3.0, -6.5, warmRoomMat, true);
+  addDecoBox('rappel_tower_2f_back_wall', 0.30, 3.0, 8.0, 13.85, 4.5, -2.5, warmRoomMat);
+
+  // Tactical wooden cover crate & interior 2F target dummy clearly visible when inverted rappelling!
+  addStaticBox('rappel_2f_crate', 0.95, 0.85, 1.25, 12.2, 3.575, -1.7, woodCrateMat, true);
+  addDecoBox('rappel_2f_led', 1.6, 0.08, 0.35, 11.8, 5.80, -2.5, fixtureGlowMat);
+
+  const towerDummy = createTargetDummy(
+    scene,
+    'dummy_2f_tower',
+    12,
+    12.75,
+    3.15,
+    -2.9,
+    shadowCasters,
+    disposableMeshes,
+  );
+  towerDummy.root.rotation.y = -Math.PI * 0.5; // Right-handed -90 deg rotates +Z front to face west (-X) toward 2F breach window!
+  dummies.push(towerDummy);
+  registerDummyMeshes(towerDummy, dummyByMeshId);
+
+  // Yellow tactical rappel facade stripes flanking the open 2F breach window
+  addDecoBox('rappel_facade_marker_l', 0.08, 5.8, 0.16, 9.6, 2.9, -1.25, accentAmberMat);
+  addDecoBox('rappel_facade_marker_r', 0.08, 5.8, 0.16, 9.6, 2.9, -3.75, accentAmberMat);
+  addDecoBox('rappel_roof_parapet', 0.5, 0.4, 8.2, 9.8, 6.1, -2.5, steelMat);
+
+  // Merge all static decorative buckets into 1 draw call per material
+  let bucketIdx = 0;
+  for (const [mat, list] of decoBuckets.entries()) {
+    if (list.length === 1) {
+      list[0].receiveShadows = mat !== fixtureGlowMat;
+      list[0].isPickable = false;
+      list[0].metadata = { isWorldCollider: false };
+      disposableMeshes.push(list[0]);
+    } else if (list.length > 1) {
+      const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
+      if (merged) {
+        merged.name = `range_deco_batch_${bucketIdx++}`;
+        merged.material = mat;
+        merged.receiveShadows = mat !== fixtureGlowMat;
+        merged.isPickable = false;
+        merged.metadata = { isWorldCollider: false };
+        disposableMeshes.push(merged);
+      }
+    }
+  }
+
+  const rappelZones: RappelZone[] = [
+    {
+      id: 'range_rappel_tower',
+      outwardNormal: new Vector3(-1, 0, 0),
+      wallPoint: new Vector3(9.62, 0, -2.5),
+      halfWidth: 3.4,
+      minY: 0.1,
+      maxY: 5.4,
+      breachEntry: {
+        center: new Vector3(9.62, 3.45, -2.5),
+        insideLanding: new Vector3(11.1, 3.18, -2.5),
+        halfWidth: 0.95,
+        halfHeight: 1.1,
+      },
+    },
+  ];
+
+  // --- High-Contrast Clustered Interior Lighting (real light pools + bright target illumination) ---
+  const lightSpecs: InteriorLightSpec[] = [
+    {
+      id: 'bay_spawn_light',
+      position: new Vector3(0, 5.3, 4.2),
+      color: new Color3(1.0, 0.96, 0.88),
+      intensity: 3.6,
+      range: 15,
+    },
+    {
+      id: 'bay_5m_10m_light',
+      position: new Vector3(-0.8, 5.2, -4.5),
+      color: new Color3(0.88, 0.94, 1.0),
+      intensity: 3.8,
+      range: 15,
+    },
+    {
+      id: 'bay_15m_calib_light',
+      position: new Vector3(3.4, 4.6, -9.8),
+      color: new Color3(1.0, 0.94, 0.82),
+      intensity: 4.4,
+      range: 14,
+    },
+    {
+      id: 'bay_25m_light',
+      position: new Vector3(0.5, 5.2, -20.5),
+      color: new Color3(0.88, 0.95, 1.0),
+      intensity: 3.9,
+      range: 16,
+    },
+    {
+      id: 'bay_40m_light',
+      position: new Vector3(-0.5, 5.2, -35.0),
+      color: new Color3(1.0, 0.90, 0.74),
+      intensity: 4.2,
+      range: 16,
+    },
+    {
+      id: 'course_vault_light',
+      position: new Vector3(-8.5, 4.8, -3.5),
+      color: new Color3(1.0, 0.88, 0.70),
+      intensity: 3.8,
+      range: 13,
+    },
+    {
+      id: 'course_tunnel_light',
+      position: new Vector3(-8.5, 4.5, -11.8),
+      color: new Color3(0.80, 0.92, 1.0),
+      intensity: 3.5,
+      range: 12,
+    },
+    {
+      id: 'rappel_tower_2f_light',
+      position: new Vector3(11.8, 5.35, -2.5),
+      color: new Color3(1.0, 0.88, 0.66),
+      intensity: 4.8,
+      range: 12,
+    },
+  ];
+
+  // --- Hit Registration Handler for Multi-Zone Dummies ---
+  const hitHandler: TargetHitHandler = {
+    onBulletHit: (mesh: AbstractMesh, _zone: HitZone, damage: number) => {
+      const dummy = dummyByMeshId.get(mesh.uniqueId);
+      if (!dummy || !dummy.alive) return null;
+
+      dummy.hp = Math.max(0, dummy.hp - damage);
+      const killed = dummy.hp <= 0;
+      if (killed) {
+        dummy.alive = false;
+        dummy.respawnTimer = 2.4;
+        dummy.root.rotation.x = -Math.PI * 0.46;
+        // Hide overhead plaque & HP bar cleanly when eliminated (zero tipped UI in floor!)
+        dummy.signMesh.setEnabled(false);
+        dummy.statusBarMesh.setEnabled(false);
+      } else {
+        const ratio = dummy.hp / dummy.maxHp;
+        dummy.statusBarMat.emissiveColor = new Color3(1 - ratio, ratio * 0.85, 0.18);
+      }
+
+      return { targetId: dummy.id, killed };
+    },
+  };
+
+  const setDummyArmorHp = (hp: 100 | 110 | 125) => {
+    for (const d of dummies) {
+      d.maxHp = hp;
+      d.hp = hp;
+      d.alive = true;
+      d.respawnTimer = 0;
+      d.root.rotation.x = 0;
+      d.signMesh.setEnabled(true);
+      d.statusBarMesh.setEnabled(true);
+      d.statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
+    }
+  };
+
+  const update = (dt: number) => {
+    for (const d of dummies) {
+      if (!d.alive) {
+        d.respawnTimer -= dt;
+        if (d.respawnTimer <= 0) {
+          d.alive = true;
+          d.hp = d.maxHp;
+          d.root.rotation.x = 0;
+          d.signMesh.setEnabled(true);
+          d.statusBarMesh.setEnabled(true);
+          d.statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
+        }
+      }
+    }
+  };
+
+  return {
+    spawnFootPos: new Vector3(0, 0.02, 4.0),
+    spawnYawRad: 0,
+    calibBullseyeWorld,
+    lightSpecs,
+    shadowCasters,
+    vaultZones,
+    rappelZones,
+    dummies,
+    hitHandler,
+    setDummyArmorHp,
+    update,
+    dispose: () => {
+      for (const agg of aggregates) agg.dispose();
+      for (const m of disposableMeshes) m.dispose();
+      for (const d of dummies) d.root.dispose();
+    },
+  };
+}
+
+function registerDummyMeshes(dummy: TargetDummy, map: Map<number, TargetDummy>): void {
+  map.set(dummy.headMesh.uniqueId, dummy);
+  map.set(dummy.torsoMesh.uniqueId, dummy);
+  for (const lm of dummy.limbMeshes) {
+    map.set(lm.uniqueId, dummy);
+  }
+}
+
+function createTargetDummy(
+  scene: Scene,
+  id: string,
+  dist: number,
+  x: number,
+  baseY: number,
+  z: number,
+  shadowCasters: AbstractMesh[],
+  disposables: AbstractMesh[],
+): TargetDummy {
+  const root = new TransformNode(`target_${id}`, scene);
+  root.position.set(x, baseY, z);
+
+  const standMat = makePbr(scene, `${id}_stand_mat`, [0.14, 0.16, 0.19], 0.48, 0.72);
+  const torsoMat = makePbr(scene, `${id}_torso_mat`, [0.18, 0.34, 0.52], 0.58, 0.16);
+  const headMat = makePbr(scene, `${id}_head_mat`, [0.94, 0.34, 0.20], 0.42, 0.10);
+  const limbMat = makePbr(scene, `${id}_limb_mat`, [0.24, 0.27, 0.32], 0.70, 0.12);
+
+  const base = MeshBuilder.CreateBox(`${id}_base`, { width: 0.75, height: 0.08, depth: 0.55 }, scene);
+  base.position.set(0, 0.04, 0);
+  base.parent = root;
+  base.material = standMat;
+  base.isPickable = false;
+  disposables.push(base);
+
+  const legL = MeshBuilder.CreateBox(`${id}_leg_l`, { width: 0.16, height: 0.78, depth: 0.16 }, scene);
+  legL.position.set(-0.13, 0.47, 0);
+  legL.material = limbMat;
+
+  const legR = MeshBuilder.CreateBox(`${id}_leg_r`, { width: 0.16, height: 0.78, depth: 0.16 }, scene);
+  legR.position.set(0.13, 0.47, 0);
+  legR.material = limbMat;
+
+  const armL = MeshBuilder.CreateBox(`${id}_arm_l`, { width: 0.12, height: 0.56, depth: 0.13 }, scene);
+  armL.position.set(-0.29, 1.16, 0);
+  armL.material = limbMat;
+
+  const armR = MeshBuilder.CreateBox(`${id}_arm_r`, { width: 0.12, height: 0.56, depth: 0.13 }, scene);
+  armR.position.set(0.29, 1.16, 0);
+  armR.material = limbMat;
+
+  const mergedLimbs = Mesh.MergeMeshes([legL, legR, armL, armR], true, true, undefined, false, false)!;
+  mergedLimbs.name = `${id}_limbs`;
+  mergedLimbs.parent = root;
+  mergedLimbs.material = limbMat;
+  mergedLimbs.metadata = { hitZone: 'limb' as HitZone, targetId: id, isWorldCollider: false };
+  disposables.push(mergedLimbs);
+  shadowCasters.push(mergedLimbs);
+
+  const torso = MeshBuilder.CreateBox(`${id}_torso`, { width: 0.44, height: 0.62, depth: 0.22 }, scene);
+  torso.position.set(0, 1.17, 0);
+  torso.parent = root;
+  torso.material = torsoMat;
+  torso.metadata = { hitZone: 'torso' as HitZone, targetId: id, isWorldCollider: false };
+  disposables.push(torso);
+  shadowCasters.push(torso);
+
+  const head = MeshBuilder.CreateBox(`${id}_head`, { width: 0.22, height: 0.25, depth: 0.22 }, scene);
+  head.position.set(0, 1.64, 0);
+  head.parent = root;
+  head.material = headMat;
+  head.metadata = { hitZone: 'head' as HitZone, targetId: id, isWorldCollider: false };
+  disposables.push(head);
+  shadowCasters.push(head);
+
+  const statusBarMat = new StandardMaterial(`${id}_status_mat`, scene);
+  statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
+  statusBarMat.disableLighting = true;
+  const statusBar = MeshBuilder.CreateBox(`${id}_status`, { width: 0.44, height: 0.05, depth: 0.04 }, scene);
+  statusBar.position.set(0, 1.92, 0);
+  statusBar.parent = root;
+  statusBar.material = statusBarMat;
+  statusBar.isPickable = false;
+  disposables.push(statusBar);
+
+  const signTex = new DynamicTexture(`${id}_sign_tex`, { width: 256, height: 96 }, scene, false);
+  const sctx = signTex.getContext() as CanvasRenderingContext2D;
+  sctx.fillStyle = '#10151d';
+  sctx.fillRect(0, 0, 256, 96);
+  sctx.strokeStyle = '#eba834';
+  sctx.lineWidth = 6;
+  sctx.strokeRect(4, 4, 248, 88);
+  sctx.fillStyle = '#f2f5f9';
+  sctx.font = 'bold 46px monospace';
+  sctx.textAlign = 'center';
+  sctx.textBaseline = 'middle';
+  sctx.fillText(id === 'dummy_2f_tower' ? '2F ROOM' : `${dist}M`, 128, 50);
+  signTex.update();
+
+  const signMat = new StandardMaterial(`${id}_sign_mat`, scene);
+  signMat.emissiveTexture = signTex;
+  signMat.disableLighting = true;
+  signMat.backFaceCulling = false;
+  const sign = MeshBuilder.CreatePlane(`${id}_sign`, { width: 0.68, height: 0.25 }, scene);
+  sign.position.set(0, 2.18, 0);
+  sign.parent = root;
+  sign.material = signMat;
+  sign.isPickable = false;
+  disposables.push(sign);
+
+  return {
+    id,
+    distanceMeters: dist,
+    root,
+    maxHp: 110,
+    hp: 110,
+    alive: true,
+    respawnTimer: 0,
+    headMesh: head,
+    torsoMesh: torso,
+    limbMeshes: [mergedLimbs],
+    statusBarMesh: statusBar,
+    signMesh: sign,
+    statusBarMat,
+    headWorldCenter: new Vector3(x, baseY + 1.64, z),
+    torsoWorldCenter: new Vector3(x, baseY + 1.17, z),
+  };
+}
+
+function createRangeFloorTexture(scene: Scene): DynamicTexture {
+  const tex = new DynamicTexture('range_floor_tex', { width: 1024, height: 1024 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.fillStyle = '#222730';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Darker recessed concrete tile grid for clear floor depth cues
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 1024; i += 64) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 1024);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(1024, i);
+    ctx.stroke();
+  }
+
+  // Painted yellow range distance lines
+  ctx.strokeStyle = 'rgba(235, 168, 52, 0.50)';
+  ctx.lineWidth = 5;
+  for (let y = 128; y < 1024; y += 192) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(1024, y);
+    ctx.stroke();
+  }
+
+  tex.update();
+  tex.uScale = 2;
+  tex.vScale = 4;
+  return tex;
+}
+
+function createCalibrationMaterial(scene: Scene): PBRMaterial {
+  const tex = new DynamicTexture('recoil_calib_tex', { width: 512, height: 512 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.fillStyle = '#e8e3d6';
+  ctx.fillRect(0, 0, 512, 512);
+
+  ctx.strokeStyle = 'rgba(25, 30, 38, 0.24)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 32) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(512, i);
+    ctx.stroke();
+  }
+
+  const cx = 256;
+  const cy = 280;
+  const rings = [160, 120, 80, 40];
+  for (let i = 0; i < rings.length; i++) {
+    ctx.strokeStyle = i === rings.length - 1 ? '#d43a2f' : '#202630';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rings[i], 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#d43a2f';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#181c22';
+  ctx.font = 'bold 28px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('RECOIL CALIBRATION // 15M', 256, 46);
+  tex.update(true);
+
+  const mat = new PBRMaterial('recoil_calib_mat', scene);
+  mat.albedoTexture = tex;
+  mat.roughness = 0.85;
+  mat.metallic = 0.0;
+  mat.emissiveColor = new Color3(0.08, 0.08, 0.075);
+  mat.backFaceCulling = false;
+  mat.twoSidedLighting = true;
+  mat.usePhysicalLightFalloff = false;
+  return mat;
+}
+
+function makePbr(
+  scene: Scene,
+  name: string,
+  rgb: [number, number, number],
+  roughness: number,
+  metallic: number,
+): PBRMaterial {
+  const mat = new PBRMaterial(name, scene);
+  mat.albedoColor = new Color3(rgb[0], rgb[1], rgb[2]);
+  mat.roughness = roughness;
+  mat.metallic = metallic;
+  mat.usePhysicalLightFalloff = false;
+  return mat;
+}

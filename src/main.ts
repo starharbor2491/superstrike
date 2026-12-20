@@ -1,26 +1,106 @@
 import { Scene } from '@babylonjs/core/scene';
-import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
-import { Vector3, Matrix } from '@babylonjs/core/Maths/math.vector';
-import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
-import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
-import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
-import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
-import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
+import { Color4 } from '@babylonjs/core/Maths/math.color';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
-import '@babylonjs/core/Culling/ray';
+import { Ray } from '@babylonjs/core/Culling/ray';
 
 import { createGameEngine } from './engine/renderer';
 import { initHavokPhysics } from './engine/physics';
 import { createTacticalFrameGraph } from './engine/frameGraph';
 import { createTacticalLightingRig } from './engine/lighting';
 import { PerformanceTelemetry, type TelemetrySnapshot } from './engine/telemetry';
+import {
+  loadPlayerSettings,
+  savePlayerSettings,
+  type PlayerSettings,
+} from './player/inputSettings';
+import { FpsController, type FpsControllerState, type Stance } from './player/fpsController';
+import { FirstPersonViewmodel } from './weapons/viewmodel';
+import { ShellCasingSystem } from './weapons/shellCasings';
+import {
+  WeaponController,
+  type HitReport,
+  type WeaponHudSnapshot,
+} from './weapons/weaponController';
+import { WEAPONS, WEAPON_IDS, type WeaponLoadout } from './weapons/weaponData';
+import { computeBallisticDamage, computeWeaponTtk, stepFireClock } from './weapons/ballisticsMath';
+import { TacticalAudio } from './audio/weaponAudio';
+import { buildFiringRange } from './maps/firingRange';
+import { RangeHud } from './ui/rangeHud';
+
+export interface BallisticsAuditReport {
+  fireRateFrameIndependence: Array<{
+    weaponId: string;
+    expected10s: number;
+    fps30: number;
+    fps60: number;
+    fps144: number;
+    withinTolerance: boolean;
+  }>;
+  bodyTtk110HpNear: Array<{
+    weaponId: string;
+    shots: number;
+    ttkSeconds: number;
+    withinBand: boolean;
+  }>;
+  headshotOneShotAudit: Array<{
+    weaponId: string;
+    weaponClass: string;
+    headshotDamageNear: number;
+    headshotDamageFar: number;
+    lethalOn100Hp: boolean;
+    lethalOn110Hp: boolean;
+    lethalOn125Hp: boolean;
+  }>;
+}
 
 export interface SuperstrikeDebugHandle {
   milestone: string;
   ready: boolean;
   havokActive: boolean;
   getTelemetry: () => TelemetrySnapshot;
-  getTestCubeY: () => number;
+  getPlayerState: () => FpsControllerState;
+  getWeaponState: () => WeaponHudSnapshot;
+  getRecoilState: () => {
+    offsetPitchDeg: number;
+    offsetYawDeg: number;
+    shotIndex: number;
+    timeSinceLastShot: number;
+  };
+  getLastHit: () => HitReport | null;
+  getActiveShellCasingCount: () => number;
+  getShellCasingTelemetry: () => {
+    activeCount: number;
+    usesThinInstances: boolean;
+    thinInstanceBufferCount: number;
+  };
+  getCalibBullseyePos: () => [number, number, number];
+  runBallisticsGateAudit: () => BallisticsAuditReport;
+  getDummyStates: () => Array<{
+    id: string;
+    distanceMeters: number;
+    hp: number;
+    maxHp: number;
+    alive: boolean;
+    headPos: [number, number, number];
+    torsoPos: [number, number, number];
+  }>;
+  setLoadout: (loadout: WeaponLoadout) => void;
+  setStance: (stance: Stance) => boolean;
+  setLean: (dir: -1 | 0 | 1) => void;
+  setAds: (active: boolean) => void;
+  setTrigger: (down: boolean) => void;
+  startReload: () => boolean;
+  tryVaultOrRappel: () => boolean;
+  toggleRappelInvert: () => boolean;
+  teleportFoot: (x: number, y: number, z: number, yawRad?: number, pitchRad?: number) => void;
+  aimAtWorldPoint: (x: number, y: number, z: number) => void;
+  applyRawLookDelta: (dx: number, dy: number) => void;
+  setDrawerOpen: (open: boolean) => void;
+  setRenderScale: (scale: number) => void;
+  setDynamicResolution: (enabled: boolean) => void;
+  checkRetinaDprClamp: (simulatedDpr: number) => number;
+  setSyntheticKey: (code: string, pressed: boolean) => void;
 }
 
 declare global {
@@ -29,159 +109,303 @@ declare global {
   }
 }
 
-async function bootstrapM0Harness(): Promise<void> {
+async function bootstrapM1FiringRange(): Promise<void> {
   const canvas = document.getElementById('render-canvas') as HTMLCanvasElement | null;
   const hudRoot = document.getElementById('hud-root');
-  if (!canvas || !hudRoot) {
-    throw new Error('Missing #render-canvas or #hud-root in DOM');
+  const uiRoot = document.getElementById('ui-root');
+  if (!canvas || !hudRoot || !uiRoot) {
+    throw new Error('Missing #render-canvas, #hud-root, or #ui-root in DOM');
   }
 
-  const engineCtx = await createGameEngine(canvas);
+  let settings: PlayerSettings = loadPlayerSettings();
+  const engineCtx = await createGameEngine(canvas, {
+    maxEffectiveDpr: 1.25,
+    renderScale: settings.renderScale,
+    dynamicResolution: settings.dynamicResolution,
+  });
   const { engine } = engineCtx;
 
   const scene = new Scene(engine);
-  // Day-1 coordinate invariant: glTF right-handed coordinate system globally
+  // Day-1 coordinate invariant: right-handed glTF coordinate system globally
   scene.useRightHandedSystem = true;
-  scene.clearColor = new Color4(0.06, 0.08, 0.11, 1.0);
+  const skyColor = new Color4(0.30, 0.39, 0.50, 1.0);
+  scene.clearColor = skyColor;
 
   await initHavokPhysics(scene);
 
-  const camera = new FreeCamera('m0_world_cam', new Vector3(0, 2.2, 8.5), scene);
-  camera.setTarget(new Vector3(0, 1.1, 0));
-  camera.minZ = 0.08;
-  camera.maxZ = 140;
-  camera.fov = (60 * Math.PI) / 180;
+  const audio = new TacticalAudio();
+  audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
-  const floorMat = new PBRMaterial('m0_floor_mat', scene);
-  floorMat.albedoColor = new Color3(0.24, 0.27, 0.31);
-  floorMat.roughness = 0.78;
-  floorMat.metallic = 0.08;
+  // Build M1 Tactical CQB Firing Range
+  const range = buildFiringRange(scene);
 
-  const wallMat = new PBRMaterial('m0_wall_mat', scene);
-  wallMat.albedoColor = new Color3(0.42, 0.44, 0.47);
-  wallMat.roughness = 0.85;
-  wallMat.metallic = 0.04;
+  // Havok PhysicsCharacterController FPS rig + depth-cleared viewmodel camera
+  const fps = new FpsController(scene, canvas, range.spawnFootPos, settings);
+  fps.setVaultZones(range.vaultZones);
+  fps.setRappelZones(range.rappelZones);
+  fps.onFootstep = (vol) => audio.playFootstep(vol);
 
-  const crateMat = new PBRMaterial('m0_crate_mat', scene);
-  crateMat.albedoColor = new Color3(0.84, 0.56, 0.18);
-  crateMat.roughness = 0.55;
-  crateMat.metallic = 0.15;
+  const initialLoadout: WeaponLoadout = {
+    weaponId: 'm4_cqb',
+    ...WEAPONS.m4_cqb.defaultAttachments,
+  };
 
-  const markerMat = new PBRMaterial('m0_thin_mat', scene);
-  markerMat.albedoColor = new Color3(0.26, 0.62, 0.92);
-  markerMat.roughness = 0.42;
-  markerMat.metallic = 0.35;
-
-  const floor = MeshBuilder.CreateBox('m0_floor', { width: 24, height: 0.4, depth: 24 }, scene);
-  floor.position.set(0, -0.2, 0);
-  floor.material = floorMat;
-  floor.receiveShadows = true;
-  new PhysicsAggregate(floor, PhysicsShapeType.BOX, { mass: 0, restitution: 0.1, friction: 0.8 }, scene);
-
-  const backWall = MeshBuilder.CreateBox('m0_back_wall', { width: 24, height: 4.0, depth: 0.4 }, scene);
-  backWall.position.set(0, 2.0, -8);
-  backWall.material = wallMat;
-  backWall.receiveShadows = true;
-  new PhysicsAggregate(backWall, PhysicsShapeType.BOX, { mass: 0 }, scene);
-
-  // Dynamic Havok verification crate (drops from y=3.0 and settles at y=0.5)
-  const testCrate = MeshBuilder.CreateBox('m0_havok_crate', { size: 1.0 }, scene);
-  testCrate.position.set(0, 3.0, 0);
-  testCrate.material = crateMat;
-  testCrate.receiveShadows = true;
-  new PhysicsAggregate(
-    testCrate,
-    PhysicsShapeType.BOX,
-    { mass: 12, restitution: 0.15, friction: 0.65 },
+  const viewmodel = new FirstPersonViewmodel(scene, fps.viewmodelCamera, initialLoadout);
+  const casings = new ShellCasingSystem(scene, (isShotgun) => audio.playShellClink(isShotgun));
+  const weapon = new WeaponController(
     scene,
+    fps,
+    viewmodel,
+    casings,
+    audio,
+    initialLoadout,
+    range.hitHandler,
   );
+  weapon.setPreferences(settings.toggleAds, settings.screenShakeStrength);
 
-  // Thin-instance range distance bollards verifying Babylon 9 ThinInstance batching
-  const bollard = MeshBuilder.CreateCylinder(
-    'm0_range_bollard',
-    { diameter: 0.22, height: 1.1, tessellation: 12 },
-    scene,
-  );
-  bollard.material = markerMat;
-  const matrices = new Float32Array(8 * 16);
-  for (let i = 0; i < 8; i++) {
-    const x = -7 + i * 2.0;
-    const m = Matrix.Translation(x, 0.55, -5.5);
-    m.copyToArray(matrices, i * 16);
+  // High-contrast clustered interior lighting + directional shadows
+  const lightingRig = createTacticalLightingRig(scene, range.lightSpecs, {
+    sunIntensity: 1.85,
+    hemiIntensity: 0.26,
+  });
+  for (const caster of range.shadowCasters) {
+    lightingRig.addShadowCaster(caster);
   }
-  bollard.thinInstanceSetBuffer('matrix', matrices, 16, true);
+  lightingRig.enforceClusteredMaterialCompatibility();
 
-  const lightingRig = createTacticalLightingRig(scene, [
-    {
-      id: 'range_bay_left',
-      position: new Vector3(-5, 3.2, -2),
-      color: new Color3(0.95, 0.9, 0.78),
-      intensity: 1.4,
-      range: 12,
-    },
-    {
-      id: 'range_bay_right',
-      position: new Vector3(5, 3.2, -2),
-      color: new Color3(0.75, 0.88, 1.0),
-      intensity: 1.4,
-      range: 12,
-    },
-  ]);
-  lightingRig.addShadowCaster(testCrate);
-  lightingRig.addShadowCaster(backWall);
-
+  // Dual-pass Babylon.js 9 FrameGraph: Sun PCF Shadows -> World -> Depth-Cleared Viewmodel
   const fg = await createTacticalFrameGraph({
     scene,
-    worldCamera: camera,
+    worldCamera: fps.camera,
+    viewmodelCamera: fps.viewmodelCamera,
     shadowLight: lightingRig.sunLight,
     getShadowCasters: () => lightingRig.shadowCasters,
-    clearColor: new Color4(0.06, 0.08, 0.11, 1.0),
+    getWorldMeshes: () => scene.meshes.filter((m) => m.metadata?.isViewmodel !== true),
+    getViewmodelMeshes: () => viewmodel.getMeshes(),
+    clearColor: skyColor,
   });
-  const frameGraphActive = fg.active;
 
-  // Shader pre-warm prior to live render loop
   await scene.whenReadyAsync(true);
+
+  // Pre-warm Havok physics, Babylon raycast caches, and simulation JIT paths during map load (zero mid-session stutter!)
+  const warmupRay = fps.getAimRay();
+  scene.pickWithRay(
+    new Ray(warmupRay.origin, warmupRay.direction, 80),
+    (m) => m.isEnabled() && m.isPickable && m.metadata?.isViewmodel !== true,
+  );
+  for (let i = 0; i < 8; i++) {
+    fps.fixedUpdate(1 / 60);
+    weapon.update(1 / 60);
+    casings.update(1 / 60);
+    range.update(1 / 60);
+  }
 
   const telemetry = new PerformanceTelemetry(
     scene,
     engineCtx,
-    frameGraphActive,
+    fg.active,
     lightingRig.interiorLights.size,
   );
 
-  hudRoot.innerHTML = `
-    <div class="hud-banner">
-      <h1>SUPERSTRIKE // M0 HARNESS</h1>
-      <p>Babylon.js 9.40 + Havok WASM + Clustered Lighting + Frame Graph</p>
-    </div>
-    <div class="hud-telemetry" id="hud-telemetry-box">INITIALIZING...</div>
-  `;
-  const telemetryEl = document.getElementById('hud-telemetry-box');
+  const hud = new RangeHud(hudRoot, uiRoot, initialLoadout, settings, {
+    onRequestLock: () => {
+      audio.unlock();
+      fps.requestPointerLock();
+    },
+    onSelectLoadout: (nextLoadout) => {
+      weapon.equipLoadout(nextLoadout);
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+    },
+    onChangeSettings: (nextSettings) => {
+      settings = nextSettings;
+      savePlayerSettings(settings);
+      fps.setSettings(settings);
+      weapon.setPreferences(settings.toggleAds, settings.screenShakeStrength);
+      audio.setVolumes(settings.masterVolume, settings.sfxVolume);
+      engineCtx.scaleSettings.renderScale = settings.renderScale;
+      engineCtx.scaleSettings.dynamicResolution = settings.dynamicResolution;
+      engineCtx.applyHardwareScaling();
+    },
+    onChangeDummyArmor: (hp) => {
+      range.setDummyArmorHp(hp);
+    },
+    onDrawerToggle: (open) => {
+      fps.setInputEnabled(!open);
+    },
+  });
+
+  weapon.onHitReport = (report) => {
+    hud.flashHit(report);
+  };
+
+  canvas.addEventListener('click', () => {
+    if (!hud.isDrawerOpen()) {
+      audio.unlock();
+      fps.requestPointerLock();
+    }
+  });
+
+  const runBallisticsGateAudit = (): BallisticsAuditReport => {
+    const sampleIds = ['m4_cqb', 'ak_tac', 'mp7_sd', 'vector_45'] as const;
+    const fireRateFrameIndependence = sampleIds.map((wid) => {
+      const w = WEAPONS[wid];
+      const expected10s = Number(((w.rpm / 60) * 10).toFixed(2));
+      const runAt = (fpsRate: number) => {
+        const dt = 1 / fpsRate;
+        const clk = { nextShotTime: 0 };
+        let fired = 0;
+        let t = 0;
+        for (let i = 0; i < fpsRate * 10; i++) {
+          fired += stepFireClock(clk, t, w.rpm, true, 1000);
+          t += dt;
+        }
+        return fired;
+      };
+      const fps30 = runAt(30);
+      const fps60 = runAt(60);
+      const fps144 = runAt(144);
+      const withinTolerance =
+        Math.abs(fps30 - expected10s) <= 1 &&
+        Math.abs(fps60 - expected10s) <= 1 &&
+        Math.abs(fps144 - expected10s) <= 1;
+      return { weaponId: wid, expected10s, fps30, fps60, fps144, withinTolerance };
+    });
+
+    const bodyTtk110HpNear = WEAPON_IDS.map((wid) => {
+      const res = computeWeaponTtk(WEAPONS[wid], 110, 5, 'torso');
+      return {
+        weaponId: wid,
+        shots: res.shots,
+        ttkSeconds: res.ttkSeconds,
+        withinBand: res.ttkSeconds <= 0.32,
+      };
+    });
+
+    const headshotOneShotAudit = WEAPON_IDS.filter(
+      (wid) => WEAPONS[wid].weaponClass !== 'shotgun',
+    ).map((wid) => {
+      const w = WEAPONS[wid];
+      const defLoadout: WeaponLoadout = { weaponId: wid, ...w.defaultAttachments };
+      const near = computeBallisticDamage(w, 10, 'head', defLoadout, 1.0);
+      const far = computeBallisticDamage(w, 50, 'head', defLoadout, 1.0);
+      return {
+        weaponId: wid,
+        weaponClass: w.weaponClass,
+        headshotDamageNear: near,
+        headshotDamageFar: far,
+        lethalOn100Hp: near >= 100 && far >= 100,
+        lethalOn110Hp: near >= 110 && far >= 110,
+        lethalOn125Hp: near >= 125 && far >= 125,
+      };
+    });
+
+    return { fireRateFrameIndependence, bodyTtk110HpNear, headshotOneShotAudit };
+  };
 
   window.__SUPERSTRIKE__ = {
-    milestone: 'M0',
+    milestone: 'M1',
     ready: true,
     havokActive: scene.getPhysicsEngine() !== null,
     getTelemetry: () => telemetry.getSnapshot(),
-    getTestCubeY: () => testCrate.position.y,
+    getPlayerState: () => fps.getState(),
+    getWeaponState: () => weapon.getHudSnapshot(),
+    getRecoilState: () => weapon.getRecoilSnapshot(),
+    getLastHit: () => weapon.getLastHit(),
+    getActiveShellCasingCount: () => casings.getActiveCount(),
+    getShellCasingTelemetry: () => ({
+      activeCount: casings.getActiveCount(),
+      usesThinInstances: casings.mesh.hasThinInstances,
+      thinInstanceBufferCount: casings.mesh.thinInstanceCount,
+    }),
+    getCalibBullseyePos: () => [
+      range.calibBullseyeWorld.x,
+      range.calibBullseyeWorld.y,
+      range.calibBullseyeWorld.z,
+    ],
+    runBallisticsGateAudit,
+    getDummyStates: () =>
+      range.dummies.map((d) => ({
+        id: d.id,
+        distanceMeters: d.distanceMeters,
+        hp: d.hp,
+        maxHp: d.maxHp,
+        alive: d.alive,
+        headPos: [d.headWorldCenter.x, d.headWorldCenter.y, d.headWorldCenter.z],
+        torsoPos: [d.torsoWorldCenter.x, d.torsoWorldCenter.y, d.torsoWorldCenter.z],
+      })),
+    setLoadout: (l) => {
+      weapon.equipLoadout(l);
+      hud.syncLoadout(l);
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+    },
+    setStance: (s) => fps.setStance(s),
+    setLean: (d) => fps.setLean(d),
+    setAds: (a) => weapon.setSyntheticAds(a),
+    setTrigger: (d) => weapon.setSyntheticTrigger(d),
+    startReload: () => weapon.startReload(),
+    tryVaultOrRappel: () => fps.tryVaultOrRappel(),
+    toggleRappelInvert: () => fps.toggleRappelInvert(),
+    teleportFoot: (x, y, z, yaw, pitch) => fps.teleportFoot(new Vector3(x, y, z), yaw, pitch),
+    aimAtWorldPoint: (x, y, z) => {
+      const eye = fps.getState().eyePosition;
+      const dx = x - eye.x;
+      const dy = y - eye.y;
+      const dz = z - eye.z;
+      const horiz = Math.hypot(dx, dz);
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, Math.max(1e-5, horiz));
+      fps.setLookAngles(yaw, pitch);
+    },
+    applyRawLookDelta: (dx, dy) => fps.applyRawLookDelta(dx, dy),
+    setDrawerOpen: (open) => hud.setDrawerOpen(open),
+    setRenderScale: (scale) => {
+      settings.renderScale = scale;
+      engineCtx.scaleSettings.renderScale = scale;
+      engineCtx.applyHardwareScaling();
+    },
+    setDynamicResolution: (enabled) => {
+      settings.dynamicResolution = enabled;
+      engineCtx.scaleSettings.dynamicResolution = enabled;
+      engineCtx.applyHardwareScaling();
+    },
+    checkRetinaDprClamp: (simulatedDpr) => {
+      const clamped = Math.min(simulatedDpr, engineCtx.scaleSettings.maxEffectiveDpr);
+      return Number(Math.max(0.5, Math.min(1.75, clamped * engineCtx.scaleSettings.renderScale)).toFixed(2));
+    },
+    setSyntheticKey: (code, pressed) => fps.setSyntheticKey(code, pressed),
   };
 
-  let hudAccumMs = 0;
+  // Fixed-timestep simulation accumulator (60 Hz) + CPU simulation timer
+  const FIXED_DT = 1 / 60;
+  let accumulator = 0;
+  let hudTelemetryAccum = 0;
+
   engine.runRenderLoop(() => {
-    const dtMs = telemetry.tick();
+    const frameMs = telemetry.tick();
+    const dtSec = Math.min(0.05, frameMs * 0.001);
+    accumulator += dtSec;
+
+    const simStart = performance.now();
+    let steps = 0;
+    while (accumulator >= FIXED_DT && steps < 4) {
+      fps.fixedUpdate(FIXED_DT);
+      weapon.update(FIXED_DT);
+      casings.update(FIXED_DT);
+      range.update(FIXED_DT);
+      accumulator -= FIXED_DT;
+      steps += 1;
+    }
+    telemetry.recordCpuSimMs(performance.now() - simStart);
+
     scene.render();
 
-    hudAccumMs += dtMs;
-    if (hudAccumMs >= 250 && telemetryEl) {
-      hudAccumMs = 0;
-      const snap = telemetry.getSnapshot();
-      telemetryEl.innerHTML = [
-        `BACKEND <span class="muted">${snap.backend.toUpperCase()}</span> | FG <span class="muted">${snap.frameGraphActive ? 'ON' : 'FALLBACK'}</span>`,
-        `FPS <span class="muted">${snap.fps} (1% ${snap.onePercentLowFps})</span> | ${snap.avgFrameMs}ms`,
-        `DPR <span class="muted">${snap.effectiveDpr}x</span> | DRAW <span class="muted">${snap.drawCalls}</span> | RH <span class="muted">${snap.rightHanded ? 'YES' : 'NO'}</span>`,
-      ].join('<br>');
-    }
+    hudTelemetryAccum += frameMs;
+    const snap = hudTelemetryAccum >= 220 ? telemetry.getSnapshot() : undefined;
+    if (snap) hudTelemetryAccum = 0;
+    hud.update(dtSec, fps.getState(), weapon.getHudSnapshot(), snap);
   });
 }
 
-void bootstrapM0Harness();
+void bootstrapM1FiringRange();

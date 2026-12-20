@@ -12,6 +12,10 @@ export interface TelemetrySnapshot {
   onePercentLowFps: number;
   avgFrameMs: number;
   p99FrameMs: number;
+  cpuSimAvgMs: number;
+  cpuSimP99Ms: number;
+  cpuSimMaxMs: number;
+  gcSpikeCountOver16ms: number;
   drawCalls: number;
   activeMeshes: number;
   totalMeshes: number;
@@ -23,10 +27,13 @@ export interface TelemetrySnapshot {
 export class PerformanceTelemetry {
   private readonly historySize = 240;
   private readonly frameTimes = new Float32Array(240);
+  private readonly simTimes = new Float32Array(240);
   private readonly sortedScratch = new Float32Array(240);
   private writeIndex = 0;
   private filled = 0;
   private frameCount = 0;
+  private cpuSimMaxMs = 0;
+  private gcSpikeCountOver16ms = 0;
   private lastTimestamp = performance.now();
   private instrumentation: SceneInstrumentation;
   private scene: Scene;
@@ -62,6 +69,17 @@ export class PerformanceTelemetry {
     return dtMs;
   }
 
+  public recordCpuSimMs(simMs: number): void {
+    const idx = (this.writeIndex + this.historySize - 1) % this.historySize;
+    this.simTimes[idx] = simMs;
+    if (simMs > this.cpuSimMaxMs) {
+      this.cpuSimMaxMs = simMs;
+    }
+    if (simMs > 16.0) {
+      this.gcSpikeCountOver16ms += 1;
+    }
+  }
+
   public countNanTransforms(): number {
     let bad = 0;
     for (let i = 0; i < this.scene.meshes.length; i++) {
@@ -81,21 +99,33 @@ export class PerformanceTelemetry {
     return bad;
   }
 
-  public getSnapshot(): TelemetrySnapshot {
-    const count = Math.max(1, this.filled);
+  private computeStats(buf: Float32Array, count: number): { avg: number; p99: number } {
     let sum = 0;
     for (let i = 0; i < count; i++) {
-      const v = this.frameTimes[i];
+      const v = buf[i];
       sum += v;
       this.sortedScratch[i] = v;
     }
-
     const slice = this.sortedScratch.subarray(0, count);
     slice.sort();
-
-    const avgMs = sum / count;
+    const avg = sum / count;
     const p99Idx = Math.min(count - 1, Math.floor(count * 0.99));
-    const p99Ms = slice[p99Idx] || avgMs;
+    return { avg, p99: slice[p99Idx] || avg };
+  }
+
+  public getSnapshot(): TelemetrySnapshot {
+    const count = Math.max(1, this.filled);
+    const frameStats = this.computeStats(this.frameTimes, count);
+    const simStats = this.computeStats(this.simTimes, count);
+
+    // FrameGraph bypasses legacy scene.getActiveMeshes(), so count enabled visible meshes directly
+    let visibleCount = this.scene.getActiveMeshes().length;
+    if (visibleCount === 0) {
+      for (let i = 0; i < this.scene.meshes.length; i++) {
+        const m = this.scene.meshes[i];
+        if (m.isEnabled() && m.isVisible) visibleCount += 1;
+      }
+    }
 
     const perfMem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
     const jsHeapMb = perfMem ? Number((perfMem.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
@@ -106,12 +136,16 @@ export class PerformanceTelemetry {
       frameGraphActive: this.frameGraphActive,
       clusteredLightsCount: this.clusteredLightsCount,
       effectiveDpr: Number(this.engineCtx.getEffectiveDpr().toFixed(2)),
-      fps: Math.round(1000 / Math.max(0.1, avgMs)),
-      onePercentLowFps: Math.round(1000 / Math.max(0.1, p99Ms)),
-      avgFrameMs: Number(avgMs.toFixed(2)),
-      p99FrameMs: Number(p99Ms.toFixed(2)),
+      fps: Math.round(1000 / Math.max(0.1, frameStats.avg)),
+      onePercentLowFps: Math.round(1000 / Math.max(0.1, frameStats.p99)),
+      avgFrameMs: Number(frameStats.avg.toFixed(2)),
+      p99FrameMs: Number(frameStats.p99.toFixed(2)),
+      cpuSimAvgMs: Number(simStats.avg.toFixed(3)),
+      cpuSimP99Ms: Number(simStats.p99.toFixed(3)),
+      cpuSimMaxMs: Number(this.cpuSimMaxMs.toFixed(3)),
+      gcSpikeCountOver16ms: this.gcSpikeCountOver16ms,
       drawCalls: this.instrumentation.drawCallsCounter.current,
-      activeMeshes: this.scene.getActiveMeshes().length,
+      activeMeshes: visibleCount,
       totalMeshes: this.scene.meshes.length,
       jsHeapMb,
       nanTransformCount: this.countNanTransforms(),

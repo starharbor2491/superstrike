@@ -49,7 +49,7 @@ export async function createTacticalFrameGraph(
     worldCamera,
     viewmodelCamera,
     shadowLight,
-    shadowMapSize = 1024,
+    shadowMapSize = 2048,
     getShadowCasters,
     clearColor = new Color4(0.06, 0.08, 0.11, 1.0),
     msaaSamples = 1,
@@ -58,7 +58,8 @@ export async function createTacticalFrameGraph(
     getParticleSystems,
   } = options;
 
-  const frameGraph = new FrameGraph(scene, false);
+  let currentWorldCamera: Camera = worldCamera;
+  let currentViewmodelCamera: Camera | undefined = viewmodelCamera;
 
   const worldList: FrameGraphObjectList = {
     meshes: getWorldMeshes ? getWorldMeshes() : scene.meshes,
@@ -75,101 +76,158 @@ export async function createTacticalFrameGraph(
     particleSystems: [],
   };
 
-  const colorTexture = frameGraph.textureManager.createRenderTargetTexture('mainColor', {
-    size: { width: 100, height: 100 },
-    sizeIsPercentage: true,
-    options: {
-      createMipMaps: false,
-      types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
-      formats: [Constants.TEXTUREFORMAT_RGBA],
-      samples: msaaSamples,
-      useSRGBBuffers: [false],
-      labels: ['mainColor'],
-    },
-  });
-
-  const depthTexture = frameGraph.textureManager.createRenderTargetTexture('mainDepth', {
-    size: { width: 100, height: 100 },
-    sizeIsPercentage: true,
-    options: {
-      createMipMaps: false,
-      types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
-      formats: [Constants.TEXTUREFORMAT_DEPTH24_STENCIL8],
-      samples: msaaSamples,
-      useSRGBBuffers: [false],
-      labels: ['mainDepth'],
-    },
-  });
-
-  let shadowTask: FrameGraphShadowGeneratorTask | null = null;
-  if (shadowLight) {
-    shadowTask = new FrameGraphShadowGeneratorTask('sunShadows', frameGraph);
-    shadowTask.light = shadowLight;
-    shadowTask.camera = worldCamera;
-    shadowTask.mapSize = shadowMapSize;
-    shadowTask.filter = ShadowGenerator.FILTER_PCF;
-    shadowTask.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-    shadowTask.bias = 0.0005;
-    shadowTask.normalBias = 0.02;
-    shadowTask.objectList = shadowList;
-    frameGraph.addTask(shadowTask);
+  interface BuiltGraphState {
+    frameGraph: FrameGraph;
+    shadowTask: FrameGraphShadowGeneratorTask | null;
+    renderWorldTask: FrameGraphObjectRendererTask;
+    renderViewmodelTask: FrameGraphObjectRendererTask | null;
+    clearViewmodelDepthTask: FrameGraphClearTextureTask | null;
   }
 
-  const clearWorldTask = new FrameGraphClearTextureTask('clearWorld', frameGraph);
-  clearWorldTask.clearColor = true;
-  clearWorldTask.clearDepth = true;
-  clearWorldTask.clearStencil = true;
-  clearWorldTask.color = clearColor;
-  clearWorldTask.targetTexture = colorTexture;
-  clearWorldTask.depthTexture = depthTexture;
-  frameGraph.addTask(clearWorldTask);
+  const buildFreshGraph = async (): Promise<BuiltGraphState> => {
+    const fg = new FrameGraph(scene, false);
 
-  const renderWorldTask = new FrameGraphObjectRendererTask('renderWorld', frameGraph, scene);
-  renderWorldTask.isMainObjectRenderer = true;
-  renderWorldTask.targetTexture = clearWorldTask.outputTexture;
-  renderWorldTask.depthTexture = clearWorldTask.outputDepthTexture;
-  renderWorldTask.camera = worldCamera;
-  renderWorldTask.objectList = worldList;
-  if (shadowTask) {
-    renderWorldTask.shadowGenerators = [shadowTask];
-  }
-  frameGraph.addTask(renderWorldTask);
+    const colorTexture = fg.textureManager.createRenderTargetTexture('mainColor', {
+      size: { width: 100, height: 100 },
+      sizeIsPercentage: true,
+      options: {
+        createMipMaps: false,
+        types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
+        formats: [Constants.TEXTUREFORMAT_RGBA],
+        samples: msaaSamples,
+        useSRGBBuffers: [false],
+        labels: ['mainColor'],
+      },
+    });
 
-  let finalColorHandle = renderWorldTask.outputTexture;
-  let renderViewmodelTask: FrameGraphObjectRendererTask | null = null;
-  let clearViewmodelDepthTask: FrameGraphClearTextureTask | null = null;
+    const depthTexture = fg.textureManager.createRenderTargetTexture('mainDepth', {
+      size: { width: 100, height: 100 },
+      sizeIsPercentage: true,
+      options: {
+        createMipMaps: false,
+        types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
+        formats: [Constants.TEXTUREFORMAT_DEPTH24_STENCIL8],
+        samples: msaaSamples,
+        useSRGBBuffers: [false],
+        labels: ['mainDepth'],
+      },
+    });
 
-  if (viewmodelCamera) {
-    clearViewmodelDepthTask = new FrameGraphClearTextureTask('clearViewmodelDepth', frameGraph);
-    clearViewmodelDepthTask.clearColor = false;
-    clearViewmodelDepthTask.clearDepth = true;
-    clearViewmodelDepthTask.clearStencil = false;
-    clearViewmodelDepthTask.targetTexture = renderWorldTask.outputTexture;
-    clearViewmodelDepthTask.depthTexture = renderWorldTask.outputDepthTexture;
-    frameGraph.addTask(clearViewmodelDepthTask);
+    let shadowTask: FrameGraphShadowGeneratorTask | null = null;
+    if (shadowLight) {
+      shadowTask = new FrameGraphShadowGeneratorTask('sunShadows', fg);
+      shadowTask.light = shadowLight;
+      shadowTask.camera = currentWorldCamera;
+      shadowTask.mapSize = shadowMapSize;
+      shadowTask.filter = ShadowGenerator.FILTER_PCF;
+      shadowTask.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+      shadowTask.bias = 0.0038;
+      shadowTask.normalBias = 0.082;
+      shadowTask.objectList = shadowList;
+      fg.addTask(shadowTask);
+    }
 
-    renderViewmodelTask = new FrameGraphObjectRendererTask('renderViewmodel', frameGraph, scene);
-    renderViewmodelTask.isMainObjectRenderer = false;
-    renderViewmodelTask.targetTexture = clearViewmodelDepthTask.outputTexture;
-    renderViewmodelTask.depthTexture = clearViewmodelDepthTask.outputDepthTexture;
-    renderViewmodelTask.camera = viewmodelCamera;
-    renderViewmodelTask.objectList = viewmodelList;
-    renderViewmodelTask.disableShadows = true;
-    frameGraph.addTask(renderViewmodelTask);
+    const clearWorldTask = new FrameGraphClearTextureTask('clearWorld', fg);
+    clearWorldTask.clearColor = true;
+    clearWorldTask.clearDepth = true;
+    clearWorldTask.clearStencil = true;
+    clearWorldTask.color = clearColor;
+    clearWorldTask.targetTexture = colorTexture;
+    clearWorldTask.depthTexture = depthTexture;
+    fg.addTask(clearWorldTask);
 
-    finalColorHandle = renderViewmodelTask.outputTexture;
-  }
+    const renderWorldTask = new FrameGraphObjectRendererTask('renderWorld', fg, scene);
+    renderWorldTask.isMainObjectRenderer = true;
+    renderWorldTask.targetTexture = clearWorldTask.outputTexture;
+    renderWorldTask.depthTexture = clearWorldTask.outputDepthTexture;
+    renderWorldTask.camera = currentWorldCamera;
+    renderWorldTask.objectList = worldList;
+    if (shadowTask) {
+      renderWorldTask.shadowGenerators = [shadowTask];
+    }
+    fg.addTask(renderWorldTask);
 
-  const copyTask = new FrameGraphCopyToBackbufferColorTask('copyToBackbuffer', frameGraph);
-  copyTask.sourceTexture = finalColorHandle;
-  frameGraph.addTask(copyTask);
+    let finalColorHandle = renderWorldTask.outputTexture;
+    let renderViewmodelTask: FrameGraphObjectRendererTask | null = null;
+    let clearViewmodelDepthTask: FrameGraphClearTextureTask | null = null;
 
-  await frameGraph.buildAsync();
-  scene.frameGraph = frameGraph;
-  scene.cameraToUseForPointers = worldCamera;
+    if (currentViewmodelCamera) {
+      clearViewmodelDepthTask = new FrameGraphClearTextureTask('clearViewmodelDepth', fg);
+      clearViewmodelDepthTask.clearColor = false;
+      clearViewmodelDepthTask.clearDepth = true;
+      clearViewmodelDepthTask.clearStencil = false;
+      clearViewmodelDepthTask.targetTexture = renderWorldTask.outputTexture;
+      clearViewmodelDepthTask.depthTexture = renderWorldTask.outputDepthTexture;
+      fg.addTask(clearViewmodelDepthTask);
+
+      renderViewmodelTask = new FrameGraphObjectRendererTask('renderViewmodel', fg, scene);
+      renderViewmodelTask.isMainObjectRenderer = false;
+      renderViewmodelTask.targetTexture = clearViewmodelDepthTask.outputTexture;
+      renderViewmodelTask.depthTexture = clearViewmodelDepthTask.outputDepthTexture;
+      renderViewmodelTask.camera = currentViewmodelCamera;
+      renderViewmodelTask.objectList = viewmodelList;
+      renderViewmodelTask.disableShadows = true;
+      fg.addTask(renderViewmodelTask);
+
+      finalColorHandle = renderViewmodelTask.outputTexture;
+    }
+
+    const copyTask = new FrameGraphCopyToBackbufferColorTask('copyToBackbuffer', fg);
+    copyTask.sourceTexture = finalColorHandle;
+    fg.addTask(copyTask);
+
+    await fg.buildAsync();
+    return {
+      frameGraph: fg,
+      shadowTask,
+      renderWorldTask,
+      renderViewmodelTask,
+      clearViewmodelDepthTask,
+    };
+  };
+
+  let state = await buildFreshGraph();
+  scene.frameGraph = state.frameGraph;
+  scene.cameraToUseForPointers = currentWorldCamera;
+
+  let disposed = false;
+  let rebuildScheduled = false;
+  let rebuildInFlight = false;
+  let rebuildQueued = false;
+
+  const rebuildAsync = async (): Promise<void> => {
+    if (disposed) return;
+    if (rebuildInFlight) {
+      rebuildQueued = true;
+      return;
+    }
+    rebuildInFlight = true;
+    try {
+      do {
+        rebuildQueued = false;
+        const nextState = await buildFreshGraph();
+        if (disposed) {
+          nextState.frameGraph.dispose();
+          return;
+        }
+        const prevGraph = state.frameGraph;
+        state = nextState;
+        handle.frameGraph = state.frameGraph;
+        scene.frameGraph = state.frameGraph;
+        prevGraph.dispose();
+      } while (rebuildQueued && !disposed);
+    } finally {
+      rebuildInFlight = false;
+    }
+  };
 
   const resizeObserver = scene.getEngine().onResizeObservable.add(() => {
-    void frameGraph.buildAsync();
+    if (disposed || rebuildScheduled) return;
+    rebuildScheduled = true;
+    queueMicrotask(() => {
+      rebuildScheduled = false;
+      void rebuildAsync();
+    });
   });
 
   const refreshObjectLists = () => {
@@ -183,40 +241,43 @@ export async function createTacticalFrameGraph(
     }
   };
 
-  return {
-    frameGraph,
+  const handle: TacticalFrameGraphHandle = {
+    frameGraph: state.frameGraph,
     active: true,
     setWorldCamera: (camera: Camera) => {
-      renderWorldTask.camera = camera;
-      if (shadowTask) {
-        shadowTask.camera = camera;
+      currentWorldCamera = camera;
+      state.renderWorldTask.camera = camera;
+      if (state.shadowTask) {
+        state.shadowTask.camera = camera;
       }
       scene.cameraToUseForPointers = camera;
     },
     setViewmodelCamera: (camera: Camera | undefined) => {
-      if (renderViewmodelTask && clearViewmodelDepthTask) {
+      currentViewmodelCamera = camera;
+      if (state.renderViewmodelTask && state.clearViewmodelDepthTask) {
         if (camera) {
-          renderViewmodelTask.camera = camera;
-          renderViewmodelTask.disabled = false;
-          clearViewmodelDepthTask.disabled = false;
+          state.renderViewmodelTask.camera = camera;
+          state.renderViewmodelTask.disabled = false;
+          state.clearViewmodelDepthTask.disabled = false;
         } else {
-          renderViewmodelTask.disabled = true;
-          clearViewmodelDepthTask.disabled = true;
+          state.renderViewmodelTask.disabled = true;
+          state.clearViewmodelDepthTask.disabled = true;
         }
       }
     },
     refreshObjectLists,
-    rebuildAsync: async () => {
-      await frameGraph.buildAsync();
-    },
+    rebuildAsync,
     dispose: () => {
+      disposed = true;
       if (resizeObserver) {
         scene.getEngine().onResizeObservable.remove(resizeObserver);
       }
-      if (scene.frameGraph === frameGraph) {
+      if (scene.frameGraph === state.frameGraph) {
         scene.frameGraph = null;
       }
-      frameGraph.dispose();
+      state.frameGraph.dispose();
     },
   };
+
+  return handle;
 }

@@ -1,0 +1,1110 @@
+import type { Scene } from '@babylonjs/core/scene';
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { Vector3, Quaternion } from '@babylonjs/core/Maths/math.vector';
+import { Ray } from '@babylonjs/core/Culling/ray';
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import {
+  PhysicsCharacterController,
+  CharacterSupportedState,
+} from '@babylonjs/core/Physics/v2/characterController';
+import { GRAVITY } from '../engine/physics';
+import type { PlayerSettings } from './inputSettings';
+import {
+  computeAdsSensitivityRatio,
+  computeAdsVerticalFovRad,
+  horizontalFovDegToVerticalRad,
+} from '../weapons/ballisticsMath';
+
+export type Stance = 'standing' | 'crouched' | 'prone';
+
+export interface VaultZone {
+  id: string;
+  /** Center of obstacle top edge in world space. */
+  center: Vector3;
+  /** Normal pointing from side A to side B across the obstacle. */
+  normal: Vector3;
+  /** Width along obstacle tangent (meters). */
+  halfWidth: number;
+  /** Thickness to clear across normal (meters). */
+  depth: number;
+  /** Top surface Y height in world space. */
+  topY: number;
+  /** Base floor Y height on either side. */
+  floorY: number;
+}
+
+export interface RappelZone {
+  id: string;
+  /** Outward-facing normal of the exterior wall (points toward exterior approach). */
+  outwardNormal: Vector3;
+  /** Wall surface center X/Z and bottom/top Y bounds. */
+  wallPoint: Vector3;
+  halfWidth: number;
+  minY: number;
+  maxY: number;
+  /** Optional window breach entry point along the facade. */
+  breachEntry?: {
+    center: Vector3;
+    insideLanding: Vector3;
+    halfWidth: number;
+    halfHeight: number;
+  };
+}
+
+export interface FpsControllerState {
+  stance: Stance;
+  leanDir: -1 | 0 | 1;
+  leanAlpha: number;
+  isSprinting: boolean;
+  isWalking: boolean;
+  isMoving: boolean;
+  speedHoriz: number;
+  grounded: boolean;
+  isVaulting: boolean;
+  isRappelling: boolean;
+  rappelInverted: boolean;
+  rappelInvertAlpha: number;
+  promptText: string | null;
+  pointerLocked: boolean;
+  footPosition: Vector3;
+  eyePosition: Vector3;
+  yawRad: number;
+  pitchRad: number;
+  crouchSpamPenalty: number;
+}
+
+const STANCE_SPECS: Record<Stance, { capsuleHeight: number; radius: number; eyeOffset: number }> = {
+  standing: { capsuleHeight: 1.80, radius: 0.32, eyeOffset: 1.62 },
+  crouched: { capsuleHeight: 1.22, radius: 0.32, eyeOffset: 1.05 },
+  prone: { capsuleHeight: 0.56, radius: 0.27, eyeOffset: 0.35 },
+};
+
+const SPEED_TABLE = {
+  1: { walk: 2.1, jog: 3.6, sprint: 5.0, crouch: 2.2, prone: 1.1, ads: 2.0 },
+  2: { walk: 2.3, jog: 4.0, sprint: 5.4, crouch: 2.4, prone: 1.2, ads: 2.2 },
+  3: { walk: 2.5, jog: 4.4, sprint: 5.8, crouch: 2.6, prone: 1.3, ads: 2.4 },
+} as const;
+
+const AXIS_X = new Vector3(1, 0, 0);
+const AXIS_Y = new Vector3(0, 1, 0);
+const AXIS_Z = new Vector3(0, 0, 1);
+const DOWN_VEC = new Vector3(0, -1, 0);
+const MAX_PITCH = (88 * Math.PI) / 180;
+const LEAN_LATERAL_M = 0.34;
+const LEAN_ROLL_RAD = (12 * Math.PI) / 180;
+
+export class FpsController {
+  public readonly camera: FreeCamera;
+  public readonly viewmodelCamera: FreeCamera;
+  public readonly characterController: PhysicsCharacterController;
+
+  private readonly scene: Scene;
+  private readonly canvas: HTMLCanvasElement;
+  private settings: PlayerSettings;
+  private speedRating: 1 | 2 | 3 = 2;
+
+  private yawRad = 0;
+  private pitchRad = 0;
+  private stance: Stance = 'standing';
+  private activeCapsuleStance: Stance = 'standing';
+  private currentEyeHeight = STANCE_SPECS.standing.eyeOffset;
+  private leanTarget: -1 | 0 | 1 = 0;
+  private leanAlpha = 0;
+  private currentRollRad = 0;
+
+  private crouchTimestamps: number[] = [];
+  private crouchTransitionDuration = 0.16;
+  private crouchSpamPenalty = 0;
+
+  private keys = new Set<string>();
+  private pointerLocked = false;
+  private adsActive = false;
+  private adsAlpha = 0;
+  private adsMagnification = 1.0;
+
+  private recoilPitchRad = 0;
+  private recoilYawRad = 0;
+  private shakePitchRad = 0;
+  private shakeYawRad = 0;
+  private shakeRollRad = 0;
+  private landingDip = 0;
+  private wasGrounded = true;
+  private walkPhase = 0;
+
+  // Vault state
+  private vaultZones: VaultZone[] = [];
+  private isVaulting = false;
+  private vaultElapsed = 0;
+  private readonly vaultDuration = 0.52;
+  private readonly vaultStart = new Vector3();
+  private readonly vaultMid = new Vector3();
+  private readonly vaultEnd = new Vector3();
+
+  // Exterior rappel state
+  private rappelZones: RappelZone[] = [];
+  private activeRappel: RappelZone | null = null;
+  private rappelInverted = false;
+  private rappelInvertAlpha = 0;
+  private rappelSwinging = false;
+  private rappelSwingElapsed = 0;
+  private readonly rappelSwingStart = new Vector3();
+  private readonly rappelSwingEnd = new Vector3();
+  private rappelRopeMesh: Mesh | null = null;
+  private readonly rappelPos = new Vector3();
+
+  private promptText: string | null = null;
+  private lastPlayerPitchDeltaDeg = 0;
+  private inputEnabled = true;
+
+  // Pre-allocated zero-GC scratch vectors/quaternions
+  private readonly tmpForward = new Vector3();
+  private readonly tmpRight = new Vector3();
+  private readonly tmpMove = new Vector3();
+  private readonly tmpDesiredVel = new Vector3();
+  private readonly tmpFoot = new Vector3();
+  private readonly tmpEye = new Vector3();
+  private readonly tmpLeanOffset = new Vector3();
+  private readonly tmpRayOrigin = new Vector3();
+  private readonly tmpRayDir = new Vector3();
+  private readonly tmpRay = new Ray(Vector3.Zero(), Vector3.Forward(), 1);
+  private readonly qYaw = new Quaternion();
+  private readonly qPitch = new Quaternion();
+  private readonly qRoll = new Quaternion();
+  private readonly qFinal = new Quaternion();
+
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (e: KeyboardEvent) => void;
+  private readonly onMouseMoveBound: (e: MouseEvent) => void;
+  private readonly onPointerLockChangeBound: () => void;
+
+  public onFootstep?: (volume: number, position: Vector3) => void;
+  public onVaultStart?: () => void;
+  public onRappelStateChange?: (rappelling: boolean, inverted: boolean) => void;
+
+  constructor(
+    scene: Scene,
+    canvas: HTMLCanvasElement,
+    spawnFootPos: Vector3,
+    settings: PlayerSettings,
+  ) {
+    this.scene = scene;
+    this.canvas = canvas;
+    this.settings = settings;
+
+    const initCenter = new Vector3(
+      spawnFootPos.x,
+      spawnFootPos.y + STANCE_SPECS.standing.capsuleHeight * 0.5,
+      spawnFootPos.z,
+    );
+
+    this.characterController = new PhysicsCharacterController(
+      initCenter,
+      {
+        capsuleHeight: STANCE_SPECS.standing.capsuleHeight,
+        capsuleRadius: STANCE_SPECS.standing.radius,
+      },
+      scene,
+    );
+    this.characterController.maxSlopeCosine = Math.cos((50 * Math.PI) / 180);
+    this.characterController.maxStepHeight = 0.36;
+    this.characterController.maxCharacterSpeedForSolver = 12;
+
+    this.camera = new FreeCamera(
+      'fps_world_camera',
+      new Vector3(spawnFootPos.x, spawnFootPos.y + STANCE_SPECS.standing.eyeOffset, spawnFootPos.z),
+      scene,
+    );
+    this.camera.minZ = 0.08;
+    this.camera.maxZ = 140;
+    this.camera.rotationQuaternion = Quaternion.Identity();
+
+    this.viewmodelCamera = new FreeCamera('fps_viewmodel_camera', Vector3.Zero(), scene);
+    this.viewmodelCamera.minZ = 0.015;
+    this.viewmodelCamera.maxZ = 2.5;
+    this.viewmodelCamera.fov = (56 * Math.PI) / 180;
+    this.viewmodelCamera.rotationQuaternion = Quaternion.Identity();
+
+    this.createRappelRopeMesh();
+
+    this.onKeyDownBound = this.handleKeyDown.bind(this);
+    this.onKeyUpBound = this.handleKeyUp.bind(this);
+    this.onMouseMoveBound = this.handleMouseMove.bind(this);
+    this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
+
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('mousemove', this.onMouseMoveBound);
+    document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
+
+    this.updateCameraTransform(0.016);
+  }
+
+  private createRappelRopeMesh(): void {
+    const rope = MeshBuilder.CreateCylinder(
+      'rappel_grapple_rope',
+      { diameter: 0.025, height: 1.0, tessellation: 6 },
+      this.scene,
+    );
+    const mat = new StandardMaterial('rappel_rope_mat', this.scene);
+    mat.diffuseColor = new Color3(0.18, 0.16, 0.14);
+    mat.specularColor = new Color3(0.08, 0.08, 0.08);
+    rope.material = mat;
+    rope.isPickable = false;
+    rope.setEnabled(false);
+    this.rappelRopeMesh = rope;
+  }
+
+  public setSettings(settings: PlayerSettings): void {
+    this.settings = settings;
+  }
+
+  public setSpeedRating(rating: 1 | 2 | 3): void {
+    this.speedRating = rating;
+  }
+
+  public setInputEnabled(enabled: boolean): void {
+    this.inputEnabled = enabled;
+    if (!enabled) {
+      this.keys.clear();
+    }
+  }
+
+  public setVaultZones(zones: VaultZone[]): void {
+    this.vaultZones = zones;
+  }
+
+  public setRappelZones(zones: RappelZone[]): void {
+    this.rappelZones = zones;
+  }
+
+  public setAdsState(active: boolean, alpha: number, magnification: number): void {
+    this.adsActive = active;
+    this.adsAlpha = alpha;
+    this.adsMagnification = magnification;
+  }
+
+  public setRecoilOffsetDeg(pitchDeg: number, yawDeg: number): void {
+    this.recoilPitchRad = (pitchDeg * Math.PI) / 180;
+    this.recoilYawRad = (yawDeg * Math.PI) / 180;
+  }
+
+  public setScreenShakeRad(pitchRad: number, yawRad: number, rollRad: number): void {
+    this.shakePitchRad = pitchRad;
+    this.shakeYawRad = yawRad;
+    this.shakeRollRad = rollRad;
+  }
+
+  public consumePlayerPitchDeltaDeg(): number {
+    const v = this.lastPlayerPitchDeltaDeg;
+    this.lastPlayerPitchDeltaDeg = 0;
+    return v;
+  }
+
+  public requestPointerLock(): void {
+    if (document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
+      try {
+        const res = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            // Ignore transient browser lock gesture denials
+          });
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  public teleportFoot(pos: Vector3, yawRad?: number, pitchRad?: number): void {
+    this.activeRappel = null;
+    this.rappelInverted = false;
+    this.rappelInvertAlpha = 0;
+    this.rappelSwinging = false;
+    this.isVaulting = false;
+    this.stance = 'standing';
+    this.applyCapsuleStance('standing', false);
+    this.currentEyeHeight = STANCE_SPECS.standing.eyeOffset;
+    this.leanTarget = 0;
+    this.leanAlpha = 0;
+    this.characterController.setPosition(
+      new Vector3(pos.x, pos.y + STANCE_SPECS.standing.capsuleHeight * 0.5, pos.z),
+    );
+    this.characterController.setVelocity(Vector3.Zero());
+    if (yawRad !== undefined) this.yawRad = yawRad;
+    if (pitchRad !== undefined) this.pitchRad = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitchRad));
+    if (this.rappelRopeMesh) this.rappelRopeMesh.setEnabled(false);
+    this.updateCameraTransform(0.016);
+  }
+
+  /** Programmatic look delta (raw pixels) for testing and mouse input parity. */
+  public applyRawLookDelta(dx: number, dy: number): void {
+    const aspect = this.getViewportAspect();
+    const hipVFov = horizontalFovDegToVerticalRad(this.settings.fovHorizontalDeg, aspect);
+    const adsVFov = computeAdsVerticalFovRad(hipVFov, this.adsMagnification);
+    const fovScale = computeAdsSensitivityRatio(hipVFov, adsVFov);
+    const adsBlend = this.adsAlpha;
+    const effectiveSens =
+      this.settings.hipSensitivity *
+      (1 - adsBlend + adsBlend * fovScale * this.settings.adsSensitivityMultiplier);
+
+    const invertSign = this.rappelInverted ? -1 : 1;
+    const dYaw = -dx * effectiveSens * invertSign;
+    const dPitch = -dy * effectiveSens * invertSign;
+
+    this.yawRad += dYaw;
+    this.pitchRad = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitchRad + dPitch));
+    this.lastPlayerPitchDeltaDeg += (dPitch * 180) / Math.PI;
+  }
+
+  public setLookAngles(yawRad: number, pitchRad: number): void {
+    this.yawRad = yawRad;
+    this.pitchRad = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitchRad));
+    this.updateCameraTransform(0.016);
+  }
+
+  public setStance(next: Stance): boolean {
+    if (this.activeRappel || this.isVaulting) return false;
+    if (next === this.stance) return true;
+
+    // Overhead clearance check when raising stance
+    const currentH = STANCE_SPECS[this.stance].capsuleHeight;
+    const targetH = STANCE_SPECS[next].capsuleHeight;
+    if (targetH > currentH && !this.hasOverheadClearance(targetH)) {
+      return false;
+    }
+
+    // Rear leg clearance check when going prone against a wall
+    if (next === 'prone') {
+      this.nudgeForProneLegClearance();
+    }
+
+    if (next === 'crouched' || this.stance === 'crouched') {
+      const now = performance.now() * 0.001;
+      this.crouchTimestamps = this.crouchTimestamps.filter((t) => now - t < 1.25);
+      this.crouchTimestamps.push(now);
+      const excess = Math.max(0, this.crouchTimestamps.length - 2);
+      this.crouchSpamPenalty = Math.min(1, excess * 0.35);
+      this.crouchTransitionDuration = 0.15 + this.crouchSpamPenalty * 0.30;
+    }
+
+    this.stance = next;
+    this.applyCapsuleStance(next, true);
+    return true;
+  }
+
+  public setLean(dir: -1 | 0 | 1): void {
+    if (this.isVaulting) return;
+    this.leanTarget = dir;
+  }
+
+  public tryVaultOrRappel(): boolean {
+    if (this.isVaulting || this.rappelSwinging) return false;
+
+    if (this.activeRappel) {
+      // Check if aligned with breach window entry to swing inside
+      const breach = this.activeRappel.breachEntry;
+      if (breach) {
+        const dx = Math.abs(this.rappelPos.x - breach.center.x);
+        const dz = Math.abs(this.rappelPos.z - breach.center.z);
+        const dy = Math.abs(this.rappelPos.y - breach.center.y);
+        if (Math.hypot(dx, dz) <= breach.halfWidth + 0.8 && dy <= breach.halfHeight + 0.65) {
+          this.rappelSwinging = true;
+          this.rappelSwingElapsed = 0;
+          this.rappelSwingStart.copyFrom(this.rappelPos);
+          this.rappelSwingEnd.copyFrom(breach.insideLanding);
+          this.rappelInverted = false;
+          this.onVaultStart?.();
+          return true;
+        }
+      }
+      // Otherwise detach if near bottom or top
+      if (this.rappelPos.y <= this.activeRappel.minY + 0.85) {
+        this.detachRappel(this.rappelPos.clone());
+        return true;
+      }
+      return false;
+    }
+
+    // 1. Check contextual vault over nearby waist-high cover
+    const vault = this.findNearestVaultZone();
+    if (vault) {
+      this.startVault(vault);
+      return true;
+    }
+
+    // 2. Check exterior rappel zone attachment
+    const rappel = this.findNearestRappelZone();
+    if (rappel) {
+      this.attachRappel(rappel);
+      return true;
+    }
+
+    return false;
+  }
+
+  public toggleRappelInvert(): boolean {
+    if (!this.activeRappel || this.rappelSwinging) return false;
+    this.rappelInverted = !this.rappelInverted;
+    this.onRappelStateChange?.(true, this.rappelInverted);
+    return true;
+  }
+
+  public setSyntheticKey(code: string, pressed: boolean): void {
+    if (pressed) {
+      this.keys.add(code);
+    } else {
+      this.keys.delete(code);
+    }
+  }
+
+  private handlePointerLockChange(): void {
+    this.pointerLocked = document.pointerLockElement === this.canvas;
+    if (!this.pointerLocked) {
+      this.keys.clear();
+    }
+  }
+
+  private handleMouseMove(e: MouseEvent): void {
+    if (!this.inputEnabled || !this.pointerLocked) return;
+    // Raw unaccelerated mouse delta (never multiplied by dt)
+    this.applyRawLookDelta(e.movementX, e.movementY);
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (!this.inputEnabled) return;
+    if (e.repeat) return;
+    const code = e.code;
+    this.keys.add(code);
+
+    if (code === 'KeyQ') {
+      if (this.settings.toggleLean) {
+        this.leanTarget = this.leanTarget === -1 ? 0 : -1;
+      } else {
+        this.leanTarget = -1;
+      }
+    } else if (code === 'KeyE') {
+      if (this.settings.toggleLean) {
+        this.leanTarget = this.leanTarget === 1 ? 0 : 1;
+      } else {
+        this.leanTarget = 1;
+      }
+    } else if (code === 'KeyC' || code === 'ControlLeft') {
+      if (this.activeRappel) {
+        this.toggleRappelInvert();
+      } else if (this.settings.toggleCrouch) {
+        this.setStance(this.stance === 'crouched' ? 'standing' : 'crouched');
+      } else {
+        this.setStance('crouched');
+      }
+    } else if (code === 'KeyZ') {
+      if (this.settings.toggleProne) {
+        this.setStance(this.stance === 'prone' ? 'standing' : 'prone');
+      } else {
+        this.setStance('prone');
+      }
+    } else if (code === 'Space') {
+      if (this.stance !== 'standing' && !this.activeRappel && !this.findNearestVaultZone()) {
+        this.setStance('standing');
+      } else {
+        this.tryVaultOrRappel();
+      }
+    }
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    const code = e.code;
+    this.keys.delete(code);
+
+    if (!this.settings.toggleLean && (code === 'KeyQ' || code === 'KeyE')) {
+      const qDown = this.keys.has('KeyQ');
+      const eDown = this.keys.has('KeyE');
+      this.leanTarget = qDown ? -1 : eDown ? 1 : 0;
+    }
+    if (!this.settings.toggleCrouch && (code === 'KeyC' || code === 'ControlLeft')) {
+      if (this.stance === 'crouched') this.setStance('standing');
+    }
+    if (!this.settings.toggleProne && code === 'KeyZ') {
+      if (this.stance === 'prone') this.setStance('standing');
+    }
+  }
+
+  private applyCapsuleStance(next: Stance, preserveFoot: boolean): void {
+    if (next === this.activeCapsuleStance && preserveFoot) return;
+    const spec = STANCE_SPECS[next];
+    this.characterController.setShapeOptions(
+      { capsuleHeight: spec.capsuleHeight, capsuleRadius: spec.radius },
+      preserveFoot,
+    );
+    this.activeCapsuleStance = next;
+  }
+
+  private getFootPositionToRef(out: Vector3): Vector3 {
+    if (this.activeRappel) {
+      return out.copyFrom(this.rappelPos);
+    }
+    const center = this.characterController.getPosition();
+    const halfH = STANCE_SPECS[this.activeCapsuleStance].capsuleHeight * 0.5;
+    out.set(center.x, center.y - halfH, center.z);
+    return out;
+  }
+
+  private hasOverheadClearance(targetHeight: number): boolean {
+    const foot = this.getFootPositionToRef(this.tmpFoot);
+    const currentH = STANCE_SPECS[this.activeCapsuleStance].capsuleHeight;
+    const needed = targetHeight - currentH + 0.08;
+    if (needed <= 0) return true;
+
+    this.tmpRayOrigin.set(foot.x, foot.y + currentH - 0.05, foot.z);
+    this.tmpRayDir.set(0, 1, 0);
+    this.tmpRay.origin.copyFrom(this.tmpRayOrigin);
+    this.tmpRay.direction.copyFrom(this.tmpRayDir);
+    this.tmpRay.length = needed;
+
+    const hit = this.scene.pickWithRay(
+      this.tmpRay,
+      (m) => m.isEnabled() && m.checkCollisions && m.metadata?.isWorldCollider !== false,
+    );
+    return !(hit && hit.hit);
+  }
+
+  private nudgeForProneLegClearance(): void {
+    // Cast backwards along body axis so prone legs (0.85m behind hips) never clip walls
+    const foot = this.getFootPositionToRef(this.tmpFoot);
+    const backX = Math.sin(this.yawRad);
+    const backZ = Math.cos(this.yawRad);
+    this.tmpRay.origin.set(foot.x, foot.y + 0.25, foot.z);
+    this.tmpRay.direction.set(backX, 0, backZ);
+    this.tmpRay.length = 0.88;
+
+    const hit = this.scene.pickWithRay(
+      this.tmpRay,
+      (m) => m.isEnabled() && m.checkCollisions && m.metadata?.isWorldCollider !== false,
+    );
+    if (hit && hit.hit && hit.distance < 0.85) {
+      const push = 0.85 - hit.distance;
+      const center = this.characterController.getPosition();
+      this.characterController.setPosition(
+        new Vector3(center.x - backX * push, center.y, center.z - backZ * push),
+      );
+    }
+  }
+
+  private findNearestVaultZone(): VaultZone | null {
+    const foot = this.getFootPositionToRef(this.tmpFoot);
+    this.computeHorizontalBasis();
+
+    for (let i = 0; i < this.vaultZones.length; i++) {
+      const z = this.vaultZones[i];
+      const dx = foot.x - z.center.x;
+      const dz = foot.z - z.center.z;
+      const distAlongNormal = dx * z.normal.x + dz * z.normal.z;
+      // Tangent orthogonal to normal on XZ plane
+      const tx = -z.normal.z;
+      const tz = z.normal.x;
+      const distAlongTangent = Math.abs(dx * tx + dz * tz);
+      const heightDiff = z.topY - foot.y;
+
+      if (
+        Math.abs(distAlongNormal) <= z.depth * 0.5 + 1.15 &&
+        distAlongTangent <= z.halfWidth &&
+        heightDiff >= 0.45 &&
+        heightDiff <= 1.35
+      ) {
+        // Player should be generally facing the obstacle
+        const toObstacleDot =
+          this.tmpForward.x * (-Math.sign(distAlongNormal || 1) * z.normal.x) +
+          this.tmpForward.z * (-Math.sign(distAlongNormal || 1) * z.normal.z);
+        if (toObstacleDot > 0.35) {
+          return z;
+        }
+      }
+    }
+    return null;
+  }
+
+  private startVault(zone: VaultZone): void {
+    const foot = this.getFootPositionToRef(this.tmpFoot);
+    const dx = foot.x - zone.center.x;
+    const dz = foot.z - zone.center.z;
+    const sideSign = dx * zone.normal.x + dz * zone.normal.z >= 0 ? 1 : -1;
+    const tx = -zone.normal.z;
+    const tz = zone.normal.x;
+    const alongT = Math.max(-zone.halfWidth + 0.35, Math.min(zone.halfWidth - 0.35, dx * tx + dz * tz));
+
+    const landingDist = zone.depth * 0.5 + 0.65;
+    this.vaultStart.copyFrom(foot);
+    this.vaultMid.set(
+      zone.center.x + tx * alongT,
+      zone.topY + 0.16,
+      zone.center.z + tz * alongT,
+    );
+    this.vaultEnd.set(
+      zone.center.x + tx * alongT - sideSign * zone.normal.x * landingDist,
+      zone.floorY,
+      zone.center.z + tz * alongT - sideSign * zone.normal.z * landingDist,
+    );
+
+    this.stance = 'standing';
+    this.applyCapsuleStance('standing', true);
+    this.leanTarget = 0;
+    this.isVaulting = true;
+    this.vaultElapsed = 0;
+    this.onVaultStart?.();
+  }
+
+  private findNearestRappelZone(): RappelZone | null {
+    const foot = this.getFootPositionToRef(this.tmpFoot);
+    for (let i = 0; i < this.rappelZones.length; i++) {
+      const r = this.rappelZones[i];
+      const dx = foot.x - r.wallPoint.x;
+      const dz = foot.z - r.wallPoint.z;
+      const distOut = dx * r.outwardNormal.x + dz * r.outwardNormal.z;
+      const tx = -r.outwardNormal.z;
+      const tz = r.outwardNormal.x;
+      const along = Math.abs(dx * tx + dz * tz);
+      if (
+        distOut >= 0.2 &&
+        distOut <= 2.3 &&
+        along <= r.halfWidth &&
+        foot.y >= r.minY - 0.5 &&
+        foot.y <= r.maxY + 0.5
+      ) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  private attachRappel(zone: RappelZone): void {
+    const foot = this.getFootPositionToRef(this.tmpFoot);
+    const tx = -zone.outwardNormal.z;
+    const tz = zone.outwardNormal.x;
+    const dx = foot.x - zone.wallPoint.x;
+    const dz = foot.z - zone.wallPoint.z;
+    const along = Math.max(-zone.halfWidth + 0.4, Math.min(zone.halfWidth - 0.4, dx * tx + dz * tz));
+
+    this.activeRappel = zone;
+    this.rappelInverted = false;
+    this.rappelSwinging = false;
+    this.stance = 'standing';
+    this.leanTarget = 0;
+    this.rappelPos.set(
+      zone.wallPoint.x + tx * along + zone.outwardNormal.x * 0.55,
+      Math.max(zone.minY + 0.1, Math.min(zone.maxY - 0.5, foot.y + 0.4)),
+      zone.wallPoint.z + tz * along + zone.outwardNormal.z * 0.55,
+    );
+    this.onRappelStateChange?.(true, false);
+  }
+
+  private detachRappel(footPos: Vector3): void {
+    this.activeRappel = null;
+    this.rappelInverted = false;
+    this.rappelSwinging = false;
+    if (this.rappelRopeMesh) this.rappelRopeMesh.setEnabled(false);
+    this.characterController.setPosition(
+      new Vector3(footPos.x, footPos.y + STANCE_SPECS.standing.capsuleHeight * 0.5, footPos.z),
+    );
+    this.characterController.setVelocity(Vector3.Zero());
+    this.onRappelStateChange?.(false, false);
+  }
+
+  private computeHorizontalBasis(): void {
+    const sinY = Math.sin(this.yawRad);
+    const cosY = Math.cos(this.yawRad);
+    this.tmpForward.set(-sinY, 0, -cosY);
+    this.tmpRight.set(cosY, 0, -sinY);
+  }
+
+  public getViewportAspect(): number {
+    // Pure JS engine dimensions (ZERO DOM layout reflows inside 60Hz fixedUpdate!)
+    const engine = this.scene.getEngine();
+    const w = engine.getRenderWidth() || 1920;
+    const h = engine.getRenderHeight() || 1080;
+    return w / Math.max(1, h);
+  }
+
+  public fixedUpdate(dt: number): void {
+    // 1. Handle vault parabolic arc
+    if (this.isVaulting) {
+      this.vaultElapsed += dt;
+      const t = Math.min(1, this.vaultElapsed / this.vaultDuration);
+      // Quadratic Bezier through vaultStart -> vaultMid -> vaultEnd
+      const u = 1 - t;
+      const fx = u * u * this.vaultStart.x + 2 * u * t * this.vaultMid.x + t * t * this.vaultEnd.x;
+      const fy = u * u * this.vaultStart.y + 2 * u * t * this.vaultMid.y + t * t * this.vaultEnd.y;
+      const fz = u * u * this.vaultStart.z + 2 * u * t * this.vaultMid.z + t * t * this.vaultEnd.z;
+      const halfH = STANCE_SPECS.standing.capsuleHeight * 0.5;
+      this.characterController.setPosition(new Vector3(fx, fy + halfH, fz));
+      this.characterController.setVelocity(Vector3.Zero());
+      if (t >= 1) {
+        this.isVaulting = false;
+      }
+      this.promptText = null;
+      this.updateCameraTransform(dt);
+      return;
+    }
+
+    // 2. Handle exterior wall rappelling
+    if (this.activeRappel) {
+      this.updateRappel(dt);
+      this.updateCameraTransform(dt);
+      return;
+    }
+
+    // 3. Normal Havok PhysicsCharacterController ground & air movement
+    this.computeHorizontalBasis();
+    const moveFwd = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const moveRight = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+
+    this.tmpMove.set(
+      this.tmpForward.x * moveFwd + this.tmpRight.x * moveRight,
+      0,
+      this.tmpForward.z * moveFwd + this.tmpRight.z * moveRight,
+    );
+    const lenSq = this.tmpMove.lengthSquared();
+    const isMoving = lenSq > 1e-4;
+    if (isMoving) {
+      this.tmpMove.scaleInPlace(1 / Math.sqrt(lenSq));
+    }
+
+    const speeds = SPEED_TABLE[this.speedRating];
+    const wantsSprint =
+      this.keys.has('ShiftLeft') &&
+      moveFwd > 0 &&
+      !this.adsActive &&
+      this.stance === 'standing';
+    const wantsWalk = this.keys.has('AltLeft') && !wantsSprint;
+
+    if (wantsSprint && this.leanTarget !== 0) {
+      this.leanTarget = 0;
+    }
+
+    let maxSpeed: number;
+    if (this.stance === 'prone') {
+      maxSpeed = speeds.prone;
+    } else if (this.stance === 'crouched') {
+      maxSpeed = this.adsActive ? speeds.ads * 0.82 : speeds.crouch;
+    } else if (this.adsActive) {
+      maxSpeed = speeds.ads;
+    } else if (wantsSprint) {
+      maxSpeed = speeds.sprint;
+    } else if (wantsWalk) {
+      maxSpeed = speeds.walk;
+    } else {
+      maxSpeed = speeds.jog;
+    }
+
+    const support = this.characterController.checkSupport(dt, DOWN_VEC);
+    const grounded = support.supportedState === CharacterSupportedState.SUPPORTED;
+
+    if (grounded && !this.wasGrounded) {
+      const vy = this.characterController.getVelocity().y;
+      if (vy < -2.2) {
+        this.landingDip = Math.min(0.14, -vy * 0.02);
+      }
+    }
+    this.wasGrounded = grounded;
+
+    const currentVel = this.characterController.getVelocity();
+    const accel = grounded ? 18.0 : 4.0;
+    const blend = Math.min(1, accel * dt);
+
+    const targetVx = isMoving ? this.tmpMove.x * maxSpeed : 0;
+    const targetVz = isMoving ? this.tmpMove.z * maxSpeed : 0;
+
+    let vy = currentVel.y;
+    if (grounded) {
+      vy = Math.max(-0.5, vy);
+    }
+
+    this.tmpDesiredVel.set(
+      currentVel.x + (targetVx - currentVel.x) * blend,
+      vy,
+      currentVel.z + (targetVz - currentVel.z) * blend,
+    );
+
+    this.characterController.setVelocity(this.tmpDesiredVel);
+    this.characterController.integrate(dt, support, GRAVITY);
+
+    // Footstep cadence
+    const horizSpeed = Math.hypot(this.tmpDesiredVel.x, this.tmpDesiredVel.z);
+    if (grounded && horizSpeed > 0.65) {
+      const prevSin = Math.sin(this.walkPhase);
+      this.walkPhase += dt * (2.6 + horizSpeed * 1.45);
+      const currSin = Math.sin(this.walkPhase);
+      if (prevSin >= 0 && currSin < 0) {
+        const vol =
+          this.stance === 'prone'
+            ? 0.22
+            : this.stance === 'crouched' || wantsWalk
+              ? 0.34
+              : wantsSprint
+                ? 0.95
+                : 0.62;
+        this.onFootstep?.(vol, this.getFootPositionToRef(this.tmpFoot));
+      }
+    }
+
+    // Contextual prompt check
+    const vault = this.findNearestVaultZone();
+    if (vault) {
+      this.promptText = '[SPACE] VAULT';
+    } else {
+      const rappel = this.findNearestRappelZone();
+      this.promptText = rappel ? '[SPACE] RAPPEL' : null;
+    }
+
+    this.updateCameraTransform(dt);
+  }
+
+  private updateRappel(dt: number): void {
+    const zone = this.activeRappel!;
+    if (this.rappelSwinging) {
+      this.rappelSwingElapsed += dt;
+      const t = Math.min(1, this.rappelSwingElapsed / 0.45);
+      Vector3.LerpToRef(this.rappelSwingStart, this.rappelSwingEnd, t, this.rappelPos);
+      this.rappelPos.y += Math.sin(t * Math.PI) * 0.25;
+      if (t >= 1) {
+        this.detachRappel(this.rappelSwingEnd.clone());
+      }
+      this.promptText = 'BREACH ENTRY...';
+      return;
+    }
+
+    const tx = -zone.outwardNormal.z;
+    const tz = zone.outwardNormal.x;
+    const moveUp = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const moveSide = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const climbSign = this.rappelInverted ? -1 : 1;
+    const climbSpeed = this.keys.has('ShiftLeft') ? 4.4 : 2.8;
+
+    this.rappelPos.y = Math.max(
+      zone.minY,
+      Math.min(zone.maxY, this.rappelPos.y + moveUp * climbSign * climbSpeed * dt),
+    );
+
+    const dx = this.rappelPos.x - zone.wallPoint.x;
+    const dz = this.rappelPos.z - zone.wallPoint.z;
+    const currAlong = dx * tx + dz * tz;
+    const nextAlong = Math.max(
+      -zone.halfWidth + 0.4,
+      Math.min(zone.halfWidth - 0.4, currAlong + moveSide * climbSign * 2.2 * dt),
+    );
+    this.rappelPos.x = zone.wallPoint.x + tx * nextAlong + zone.outwardNormal.x * 0.55;
+    this.rappelPos.z = zone.wallPoint.z + tz * nextAlong + zone.outwardNormal.z * 0.55;
+
+    // Keep Havok controller synced to rappel position
+    this.characterController.setPosition(
+      new Vector3(this.rappelPos.x, this.rappelPos.y + 0.9, this.rappelPos.z),
+    );
+    this.characterController.setVelocity(Vector3.Zero());
+
+    // Position visible grapple rope offset to the upper-left side so center breach sightline stays clear
+    if (this.rappelRopeMesh) {
+      const anchorY = zone.maxY + 1.2;
+      const harnessY = this.rappelPos.y + 1.55;
+      const ropeLen = Math.max(0.2, anchorY - harnessY);
+      this.rappelRopeMesh.setEnabled(true);
+      this.rappelRopeMesh.scaling.set(1, ropeLen, 1);
+      this.rappelRopeMesh.position.set(
+        this.rappelPos.x - zone.outwardNormal.x * 0.25 - tx * 0.36,
+        harnessY + ropeLen * 0.5,
+        this.rappelPos.z - zone.outwardNormal.z * 0.25 - tz * 0.36,
+      );
+    }
+
+    const breach = zone.breachEntry;
+    if (
+      breach &&
+      Math.hypot(this.rappelPos.x - breach.center.x, this.rappelPos.z - breach.center.z) <=
+        breach.halfWidth + 0.8 &&
+      Math.abs(this.rappelPos.y - breach.center.y) <= breach.halfHeight + 0.65
+    ) {
+      this.promptText = '[SPACE] BREACH SWING IN | [C] INVERT';
+    } else if (this.rappelPos.y <= zone.minY + 0.85) {
+      this.promptText = '[SPACE] DETACH | [C] INVERT RAPPEL';
+    } else {
+      this.promptText = this.rappelInverted
+        ? 'RAPPEL INVERTED | [C] UPRIGHT'
+        : 'RAPPELLING | [C] INVERT';
+    }
+  }
+
+  private updateCameraTransform(dt: number): void {
+    const targetEye = STANCE_SPECS[this.stance].eyeOffset;
+    const stanceRate = 1 / Math.max(0.08, this.crouchTransitionDuration);
+    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, stanceRate * 2.8 * dt);
+
+    // Smooth landing dip decay
+    this.landingDip *= Math.exp(-14 * dt);
+
+    // Smooth lean alpha with lateral wall-clearance check (anti-wall-clipping)
+    const leanSpeed = 1 / 0.16;
+    this.leanAlpha += (this.leanTarget - this.leanAlpha) * Math.min(1, leanSpeed * dt * 2.4);
+    if (Math.abs(this.leanAlpha) < 0.002 && this.leanTarget === 0) {
+      this.leanAlpha = 0;
+    }
+
+    this.computeHorizontalBasis();
+    const foot = this.getFootPositionToRef(this.tmpFoot);
+
+    // Clamp lateral lean distance if a wall is directly beside the player's shoulder
+    let effectiveLeanDist = this.leanAlpha * LEAN_LATERAL_M;
+    if (Math.abs(effectiveLeanDist) > 0.01) {
+      const sign = Math.sign(effectiveLeanDist);
+      this.tmpRay.origin.set(foot.x, foot.y + this.currentEyeHeight, foot.z);
+      this.tmpRay.direction.set(this.tmpRight.x * sign, 0, this.tmpRight.z * sign);
+      this.tmpRay.length = Math.abs(effectiveLeanDist) + 0.22;
+      const hit = this.scene.pickWithRay(
+        this.tmpRay,
+        (m) => m.isEnabled() && m.checkCollisions && m.metadata?.isWorldCollider !== false,
+      );
+      if (hit && hit.hit) {
+        const safeDist = Math.max(0, hit.distance - 0.22);
+        effectiveLeanDist = sign * Math.min(Math.abs(effectiveLeanDist), safeDist);
+      }
+    }
+
+    this.tmpLeanOffset.set(
+      this.tmpRight.x * effectiveLeanDist,
+      -Math.abs(effectiveLeanDist) * 0.14 - this.landingDip,
+      this.tmpRight.z * effectiveLeanDist,
+    );
+
+    // Inverted rappel roll interpolation & head-down harness hang offset
+    const invertTarget = this.rappelInverted ? 1 : 0;
+    this.rappelInvertAlpha += (invertTarget - this.rappelInvertAlpha) * Math.min(1, 8 * dt);
+    const invertHangDropY = this.activeRappel ? -0.58 * this.rappelInvertAlpha : 0;
+
+    this.tmpEye.set(
+      foot.x + this.tmpLeanOffset.x,
+      foot.y + this.currentEyeHeight + this.tmpLeanOffset.y + invertHangDropY,
+      foot.z + this.tmpLeanOffset.z,
+    );
+    this.camera.position.copyFrom(this.tmpEye);
+
+    const totalYaw = this.yawRad + this.recoilYawRad + this.shakeYawRad;
+    const totalPitch = Math.max(
+      -MAX_PITCH,
+      Math.min(MAX_PITCH, this.pitchRad + this.recoilPitchRad + this.shakePitchRad),
+    );
+    this.currentRollRad =
+      (effectiveLeanDist / LEAN_LATERAL_M) * LEAN_ROLL_RAD +
+      this.rappelInvertAlpha * Math.PI +
+      this.shakeRollRad;
+
+    Quaternion.RotationAxisToRef(AXIS_Y, totalYaw, this.qYaw);
+    Quaternion.RotationAxisToRef(AXIS_X, totalPitch, this.qPitch);
+    Quaternion.RotationAxisToRef(AXIS_Z, -this.currentRollRad, this.qRoll);
+
+    this.qYaw.multiplyToRef(this.qPitch, this.qFinal);
+    this.qFinal.multiplyInPlace(this.qRoll);
+    this.camera.rotationQuaternion!.copyFrom(this.qFinal);
+
+    // Synchronize world FOV with horizontal FOV setting and smooth ADS zoom
+    const aspect = this.getViewportAspect();
+    const hipVFov = horizontalFovDegToVerticalRad(this.settings.fovHorizontalDeg, aspect);
+    const adsVFov = computeAdsVerticalFovRad(hipVFov, this.adsMagnification);
+    this.camera.fov = hipVFov + (adsVFov - hipVFov) * this.adsAlpha;
+
+    // Viewmodel camera matches orientation at origin (or follows world camera so world lighting matches!)
+    this.viewmodelCamera.position.copyFrom(this.camera.position);
+    this.viewmodelCamera.rotationQuaternion!.copyFrom(this.qFinal);
+    const vmHipFov = (56 * Math.PI) / 180;
+    const vmAdsFov = (42 * Math.PI) / 180;
+    this.viewmodelCamera.fov = vmHipFov + (vmAdsFov - vmHipFov) * this.adsAlpha;
+  }
+
+  public getAimRayToRef(outOrigin: Vector3, outDir: Vector3): void {
+    // Exact center optical axis of the world camera (zero allocation, zero parallax in ADS)
+    outOrigin.copyFrom(this.camera.position);
+    outDir.set(0, 0, -1);
+    outDir.rotateByQuaternionToRef(this.camera.rotationQuaternion!, outDir);
+    outDir.normalize();
+  }
+
+  public getAimRay(): { origin: Vector3; direction: Vector3 } {
+    const origin = new Vector3();
+    const direction = new Vector3();
+    this.getAimRayToRef(origin, direction);
+    return { origin, direction };
+  }
+
+  private readonly cachedStateFoot = new Vector3();
+  private readonly cachedStateEye = new Vector3();
+  private readonly cachedState: FpsControllerState = {
+    stance: 'standing',
+    leanDir: 0,
+    leanAlpha: 0,
+    isSprinting: false,
+    isWalking: false,
+    isMoving: false,
+    speedHoriz: 0,
+    grounded: true,
+    isVaulting: false,
+    isRappelling: false,
+    rappelInverted: false,
+    rappelInvertAlpha: 0,
+    promptText: null,
+    pointerLocked: false,
+    footPosition: new Vector3(),
+    eyePosition: new Vector3(),
+    yawRad: 0,
+    pitchRad: 0,
+    crouchSpamPenalty: 0,
+  };
+
+  /** Zero-allocation read-only state view for hot-loop physics/weapon ticks. */
+  public getState(): FpsControllerState {
+    const vel = this.characterController.getVelocity();
+    const speedHoriz = Math.hypot(vel.x, vel.z);
+    const isMoving = speedHoriz > 0.25;
+    const isSprinting =
+      this.keys.has('ShiftLeft') &&
+      this.keys.has('KeyW') &&
+      !this.adsActive &&
+      this.stance === 'standing' &&
+      !this.activeRappel &&
+      isMoving;
+    const isWalking = this.keys.has('AltLeft') && !isSprinting && isMoving;
+
+    this.getFootPositionToRef(this.cachedStateFoot);
+    this.cachedStateEye.copyFrom(this.camera.position);
+
+    const s = this.cachedState;
+    s.stance = this.stance;
+    s.leanDir = this.leanTarget;
+    s.leanAlpha = Number(this.leanAlpha.toFixed(3));
+    s.isSprinting = isSprinting;
+    s.isWalking = isWalking;
+    s.isMoving = isMoving;
+    s.speedHoriz = Number(speedHoriz.toFixed(2));
+    s.grounded = this.wasGrounded;
+    s.isVaulting = this.isVaulting;
+    s.isRappelling = this.activeRappel !== null;
+    s.rappelInverted = this.rappelInverted;
+    s.rappelInvertAlpha = Number(this.rappelInvertAlpha.toFixed(3));
+    s.promptText = this.promptText;
+    s.pointerLocked = this.pointerLocked;
+    s.footPosition = this.cachedStateFoot;
+    s.eyePosition = this.cachedStateEye;
+    s.yawRad = this.yawRad;
+    s.pitchRad = this.pitchRad;
+    s.crouchSpamPenalty = this.crouchSpamPenalty;
+    return s;
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('mousemove', this.onMouseMoveBound);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    this.characterController.dispose();
+    this.rappelRopeMesh?.dispose();
+    this.viewmodelCamera.dispose();
+    this.camera.dispose();
+  }
+}
