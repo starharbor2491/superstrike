@@ -13,8 +13,10 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 
 import { CollisionLayer } from '../engine/physics';
 import type { TacticalLightingRig } from '../engine/lighting';
+import type { TacticalAssetRegistry } from '../engine/assetLoader';
 import type { SurfaceMaterialId } from './materials';
 import type { DestructionDebrisPool } from './debrisPool';
+import { mountEditedPropVisual, type PropLodVisualHandle } from './propAssetHelper';
 
 /**
  * Shatterable glass pane (windows, office partitions, monitor screens).
@@ -55,7 +57,6 @@ export class ShatterableGlassPane {
     gctx.clearRect(0, 0, 256, 256);
     gctx.fillStyle = 'rgba(135, 196, 224, 0.24)';
     gctx.fillRect(0, 0, 256, 256);
-    // Diagonal architectural reflection streaks
     gctx.save();
     gctx.fillStyle = 'rgba(225, 244, 255, 0.26)';
     gctx.beginPath();
@@ -82,7 +83,6 @@ export class ShatterableGlassPane {
     gctx.closePath();
     gctx.fill();
     gctx.restore();
-    // Subtle inner gasket highlight along frame border
     gctx.strokeStyle = 'rgba(205, 232, 248, 0.42)';
     gctx.lineWidth = 6;
     gctx.strokeRect(3, 3, 250, 250);
@@ -151,9 +151,17 @@ export class ShatterableGlassPane {
 
 export type ClutterKind = 'office_chair' | 'monitor' | 'crate' | 'extinguisher';
 
+const CLUTTER_KIND_TO_ASSET: Record<ClutterKind, string> = {
+  office_chair: 'prop_office_chair',
+  monitor: 'prop_monitor',
+  crate: 'prop_crate',
+  extinguisher: 'prop_extinguisher',
+};
+
 /**
- * Dynamic Havok rigid-body clutter props (swivel chairs, monitors, boxes, and
- * rupturable CO2 fire extinguishers) responding physically to gunfire and blast waves.
+ * Dynamic Havok rigid-body clutter props (swivel chairs, monitors, weapon crates, and
+ * rupturable CO2 fire extinguishers) driven by Havok physics with Blender-edited Sketchfab
+ * LOD0/LOD1/LOD2 visuals and zero-GC fractured variant swaps on impact/rupture.
  */
 export class DynamicClutterProp {
   public readonly id: string;
@@ -163,7 +171,10 @@ export class DynamicClutterProp {
   private readonly debris: DestructionDebrisPool;
   private readonly initialPos: Vector3;
   private ruptured = false;
+  private fractured = false;
   private readonly mat: PBRMaterial;
+  private readonly propVisual: PropLodVisualHandle | null = null;
+  private contactAoMesh: Mesh | null = null;
 
   constructor(
     scene: Scene,
@@ -173,6 +184,8 @@ export class DynamicClutterProp {
       kind: ClutterKind;
       position: Vector3;
       yawRad?: number;
+      assetRegistry?: TacticalAssetRegistry;
+      darkroomMode?: boolean;
     },
   ) {
     this.id = opts.id;
@@ -186,52 +199,15 @@ export class DynamicClutterProp {
     this.mat.roughness = spec.roughness;
     this.mat.metallic = spec.metallic;
     this.mat.usePhysicalLightFalloff = false;
-
-    if (opts.kind === 'extinguisher') {
-      const body = MeshBuilder.CreateCylinder(
-        `clutter_ext_body_${this.id}`,
-        { diameter: 0.17, height: 0.56, tessellation: 14 },
-        scene,
-      );
-      body.material = this.mat;
-      const nozzle = MeshBuilder.CreateBox(
-        `clutter_ext_nozzle_${this.id}`,
-        { width: 0.08, height: 0.08, depth: 0.14 },
-        scene,
-      );
-      nozzle.position.set(0, 0.31, 0.03);
-      nozzle.material = this.mat;
-      this.mesh = Mesh.MergeMeshes([body, nozzle], true, true, undefined, false, false)!;
-      this.mesh.name = `clutter_${this.id}`;
-    } else if (opts.kind === 'office_chair') {
-      const seat = MeshBuilder.CreateBox(
-        `clutter_seat_${this.id}`,
-        { width: 0.52, height: 0.09, depth: 0.50 },
-        scene,
-      );
-      seat.position.set(0, 0.04, 0);
-      const back = MeshBuilder.CreateBox(
-        `clutter_back_${this.id}`,
-        { width: 0.48, height: 0.56, depth: 0.08 },
-        scene,
-      );
-      back.position.set(0, 0.34, -0.22);
-      const base = MeshBuilder.CreateCylinder(
-        `clutter_base_${this.id}`,
-        { diameter: 0.48, height: 0.42, tessellation: 10 },
-        scene,
-      );
-      base.position.set(0, -0.22, 0);
-      this.mesh = Mesh.MergeMeshes([seat, back, base], true, true, undefined, false, false)!;
-      this.mesh.name = `clutter_${this.id}`;
-    } else {
-      this.mesh = MeshBuilder.CreateBox(
-        `clutter_${this.id}`,
-        { width: spec.size[0], height: spec.size[1], depth: spec.size[2] },
-        scene,
-      );
+    if (opts.darkroomMode) {
+      this.mat.environmentIntensity = 0.14;
     }
 
+    this.mesh = MeshBuilder.CreateBox(
+      `clutter_${this.id}`,
+      { width: spec.size[0], height: spec.size[1], depth: spec.size[2] },
+      scene,
+    );
     this.mesh.position.copyFrom(opts.position);
     this.mesh.rotationQuaternion = Quaternion.FromEulerAngles(0, opts.yawRad ?? 0, 0);
     this.mesh.material = this.mat;
@@ -244,16 +220,56 @@ export class DynamicClutterProp {
       clutterProp: this,
     };
 
+    const assetId = CLUTTER_KIND_TO_ASSET[opts.kind];
+    if (opts.assetRegistry && opts.assetRegistry.hasContainer(`props/${assetId}.glb`)) {
+      this.propVisual = mountEditedPropVisual(scene, opts.assetRegistry, {
+        assetId,
+        instanceName: this.id,
+        parent: this.mesh,
+        destructible: true,
+        lod1Distance: 8,
+        lod2Distance: 16,
+        darkroomMode: opts.darkroomMode,
+      });
+      if (this.propVisual) {
+        // Physics box remains pickable & active in Havok while edited GLB LOD meshes render!
+        this.mesh.isVisible = false;
+      }
+    }
+
     const shapeType = opts.kind === 'extinguisher' ? PhysicsShapeType.CYLINDER : PhysicsShapeType.BOX;
     this.aggregate = new PhysicsAggregate(
       this.mesh,
       shapeType,
-      { mass: spec.mass, restitution: spec.restitution, friction: 0.55 },
+      { mass: spec.mass, restitution: spec.restitution, friction: 0.65 },
       scene,
     );
+    if (opts.kind === 'monitor') {
+      this.aggregate.body.setLinearDamping(3.4);
+      this.aggregate.body.setAngularDamping(4.2);
+    } else if (opts.kind === 'extinguisher') {
+      this.aggregate.body.setLinearDamping(1.2);
+      this.aggregate.body.setAngularDamping(1.4);
+    }
     this.aggregate.shape.filterMembershipMask = CollisionLayer.DEBRIS;
     this.aggregate.shape.filterCollideMask =
       CollisionLayer.WORLD_STATIC | CollisionLayer.SOFT_WALL | CollisionLayer.BARRICADE | CollisionLayer.DEBRIS;
+  }
+
+  public getAllVisualMeshes(): AbstractMesh[] {
+    return this.propVisual ? [this.mesh, ...this.propVisual.meshes] : [this.mesh];
+  }
+
+  public isUsingEditedGlb(): boolean {
+    return this.propVisual !== null;
+  }
+
+  public isFractured(): boolean {
+    return this.fractured;
+  }
+
+  public getLodCount(): number {
+    return this.propVisual?.lodCount ?? 0;
   }
 
   private static getSpec(kind: ClutterKind): {
@@ -268,9 +284,9 @@ export class DynamicClutterProp {
     switch (kind) {
       case 'extinguisher':
         return {
-          size: [0.18, 0.62, 0.18],
-          mass: 4.2,
-          restitution: 0.35,
+          size: [0.22, 0.62, 0.22],
+          mass: 4.8,
+          restitution: 0.22,
           color: [0.84, 0.14, 0.12],
           roughness: 0.32,
           metallic: 0.52,
@@ -278,9 +294,9 @@ export class DynamicClutterProp {
         };
       case 'office_chair':
         return {
-          size: [0.54, 0.90, 0.52],
+          size: [0.58, 0.94, 0.58],
           mass: 8.5,
-          restitution: 0.25,
+          restitution: 0.20,
           color: [0.16, 0.20, 0.26],
           roughness: 0.68,
           metallic: 0.24,
@@ -288,26 +304,30 @@ export class DynamicClutterProp {
         };
       case 'monitor':
         return {
-          size: [0.54, 0.34, 0.08],
-          mass: 2.6,
-          restitution: 0.22,
+          size: [0.48, 0.42, 0.16],
+          mass: 4.5,
+          restitution: 0.14,
           color: [0.12, 0.14, 0.18],
           roughness: 0.28,
           metallic: 0.40,
-          surfaceMaterial: 'glass',
+          surfaceMaterial: 'concrete',
         };
       case 'crate':
       default:
         return {
-          size: [0.48, 0.36, 0.44],
-          mass: 5.0,
-          restitution: 0.2,
+          size: [0.34, 0.30, 1.26],
+          mass: 10.0,
+          restitution: 0.15,
           color: [0.58, 0.42, 0.24],
           roughness: 0.78,
           metallic: 0.05,
           surfaceMaterial: 'furniture',
         };
     }
+  }
+
+  public setContactAoMesh(mesh: Mesh): void {
+    this.contactAoMesh = mesh;
   }
 
   public isRuptured(): boolean {
@@ -319,12 +339,28 @@ export class DynamicClutterProp {
   }
 
   public applyBulletImpulse(hitPoint: Vector3, rayDir: Vector3, forceScalar = 16): void {
-    const impulse = rayDir.scale(forceScalar);
-    impulse.y += forceScalar * 0.18;
+    // Keep desktop monitors visibly cracked & tilted on top of desk instead of yeeting off-screen,
+    // and keep extinguishers rolling cleanly across the open floor without tunneling into crates!
+    const effForce =
+      this.kind === 'monitor'
+        ? Math.min(forceScalar, 2.8)
+        : this.kind === 'extinguisher'
+          ? Math.min(forceScalar, 6.2)
+          : forceScalar;
+    const impulse = rayDir.scale(effForce);
+    impulse.y += effForce * 0.12;
     this.aggregate.body.applyImpulse(impulse, hitPoint);
+    if (this.contactAoMesh) {
+      this.contactAoMesh.setEnabled(false);
+    }
+
+    if (!this.fractured && this.propVisual?.hasFracturedVariant) {
+      this.fractured = true;
+      this.propVisual.setFractured(true);
+    }
 
     if (this.kind === 'monitor') {
-      this.debris.spawnBurst('glass', hitPoint, rayDir.scale(-1), 12, 4.2, 0.02);
+      this.debris.spawnBurst('glass', hitPoint, rayDir.scale(-1), 10, 2.8, 0.77);
     } else if (this.kind === 'extinguisher') {
       this.ruptureExtinguisher(hitPoint, rayDir);
     }
@@ -340,6 +376,14 @@ export class DynamicClutterProp {
     const imp = dir.scale(peakImpulse * falloff);
     imp.y += peakImpulse * falloff * 0.55;
     this.aggregate.body.applyImpulse(imp, pos.add(new Vector3(0.08, 0.12, -0.06)));
+    if (this.contactAoMesh) {
+      this.contactAoMesh.setEnabled(false);
+    }
+
+    if (!this.fractured && this.propVisual?.hasFracturedVariant) {
+      this.fractured = true;
+      this.propVisual.setFractured(true);
+    }
 
     if (this.kind === 'extinguisher') {
       this.ruptureExtinguisher(pos, dir);
@@ -349,20 +393,24 @@ export class DynamicClutterProp {
   public ruptureExtinguisher(hitPoint: Vector3, rayDir: Vector3): boolean {
     if (this.kind !== 'extinguisher' || this.ruptured) return false;
     this.ruptured = true;
-    // Spin canister sharply & release pressurized 7-second soft volumetric CO2 vision-obscuring plume
-    const kick = new Vector3(-rayDir.x * 22, 10, -rayDir.z * 22);
-    this.aggregate.body.applyImpulse(kick, hitPoint.add(new Vector3(0, 0.18, 0)));
+    if (!this.fractured && this.propVisual?.hasFracturedVariant) {
+      this.fractured = true;
+      this.propVisual.setFractured(true);
+    }
+    const kick = new Vector3(-rayDir.x * 7.5, 4.2, -rayDir.z * 7.5);
+    this.aggregate.body.applyImpulse(kick, hitPoint.add(new Vector3(0, 0.16, 0)));
     this.debris.spawnBurst('spark', hitPoint, rayDir.scale(-1), 10, 5.5, 0.02);
     const plumeOrigin = new Vector3(
-      this.mesh.position.x,
-      Math.min(this.mesh.position.y, 0.88),
-      this.mesh.position.z,
+      this.mesh.position.x - rayDir.x * 0.28,
+      Math.min(this.mesh.position.y, 0.82),
+      this.mesh.position.z - rayDir.z * 0.28,
     );
     this.debris.spawnSmokePlume(plumeOrigin, 7.0, 1.32, [0.84, 0.89, 0.95]);
     return true;
   }
 
   public dispose(): void {
+    this.propVisual?.dispose();
     this.aggregate.dispose();
     this.mesh.dispose();
     this.mat.dispose();
@@ -371,7 +419,8 @@ export class DynamicClutterProp {
 
 /**
  * Shootable interior lamp/overhead fixture linked directly to a ClusteredLightContainer light.
- * Shooting shatters the glass diffuser, extinguishes its bright fluorescent glow & halo, and dynamically darkens the room!
+ * Mounts Blender-edited Sketchfab `prop_ceiling_light.glb` + fractured variant alongside an HDR
+ * emissive bulb & halo; shooting shatters the fixture, swaps to its fractured mesh, and dynamically darkens the room.
  */
 export class ShootableLightFixture {
   public readonly id: string;
@@ -386,6 +435,7 @@ export class ShootableLightFixture {
   private readonly housingMat: PBRMaterial;
   private readonly lightingRig: TacticalLightingRig;
   private readonly debris: DestructionDebrisPool;
+  private readonly propVisual: PropLodVisualHandle | null = null;
   private intact = true;
 
   constructor(
@@ -397,6 +447,7 @@ export class ShootableLightFixture {
       lightId: string;
       position: Vector3;
       color?: Color3;
+      assetRegistry?: TacticalAssetRegistry;
     },
   ) {
     this.id = opts.id;
@@ -412,15 +463,14 @@ export class ShootableLightFixture {
     this.housingMat.roughness = 0.42;
     this.housingMat.metallic = 0.72;
     this.housingMat.usePhysicalLightFalloff = false;
+    this.housingMat.environmentIntensity = 0.16;
 
     const baseCol = opts.color ?? new Color3(1.0, 0.96, 0.86);
     this.bulbMat = new StandardMaterial(`light_bulb_${this.id}`, scene);
-    // HDR bright emissive so the intact fluorescent tube reads unmistakably glowing under ACES tone mapping!
     this.bulbMat.emissiveColor = new Color3(baseCol.r * 2.4, baseCol.g * 2.35, baseCol.b * 2.15);
     this.bulbMat.diffuseColor = Color3.Black();
     this.bulbMat.disableLighting = true;
 
-    // Soft radial warm glow halo right below the active fluorescent diffuser (vanishes on shootOut!)
     this.haloTex = new DynamicTexture(`light_halo_tex_${this.id}`, { width: 128, height: 128 }, scene, true);
     this.haloTex.hasAlpha = true;
     const hctx = this.haloTex.getContext() as CanvasRenderingContext2D;
@@ -457,13 +507,27 @@ export class ShootableLightFixture {
       shootableLight: this,
     };
 
-    this.bulbMesh = MeshBuilder.CreateBox(
+    if (opts.assetRegistry?.hasContainer('props/prop_ceiling_light.glb')) {
+      this.propVisual = mountEditedPropVisual(scene, opts.assetRegistry, {
+        assetId: 'prop_ceiling_light',
+        instanceName: `light_glb_${this.id}`,
+        parent: this.root,
+        destructible: true,
+        yOffset: 0.10,
+        scale: [2.2, 0.72, 2.2],
+        darkroomMode: true,
+      });
+      // Hide procedural fallback box when edited Sketchfab pendant light GLB is active (keep pickable hitbox!)
+      this.housingMesh.isVisible = false;
+    }
+
+    this.bulbMesh = MeshBuilder.CreateSphere(
       `light_bulb_mesh_${this.id}`,
-      { width: 0.68, height: 0.14, depth: 0.28 },
+      { diameter: 0.14, segments: 10 },
       scene,
     );
     this.bulbMesh.parent = this.root;
-    this.bulbMesh.position.set(0, -0.04, 0);
+    this.bulbMesh.position.set(0, -0.22, 0);
     this.bulbMesh.material = this.bulbMat;
     this.bulbMesh.isPickable = true;
     this.bulbMesh.metadata = {
@@ -472,9 +536,10 @@ export class ShootableLightFixture {
       shootableLight: this,
     };
 
-    this.haloMesh = MeshBuilder.CreatePlane(`light_halo_mesh_${this.id}`, { size: 1.45 }, scene);
+    // Keep halo strictly smaller than ceiling clearance (0.44m -> top Y=2.79m < 2.89m ceiling!) so zero straight cutoff line appears!
+    this.haloMesh = MeshBuilder.CreatePlane(`light_halo_mesh_${this.id}`, { size: 0.44 }, scene);
     this.haloMesh.parent = this.root;
-    this.haloMesh.position.set(0, -0.10, 0);
+    this.haloMesh.position.set(0, -0.22, 0);
     this.haloMesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
     this.haloMesh.material = this.haloMat;
     this.haloMesh.isPickable = false;
@@ -483,11 +548,21 @@ export class ShootableLightFixture {
   }
 
   public getAllMeshes(): AbstractMesh[] {
-    return [this.housingMesh, this.bulbMesh, this.haloMesh];
+    const base: AbstractMesh[] = [this.housingMesh, this.bulbMesh, this.haloMesh];
+    if (this.propVisual) base.push(...this.propVisual.meshes);
+    return base;
   }
 
   public isIntact(): boolean {
     return this.intact;
+  }
+
+  public isUsingEditedGlb(): boolean {
+    return this.propVisual !== null;
+  }
+
+  public getLodCount(): number {
+    return this.propVisual?.lodCount ?? 0;
   }
 
   public shootOut(hitPoint?: Vector3): boolean {
@@ -495,6 +570,7 @@ export class ShootableLightFixture {
     this.intact = false;
     this.lightingRig.disableLightById(this.lightId);
     this.haloMesh.setEnabled(false);
+    this.propVisual?.setFractured(true);
     this.bulbMat.emissiveColor = new Color3(0.015, 0.018, 0.022);
     this.bulbMat.diffuseColor = new Color3(0.07, 0.08, 0.10);
     this.bulbMat.disableLighting = false;
@@ -505,6 +581,7 @@ export class ShootableLightFixture {
   }
 
   public dispose(): void {
+    this.propVisual?.dispose();
     this.haloMesh.dispose();
     this.housingMesh.dispose();
     this.bulbMesh.dispose();
@@ -512,6 +589,108 @@ export class ShootableLightFixture {
     this.haloTex.dispose();
     this.housingMat.dispose();
     this.bulbMat.dispose();
+    this.root.dispose();
+  }
+}
+
+/**
+ * Shootable tactical CCTV surveillance camera using edited `props/prop_cctv.glb` +
+ * fractured variant (`props/prop_cctv_fractured.glb`) with glowing active recording LED.
+ */
+export class ShootableCctvProp {
+  public readonly id: string;
+  public readonly root: TransformNode;
+  public readonly hitboxMesh: Mesh;
+  private readonly ledMesh: Mesh;
+  private readonly ledMat: StandardMaterial;
+  private readonly propVisual: PropLodVisualHandle | null = null;
+  private readonly debris: DestructionDebrisPool;
+  private intact = true;
+
+  constructor(
+    scene: Scene,
+    debris: DestructionDebrisPool,
+    opts: {
+      id: string;
+      position: Vector3;
+      yawRad: number;
+      pitchRad?: number;
+      assetRegistry?: TacticalAssetRegistry;
+    },
+  ) {
+    this.id = opts.id;
+    this.debris = debris;
+
+    this.root = new TransformNode(`cctv_${this.id}`, scene);
+    this.root.position.copyFrom(opts.position);
+    this.root.rotation.set(opts.pitchRad ?? 0.25, opts.yawRad, 0);
+
+    this.hitboxMesh = MeshBuilder.CreateBox(
+      `cctv_hit_${this.id}`,
+      { width: 0.24, height: 0.24, depth: 0.44 },
+      scene,
+    );
+    this.hitboxMesh.parent = this.root;
+    this.hitboxMesh.position.set(0, 0.06, 0.22);
+    this.hitboxMesh.isVisible = false;
+    this.hitboxMesh.isPickable = true;
+    this.hitboxMesh.metadata = {
+      isWorldCollider: false,
+      surfaceMaterial: 'thin_metal' as SurfaceMaterialId,
+      cctvProp: this,
+    };
+
+    if (opts.assetRegistry?.hasContainer('props/prop_cctv.glb')) {
+      this.propVisual = mountEditedPropVisual(scene, opts.assetRegistry, {
+        assetId: 'prop_cctv',
+        instanceName: `cctv_${this.id}`,
+        parent: this.root,
+        destructible: true,
+        lod1Distance: 10,
+        lod2Distance: 20,
+      });
+    } else {
+      this.hitboxMesh.isVisible = true;
+    }
+
+    this.ledMat = new StandardMaterial(`cctv_led_mat_${this.id}`, scene);
+    this.ledMat.emissiveColor = new Color3(1.0, 0.14, 0.14);
+    this.ledMat.disableLighting = true;
+    this.ledMesh = MeshBuilder.CreateSphere(`cctv_led_${this.id}`, { diameter: 0.028, segments: 8 }, scene);
+    this.ledMesh.parent = this.root;
+    this.ledMesh.position.set(0, 0.072, 0.415);
+    this.ledMesh.material = this.ledMat;
+    this.ledMesh.isPickable = false;
+  }
+
+  public isIntact(): boolean {
+    return this.intact;
+  }
+
+  public isUsingEditedGlb(): boolean {
+    return this.propVisual !== null;
+  }
+
+  public getLodCount(): number {
+    return this.propVisual?.lodCount ?? 0;
+  }
+
+  public destroy(hitPoint?: Vector3): boolean {
+    if (!this.intact) return false;
+    this.intact = false;
+    this.ledMesh.setEnabled(false);
+    this.propVisual?.setFractured(true);
+    const p = hitPoint ?? this.root.position;
+    this.debris.spawnBurst('spark', p, Vector3.Down(), 14, 4.8, 0.02);
+    this.debris.spawnBurst('glass', p, Vector3.Down(), 8, 3.6, 0.02);
+    return true;
+  }
+
+  public dispose(): void {
+    this.propVisual?.dispose();
+    this.ledMesh.dispose();
+    this.ledMat.dispose();
+    this.hitboxMesh.dispose();
     this.root.dispose();
   }
 }

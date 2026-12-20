@@ -33,6 +33,7 @@ export class RangeHud {
   private settings: PlayerSettings;
   private dummyArmorHp: 100 | 110 | 125 = 110;
   private drawerOpen = false;
+  private suppressEngageHint = false;
 
   private crosshairEl!: HTMLElement;
   private hitmarkerEl!: HTMLElement;
@@ -175,6 +176,10 @@ export class RangeHud {
 
   public isDrawerOpen(): boolean {
     return this.drawerOpen;
+  }
+
+  public setSuppressEngageHint(suppress: boolean): void {
+    this.suppressEngageHint = suppress;
   }
 
   private renderDrawerContents(): void {
@@ -514,7 +519,10 @@ export class RangeHud {
       this.reloadFillEl.style.width = `${Math.min(100, Math.round(weaponSnap.reloadProgress * 100))}%`;
     }
 
-    this.lockHintEl.classList.toggle('hidden', fpsState.pointerLocked || this.drawerOpen);
+    this.lockHintEl.classList.toggle(
+      'hidden',
+      fpsState.pointerLocked || this.drawerOpen || weaponSnap.adsAlpha > 0.05 || weaponSnap.isReloading || this.suppressEngageHint,
+    );
 
     if (telemetry) {
       this.telemetryEl.innerHTML = [

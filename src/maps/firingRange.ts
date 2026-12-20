@@ -12,12 +12,20 @@ import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
 import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
 
 import type { InteriorLightSpec } from '../engine/lighting';
+import type { TacticalAssetRegistry } from '../engine/assetLoader';
 import type { VaultZone, RappelZone } from '../player/fpsController';
 import type { HitZone } from '../weapons/ballisticsMath';
 import type { TargetHitHandler } from '../weapons/weaponController';
 import { buildKillhouseWing, type KillhouseWing } from './killhouseWing';
 import { HumanoidRagdoll } from '../destruction/ragdoll';
 import type { BlastableTarget } from '../destruction/explosives';
+import { mountEditedPropVisual, type PropLodVisualHandle } from '../destruction/propAssetHelper';
+import {
+  TacticalOperatorRig,
+  type OperatorAnimState,
+  type OperatorTeam,
+} from '../operators/operatorRig';
+import { createContactAoQuad } from '../engine/contactShadow';
 
 export interface TargetDummy {
   id: string;
@@ -37,6 +45,7 @@ export interface TargetDummy {
   headWorldCenter: Vector3;
   torsoWorldCenter: Vector3;
   activeRagdoll: HumanoidRagdoll | null;
+  operatorRig: TacticalOperatorRig | null;
 }
 
 export interface FiringRangeWorld {
@@ -49,6 +58,8 @@ export interface FiringRangeWorld {
   getActiveVaultZones: () => VaultZone[];
   rappelZones: RappelZone[];
   dummies: TargetDummy[];
+  operatorRigs: TacticalOperatorRig[];
+  editedStaticProps: PropLodVisualHandle[];
   killhouse: KillhouseWing;
   ragdolls: HumanoidRagdoll[];
   blastTargets: BlastableTarget[];
@@ -60,17 +71,22 @@ export interface FiringRangeWorld {
 
 const MAX_ACTIVE_RAGDOLLS = 3;
 
-export function buildFiringRange(scene: Scene): FiringRangeWorld {
+export function buildFiringRange(
+  scene: Scene,
+  assetRegistry?: TacticalAssetRegistry,
+): FiringRangeWorld {
   const shadowCasters: AbstractMesh[] = [];
   const disposableMeshes: AbstractMesh[] = [];
   const aggregates: PhysicsAggregate[] = [];
   const dummies: TargetDummy[] = [];
+  const operatorRigs: TacticalOperatorRig[] = [];
+  const editedStaticProps: PropLodVisualHandle[] = [];
   const dummyByMeshId = new Map<number, TargetDummy>();
   const decoBuckets = new Map<PBRMaterial | StandardMaterial, Mesh[]>();
   const ragdolls: HumanoidRagdoll[] = [];
 
-  // Build M2 2-Story CQB Destruction Killhouse Wing in open East-North bay
-  const killhouse = buildKillhouseWing(scene);
+  // Build M2/M3 2-Story CQB Destruction Killhouse Wing in open East-North bay
+  const killhouse = buildKillhouseWing(scene, assetRegistry);
   for (const caster of killhouse.shadowCasters) {
     shadowCasters.push(caster);
   }
@@ -107,18 +123,44 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
     z: number,
     mat: PBRMaterial | StandardMaterial,
     castsShadow = false,
+    keepUnmergedVisual = false,
   ): Mesh => {
-    const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
-    m.position.set(x, y, z);
-    m.material = mat;
-    m.receiveShadows = true;
-    m.checkCollisions = true;
-    m.metadata = { isWorldCollider: true };
-    const agg = new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.8 }, scene);
+    if (keepUnmergedVisual) {
+      const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+      m.position.set(x, y, z);
+      m.material = mat;
+      m.receiveShadows = true;
+      m.checkCollisions = true;
+      m.metadata = { isWorldCollider: true };
+      const agg = new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.8 }, scene);
+      aggregates.push(agg);
+      disposableMeshes.push(m);
+      if (castsShadow) shadowCasters.push(m);
+      return m;
+    }
+
+    // Batch visual box into material merge bucket (1 draw call per architectural material!)
+    const vis = MeshBuilder.CreateBox(`${name}_vis`, { width: w, height: h, depth: d }, scene);
+    vis.position.set(x, y, z);
+    vis.material = mat;
+    let bucket = decoBuckets.get(mat);
+    if (!bucket) {
+      bucket = [];
+      decoBuckets.set(mat, bucket);
+    }
+    bucket.push(vis);
+
+    // Lightweight invisible Havok physics + raycast collider (0 draw calls!)
+    const col = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+    col.position.set(x, y, z);
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true };
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.8 }, scene);
     aggregates.push(agg);
-    disposableMeshes.push(m);
-    if (castsShadow) shadowCasters.push(m);
-    return m;
+    disposableMeshes.push(col);
+    return col;
   };
 
   const addDecoBox = (
@@ -144,7 +186,7 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
 
   // --- Main Range Hall Geometry (Right-Handed: player spawns at Z=+4 looking toward -Z) ---
   // Floor: X [-14, +14] (28m wide), Z [-46, +12] (58m long)
-  addStaticBox('range_floor', 28, 0.4, 58, 0, -0.2, -17, floorMat, false);
+  addStaticBox('range_floor', 28, 0.4, 58, 0, -0.2, -17, floorMat, false, true);
 
   // Full enclosed indoor ceiling over the firing bays + crisp fascia beam transitioning cleanly to east daylight rappel courtyard
   addStaticBox('range_roof', 21.6, 0.4, 58, -3.4, 6.2, -17, ceilingMat, false);
@@ -164,9 +206,9 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
   addStaticBox('firing_bench_right', 4.6, 0.92, 0.8, 3.8, 0.46, 1.4, coverCharcoalMat, true);
   addDecoBox('firing_bench_right_trim', 4.62, 0.06, 0.84, 3.8, 0.90, 1.4, accentAmberMat);
 
-  // Overhead structural trusses + physical glowing LED light bars under each bay (batched per material!)
+  // Overhead structural trusses + physical glowing LED light bars under each bay (matte finish, zero specular streaks!)
   for (let z = 4; z >= -36; z -= 8) {
-    addDecoBox(`ceiling_beam_${z}`, 21.4, 0.28, 0.32, -3.5, 5.88, z, steelMat);
+    addDecoBox(`ceiling_beam_${z}`, 21.4, 0.28, 0.32, -3.5, 5.88, z, ceilingMat);
   }
   for (let z = -2; z >= -36; z -= 8) {
     addDecoBox(`led_bar_${z}`, 4.8, 0.08, 0.24, 0, 5.70, z, fixtureGlowMat);
@@ -204,13 +246,20 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
   // Bullseye center on 512x512 canvas is at y=280/512 from top -> slightly below board center
   const calibBullseyeWorld = new Vector3(4.6, 1.60, -10.916);
 
-  // --- 5 Articulated Multi-Zone Humanoid Target Dummies at 5m, 10m, 15m, 25m, 40m ---
-  const dummyPlacements = [
-    { id: 'dummy_5m', dist: 5, x: -2.2, z: -1.0 },
-    { id: 'dummy_10m', dist: 10, x: -0.9, z: -6.0 },
-    { id: 'dummy_15m', dist: 15, x: 0.0, z: -11.0 },
-    { id: 'dummy_25m', dist: 25, x: 1.4, z: -21.0 },
-    { id: 'dummy_40m', dist: 40, x: -1.4, z: -36.0 },
+  // --- 5 Articulated Multi-Zone Tactical 3P Operator Targets at 5m, 10m, 15m, 25m, 40m ---
+  const dummyPlacements: Array<{
+    id: string;
+    dist: number;
+    x: number;
+    z: number;
+    team: OperatorTeam;
+    anim: OperatorAnimState;
+  }> = [
+    { id: 'dummy_5m', dist: 5, x: -2.2, z: -1.0, team: 'attacker', anim: 'ads' },
+    { id: 'dummy_10m', dist: 10, x: -0.9, z: -6.0, team: 'defender', anim: 'idle' },
+    { id: 'dummy_15m', dist: 15, x: 0.0, z: -11.0, team: 'attacker', anim: 'lean_right' },
+    { id: 'dummy_25m', dist: 25, x: 1.4, z: -21.0, team: 'defender', anim: 'lean_left' },
+    { id: 'dummy_40m', dist: 40, x: -1.4, z: -36.0, team: 'attacker', anim: 'idle' },
   ];
 
   for (const dp of dummyPlacements) {
@@ -223,15 +272,54 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
       dp.z,
       shadowCasters,
       disposableMeshes,
+      undefined,
+      assetRegistry,
+      dp.team,
+      dp.anim,
     );
     dummies.push(dummy);
+    if (dummy.operatorRig) operatorRigs.push(dummy.operatorRig);
     registerDummyMeshes(dummy, dummyByMeshId);
   }
 
   // --- Movement & Cover Course (West Bay: X = -12 to -6) ---
-  // 1. Waist-high Jersey Barrier for Contextual Vaulting (topY = 0.96m)
-  addStaticBox('vault_barrier_concrete', 3.4, 0.96, 0.45, -8.5, 0.48, -1.5, coverCharcoalMat, true);
-  addDecoBox('vault_barrier_stripe', 3.42, 0.10, 0.47, -8.5, 0.92, -1.5, accentAmberMat);
+  // 1. Waist-high Jersey Barrier for Contextual Vaulting (topY = 0.96m) using edited Sketchfab Jersey Barrier GLBs!
+  const vaultBarrierBox = addStaticBox('vault_barrier_concrete', 3.4, 0.96, 0.45, -8.5, 0.48, -1.5, coverCharcoalMat, false, true);
+  if (assetRegistry?.hasContainer('props/prop_jersey_barrier.glb')) {
+    vaultBarrierBox.isVisible = false;
+    for (const [idx, ox] of [-0.88, 0.88].entries()) {
+      const anchor = new TransformNode(`jersey_barrier_anchor_${idx}`, scene);
+      anchor.position.set(-8.5 + ox, 0.0, -1.5);
+      if (idx === 1) {
+        anchor.rotation.y = Math.PI;
+      }
+      const vis = mountEditedPropVisual(scene, assetRegistry, {
+        assetId: 'prop_jersey_barrier',
+        instanceName: `range_jersey_${idx}`,
+        parent: anchor,
+        destructible: false,
+        lod1Distance: 10,
+        lod2Distance: 20,
+      });
+      if (vis) {
+        editedStaticProps.push(vis);
+        for (const vm of vis.meshes) {
+          shadowCasters.push(vm);
+        }
+      }
+      disposableMeshes.push(
+        createContactAoQuad(scene, `jersey_ao_${idx}`, {
+          width: 2.05,
+          depth: 1.02,
+          x: -8.5 + ox,
+          y: 0.008,
+          z: -1.5,
+        }),
+      );
+    }
+  } else {
+    addDecoBox('vault_barrier_stripe', 3.42, 0.10, 0.47, -8.5, 0.92, -1.5, accentAmberMat);
+  }
 
   const vaultZones: VaultZone[] = [
     {
@@ -289,9 +377,14 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
     -2.9,
     shadowCasters,
     disposableMeshes,
+    undefined,
+    assetRegistry,
+    'defender',
+    'ads',
   );
-  towerDummy.root.rotation.y = -Math.PI * 0.5; // Right-handed -90 deg rotates +Z front to face west (-X) toward 2F breach window!
+  towerDummy.root.rotation.y = -Math.PI * 0.5;
   dummies.push(towerDummy);
+  if (towerDummy.operatorRig) operatorRigs.push(towerDummy.operatorRig);
   registerDummyMeshes(towerDummy, dummyByMeshId);
 
   // Yellow tactical rappel facade stripes flanking the open 2F breach window
@@ -399,9 +492,19 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
   ];
 
   // Killhouse tactical dummies: one directly behind soft_wall_breach (wallbang test) and one below 2F vertical joists
-  const killhouseDummiesSpec = [
-    { id: 'dummy_wallbang', label: 'WALLBANG', dist: 18, x: 10.45, y: 0, z: -21.0, yaw: -Math.PI * 0.5 },
-    { id: 'dummy_vertical_1f', label: 'VERT 1F', dist: 22, x: 11.30, y: 0, z: -24.0, yaw: -Math.PI * 0.5 },
+  const killhouseDummiesSpec: Array<{
+    id: string;
+    label: string;
+    dist: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    team: OperatorTeam;
+    anim: OperatorAnimState;
+  }> = [
+    { id: 'dummy_wallbang', label: 'WALLBANG', dist: 18, x: 10.45, y: 0, z: -21.0, yaw: -Math.PI * 0.5, team: 'defender', anim: 'ads' },
+    { id: 'dummy_vertical_1f', label: 'VERT 1F', dist: 22, x: 11.30, y: 0, z: -24.0, yaw: -Math.PI * 0.5, team: 'defender', anim: 'idle' },
   ];
   const indoorNoSunShadow: AbstractMesh[] = [];
   for (const kd of killhouseDummiesSpec) {
@@ -415,9 +518,13 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
       indoorNoSunShadow,
       disposableMeshes,
       kd.label,
+      assetRegistry,
+      kd.team,
+      kd.anim,
     );
     dummy.root.rotation.y = kd.yaw;
     dummies.push(dummy);
+    if (dummy.operatorRig) operatorRigs.push(dummy.operatorRig);
     registerDummyMeshes(dummy, dummyByMeshId);
   }
 
@@ -442,6 +549,7 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
       lm.setEnabled(alive);
       lm.isPickable = alive;
     }
+    dummy.operatorRig?.setVisible(alive);
     dummy.signMesh.setEnabled(alive);
     dummy.statusBarMesh.setEnabled(alive);
   };
@@ -465,7 +573,6 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
     }
     let rag = ragdollPool.find((r) => !r.isActive());
     if (!rag) {
-      // Recycle oldest active ragdoll slot cleanly
       rag = ragdolls.shift()!;
       for (const d of dummies) {
         if (d.activeRagdoll === rag) d.activeRagdoll = null;
@@ -477,6 +584,7 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
       id: `${dummy.id}_${Date.now()}`,
       footPosition: dummy.root.position.clone(),
       yawRad: dummy.root.rotation.y,
+      team: dummy.operatorRig?.team ?? 'defender',
       hitZone: zone,
       impulseDir: impulseDir.lengthSquared() > 1e-5 ? impulseDir.normalize() : new Vector3(0, 0, -1),
       impulseStrength,
@@ -581,6 +689,8 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
     getActiveVaultZones,
     rappelZones,
     dummies,
+    operatorRigs,
+    editedStaticProps,
     killhouse,
     ragdolls,
     blastTargets,
@@ -591,6 +701,8 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
       for (const r of ragdollPool) r.dispose();
       ragdollPool.length = 0;
       ragdolls.length = 0;
+      for (const rig of operatorRigs) rig.dispose();
+      for (const sp of editedStaticProps) sp.dispose();
       killhouse.dispose();
       for (const agg of aggregates) agg.dispose();
       for (const m of disposableMeshes) m.dispose();
@@ -617,6 +729,9 @@ function createTargetDummy(
   shadowCasters: AbstractMesh[],
   disposables: AbstractMesh[],
   customLabel?: string,
+  assetRegistry?: TacticalAssetRegistry,
+  team: OperatorTeam = 'defender',
+  initialAnim: OperatorAnimState = 'idle',
 ): TargetDummy {
   const root = new TransformNode(`target_${id}`, scene);
   root.position.set(x, baseY, z);
@@ -655,7 +770,6 @@ function createTargetDummy(
   mergedLimbs.material = limbMat;
   mergedLimbs.metadata = { hitZone: 'limb' as HitZone, targetId: id, isWorldCollider: false };
   disposables.push(mergedLimbs);
-  shadowCasters.push(mergedLimbs);
 
   const torso = MeshBuilder.CreateBox(`${id}_torso`, { width: 0.44, height: 0.62, depth: 0.22 }, scene);
   torso.position.set(0, 1.17, 0);
@@ -663,7 +777,6 @@ function createTargetDummy(
   torso.material = torsoMat;
   torso.metadata = { hitZone: 'torso' as HitZone, targetId: id, isWorldCollider: false };
   disposables.push(torso);
-  shadowCasters.push(torso);
 
   const head = MeshBuilder.CreateBox(`${id}_head`, { width: 0.22, height: 0.25, depth: 0.22 }, scene);
   head.position.set(0, 1.64, 0);
@@ -671,7 +784,43 @@ function createTargetDummy(
   head.material = headMat;
   head.metadata = { hitZone: 'head' as HitZone, targetId: id, isWorldCollider: false };
   disposables.push(head);
-  shadowCasters.push(head);
+
+  // Mount real edited Sketchfab 3P rigged operator driven by Babylon.js 9 AnimatorAvatar!
+  let operatorRig: TacticalOperatorRig | null = null;
+  const assetKey = team === 'attacker' ? 'operators/op_attacker_base.glb' : 'operators/op_defender_base.glb';
+  if (assetRegistry && assetRegistry.hasContainer(assetKey)) {
+    operatorRig = new TacticalOperatorRig(scene, assetRegistry, {
+      id,
+      team,
+      parent: root,
+      initialState: initialAnim,
+    });
+    // Canonical glTF operators face -Z; rotate 180 deg around Y so range dummies face +Z toward shooter!
+    operatorRig.root.rotation.y = Math.PI;
+    // Register edited 3P operator body + held 3P rifle as directional shadow casters!
+    for (const sm of operatorRig.getAllShadowMeshes()) {
+      shadowCasters.push(sm);
+    }
+    // Keep precision hitboxes active & pickable while hiding greybox visuals (saves draw calls!)
+    base.isVisible = false;
+    mergedLimbs.isVisible = false;
+    torso.isVisible = false;
+    head.isVisible = false;
+  } else {
+    shadowCasters.push(mergedLimbs, torso, head);
+  }
+
+  // Grounded soft radial contact-AO shadow disc directly beneath operator's boots!
+  disposables.push(
+    createContactAoQuad(scene, `${id}_contact_ao`, {
+      width: 0.88,
+      depth: 0.78,
+      x: 0,
+      y: 0.008,
+      z: 0,
+      parent: root,
+    }),
+  );
 
   const statusBarMat = new StandardMaterial(`${id}_status_mat`, scene);
   statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
@@ -683,26 +832,27 @@ function createTargetDummy(
   statusBar.isPickable = false;
   disposables.push(statusBar);
 
-  const signTex = new DynamicTexture(`${id}_sign_tex`, { width: 256, height: 96 }, scene, false);
+  const signTex = new DynamicTexture(`${id}_sign_tex`, { width: 320, height: 112 }, scene, true);
+  signTex.anisotropicFilteringLevel = 8;
   const sctx = signTex.getContext() as CanvasRenderingContext2D;
-  sctx.fillStyle = '#10151d';
-  sctx.fillRect(0, 0, 256, 96);
-  sctx.strokeStyle = '#eba834';
-  sctx.lineWidth = 6;
-  sctx.strokeRect(4, 4, 248, 88);
-  sctx.fillStyle = '#f2f5f9';
-  sctx.font = 'bold 42px monospace';
+  sctx.fillStyle = '#0d121a';
+  sctx.fillRect(0, 0, 320, 112);
+  sctx.strokeStyle = team === 'attacker' ? '#38bdf8' : '#eba834';
+  sctx.lineWidth = 8;
+  sctx.strokeRect(5, 5, 310, 102);
+  sctx.fillStyle = '#f8fafc';
+  sctx.font = 'bold 52px monospace';
   sctx.textAlign = 'center';
   sctx.textBaseline = 'middle';
-  sctx.fillText(customLabel ?? (id === 'dummy_2f_tower' ? '2F ROOM' : `${dist}M`), 128, 50);
-  signTex.update();
+  sctx.fillText(customLabel ?? (id === 'dummy_2f_tower' ? '2F ROOM' : `${dist}M`), 160, 58);
+  signTex.update(true);
 
   const signMat = new StandardMaterial(`${id}_sign_mat`, scene);
   signMat.emissiveTexture = signTex;
   signMat.disableLighting = true;
   signMat.backFaceCulling = false;
-  const sign = MeshBuilder.CreatePlane(`${id}_sign`, { width: 0.68, height: 0.25 }, scene);
-  sign.position.set(0, 2.18, 0);
+  const sign = MeshBuilder.CreatePlane(`${id}_sign`, { width: 0.72, height: 0.25 }, scene);
+  sign.position.set(0, 2.22, 0);
   sign.parent = root;
   sign.material = signMat;
   sign.isPickable = false;
@@ -726,6 +876,7 @@ function createTargetDummy(
     headWorldCenter: new Vector3(x, baseY + 1.64, z),
     torsoWorldCenter: new Vector3(x, baseY + 1.17, z),
     activeRagdoll: null,
+    operatorRig,
   };
 }
 

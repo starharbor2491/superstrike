@@ -40,6 +40,7 @@ import type { CeilingHatch, VerticalFloorPanel } from '../destruction/verticalFl
 import type {
   DynamicClutterProp,
   ShatterableGlassPane,
+  ShootableCctvProp,
   ShootableLightFixture,
 } from '../destruction/worldPhysics';
 
@@ -925,6 +926,15 @@ export class WeaponController {
             penPower = step.nextPenPower;
             damageMult = step.nextDamageMult;
             continue;
+          }
+
+          // Case 7b: Shootable CCTV Camera
+          const cctvProp = meta.cctvProp as ShootableCctvProp | undefined;
+          if (cctvProp) {
+            if (cctvProp.destroy(point) && p === 0) {
+              this.audio.playGlassShatter();
+            }
+            break;
           }
 
           // Case 8: Dynamic Havok Clutter Props & Rupturable CO2 Fire Extinguishers

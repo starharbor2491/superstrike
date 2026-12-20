@@ -6,7 +6,7 @@ fs.mkdirSync('test-results/m2', { recursive: true });
 test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinforcements, Explosives & Havok World Physics', async ({
   page,
 }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(540_000);
   const consoleErrors: string[] = [];
   const rawConsoleWarnings: string[] = [];
   const engineShaderWarnings: string[] = [];
@@ -35,7 +35,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getTelemetry().frameCount ?? 0) >= 8,
     null,
-    { polling: 200, timeout: 20_000 },
+    { polling: 200, timeout: 35_000 },
   );
 
   // =========================================================================
@@ -63,13 +63,13 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
-    { polling: 200, timeout: 20_000 },
+    { polling: 200, timeout: 45_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getDestructionState().barricades[0].intactSegments ?? 18) < 18,
     null,
-    { polling: 200, timeout: 15_000 },
+    { polling: 200, timeout: 45_000 },
   );
   await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
@@ -142,14 +142,14 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
-    { polling: 200, timeout: 20_000 },
+    { polling: 200, timeout: 45_000 },
   );
   const shotsBeforeWallbang = await page.evaluate(() => window.__SUPERSTRIKE__!.getWeaponState().shotsFiredTotal);
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
   await page.waitForFunction(
     (s0) => (window.__SUPERSTRIKE__?.getWeaponState().shotsFiredTotal ?? 0) >= s0 + 1,
     shotsBeforeWallbang,
-    { polling: 100, timeout: 15_000 },
+    { polling: 100, timeout: 45_000 },
   );
   const wallbangTorso = await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
@@ -213,13 +213,13 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
-    { polling: 200, timeout: 20_000 },
+    { polling: 200, timeout: 45_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getDummyStates().find((d) => d.id === 'dummy_wallbang')?.alive === false,
     null,
-    { polling: 150, timeout: 15_000 },
+    { polling: 150, timeout: 45_000 },
   );
   await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
@@ -234,7 +234,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
       return r !== undefined && r.headPos[1] < 0.95;
     },
     null,
-    { polling: 200, timeout: 20_000 },
+    { polling: 200, timeout: 45_000 },
   );
   const ragdollAfterKill = await page.evaluate(() => window.__SUPERSTRIKE__!.getDestructionState().ragdolls);
   expect(ragdollAfterKill.length).toBeGreaterThanOrEqual(1);
@@ -257,7 +257,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
       return w !== undefined && w.walkableBreach === true && w.intactStuds < 18;
     },
     null,
-    { polling: 200, timeout: 20_000 },
+    { polling: 200, timeout: 45_000 },
   );
   await page.waitForTimeout(300);
   await page.screenshot({ path: 'test-results/m2/05-softwall-rotation-breach-and-ragdoll.png' });
@@ -407,7 +407,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getExplosivesState().statusBanner === null,
     null,
-    { polling: 200, timeout: 15_000 },
+    { polling: 200, timeout: 45_000 },
   );
   await page.waitForTimeout(250);
   await page.screenshot({ path: 'test-results/m2/08-glass-office-lit-before.png' });

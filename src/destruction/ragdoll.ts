@@ -21,6 +21,8 @@ export interface RagdollSpawnOptions {
   /** World foot position of the eliminated operator/dummy. */
   footPosition: Vector3;
   yawRad: number;
+  /** Team uniform palette matching op_attacker_base (SWAT Navy) or op_defender_base (FSB Olive). */
+  team?: 'attacker' | 'defender';
   /** Killing hit zone so impulse applies cleanly to the exact struck part (head/torso/limb). */
   hitZone: HitZone;
   /** World-space impulse direction (normalized). */
@@ -50,26 +52,33 @@ interface RagdollPart {
   agg: PhysicsAggregate;
 }
 
-interface SharedRagdollResources {
-  unitBox: Mesh;
+interface TeamRagdollPalette {
   torsoMat: PBRMaterial;
   headMat: PBRMaterial;
   limbMat: PBRMaterial;
+}
+
+interface SharedRagdollResources {
+  unitBox: Mesh;
+  unitSphere: Mesh;
+  unitCyl: Mesh;
+  attacker: TeamRagdollPalette;
+  defender: TeamRagdollPalette;
 }
 
 const SHARED_RAGDOLL_RES = new WeakMap<Scene, SharedRagdollResources>();
 
 // 9 articulated body segments matching our 1.80m real-world metric operator rig
 const PART_SPECS: ReadonlyArray<RagdollPartSpec> = [
-  { name: 'pelvis', w: 0.36, h: 0.20, d: 0.20, lx: 0, ly: 0.90, lz: 0, mass: 12, matKind: 'limb' },
-  { name: 'torso', w: 0.42, h: 0.44, d: 0.22, lx: 0, ly: 1.24, lz: 0, mass: 22, matKind: 'torso' },
-  { name: 'head', w: 0.21, h: 0.24, d: 0.21, lx: 0, ly: 1.62, lz: 0, mass: 5, matKind: 'head' },
-  { name: 'armL', w: 0.12, h: 0.54, d: 0.12, lx: -0.29, ly: 1.18, lz: 0, mass: 4, matKind: 'limb' },
-  { name: 'armR', w: 0.12, h: 0.54, d: 0.12, lx: 0.29, ly: 1.18, lz: 0, mass: 4, matKind: 'limb' },
-  { name: 'thighL', w: 0.15, h: 0.38, d: 0.15, lx: -0.12, ly: 0.62, lz: 0, mass: 7, matKind: 'limb' },
-  { name: 'shinL', w: 0.13, h: 0.38, d: 0.13, lx: -0.12, ly: 0.22, lz: 0, mass: 5, matKind: 'limb' },
-  { name: 'thighR', w: 0.15, h: 0.38, d: 0.15, lx: 0.12, ly: 0.62, lz: 0, mass: 7, matKind: 'limb' },
-  { name: 'shinR', w: 0.13, h: 0.38, d: 0.13, lx: 0.12, ly: 0.22, lz: 0, mass: 5, matKind: 'limb' },
+  { name: 'pelvis', w: 0.34, h: 0.20, d: 0.20, lx: 0, ly: 0.90, lz: 0, mass: 12, matKind: 'limb' },
+  { name: 'torso', w: 0.40, h: 0.44, d: 0.22, lx: 0, ly: 1.24, lz: 0, mass: 22, matKind: 'torso' },
+  { name: 'head', w: 0.21, h: 0.24, d: 0.22, lx: 0, ly: 1.62, lz: 0, mass: 5, matKind: 'head' },
+  { name: 'armL', w: 0.11, h: 0.54, d: 0.11, lx: -0.27, ly: 1.18, lz: 0, mass: 4, matKind: 'limb' },
+  { name: 'armR', w: 0.11, h: 0.54, d: 0.11, lx: 0.27, ly: 1.18, lz: 0, mass: 4, matKind: 'limb' },
+  { name: 'thighL', w: 0.15, h: 0.38, d: 0.15, lx: -0.11, ly: 0.62, lz: 0, mass: 7, matKind: 'limb' },
+  { name: 'shinL', w: 0.13, h: 0.38, d: 0.13, lx: -0.11, ly: 0.22, lz: 0, mass: 5, matKind: 'limb' },
+  { name: 'thighR', w: 0.15, h: 0.38, d: 0.15, lx: 0.11, ly: 0.62, lz: 0, mass: 7, matKind: 'limb' },
+  { name: 'shinR', w: 0.13, h: 0.38, d: 0.13, lx: 0.11, ly: 0.22, lz: 0, mass: 5, matKind: 'limb' },
 ];
 
 const ZERO_VEC = Vector3.Zero();
@@ -82,8 +91,9 @@ function getSharedRagdollResources(scene: Scene): SharedRagdollResources {
     const mat = new PBRMaterial(name, scene);
     mat.albedoColor = new Color3(rgb[0], rgb[1], rgb[2]);
     mat.roughness = roughness;
-    mat.metallic = 0.10;
+    mat.metallic = 0.08;
     mat.usePhysicalLightFalloff = false;
+    mat.environmentIntensity = 0.55;
     return mat;
   };
 
@@ -93,11 +103,36 @@ function getSharedRagdollResources(scene: Scene): SharedRagdollResources {
   unitBox.checkCollisions = false;
   unitBox.metadata = { isWorldCollider: false, isRagdollTemplate: true };
 
+  const unitSphere = MeshBuilder.CreateSphere('ragdoll_unit_sphere_tpl', { diameter: 1.0, segments: 10 }, scene);
+  unitSphere.setEnabled(false);
+  unitSphere.isPickable = false;
+  unitSphere.checkCollisions = false;
+  unitSphere.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+
+  const unitCyl = MeshBuilder.CreateCylinder(
+    'ragdoll_unit_cyl_tpl',
+    { diameter: 1.0, height: 1.0, tessellation: 10 },
+    scene,
+  );
+  unitCyl.setEnabled(false);
+  unitCyl.isPickable = false;
+  unitCyl.checkCollisions = false;
+  unitCyl.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+
   const res: SharedRagdollResources = {
     unitBox,
-    torsoMat: makeMat('rag_shared_torso_mat', [0.18, 0.34, 0.52], 0.62),
-    headMat: makeMat('rag_shared_head_mat', [0.90, 0.34, 0.22], 0.45),
-    limbMat: makeMat('rag_shared_limb_mat', [0.24, 0.27, 0.32], 0.72),
+    unitSphere,
+    unitCyl,
+    attacker: {
+      torsoMat: makeMat('rag_atk_vest_mat', [0.12, 0.14, 0.17], 0.84),
+      headMat: makeMat('rag_atk_helmet_mat', [0.11, 0.13, 0.16], 0.72),
+      limbMat: makeMat('rag_atk_bdu_mat', [0.16, 0.19, 0.24], 0.88),
+    },
+    defender: {
+      torsoMat: makeMat('rag_def_vest_mat', [0.27, 0.25, 0.18], 0.84),
+      headMat: makeMat('rag_def_helmet_mat', [0.18, 0.21, 0.15], 0.74),
+      limbMat: makeMat('rag_def_bdu_mat', [0.22, 0.26, 0.18], 0.88),
+    },
   };
   SHARED_RAGDOLL_RES.set(scene, res);
   return res;
@@ -137,13 +172,19 @@ export class HumanoidRagdoll {
     this.parkOrigin = new Vector3(0, -40 - slotIndex * 5, 0);
 
     const shared = getSharedRagdollResources(scene);
-    const { torsoMat, headMat, limbMat, unitBox } = shared;
+    const palette = initialOpts?.team === 'defender' ? shared.defender : shared.attacker;
 
     const getMat = (kind: RagdollPartSpec['matKind']): PBRMaterial =>
-      kind === 'torso' ? torsoMat : kind === 'head' ? headMat : limbMat;
+      kind === 'torso' ? palette.torsoMat : kind === 'head' ? palette.headMat : palette.limbMat;
 
     const makePart = (spec: RagdollPartSpec): RagdollPart => {
-      const m = unitBox.clone(`rag_slot${slotIndex}_${spec.name}`, null)!;
+      const tpl =
+        spec.matKind === 'head'
+          ? shared.unitSphere
+          : spec.matKind === 'limb' && spec.name !== 'pelvis'
+            ? shared.unitCyl
+            : shared.unitBox;
+      const m = tpl.clone(`rag_slot${slotIndex}_${spec.name}`, null)!;
       m.setEnabled(true);
       m.scaling.set(spec.w, spec.h, spec.d);
       m.position.set(
@@ -242,6 +283,8 @@ export class HumanoidRagdoll {
     this.age = 0;
     this.active = true;
 
+    const shared = getSharedRagdollResources(this.scene);
+    const palette = opts.team === 'defender' ? shared.defender : shared.attacker;
     const base = opts.footPosition;
     const cosY = Math.cos(opts.yawRad);
     const sinY = Math.sin(opts.yawRad);
@@ -251,6 +294,8 @@ export class HumanoidRagdoll {
     for (let i = 0; i < this.parts.length; i++) {
       const part = this.parts[i];
       const s = part.spec;
+      part.mesh.material =
+        s.matKind === 'torso' ? palette.torsoMat : s.matKind === 'head' ? palette.headMat : palette.limbMat;
       part.mesh.position.set(
         base.x + s.lx * cosY + s.lz * sinY,
         base.y + s.ly,

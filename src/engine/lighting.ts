@@ -54,13 +54,14 @@ export function createTacticalLightingRig(
   sunLight.position = sunDirection.scale(-40);
   sunLight.diffuse = new Color3(1.0, 0.96, 0.89);
   sunLight.specular = new Color3(1.0, 0.96, 0.9);
-  sunLight.intensity = options?.sunIntensity ?? 1.85;
+  sunLight.intensity = options?.sunIntensity ?? 2.05;
   sunLight.autoCalcShadowZBounds = true;
+  sunLight.shadowOrthoScale = 0.08;
 
   const hemiLight = new HemisphericLight('ambient_fill_light', new Vector3(0, 1, 0), scene);
   hemiLight.diffuse = new Color3(0.68, 0.74, 0.84);
-  hemiLight.groundColor = new Color3(0.24, 0.25, 0.28);
-  hemiLight.intensity = options?.hemiIntensity ?? 0.58;
+  hemiLight.groundColor = new Color3(0.22, 0.24, 0.27);
+  hemiLight.intensity = options?.hemiIntensity ?? 0.44;
 
   const interiorLights = new Map<string, PointLight | SpotLight>();
   const initialIntensities = new Map<string, number>();

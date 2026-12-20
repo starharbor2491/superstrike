@@ -1,6 +1,7 @@
 node_modules/
 dist/
 assets_raw/
+assets_edited/
 test-results/
 playwright-report/
 blob-report/
@@ -9,3 +10,4 @@ blob-report/
 .env
 .env.local
 public/wasm/HavokPhysics.wasm
+public/wasm/meshopt_decoder.js

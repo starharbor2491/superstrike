@@ -8,6 +8,8 @@ import { createGameEngine } from './engine/renderer';
 import { initHavokPhysics } from './engine/physics';
 import { createTacticalFrameGraph } from './engine/frameGraph';
 import { createTacticalLightingRig } from './engine/lighting';
+import { TacticalAssetRegistry, type AssetLoadTelemetry } from './engine/assetLoader';
+import { createProceduralTacticalIbl } from './engine/environmentIbl';
 import { PerformanceTelemetry, type TelemetrySnapshot } from './engine/telemetry';
 import {
   loadPlayerSettings,
@@ -15,7 +17,7 @@ import {
   type PlayerSettings,
 } from './player/inputSettings';
 import { FpsController, type FpsControllerState, type Stance } from './player/fpsController';
-import { FirstPersonViewmodel } from './weapons/viewmodel';
+import { FirstPersonViewmodel, type ViewmodelSurgeryAudit } from './weapons/viewmodel';
 import { ShellCasingSystem } from './weapons/shellCasings';
 import {
   WeaponController,
@@ -29,6 +31,11 @@ import { buildFiringRange } from './maps/firingRange';
 import { RangeHud } from './ui/rangeHud';
 import { ExplosivesSystem, type ExplosivesHudState } from './destruction/explosives';
 import { prewarmRagdollResources } from './destruction/ragdoll';
+import {
+  TacticalOperatorRig,
+  type OperatorAnimState,
+  type OperatorRigTelemetry,
+} from './operators/operatorRig';
 
 export interface BallisticsAuditReport {
   fireRateFrameIndependence: Array<{
@@ -115,11 +122,54 @@ export interface DestructionStateSnapshot {
   liveGrenades: number;
 }
 
+export interface AssetPipelineReport {
+  assets: AssetLoadTelemetry;
+  iblActive: boolean;
+  iblName: string;
+  iblIntensity: number;
+  viewmodelSurgery: ViewmodelSurgeryAudit;
+  operatorRigs: OperatorRigTelemetry[];
+  editedProps: Array<{
+    id: string;
+    kind: string;
+    usingEditedGlb: boolean;
+    lodCount: number;
+    fractured: boolean;
+  }>;
+  cctvProps: Array<{
+    id: string;
+    intact: boolean;
+    usingEditedGlb: boolean;
+    lodCount: number;
+  }>;
+  shootableLightProps: Array<{
+    id: string;
+    intact: boolean;
+    usingEditedGlb: boolean;
+    lodCount: number;
+  }>;
+  propTypeLodAudit: Array<{
+    propType: string;
+    usingEditedGlb: boolean;
+    lodCount: number;
+  }>;
+  staticPropLods: number;
+  shadersPrewarmed: boolean;
+  scaleSettings: {
+    renderScale: number;
+    dynamicResolution: boolean;
+    maxEffectiveDpr: number;
+  };
+}
+
 export interface SuperstrikeDebugHandle {
   milestone: string;
   ready: boolean;
   havokActive: boolean;
   getTelemetry: () => TelemetrySnapshot;
+  getAssetPipelineReport: () => AssetPipelineReport;
+  setOperatorAnimState: (dummyId: string, state: OperatorAnimState) => boolean;
+  setSuppressEngageHint: (suppress: boolean) => void;
   getPlayerState: () => FpsControllerState;
   getWeaponState: () => WeaponHudSnapshot;
   getExplosivesState: () => ExplosivesHudState;
@@ -203,11 +253,39 @@ async function bootstrapSuperstrike(): Promise<void> {
 
   await initHavokPhysics(scene);
 
+  // Self-hosted procedural PBR IBL environment cubemap (zero external CDN .env requests)
+  const iblTex = createProceduralTacticalIbl(scene, 0.46);
+
+  // Preload all Blender-edited, Meshopt+WebP compressed Sketchfab GLBs from public/assets/
+  const assets = new TacticalAssetRegistry(scene);
+  const preloadList = [
+    ...WEAPON_IDS.map((wid) => `weapons/${wid}.glb`),
+    'viewmodel/fp_gloves.glb',
+    'operators/op_attacker_base.glb',
+    'operators/op_defender_base.glb',
+    'operators/tactical_anims.glb',
+    'props/prop_extinguisher.glb',
+    'props/prop_extinguisher_fractured.glb',
+    'props/prop_office_chair.glb',
+    'props/prop_office_chair_fractured.glb',
+    'props/prop_monitor.glb',
+    'props/prop_monitor_fractured.glb',
+    'props/prop_crate.glb',
+    'props/prop_crate_fractured.glb',
+    'props/prop_cctv.glb',
+    'props/prop_cctv_fractured.glb',
+    'props/prop_jersey_barrier.glb',
+    'props/prop_ceiling_light.glb',
+    'props/prop_ceiling_light_fractured.glb',
+  ];
+  await assets.preload(preloadList);
+  await TacticalOperatorRig.initSharedAnimationLibrary(scene, assets);
+
   const audio = new TacticalAudio();
   audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
-  // Build M1/M2 Tactical CQB Firing Range + 2-Story Killhouse Destruction Wing
-  const range = buildFiringRange(scene);
+  // Build M1/M2/M3 Tactical CQB Firing Range + 2-Story Killhouse Destruction Wing with edited GLB props & rigged operators
+  const range = buildFiringRange(scene, assets);
 
   // Havok PhysicsCharacterController FPS rig + depth-cleared viewmodel camera
   const fps = new FpsController(scene, canvas, range.spawnFootPos, settings);
@@ -224,7 +302,7 @@ async function bootstrapSuperstrike(): Promise<void> {
     ...WEAPONS.m4_cqb.defaultAttachments,
   };
 
-  const viewmodel = new FirstPersonViewmodel(scene, fps.viewmodelCamera, initialLoadout);
+  const viewmodel = new FirstPersonViewmodel(scene, fps.viewmodelCamera, initialLoadout, assets);
   const casings = new ShellCasingSystem(scene, (isShotgun) => audio.playShellClink(isShotgun));
   const weapon = new WeaponController(
     scene,
@@ -489,11 +567,101 @@ async function bootstrapSuperstrike(): Promise<void> {
     liveGrenades: explosives.getLiveGrenadeCount(),
   });
 
+  const getAssetPipelineReport = (): AssetPipelineReport => {
+    const editedProps = range.killhouse.clutterProps.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      usingEditedGlb: p.isUsingEditedGlb(),
+      lodCount: p.getLodCount(),
+      fractured: p.isFractured(),
+    }));
+    const cctvProps = range.killhouse.cctvProps.map((c) => ({
+      id: c.id,
+      intact: c.isIntact(),
+      usingEditedGlb: c.isUsingEditedGlb(),
+      lodCount: c.getLodCount(),
+    }));
+    const shootableLightProps = range.killhouse.shootableLights.map((l) => ({
+      id: l.id,
+      intact: l.isIntact(),
+      usingEditedGlb: l.isUsingEditedGlb(),
+      lodCount: l.getLodCount(),
+    }));
+    const jerseyLodCount = range.editedStaticProps[0]?.lodCount ?? 0;
+
+    const findClutterKind = (kind: string) => editedProps.find((p) => p.kind === kind);
+    const propTypeLodAudit = [
+      {
+        propType: 'prop_extinguisher',
+        usingEditedGlb: Boolean(findClutterKind('extinguisher')?.usingEditedGlb),
+        lodCount: findClutterKind('extinguisher')?.lodCount ?? 0,
+      },
+      {
+        propType: 'prop_office_chair',
+        usingEditedGlb: Boolean(findClutterKind('office_chair')?.usingEditedGlb),
+        lodCount: findClutterKind('office_chair')?.lodCount ?? 0,
+      },
+      {
+        propType: 'prop_monitor',
+        usingEditedGlb: Boolean(findClutterKind('monitor')?.usingEditedGlb),
+        lodCount: findClutterKind('monitor')?.lodCount ?? 0,
+      },
+      {
+        propType: 'prop_crate',
+        usingEditedGlb: Boolean(findClutterKind('crate')?.usingEditedGlb),
+        lodCount: findClutterKind('crate')?.lodCount ?? 0,
+      },
+      {
+        propType: 'prop_jersey_barrier',
+        usingEditedGlb: range.editedStaticProps.length > 0,
+        lodCount: jerseyLodCount,
+      },
+      {
+        propType: 'prop_cctv',
+        usingEditedGlb: Boolean(cctvProps[0]?.usingEditedGlb),
+        lodCount: cctvProps[0]?.lodCount ?? 0,
+      },
+      {
+        propType: 'prop_ceiling_light',
+        usingEditedGlb: Boolean(shootableLightProps[0]?.usingEditedGlb),
+        lodCount: shootableLightProps[0]?.lodCount ?? 0,
+      },
+    ];
+
+    return {
+      assets: assets.getTelemetry(),
+      iblActive: scene.environmentTexture !== null,
+      iblName: iblTex.name,
+      iblIntensity: scene.environmentIntensity,
+      viewmodelSurgery: viewmodel.getSurgeryAudit(),
+      operatorRigs: range.operatorRigs.map((r) => r.getTelemetry()),
+      editedProps,
+      cctvProps,
+      shootableLightProps,
+      propTypeLodAudit,
+      staticPropLods: range.editedStaticProps.reduce((acc, p) => acc + p.lodCount, 0),
+      shadersPrewarmed: true,
+      scaleSettings: {
+        renderScale: engineCtx.scaleSettings.renderScale,
+        dynamicResolution: engineCtx.scaleSettings.dynamicResolution,
+        maxEffectiveDpr: engineCtx.scaleSettings.maxEffectiveDpr,
+      },
+    };
+  };
+
   window.__SUPERSTRIKE__ = {
-    milestone: 'M2',
+    milestone: 'M3',
     ready: true,
     havokActive: scene.getPhysicsEngine() !== null,
     getTelemetry: () => telemetry.getSnapshot(),
+    getAssetPipelineReport,
+    setOperatorAnimState: (dummyId: string, state: OperatorAnimState) => {
+      const rig = range.operatorRigs.find((r) => r.id === dummyId);
+      if (!rig) return false;
+      rig.playState(state, true);
+      return true;
+    },
+    setSuppressEngageHint: (suppress: boolean) => hud.setSuppressEngageHint(suppress),
     getPlayerState: () => fps.getState(),
     getWeaponState: () => weapon.getHudSnapshot(),
     getExplosivesState: () => explosives.getHudState(),
@@ -597,7 +765,7 @@ async function bootstrapSuperstrike(): Promise<void> {
 
   engine.runRenderLoop(() => {
     const frameMs = telemetry.tick();
-    const dtSec = Math.min(0.05, frameMs * 0.001);
+    const dtSec = Math.min(0.066, frameMs * 0.001);
     accumulator += dtSec;
 
     const simStart = performance.now();

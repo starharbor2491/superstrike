@@ -49,7 +49,7 @@ export async function createTacticalFrameGraph(
     worldCamera,
     viewmodelCamera,
     shadowLight,
-    shadowMapSize = 2048,
+    shadowMapSize = 1024,
     getShadowCasters,
     clearColor = new Color4(0.06, 0.08, 0.11, 1.0),
     msaaSamples = 1,
@@ -120,9 +120,10 @@ export async function createTacticalFrameGraph(
       shadowTask.camera = currentWorldCamera;
       shadowTask.mapSize = shadowMapSize;
       shadowTask.filter = ShadowGenerator.FILTER_PCF;
-      shadowTask.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-      shadowTask.bias = 0.0038;
-      shadowTask.normalBias = 0.082;
+      shadowTask.filteringQuality = ShadowGenerator.QUALITY_LOW;
+      shadowTask.bias = 0.0007;
+      shadowTask.normalBias = 0.016;
+      shadowTask.darkness = 0.25;
       shadowTask.objectList = shadowList;
       fg.addTask(shadowTask);
     }

@@ -79,3 +79,30 @@
   - Telemetry: `rightHanded: true`, `frameGraphActive: true`, `clusteredLightsCount: 12`, `effectiveDpr: 1`, `drawCalls: 195` (`<= 220`), `cpuSimAvgMs: 1.514ms` (`< 8.0ms`), `cpuSimP99Ms: 8.2ms` (`< 12.0ms`, `cpuSimMaxMs: 11.1ms`), `gcSpikeCountOver16ms: 0`, `nanTransformCount: 0`, `0` console/page/shader errors, 720p HUD non-overlap PASS (`overlapsLeft: false, overlapsRight: false`).
   - All 9 screenshots (`01` through `09`) individually audited `PASS` by Blind Critic #2 Pass 2.
 - **Git Tag:** `m2-destruction`
+
+---
+
+## 2026-12-20 — Milestone 3 Certified (`m3-assets` — Sketchfab Asset Surgery, AnimatorAvatar Retargeting & PBR Lighting)
+
+### Systems & Pipeline Shipped
+- **Automated Sketchfab Asset Surgery Pipeline (`scripts/assets/`):**
+  - `catalog.json`, `search_sketchfab.mjs`, `download_sketchfab.mjs`, `blender_weapon_surgery.py`, `blender_operator_rig.py`, `blender_prop_surgery.py`, `optimize_glb.mjs`, `update_credits.mjs`.
+  - Sourced **22 verified CC-BY Sketchfab assets** (12 firearms, 2 rigged 3P operators `op_attacker_base` / `op_defender_base`, 1 1P tactical gloves/sleeves `fp_gloves`, 7 tactical props with intact + fractured variants & 3 LOD tiers + convex Havok hulls) + authored 1 in-house 7-clip tactical animation library (`tactical_anims.glb`) -> **29 compressed Meshopt + WebP self-hosted GLBs** (`60.01 MB -> 4.71 MB total`, zero external runtime URLs, complete attribution in `CREDITS.md`).
+- **Weapon Surgery & 1P Viewmodel (`src/weapons/viewmodel.ts`, `scripts/assets/blender_weapon_surgery.py`):**
+  - All 12 firearms aligned to right-handed `-Z` forward with top rail `Z = 0.036m`, 8 named child sockets (`bolt_carrier`, `charging_handle`, `magazine`, `trigger`, `muzzle_socket`, `ejection_port`, `optic_rail_socket`, `underbarrel_socket`), calibrated L/R hand grip sockets, matte parkerized micro-grain PBR calibration, watertight chamfered EOTech Holo 1x hood, monolithic Trijicon TA51 ACOG 2.5x riser, and seamless 10-ring lofted 1P gloved sleeves (`fp_gloves.glb`) rendered in a depth-cleared Frame Graph pass.
+- **Babylon.js 9 `AnimatorAvatar` Retargeting & Armed 3P Operators (`src/operators/operatorRig.ts`, `scripts/assets/blender_operator_rig.py`):**
+  - Standardized 66-bone canonical humanoid rigs (1.80m metric scale, 4-bone normalized skin weights) retargeting 7 tactical clips (`idle`, `walk`, `sprint`, `crouch`, `prone`, `lean_left`, `ads`) with curled gripping fingers and real mounted 3P edited firearms (`m4_cqb.glb` / `ak_tac.glb`).
+- **Edited Props, Fractured Swaps, Contact AO & Procedural IBL (`src/engine/assetLoader.ts`, `src/engine/environmentIbl.ts`, `src/engine/contactShadow.ts`, `src/destruction/propAssetHelper.ts`, `src/destruction/ragdoll.ts`):**
+  - All 7 edited prop types (`extinguisher`, `office_chair`, `monitor`, `crate`, `jersey_barrier`, `cctv`, `ceiling_light`) load 3 LOD tiers (`LOD0/LOD1/LOD2`), convex Havok colliders, grounded Contact-AO quads, and instant fractured GLB mesh swaps on destruction (plus per-team matte sculpted tactical Havok ragdolls).
+  - Added procedural CQB environment IBL (`procedural_tactical_cqb_ibl`), shader pre-warming at load, and verified Mac M4/M5 Retina DPR clamping (`<= 1.25x`), Render Scale slider (`0.5x–1.5x`), and Dynamic Resolution toggle.
+
+### Blind Critic #3 Iterative Audit Trail (Pass 1 → Pass 8)
+- **Passes 1–4 (`FAIL`):** Resolved raw Sketchfab junk geometry (laser beams, floating spheres, static iron sights blocking optics), inverted 1P glove wrist-loft geometry, floating Vector .45 / SMG-11 optics, unlit Red Dot 1x glow, clipped ceiling-light halo box, darkroom office chair ghosting / crate-extinguisher overlap, and upward CCTV droop.
+- **Pass 5 (`FAIL` — 2 P0, 4 P1):** Resolved `sasg_auto` over-aggressive sight-trim amputation (`4,824 tris`, `0.84m`), `m4_cqb` floating handguard side-rail bars (octagonal solid RIS shroud + coaxial flash hider), `mp7_sd` integrated folding foregrip socket, `operatorRig.ts` line 389 finger-track stripping + 3P rifle scaling, and `scar_h` ACOG perspective clearance + coaxial compensator.
+- **Pass 6 (`FAIL` — 1 P0, 2 P1):** Resolved `m4_cqb` ADS near-plane slicing (`minZ = 0.006`, unclipped eye relief), watertight overlapped Holographic 1x hood corner gussets, monolithic TA51 ACOG riser, CO2 canister tracking, and matte per-team sculpted tactical ragdolls.
+- **Pass 7 (`FAIL` — 1 P0, 1 P1):** Rebuilt `m4_cqb` rear upper receiver via whole-face surgery (eliminating extracted open-dustcover slivers & vertex-pinch artifacts) with flush Mil-Spec flat-top rail, cylindrical buffer tube, flush T-latch charging handle, and linear `0.048` (~25% sRGB) matte parkerized charcoal calibration matching the entire 12-weapon armory.
+- **Pass 8 (`VERDICT: PASS` — 0 P0, 0 P1, 25/25 Screenshots PASS):**
+  - `npm run typecheck`: `EXIT=0` | `npm run build`: `EXIT=0` (`2.67s`) | `npm run verify:dist`: `EXIT=0` (`39 files, 13.24 MB`, max file `3.90 MiB`) | `npm run test:unit`: `13/13 PASS` | `tests/m3-assets.spec.ts`: `1 passed`.
+  - Telemetry: `consoleErrors: 0`, `consoleWarnings: 0`, `pageErrors: 0`, `nanTransformCount: 0`, `rightHanded: true`, `frameGraphActive: true`, `havokActive: true`, `loadedGlbCount: 29`, `failedGlbCount: 0`, `externalRequestsCount: 0`, `iblActive: true`, `adsParallaxAudit.errorPx: 0.256`, `adsTurnRatioAudit: 0.4000 / 0.4000 (error 0)`, `drawCalls: 207 (<= 220)`, `cpuSimAvgMs: 0.892ms`, `cpuSimP99Ms: 6.0ms`, `cpuSimMaxMs: 8.9ms`, `gcSpikeCountOver16ms: 0`, `retina2xClamped: 1.25`, `clusteredLightsCount: 12`, `shadersPrewarmedAtLoad: true`.
+- **Git Tag:** `m3-assets`
+

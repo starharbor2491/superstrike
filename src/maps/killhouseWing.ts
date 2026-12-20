@@ -11,6 +11,8 @@ import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugi
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 
 import type { InteriorLightSpec, TacticalLightingRig } from '../engine/lighting';
+import type { TacticalAssetRegistry } from '../engine/assetLoader';
+import { createContactAoQuad } from '../engine/contactShadow';
 import { CollisionLayer } from '../engine/physics';
 import type { VaultZone } from '../player/fpsController';
 import { DestructionDebrisPool } from '../destruction/debrisPool';
@@ -20,6 +22,7 @@ import { DoorBarricade } from '../destruction/barricade';
 import {
   DynamicClutterProp,
   ShatterableGlassPane,
+  ShootableCctvProp,
   ShootableLightFixture,
 } from '../destruction/worldPhysics';
 import type { SurfaceMaterialId } from '../destruction/materials';
@@ -33,6 +36,7 @@ export interface KillhouseWing {
   glassPanes: ShatterableGlassPane[];
   clutterProps: DynamicClutterProp[];
   shootableLights: ShootableLightFixture[];
+  cctvProps: ShootableCctvProp[];
   lightSpecs: InteriorLightSpec[];
   shadowCasters: AbstractMesh[];
   /** Call once lightingRig is created to bind shootable fixtures to real ClusteredLightContainer lights. */
@@ -45,11 +49,14 @@ export interface KillhouseWing {
 }
 
 /**
- * Builds the M2 2-Story CQB Destruction Killhouse Wing in the open East-North bay
+ * Builds the M2/M3 2-Story CQB Destruction Killhouse Wing in the open East-North bay
  * (`X = [4.88..13.72], Z = [-17.88..-30.12]`), preserving 100% of M1 Firing Range lanes.
  * All static walls/slabs are batched into 1 draw call per material to keep total draw calls <= 220.
  */
-export function buildKillhouseWing(scene: Scene): KillhouseWing {
+export function buildKillhouseWing(
+  scene: Scene,
+  assetRegistry?: TacticalAssetRegistry,
+): KillhouseWing {
   const debris = new DestructionDebrisPool(scene);
   const aggregates: PhysicsAggregate[] = [];
   const disposableMeshes: AbstractMesh[] = [];
@@ -359,10 +366,18 @@ export function buildKillhouseWing(scene: Scene): KillhouseWing {
     }
   }
 
-  // Merge Darkroom Office interior visual boxes into dedicated sun-excluded batches
+  // Merge Darkroom Office interior visual boxes into dedicated sun-excluded & low-IBL batches
   let officeBatchId = 0;
   for (const [mat, list] of officeBuckets.entries()) {
+    let darkMat: PBRMaterial | StandardMaterial = mat;
+    if (mat instanceof PBRMaterial) {
+      darkMat = mat.clone(`${mat.name}_darkroom_${officeBatchId}`);
+      darkMat.environmentIntensity = 0.08;
+      darkMat.usePhysicalLightFalloff = false;
+      disposableMats.push(darkMat);
+    }
     if (list.length === 1) {
+      list[0].material = darkMat;
       list[0].receiveShadows = true;
       list[0].isPickable = false;
       list[0].metadata = { isWorldCollider: false };
@@ -372,7 +387,7 @@ export function buildKillhouseWing(scene: Scene): KillhouseWing {
       const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
       if (merged) {
         merged.name = `kh_office_batch_${officeBatchId++}`;
-        merged.material = mat;
+        merged.material = darkMat;
         merged.receiveShadows = true;
         merged.isPickable = false;
         merged.metadata = { isWorldCollider: false };
@@ -455,37 +470,79 @@ export function buildKillhouseWing(scene: Scene): KillhouseWing {
   });
   const glassPanes = [glassPartition];
 
-  // Dynamic Havok Clutter & Rupturable CO2 Extinguisher inside Room B North Office
+  // Dynamic Havok Clutter & Rupturable CO2 Extinguisher inside Room B North Office (edited Sketchfab LOD0/1/2 + fractured GLBs)
   const clutterProps: DynamicClutterProp[] = [
     new DynamicClutterProp(scene, debris, {
       id: 'office_chair_1',
       kind: 'office_chair',
-      position: new Vector3(10.55, 0.44, -27.20),
+      position: new Vector3(10.55, 0.48, -27.20),
       yawRad: Math.PI * 0.5,
+      assetRegistry,
+      darkroomMode: true,
     }),
     new DynamicClutterProp(scene, debris, {
       id: 'monitor_1',
       kind: 'monitor',
-      position: new Vector3(11.75, 0.94, -27.20),
-      yawRad: -Math.PI * 0.5,
+      position: new Vector3(11.75, 0.98, -27.20),
+      yawRad: Math.PI * 0.60,
+      assetRegistry,
+      darkroomMode: true,
     }),
     new DynamicClutterProp(scene, debris, {
       id: 'crate_1',
       kind: 'crate',
-      position: new Vector3(10.85, 0.20, -28.60),
-      yawRad: 0.2,
+      position: new Vector3(9.95, 0.16, -29.35),
+      yawRad: Math.PI * 0.5,
+      assetRegistry,
+      darkroomMode: true,
     }),
     new DynamicClutterProp(scene, debris, {
       id: 'crate_2',
       kind: 'crate',
-      position: new Vector3(12.30, 0.20, -28.50),
-      yawRad: -0.35,
+      position: new Vector3(12.40, 0.16, -29.35),
+      yawRad: Math.PI * 0.5,
+      assetRegistry,
+      darkroomMode: true,
     }),
     new DynamicClutterProp(scene, debris, {
       id: 'extinguisher_1',
       kind: 'extinguisher',
-      position: new Vector3(11.30, 1.06, -27.42),
-      yawRad: 0,
+      position: new Vector3(11.35, 0.30, -28.30),
+      yawRad: 0.45,
+      assetRegistry,
+      darkroomMode: true,
+    }),
+  ];
+
+  // Add contact-AO ground occlusion discs beneath desk, chair, crates, monitor stand & floor extinguisher!
+  const deskAo = createContactAoQuad(scene, 'kh_desk_ao', { width: 1.75, depth: 1.15, x: 11.80, y: 0.012, z: -27.20 });
+  const chairAo = createContactAoQuad(scene, 'kh_chair_ao', { width: 0.85, depth: 0.85, x: 10.55, y: 0.012, z: -27.20 });
+  const monitorAo = createContactAoQuad(scene, 'kh_monitor_ao', { width: 0.56, depth: 0.38, x: 11.75, y: 0.764, z: -27.20 });
+  const crate1Ao = createContactAoQuad(scene, 'kh_crate1_ao', { width: 1.48, depth: 0.56, x: 9.95, y: 0.012, z: -29.35 });
+  const crate2Ao = createContactAoQuad(scene, 'kh_crate2_ao', { width: 1.48, depth: 0.56, x: 12.40, y: 0.012, z: -29.35 });
+  const extAo = createContactAoQuad(scene, 'kh_ext_ao', { width: 0.44, depth: 0.44, x: 11.35, y: 0.012, z: -28.30 });
+  clutterProps[0].setContactAoMesh(chairAo);
+  clutterProps[1].setContactAoMesh(monitorAo);
+  clutterProps[2].setContactAoMesh(crate1Ao);
+  clutterProps[3].setContactAoMesh(crate2Ao);
+  clutterProps[4].setContactAoMesh(extAo);
+  disposableMeshes.push(deskAo, chairAo, monitorAo, crate1Ao, crate2Ao, extAo);
+
+  // Shootable edited Sketchfab CCTV Surveillance Cameras — steel wall-mount flange bolted 100% flush onto concrete walls!
+  const cctvProps: ShootableCctvProp[] = [
+    new ShootableCctvProp(scene, debris, {
+      id: 'cctv_killhouse_hall',
+      position: new Vector3(5.125, 2.48, -18.55),
+      yawRad: Math.PI * 0.5,
+      pitchRad: 0.0,
+      assetRegistry,
+    }),
+    new ShootableCctvProp(scene, debris, {
+      id: 'cctv_range_east',
+      position: new Vector3(4.875, 3.55, -18.80),
+      yawRad: -Math.PI * 0.5,
+      pitchRad: 0.0,
+      assetRegistry,
     }),
   ];
 
@@ -532,15 +589,18 @@ export function buildKillhouseWing(scene: Scene): KillhouseWing {
       lightId: 'killhouse_darkroom_light',
       position: new Vector3(11.15, 2.81, -27.35),
       color: new Color3(1.0, 0.96, 0.86),
+      assetRegistry,
     });
     shootableLights.push(lamp);
 
-    // Exclude enclosed indoor Darkroom Office walls, ceiling, floor pad, desk, and clutter props
+    // Exclude enclosed indoor Darkroom Office walls, ceiling, floor pad, desk, and edited GLB clutter props
     // from the outdoor directional sunLight so shooting out the ceiling lamp produces true darkroom contrast!
     const excluded = lightingRig.sunLight.excludedMeshes;
     for (const m of officeInteriorMeshes) excluded.push(m);
-    for (const prop of clutterProps) excluded.push(prop.mesh);
-    excluded.push(lamp.housingMesh);
+    for (const prop of clutterProps) {
+      for (const pm of prop.getAllVisualMeshes()) excluded.push(pm);
+    }
+    for (const lm of lamp.getAllMeshes()) excluded.push(lm);
   };
 
   const getDynamicVaultZones = (): VaultZone[] => {
@@ -561,6 +621,7 @@ export function buildKillhouseWing(scene: Scene): KillhouseWing {
     glassPanes,
     clutterProps,
     shootableLights,
+    cctvProps,
     lightSpecs,
     shadowCasters,
     bindShootableLights,
@@ -582,6 +643,7 @@ export function buildKillhouseWing(scene: Scene): KillhouseWing {
       for (const g of glassPanes) g.dispose();
       for (const p of clutterProps) p.dispose();
       for (const l of shootableLights) l.dispose();
+      for (const c of cctvProps) c.dispose();
       debris.dispose();
       for (const agg of aggregates) agg.dispose();
       for (const m of disposableMeshes) m.dispose();

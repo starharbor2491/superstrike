@@ -223,7 +223,7 @@ export class FpsController {
     this.camera.rotationQuaternion = Quaternion.Identity();
 
     this.viewmodelCamera = new FreeCamera('fps_viewmodel_camera', Vector3.Zero(), scene);
-    this.viewmodelCamera.minZ = 0.015;
+    this.viewmodelCamera.minZ = 0.006;
     this.viewmodelCamera.maxZ = 2.5;
     this.viewmodelCamera.fov = (56 * Math.PI) / 180;
     this.viewmodelCamera.rotationQuaternion = Quaternion.Identity();

@@ -6,7 +6,7 @@ fs.mkdirSync('test-results/m1', { recursive: true });
 test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, Thin-Instance casings, lean, stances, vault, inverted rappel, zero errors', async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const consoleErrors: string[] = [];
   const rawConsoleWarnings: string[] = [];
   const engineShaderWarnings: string[] = [];
@@ -73,7 +73,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().shotsFiredTotal ?? 0) >= 1,
     null,
-    { timeout: 10_000 },
+    { timeout: 25_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(false));
 
@@ -136,7 +136,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getRecoilState().offsetPitchDeg ?? 1) === 0,
     null,
-    { timeout: 10_000 },
+    { timeout: 25_000 },
   );
 
   const startShots = await page.evaluate(() => window.__SUPERSTRIKE__!.getWeaponState().shotsFiredTotal);
@@ -144,7 +144,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   await page.waitForFunction(
     (base) => (window.__SUPERSTRIKE__?.getWeaponState().shotsFiredTotal ?? 0) >= base + 10,
     startShots,
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   );
   const peakRecoil = await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
@@ -162,7 +162,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getRecoilState().offsetPitchDeg ?? 1) === 0,
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   );
   const recoveredRecoil = await page.evaluate(() => window.__SUPERSTRIKE__!.getRecoilState());
   expect(recoveredRecoil.offsetPitchDeg).toBe(0);

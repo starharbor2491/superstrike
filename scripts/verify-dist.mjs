@@ -59,5 +59,13 @@ if (!fs.existsSync(path.join(DIST_DIR, 'wasm/HavokPhysics.wasm'))) {
   console.error('FAIL: dist/wasm/HavokPhysics.wasm missing from static bundle');
   process.exit(1);
 }
+if (!fs.existsSync(path.join(DIST_DIR, 'wasm/meshopt_decoder.js'))) {
+  console.error('FAIL: dist/wasm/meshopt_decoder.js missing from static bundle');
+  process.exit(1);
+}
+if (!fs.existsSync(path.join(DIST_DIR, 'assets/weapons/m4_cqb.glb'))) {
+  console.error('FAIL: edited GLB assets missing from dist/assets/');
+  process.exit(1);
+}
 
-console.log('PASS: GitHub Pages bundle limits and static WASM asset verified.');
+console.log('PASS: GitHub Pages bundle limits, static WASM decoders, and self-hosted GLB assets verified.');

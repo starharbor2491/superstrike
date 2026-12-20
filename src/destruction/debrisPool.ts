@@ -136,37 +136,51 @@ export class DestructionDebrisPool {
     woodMat.usePhysicalLightFalloff = false;
 
     const glassMat = new PBRMaterial('debris_glass_mat', scene);
-    glassMat.albedoColor = new Color3(0.74, 0.90, 0.98);
-    glassMat.roughness = 0.08;
-    glassMat.metallic = 0.15;
-    glassMat.alpha = 0.72;
+    glassMat.albedoColor = new Color3(0.56, 0.68, 0.76);
+    glassMat.roughness = 0.14;
+    glassMat.metallic = 0.22;
+    glassMat.alpha = 0.54;
     glassMat.usePhysicalLightFalloff = false;
 
     const sparkMat = new StandardMaterial('debris_spark_mat', scene);
     sparkMat.emissiveColor = new Color3(1.0, 0.76, 0.26);
     sparkMat.disableLighting = true;
 
+    // Jagged beveled triangular shard mesh for realistic shattered glass (replaces flat square cards!)
+    const glassShard = MeshBuilder.CreateCylinder(
+      'debris_glass_pool',
+      {
+        diameterTop: 0.004,
+        diameterBottom: 0.036,
+        height: 0.044,
+        tessellation: 3,
+      },
+      scene,
+    );
+    glassShard.scaling.set(1.0, 1.0, 0.24);
+    glassShard.bakeCurrentTransformIntoVertices();
+
     this.channels = {
       drywall: this.createChannel(
-        MeshBuilder.CreateBox('debris_drywall_pool', { width: 0.075, height: 0.055, depth: 0.028 }, scene),
+        MeshBuilder.CreateBox('debris_drywall_pool', { width: 0.048, height: 0.036, depth: 0.020 }, scene),
         drywallMat,
         -12.5,
         0.22,
       ),
       wood: this.createChannel(
-        MeshBuilder.CreateBox('debris_wood_pool', { width: 0.13, height: 0.026, depth: 0.016 }, scene),
+        MeshBuilder.CreateBox('debris_wood_pool', { width: 0.095, height: 0.018, depth: 0.012 }, scene),
         woodMat,
         -12.0,
         0.30,
       ),
       glass: this.createChannel(
-        MeshBuilder.CreateBox('debris_glass_pool', { width: 0.09, height: 0.08, depth: 0.009 }, scene),
+        glassShard,
         glassMat,
         -11.5,
         0.38,
       ),
       spark: this.createChannel(
-        MeshBuilder.CreateBox('debris_spark_pool', { width: 0.014, height: 0.014, depth: 0.085 }, scene),
+        MeshBuilder.CreateBox('debris_spark_pool', { width: 0.011, height: 0.011, depth: 0.068 }, scene),
         sparkMat,
         -9.5,
         0.48,
@@ -183,12 +197,12 @@ export class DestructionDebrisPool {
       mat.opacityTexture = this.smokeTex;
       mat.emissiveTexture = this.smokeTex;
       mat.useAlphaFromDiffuseTexture = true;
-      mat.diffuseColor = new Color3(0.66, 0.72, 0.78);
-      mat.emissiveColor = new Color3(0.24, 0.28, 0.33);
+      mat.diffuseColor = new Color3(0.56, 0.64, 0.72);
+      mat.emissiveColor = new Color3(0.11, 0.14, 0.18);
       mat.specularColor = Color3.Black();
       mat.backFaceCulling = false;
       mat.disableDepthWrite = true;
-      mat.alpha = 0.88;
+      mat.alpha = 0.44;
 
       const meshes: Mesh[] = [];
       const offsets: Vector3[] = [];
@@ -359,25 +373,25 @@ export class DestructionDebrisPool {
 
     slot.active = true;
     slot.rootPos.copyFrom(origin);
-    // Strictly clamp cloud crown well below 2.91m ceiling so it never clips ceiling or hides overhead lamps
-    slot.maxCeilingY = Math.min(origin.y + 1.02, 1.98);
+    // Keep CO2/smoke plume low-lying & realistic without overdrawing adjacent chairs into ghosting
+    slot.maxCeilingY = Math.min(origin.y + 0.72, 1.48);
     slot.age = 0;
     slot.duration = duration;
-    slot.mat.diffuseColor.set(tint[0] * 0.78, tint[1] * 0.80, tint[2] * 0.84);
-    slot.mat.emissiveColor.set(tint[0] * 0.26, tint[1] * 0.28, tint[2] * 0.32);
-    slot.mat.alpha = 0.88;
+    slot.mat.diffuseColor.set(tint[0] * 0.76, tint[1] * 0.78, tint[2] * 0.82);
+    slot.mat.emissiveColor.set(tint[0] * 0.20, tint[1] * 0.22, tint[2] * 0.26);
+    slot.mat.alpha = 0.48;
 
-    const r = Math.min(1.55, Math.max(0.85, radius));
+    const r = Math.min(0.95, Math.max(0.58, radius * 0.68));
     const puffLayout: ReadonlyArray<[number, number, number, number]> = [
-      [0.0, 0.16, 0.0, r * 1.18],
-      [-0.58 * r, 0.14, 0.32 * r, r * 1.06],
-      [0.62 * r, 0.18, -0.28 * r, r * 1.04],
-      [-0.36 * r, 0.12, -0.52 * r, r * 0.98],
-      [0.44 * r, 0.15, 0.48 * r, r * 0.96],
-      [-0.22 * r, 0.56, 0.18 * r, r * 0.94],
-      [0.26 * r, 0.58, -0.16 * r, r * 0.92],
-      [0.04 * r, 0.74, 0.05 * r, r * 0.84],
-      [-0.68 * r, 0.36, -0.06 * r, r * 0.88],
+      [0.0, 0.14, 0.0, r * 0.96],
+      [-0.46 * r, 0.12, 0.24 * r, r * 0.86],
+      [0.48 * r, 0.15, -0.22 * r, r * 0.84],
+      [-0.28 * r, 0.10, -0.40 * r, r * 0.80],
+      [0.36 * r, 0.12, 0.36 * r, r * 0.78],
+      [-0.18 * r, 0.38, 0.14 * r, r * 0.76],
+      [0.20 * r, 0.40, -0.12 * r, r * 0.74],
+      [0.04 * r, 0.52, 0.04 * r, r * 0.68],
+      [-0.48 * r, 0.26, -0.04 * r, r * 0.70],
     ];
 
     for (let i = 0; i < slot.meshes.length; i++) {
