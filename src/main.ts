@@ -27,6 +27,8 @@ import { computeBallisticDamage, computeWeaponTtk, stepFireClock } from './weapo
 import { TacticalAudio } from './audio/weaponAudio';
 import { buildFiringRange } from './maps/firingRange';
 import { RangeHud } from './ui/rangeHud';
+import { ExplosivesSystem, type ExplosivesHudState } from './destruction/explosives';
+import { prewarmRagdollResources } from './destruction/ragdoll';
 
 export interface BallisticsAuditReport {
   fireRateFrameIndependence: Array<{
@@ -54,6 +56,65 @@ export interface BallisticsAuditReport {
   }>;
 }
 
+export interface DestructionStateSnapshot {
+  softWalls: Array<{
+    id: string;
+    reinforced: boolean;
+    intactDrywallRatio: number;
+    intactStuds: number;
+    openness: number;
+    walkableBreach: boolean;
+  }>;
+  barricades: Array<{
+    id: string;
+    intactSegments: number;
+    openness: number;
+    vaultable: boolean;
+    collapsed: boolean;
+  }>;
+  verticalFloors: Array<{
+    id: string;
+    intactRatio: number;
+  }>;
+  ceilingHatches: Array<{
+    id: string;
+    reinforced: boolean;
+    destroyed: boolean;
+  }>;
+  glassPanes: Array<{
+    id: string;
+    shattered: boolean;
+  }>;
+  clutterProps: Array<{
+    id: string;
+    kind: string;
+    position: [number, number, number];
+    displacementFromStart: number;
+    ruptured: boolean;
+  }>;
+  shootableLights: Array<{
+    id: string;
+    lightId: string;
+    intact: boolean;
+    lightEnabled: boolean;
+  }>;
+  ragdolls: Array<{
+    id: string;
+    bodyCount: number;
+    constraintCount: number;
+    headPos: [number, number, number];
+    torsoPos: [number, number, number];
+    age: number;
+  }>;
+  debris: {
+    usesThinInstances: boolean;
+    activeDebris: number;
+    activeSmokePlumes: number;
+  };
+  explosionsTriggered: number;
+  liveGrenades: number;
+}
+
 export interface SuperstrikeDebugHandle {
   milestone: string;
   ready: boolean;
@@ -61,6 +122,8 @@ export interface SuperstrikeDebugHandle {
   getTelemetry: () => TelemetrySnapshot;
   getPlayerState: () => FpsControllerState;
   getWeaponState: () => WeaponHudSnapshot;
+  getExplosivesState: () => ExplosivesHudState;
+  getDestructionState: () => DestructionStateSnapshot;
   getRecoilState: () => {
     offsetPitchDeg: number;
     offsetYawDeg: number;
@@ -91,6 +154,13 @@ export interface SuperstrikeDebugHandle {
   setAds: (active: boolean) => void;
   setTrigger: (down: boolean) => void;
   startReload: () => boolean;
+  performMelee: (force?: boolean) => { hit: boolean; kind: string; detail?: string };
+  throwFrag: (fuseRemaining?: number, throwSpeed?: number) => boolean;
+  throwImpact: (throwSpeed?: number) => boolean;
+  useBreachCharge: () => { ok: boolean; action: string };
+  useThermite: () => { ok: boolean; action: string };
+  deployWallReinforcement: (wallId: string) => boolean;
+  deployHatchReinforcement: (hatchId: string) => boolean;
   tryVaultOrRappel: () => boolean;
   toggleRappelInvert: () => boolean;
   teleportFoot: (x: number, y: number, z: number, yawRad?: number, pitchRad?: number) => void;
@@ -109,7 +179,7 @@ declare global {
   }
 }
 
-async function bootstrapM1FiringRange(): Promise<void> {
+async function bootstrapSuperstrike(): Promise<void> {
   const canvas = document.getElementById('render-canvas') as HTMLCanvasElement | null;
   const hudRoot = document.getElementById('hud-root');
   const uiRoot = document.getElementById('ui-root');
@@ -136,14 +206,18 @@ async function bootstrapM1FiringRange(): Promise<void> {
   const audio = new TacticalAudio();
   audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
-  // Build M1 Tactical CQB Firing Range
+  // Build M1/M2 Tactical CQB Firing Range + 2-Story Killhouse Destruction Wing
   const range = buildFiringRange(scene);
 
   // Havok PhysicsCharacterController FPS rig + depth-cleared viewmodel camera
   const fps = new FpsController(scene, canvas, range.spawnFootPos, settings);
-  fps.setVaultZones(range.vaultZones);
+  fps.setVaultZones(range.getActiveVaultZones());
   fps.setRappelZones(range.rappelZones);
   fps.onFootstep = (vol) => audio.playFootstep(vol);
+
+  range.killhouse.onVaultZonesChanged = () => {
+    fps.setVaultZones(range.getActiveVaultZones());
+  };
 
   const initialLoadout: WeaponLoadout = {
     weaponId: 'm4_cqb',
@@ -171,7 +245,30 @@ async function bootstrapM1FiringRange(): Promise<void> {
   for (const caster of range.shadowCasters) {
     lightingRig.addShadowCaster(caster);
   }
+  range.killhouse.bindShootableLights(lightingRig);
   lightingRig.enforceClusteredMaterialCompatibility();
+
+  // Tactical Explosives & Breaching Manager (Frag, Impact, Soft Breach, Hard Breacher Thermite)
+  const explosives = new ExplosivesSystem(
+    scene,
+    range.killhouse.debris,
+    {
+      softWalls: range.killhouse.softWalls,
+      verticalFloors: range.killhouse.verticalFloors,
+      ceilingHatches: range.killhouse.ceilingHatches,
+      barricades: range.killhouse.barricades,
+      glassPanes: range.killhouse.glassPanes,
+      clutterProps: range.killhouse.clutterProps,
+      shootableLights: range.killhouse.shootableLights,
+      ragdolls: range.ragdolls,
+      blastTargets: range.blastTargets,
+    },
+    {
+      onExplosionAudio: (intensity) => audio.playExplosion(intensity),
+      onCameraShake: (trauma) => weapon.addTrauma(trauma),
+      onClearDecals: (origin, radius) => weapon.clearBulletImpactsInSphere(origin, radius),
+    },
+  );
 
   // Dual-pass Babylon.js 9 FrameGraph: Sun PCF Shadows -> World -> Depth-Cleared Viewmodel
   const fg = await createTacticalFrameGraph({
@@ -185,19 +282,22 @@ async function bootstrapM1FiringRange(): Promise<void> {
     clearColor: skyColor,
   });
 
+  prewarmRagdollResources(scene);
   await scene.whenReadyAsync(true);
 
-  // Pre-warm Havok physics, Babylon raycast caches, and simulation JIT paths during map load (zero mid-session stutter!)
+  // Pre-warm Havok physics, Babylon single & multi raycast caches, and simulation JIT paths on boot!
   const warmupRay = fps.getAimRay();
-  scene.pickWithRay(
-    new Ray(warmupRay.origin, warmupRay.direction, 80),
-    (m) => m.isEnabled() && m.isPickable && m.metadata?.isViewmodel !== true,
-  );
+  const warmRayObj = new Ray(warmupRay.origin, warmupRay.direction, 80);
+  const pickPred = (m: { isEnabled: () => boolean; isPickable: boolean; metadata?: { isViewmodel?: boolean } }) =>
+    m.isEnabled() && m.isPickable && m.metadata?.isViewmodel !== true;
+  scene.pickWithRay(warmRayObj, pickPred);
+  scene.multiPickWithRay(warmRayObj, pickPred);
   for (let i = 0; i < 8; i++) {
     fps.fixedUpdate(1 / 60);
     weapon.update(1 / 60);
     casings.update(1 / 60);
     range.update(1 / 60);
+    explosives.update(1 / 60, fps.getState().eyePosition);
   }
 
   const telemetry = new PerformanceTelemetry(
@@ -238,6 +338,29 @@ async function bootstrapM1FiringRange(): Promise<void> {
   weapon.onHitReport = (report) => {
     hud.flashHit(report);
   };
+
+  // M2 Tactical Explosives & Breaching Keyboard Bindings (G Frag, 4 Impact, 5 Breach, 6 Thermite)
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || hud.isDrawerOpen()) return;
+    if (e.code === 'KeyG') {
+      explosives.beginCookFrag();
+    } else if (e.code === 'Digit4') {
+      const aim = fps.getAimRay();
+      explosives.throwImpactGrenade(aim.origin, aim.direction);
+    } else if (e.code === 'Digit5') {
+      const aim = fps.getAimRay();
+      explosives.deployOrDetonateCharge('breach', aim.origin, aim.direction);
+    } else if (e.code === 'Digit6') {
+      const aim = fps.getAimRay();
+      explosives.deployOrDetonateCharge('thermite', aim.origin, aim.direction);
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyG') {
+      const aim = fps.getAimRay();
+      explosives.releaseFrag(aim.origin, aim.direction);
+    }
+  });
 
   canvas.addEventListener('click', () => {
     if (!hud.isDrawerOpen()) {
@@ -303,13 +426,78 @@ async function bootstrapM1FiringRange(): Promise<void> {
     return { fireRateFrameIndependence, bodyTtk110HpNear, headshotOneShotAudit };
   };
 
+  const getDestructionState = (): DestructionStateSnapshot => ({
+    softWalls: range.killhouse.softWalls.map((w) => ({
+      id: w.id,
+      reinforced: w.isWallReinforced(),
+      intactDrywallRatio: w.getIntactDrywallRatio(),
+      intactStuds: w.getIntactStudCount(),
+      openness: w.getOpenness(),
+      walkableBreach: w.hasWalkableBreach(),
+    })),
+    barricades: range.killhouse.barricades.map((b) => ({
+      id: b.id,
+      intactSegments: b.getIntactSegmentCount(),
+      openness: b.getOpenness(),
+      vaultable: b.isVaultable(),
+      collapsed: b.isCollapsed(),
+    })),
+    verticalFloors: range.killhouse.verticalFloors.map((vf) => ({
+      id: vf.id,
+      intactRatio: vf.getIntactRatio(),
+    })),
+    ceilingHatches: range.killhouse.ceilingHatches.map((h) => ({
+      id: h.id,
+      reinforced: h.isReinforced(),
+      destroyed: h.isDestroyed(),
+    })),
+    glassPanes: range.killhouse.glassPanes.map((g) => ({
+      id: g.id,
+      shattered: g.isShattered(),
+    })),
+    clutterProps: range.killhouse.clutterProps.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      position: [
+        Number(p.mesh.position.x.toFixed(3)),
+        Number(p.mesh.position.y.toFixed(3)),
+        Number(p.mesh.position.z.toFixed(3)),
+      ],
+      displacementFromStart: Number(p.getDisplacementFromStart().toFixed(3)),
+      ruptured: p.isRuptured(),
+    })),
+    shootableLights: range.killhouse.shootableLights.map((l) => ({
+      id: l.id,
+      lightId: l.lightId,
+      intact: l.isIntact(),
+      lightEnabled: lightingRig.interiorLights.get(l.lightId)?.isEnabled() ?? false,
+    })),
+    ragdolls: range.ragdolls.map((r) => {
+      const hp = r.getHeadPosition();
+      const tp = r.getTorsoPosition();
+      return {
+        id: r.id,
+        bodyCount: r.parts.length,
+        constraintCount: r.getConstraintCount(),
+        headPos: [Number(hp.x.toFixed(3)), Number(hp.y.toFixed(3)), Number(hp.z.toFixed(3))],
+        torsoPos: [Number(tp.x.toFixed(3)), Number(tp.y.toFixed(3)), Number(tp.z.toFixed(3))],
+        age: Number(r.getAge().toFixed(2)),
+      };
+    }),
+    debris: range.killhouse.debris.getTelemetry(),
+    explosionsTriggered: explosives.getExplosionCount(),
+    liveGrenades: explosives.getLiveGrenadeCount(),
+  });
+
   window.__SUPERSTRIKE__ = {
-    milestone: 'M1',
+    milestone: 'M2',
     ready: true,
     havokActive: scene.getPhysicsEngine() !== null,
     getTelemetry: () => telemetry.getSnapshot(),
     getPlayerState: () => fps.getState(),
     getWeaponState: () => weapon.getHudSnapshot(),
+    getExplosivesState: () => explosives.getHudState(),
+    getDestructionState,
     getRecoilState: () => weapon.getRecoilSnapshot(),
     getLastHit: () => weapon.getLastHit(),
     getActiveShellCasingCount: () => casings.getActiveCount(),
@@ -345,6 +533,31 @@ async function bootstrapM1FiringRange(): Promise<void> {
     setAds: (a) => weapon.setSyntheticAds(a),
     setTrigger: (d) => weapon.setSyntheticTrigger(d),
     startReload: () => weapon.startReload(),
+    performMelee: (force = false) => weapon.performMelee(force),
+    throwFrag: (fuse = 1.4, speed = 13.0) => {
+      const aim = fps.getAimRay();
+      return explosives.throwFrag(aim.origin, aim.direction, fuse, speed);
+    },
+    throwImpact: (speed = 20.0) => {
+      const aim = fps.getAimRay();
+      return explosives.throwImpactGrenade(aim.origin, aim.direction, speed);
+    },
+    useBreachCharge: () => {
+      const aim = fps.getAimRay();
+      return explosives.deployOrDetonateCharge('breach', aim.origin, aim.direction);
+    },
+    useThermite: () => {
+      const aim = fps.getAimRay();
+      return explosives.deployOrDetonateCharge('thermite', aim.origin, aim.direction);
+    },
+    deployWallReinforcement: (wallId: string) => {
+      const w = range.killhouse.softWalls.find((x) => x.id === wallId);
+      return w ? w.deployReinforcement() : false;
+    },
+    deployHatchReinforcement: (hatchId: string) => {
+      const h = range.killhouse.ceilingHatches.find((x) => x.id === hatchId);
+      return h ? h.deployReinforcement() : false;
+    },
     tryVaultOrRappel: () => fps.tryVaultOrRappel(),
     toggleRappelInvert: () => fps.toggleRappelInvert(),
     teleportFoot: (x, y, z, yaw, pitch) => fps.teleportFoot(new Vector3(x, y, z), yaw, pitch),
@@ -394,8 +607,14 @@ async function bootstrapM1FiringRange(): Promise<void> {
       weapon.update(FIXED_DT);
       casings.update(FIXED_DT);
       range.update(FIXED_DT);
+      explosives.update(FIXED_DT, fps.getState().eyePosition);
       accumulator -= FIXED_DT;
       steps += 1;
+      // Spiral-of-death guard: if a heavy destruction event step already consumed budget, defer catch-up steps to next frame
+      if (accumulator >= FIXED_DT && performance.now() - simStart >= 6.5) {
+        accumulator = Math.min(accumulator, FIXED_DT * 2);
+        break;
+      }
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);
 
@@ -404,8 +623,8 @@ async function bootstrapM1FiringRange(): Promise<void> {
     hudTelemetryAccum += frameMs;
     const snap = hudTelemetryAccum >= 220 ? telemetry.getSnapshot() : undefined;
     if (snap) hudTelemetryAccum = 0;
-    hud.update(dtSec, fps.getState(), weapon.getHudSnapshot(), snap);
+    hud.update(dtSec, fps.getState(), weapon.getHudSnapshot(), snap, explosives.getHudState());
   });
 }
 
-void bootstrapM1FiringRange();
+void bootstrapSuperstrike();

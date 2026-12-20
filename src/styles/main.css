@@ -264,6 +264,60 @@ body {
   margin-top: 4px;
 }
 
+/* Bottom-Center Tactical Explosives & Breaching Strip */
+.hud-gadgets {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-steel);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.hud-gadgets .gadget-pill {
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(164, 180, 198, 0.18);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.hud-gadgets .gadget-pill.armed {
+  border-color: var(--accent-amber);
+  color: var(--accent-amber);
+  background: rgba(235, 168, 52, 0.14);
+}
+
+.hud-gadgets .gadget-pill.empty {
+  opacity: 0.42;
+}
+
+.breach-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  background: rgba(11, 14, 18, 0.88);
+  border: 1px solid var(--accent-def);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  color: #ff9a7a;
+  display: none;
+}
+
+.breach-banner.visible {
+  display: block;
+}
+
 /* Bottom-Right Weapon & Ammo Block */
 .hud-weapon {
   position: fixed;

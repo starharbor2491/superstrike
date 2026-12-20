@@ -1,0 +1,571 @@
+import type { Scene } from '@babylonjs/core/scene';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+
+export type DebrisKind = 'drywall' | 'wood' | 'glass' | 'spark';
+
+interface DebrisSlot {
+  active: boolean;
+  pos: Vector3;
+  vel: Vector3;
+  rot: Vector3;
+  angVel: Vector3;
+  scale: Vector3;
+  age: number;
+  maxAge: number;
+  floorY: number;
+  settled: boolean;
+}
+
+interface DebrisChannel {
+  mesh: Mesh;
+  matrices: Float32Array;
+  slots: DebrisSlot[];
+  cursor: number;
+  dirty: boolean;
+  gravity: number;
+  restitution: number;
+}
+
+interface SmokePlume {
+  active: boolean;
+  rootPos: Vector3;
+  maxCeilingY: number;
+  meshes: Mesh[];
+  offsets: Vector3[];
+  baseSizes: number[];
+  aspects: number[];
+  age: number;
+  duration: number;
+  mat: StandardMaterial;
+}
+
+interface BlastFlash {
+  active: boolean;
+  mesh: Mesh;
+  mat: StandardMaterial;
+  age: number;
+  duration: number;
+  maxRadius: number;
+}
+
+const POOL_SIZE = 160;
+const MAX_SMOKE_PLUMES = 2;
+const SMOKE_PUFFS_PER_PLUME = 9;
+const MAX_BLAST_FLASHES = 3;
+const HIDDEN_MAT = Matrix.Scaling(0, 0, 0);
+
+/**
+ * Generates a soft-feathered multi-lobe volumetric cloud sprite texture (256x256 RGBA)
+ * whose alpha smoothly decays to 0 well inside the quad edges — eliminating any hard
+ * sphere or polygon borders when rendering billowing CO2 / tactical smoke clouds.
+ */
+function createSoftSmokeCloudTexture(scene: Scene): DynamicTexture {
+  const tex = new DynamicTexture('co2_soft_cloud_tex', { width: 256, height: 256 }, scene, true);
+  tex.hasAlpha = true;
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Deterministic organic cloud lobes clustered inside radius <= 96px (soft 32px feathered border to edge)
+  const lobes: ReadonlyArray<[number, number, number, number]> = [
+    [128, 128, 72, 0.34],
+    [104, 118, 56, 0.28],
+    [154, 122, 54, 0.26],
+    [124, 98, 52, 0.26],
+    [136, 152, 54, 0.24],
+    [94, 144, 46, 0.22],
+    [164, 146, 44, 0.20],
+    [114, 134, 42, 0.22],
+    [144, 108, 40, 0.20],
+    [82, 124, 34, 0.14],
+    [174, 128, 34, 0.14],
+    [128, 82, 34, 0.14],
+    [128, 174, 34, 0.13],
+  ];
+
+  for (let i = 0; i < lobes.length; i++) {
+    const [cx, cy, r, peakAlpha] = lobes[i];
+    const g = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+    // Subtle vertical cloud shading baked softly into the puff (brighter crown, cooler wispy underside)
+    const shade = cy < 128 ? 242 : 210;
+    g.addColorStop(0.0, `rgba(${shade}, ${shade + 4}, ${Math.min(255, shade + 10)}, ${peakAlpha})`);
+    g.addColorStop(0.48, `rgba(${shade - 12}, ${shade - 8}, ${shade}, ${peakAlpha * 0.56})`);
+    g.addColorStop(0.82, `rgba(${shade - 20}, ${shade - 16}, ${shade - 8}, ${peakAlpha * 0.15})`);
+    g.addColorStop(1.0, `rgba(${shade - 24}, ${shade - 20}, ${shade - 12}, 0.0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  tex.update(true);
+  return tex;
+}
+
+/**
+ * Pooled Thin-Instance debris, splinter, glass-shard, spark, blast flash, and
+ * soft-feathered volumetric billboard CO2/smoke plume renderer — renders up to 640
+ * dynamic physical fragments in 4 draw calls total with zero hot-loop allocations.
+ */
+export class DestructionDebrisPool {
+  private readonly channels: Record<DebrisKind, DebrisChannel>;
+  private readonly smokePlumes: SmokePlume[] = [];
+  private readonly smokeTex: DynamicTexture;
+  private readonly blastFlashes: BlastFlash[] = [];
+  private smokeCursor = 0;
+  private flashCursor = 0;
+  private readonly scratchQuat = new Quaternion();
+  private readonly scratchMat = Matrix.Identity();
+
+  constructor(scene: Scene) {
+    const drywallMat = new PBRMaterial('debris_drywall_mat', scene);
+    drywallMat.albedoColor = new Color3(0.76, 0.74, 0.70);
+    drywallMat.roughness = 0.92;
+    drywallMat.metallic = 0.02;
+    drywallMat.usePhysicalLightFalloff = false;
+
+    const woodMat = new PBRMaterial('debris_wood_mat', scene);
+    woodMat.albedoColor = new Color3(0.64, 0.44, 0.22);
+    woodMat.roughness = 0.80;
+    woodMat.metallic = 0.04;
+    woodMat.usePhysicalLightFalloff = false;
+
+    const glassMat = new PBRMaterial('debris_glass_mat', scene);
+    glassMat.albedoColor = new Color3(0.74, 0.90, 0.98);
+    glassMat.roughness = 0.08;
+    glassMat.metallic = 0.15;
+    glassMat.alpha = 0.72;
+    glassMat.usePhysicalLightFalloff = false;
+
+    const sparkMat = new StandardMaterial('debris_spark_mat', scene);
+    sparkMat.emissiveColor = new Color3(1.0, 0.76, 0.26);
+    sparkMat.disableLighting = true;
+
+    this.channels = {
+      drywall: this.createChannel(
+        MeshBuilder.CreateBox('debris_drywall_pool', { width: 0.075, height: 0.055, depth: 0.028 }, scene),
+        drywallMat,
+        -12.5,
+        0.22,
+      ),
+      wood: this.createChannel(
+        MeshBuilder.CreateBox('debris_wood_pool', { width: 0.13, height: 0.026, depth: 0.016 }, scene),
+        woodMat,
+        -12.0,
+        0.30,
+      ),
+      glass: this.createChannel(
+        MeshBuilder.CreateBox('debris_glass_pool', { width: 0.09, height: 0.08, depth: 0.009 }, scene),
+        glassMat,
+        -11.5,
+        0.38,
+      ),
+      spark: this.createChannel(
+        MeshBuilder.CreateBox('debris_spark_pool', { width: 0.014, height: 0.014, depth: 0.085 }, scene),
+        sparkMat,
+        -9.5,
+        0.48,
+      ),
+    };
+
+    // Pre-allocate soft-feathered volumetric billboard CO2 / smoke plume slots (zero mid-fight allocations!)
+    this.smokeTex = createSoftSmokeCloudTexture(scene);
+    const baseAspects = [1.14, 0.96, 1.22, 1.05, 0.92, 1.18, 1.08, 0.95, 1.25];
+
+    for (let s = 0; s < MAX_SMOKE_PLUMES; s++) {
+      const mat = new StandardMaterial(`smoke_plume_pool_mat_${s}`, scene);
+      mat.diffuseTexture = this.smokeTex;
+      mat.opacityTexture = this.smokeTex;
+      mat.emissiveTexture = this.smokeTex;
+      mat.useAlphaFromDiffuseTexture = true;
+      mat.diffuseColor = new Color3(0.66, 0.72, 0.78);
+      mat.emissiveColor = new Color3(0.24, 0.28, 0.33);
+      mat.specularColor = Color3.Black();
+      mat.backFaceCulling = false;
+      mat.disableDepthWrite = true;
+      mat.alpha = 0.88;
+
+      const meshes: Mesh[] = [];
+      const offsets: Vector3[] = [];
+      const baseSizes: number[] = [];
+      const aspects: number[] = [];
+      for (let i = 0; i < SMOKE_PUFFS_PER_PLUME; i++) {
+        const puff = MeshBuilder.CreatePlane(
+          `co2_cloud_billboard_${s}_${i}`,
+          { size: 1.0 },
+          scene,
+        );
+        puff.billboardMode = Mesh.BILLBOARDMODE_ALL;
+        puff.material = mat;
+        puff.isPickable = false;
+        puff.checkCollisions = false;
+        puff.metadata = { isWorldCollider: false, isSmokePlume: true };
+        puff.setEnabled(false);
+        meshes.push(puff);
+        offsets.push(new Vector3());
+        baseSizes.push(1.0);
+        aspects.push(baseAspects[i % baseAspects.length]);
+      }
+      this.smokePlumes.push({
+        active: false,
+        rootPos: new Vector3(),
+        maxCeilingY: 2.02,
+        meshes,
+        offsets,
+        baseSizes,
+        aspects,
+        age: 0,
+        duration: 7.0,
+        mat,
+      });
+    }
+
+    // Pre-allocate reusable explosion blast flash slots (zero mid-fight shader/mesh churn!)
+    for (let f = 0; f < MAX_BLAST_FLASHES; f++) {
+      const mat = new StandardMaterial(`blast_flash_pool_mat_${f}`, scene);
+      mat.emissiveColor = new Color3(1.0, 0.68, 0.22);
+      mat.disableLighting = true;
+      mat.alpha = 0.85;
+
+      const sphere = MeshBuilder.CreateSphere(
+        `blast_flash_pool_${f}`,
+        { diameter: 1.0, segments: 10 },
+        scene,
+      );
+      sphere.material = mat;
+      sphere.isPickable = false;
+      sphere.checkCollisions = false;
+      sphere.metadata = { isWorldCollider: false };
+      sphere.setEnabled(false);
+      this.blastFlashes.push({
+        active: false,
+        mesh: sphere,
+        mat,
+        age: 0,
+        duration: 0.14,
+        maxRadius: 1.6,
+      });
+    }
+  }
+
+  private createChannel(
+    mesh: Mesh,
+    mat: PBRMaterial | StandardMaterial,
+    gravity: number,
+    restitution: number,
+  ): DebrisChannel {
+    mesh.material = mat;
+    mesh.isPickable = false;
+    mesh.checkCollisions = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.metadata = { isWorldCollider: false, isDebrisPool: true };
+
+    const matrices = new Float32Array(POOL_SIZE * 16);
+    const slots: DebrisSlot[] = [];
+    for (let i = 0; i < POOL_SIZE; i++) {
+      HIDDEN_MAT.copyToArray(matrices, i * 16);
+      slots.push({
+        active: false,
+        pos: new Vector3(),
+        vel: new Vector3(),
+        rot: new Vector3(),
+        angVel: new Vector3(),
+        scale: new Vector3(1, 1, 1),
+        age: 0,
+        maxAge: 6,
+        floorY: 0.02,
+        settled: false,
+      });
+    }
+    mesh.thinInstanceSetBuffer('matrix', matrices, 16, false);
+
+    return {
+      mesh,
+      matrices,
+      slots,
+      cursor: 0,
+      dirty: false,
+      gravity,
+      restitution,
+    };
+  }
+
+  public spawnBurst(
+    kind: DebrisKind,
+    origin: Vector3,
+    normal: Vector3,
+    count: number,
+    speed: number,
+    floorY = 0.02,
+    scaleMult = 1.0,
+  ): void {
+    const ch = this.channels[kind];
+    for (let i = 0; i < count; i++) {
+      const idx = ch.cursor;
+      ch.cursor = (ch.cursor + 1) % POOL_SIZE;
+      const s = ch.slots[idx];
+
+      s.active = true;
+      s.settled = false;
+      s.age = 0;
+      s.maxAge = kind === 'spark' ? 0.45 + Math.random() * 0.35 : 5.5 + Math.random() * 2.5;
+      s.floorY = floorY;
+
+      s.pos.set(
+        origin.x + (Math.random() - 0.5) * 0.14,
+        origin.y + (Math.random() - 0.5) * 0.14,
+        origin.z + (Math.random() - 0.5) * 0.14,
+      );
+
+      const spread = kind === 'spark' ? 1.15 : 0.85;
+      const spd = speed * (0.45 + Math.random() * 0.85);
+      s.vel.set(
+        (normal.x + (Math.random() - 0.5) * spread * 2) * spd,
+        Math.abs(normal.y) * spd * 0.65 + (0.6 + Math.random() * 1.9) * (kind === 'spark' ? 1.4 : 1.0),
+        (normal.z + (Math.random() - 0.5) * spread * 2) * spd,
+      );
+
+      s.rot.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+      s.angVel.set(
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+      );
+
+      const sz = scaleMult * (0.65 + Math.random() * 0.75);
+      s.scale.set(sz, sz, sz);
+
+      Quaternion.FromEulerAnglesToRef(s.rot.x, s.rot.y, s.rot.z, this.scratchQuat);
+      Matrix.ComposeToRef(s.scale, this.scratchQuat, s.pos, this.scratchMat);
+      this.scratchMat.copyToArray(ch.matrices, idx * 16);
+    }
+    ch.dirty = true;
+  }
+
+  /** Spawns a pooled soft-feathered billowing CO2/smoke cloud (e.g., ruptured fire extinguisher or smoke grenade). */
+  public spawnSmokePlume(
+    origin: Vector3,
+    duration = 7.0,
+    radius = 1.35,
+    tint: [number, number, number] = [0.84, 0.89, 0.95],
+  ): void {
+    const slot = this.smokePlumes[this.smokeCursor];
+    this.smokeCursor = (this.smokeCursor + 1) % MAX_SMOKE_PLUMES;
+
+    slot.active = true;
+    slot.rootPos.copyFrom(origin);
+    // Strictly clamp cloud crown well below 2.91m ceiling so it never clips ceiling or hides overhead lamps
+    slot.maxCeilingY = Math.min(origin.y + 1.02, 1.98);
+    slot.age = 0;
+    slot.duration = duration;
+    slot.mat.diffuseColor.set(tint[0] * 0.78, tint[1] * 0.80, tint[2] * 0.84);
+    slot.mat.emissiveColor.set(tint[0] * 0.26, tint[1] * 0.28, tint[2] * 0.32);
+    slot.mat.alpha = 0.88;
+
+    const r = Math.min(1.55, Math.max(0.85, radius));
+    const puffLayout: ReadonlyArray<[number, number, number, number]> = [
+      [0.0, 0.16, 0.0, r * 1.18],
+      [-0.58 * r, 0.14, 0.32 * r, r * 1.06],
+      [0.62 * r, 0.18, -0.28 * r, r * 1.04],
+      [-0.36 * r, 0.12, -0.52 * r, r * 0.98],
+      [0.44 * r, 0.15, 0.48 * r, r * 0.96],
+      [-0.22 * r, 0.56, 0.18 * r, r * 0.94],
+      [0.26 * r, 0.58, -0.16 * r, r * 0.92],
+      [0.04 * r, 0.74, 0.05 * r, r * 0.84],
+      [-0.68 * r, 0.36, -0.06 * r, r * 0.88],
+    ];
+
+    for (let i = 0; i < slot.meshes.length; i++) {
+      const [ox, oy, oz, sz] = puffLayout[i];
+      slot.offsets[i].set(ox, oy, oz);
+      slot.baseSizes[i] = sz;
+      const m = slot.meshes[i];
+      m.position.set(
+        origin.x + ox * 0.25,
+        Math.min(slot.maxCeilingY, origin.y + oy * 0.25),
+        origin.z + oz * 0.25,
+      );
+      const initS = sz * 0.32;
+      m.scaling.set(initS * slot.aspects[i], initS, 1);
+      m.setEnabled(true);
+    }
+  }
+
+  public spawnBlastFlash(origin: Vector3, maxRadius = 1.55): void {
+    const slot = this.blastFlashes[this.flashCursor];
+    this.flashCursor = (this.flashCursor + 1) % MAX_BLAST_FLASHES;
+
+    slot.active = true;
+    slot.age = 0;
+    slot.duration = 0.14;
+    slot.maxRadius = Math.min(1.85, maxRadius * 0.72);
+    slot.mat.alpha = 0.82;
+    slot.mesh.position.copyFrom(origin);
+    slot.mesh.scaling.setAll(slot.maxRadius * 0.5);
+    slot.mesh.setEnabled(true);
+  }
+
+  public getActiveSmokePlumeCount(): number {
+    let n = 0;
+    for (let i = 0; i < this.smokePlumes.length; i++) {
+      if (this.smokePlumes[i].active) n += 1;
+    }
+    return n;
+  }
+
+  public getActiveDebrisCount(): number {
+    let total = 0;
+    for (const key of Object.keys(this.channels) as DebrisKind[]) {
+      const slots = this.channels[key].slots;
+      for (let i = 0; i < slots.length; i++) {
+        if (slots[i].active) total += 1;
+      }
+    }
+    return total;
+  }
+
+  public getTelemetry(): {
+    usesThinInstances: boolean;
+    activeDebris: number;
+    activeSmokePlumes: number;
+  } {
+    return {
+      usesThinInstances:
+        this.channels.drywall.mesh.hasThinInstances &&
+        this.channels.wood.mesh.hasThinInstances &&
+        this.channels.glass.mesh.hasThinInstances,
+      activeDebris: this.getActiveDebrisCount(),
+      activeSmokePlumes: this.getActiveSmokePlumeCount(),
+    };
+  }
+
+  public update(dt: number): void {
+    // 1. Update Thin Instance debris channels
+    for (const key of Object.keys(this.channels) as DebrisKind[]) {
+      const ch = this.channels[key];
+      let anyUpdated = ch.dirty;
+      ch.dirty = false;
+
+      for (let i = 0; i < POOL_SIZE; i++) {
+        const s = ch.slots[i];
+        if (!s.active) continue;
+
+        s.age += dt;
+        if (s.age >= s.maxAge) {
+          s.active = false;
+          HIDDEN_MAT.copyToArray(ch.matrices, i * 16);
+          anyUpdated = true;
+          continue;
+        }
+
+        if (!s.settled) {
+          s.vel.y += ch.gravity * dt;
+          s.pos.x += s.vel.x * dt;
+          s.pos.y += s.vel.y * dt;
+          s.pos.z += s.vel.z * dt;
+
+          s.rot.x += s.angVel.x * dt;
+          s.rot.y += s.angVel.y * dt;
+          s.rot.z += s.angVel.z * dt;
+
+          if (s.pos.y <= s.floorY) {
+            s.pos.y = s.floorY;
+            if (Math.abs(s.vel.y) < 0.45) {
+              s.vel.set(0, 0, 0);
+              s.angVel.set(0, 0, 0);
+              s.settled = true;
+            } else {
+              s.vel.y = -s.vel.y * ch.restitution;
+              s.vel.x *= 0.62;
+              s.vel.z *= 0.62;
+              s.angVel.scaleInPlace(0.55);
+            }
+          }
+
+          Quaternion.FromEulerAnglesToRef(s.rot.x, s.rot.y, s.rot.z, this.scratchQuat);
+          Matrix.ComposeToRef(s.scale, this.scratchQuat, s.pos, this.scratchMat);
+          this.scratchMat.copyToArray(ch.matrices, i * 16);
+          anyUpdated = true;
+        }
+      }
+
+      if (anyUpdated) {
+        ch.mesh.thinInstanceBufferUpdated('matrix');
+      }
+    }
+
+    // 2. Update pooled soft-feathered volumetric billboard CO2 / smoke plumes
+    for (let i = 0; i < this.smokePlumes.length; i++) {
+      const p = this.smokePlumes[i];
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.duration) {
+        p.active = false;
+        for (const m of p.meshes) m.setEnabled(false);
+        continue;
+      }
+
+      const growT = Math.min(1, p.age / 0.6);
+      const easedGrow = 1 - Math.pow(1 - growT, 3);
+      const fadeOut = p.age > p.duration - 1.5 ? Math.max(0, (p.duration - p.age) / 1.5) : 1.0;
+      p.mat.alpha = 0.88 * fadeOut;
+
+      for (let j = 0; j < p.meshes.length; j++) {
+        const m = p.meshes[j];
+        const off = p.offsets[j];
+        const sz = p.baseSizes[j];
+        const swayX = Math.sin(p.age * 1.15 + j * 1.6) * 0.08;
+        const swayZ = Math.cos(p.age * 0.95 + j * 1.3) * 0.06;
+        const targetY = Math.min(
+          p.maxCeilingY,
+          p.rootPos.y + off.y * easedGrow + Math.min(0.18, p.age * 0.025),
+        );
+        m.position.set(
+          p.rootPos.x + off.x * easedGrow + swayX,
+          targetY,
+          p.rootPos.z + off.z * easedGrow + swayZ,
+        );
+        const s = sz * (0.34 + 0.72 * easedGrow + Math.sin(p.age * 1.7 + j) * 0.04);
+        m.scaling.set(s * p.aspects[j], s, 1);
+      }
+    }
+
+    // 3. Update pooled explosive blast flashes
+    for (let i = 0; i < this.blastFlashes.length; i++) {
+      const f = this.blastFlashes[i];
+      if (!f.active) continue;
+      f.age += dt;
+      if (f.age >= f.duration) {
+        f.active = false;
+        f.mesh.setEnabled(false);
+        continue;
+      }
+      const t = f.age / f.duration;
+      const r = f.maxRadius * (0.3 + Math.pow(t, 0.45) * 0.85);
+      f.mesh.scaling.setAll(r * 2);
+      f.mat.alpha = (1 - t) * 0.78;
+    }
+  }
+
+  public dispose(): void {
+    for (const key of Object.keys(this.channels) as DebrisKind[]) {
+      this.channels[key].mesh.dispose(false, true);
+    }
+    for (const p of this.smokePlumes) {
+      for (const m of p.meshes) m.dispose();
+      p.mat.dispose();
+    }
+    this.smokePlumes.length = 0;
+    this.smokeTex.dispose();
+    for (const f of this.blastFlashes) {
+      f.mesh.dispose();
+      f.mat.dispose();
+    }
+    this.blastFlashes.length = 0;
+  }
+}

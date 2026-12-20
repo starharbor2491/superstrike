@@ -33,6 +33,15 @@ import type { FpsController } from '../player/fpsController';
 import type { FirstPersonViewmodel } from './viewmodel';
 import type { ShellCasingSystem } from './shellCasings';
 import type { TacticalAudio } from '../audio/weaponAudio';
+import { resolvePenetrationStep, type SurfaceMaterialId } from '../destruction/materials';
+import type { SoftWallPanel } from '../destruction/softWall';
+import type { DoorBarricade } from '../destruction/barricade';
+import type { CeilingHatch, VerticalFloorPanel } from '../destruction/verticalFloor';
+import type {
+  DynamicClutterProp,
+  ShatterableGlassPane,
+  ShootableLightFixture,
+} from '../destruction/worldPhysics';
 
 export interface HitReport {
   targetId: string;
@@ -41,6 +50,9 @@ export interface HitReport {
   distance: number;
   killed: boolean;
   point: Vector3;
+  wallbang?: boolean;
+  surfacesPierced?: number;
+  melee?: boolean;
 }
 
 export interface TargetHitHandler {
@@ -51,6 +63,8 @@ export interface TargetHitHandler {
     distance: number,
     point: Vector3,
     direction: Vector3,
+    wallbang?: boolean,
+    impulseStrength?: number,
   ) => { targetId: string; killed: boolean } | null;
 }
 
@@ -65,6 +79,7 @@ export interface WeaponHudSnapshot {
   magCapacity: number;
   reserveAmmo: number;
   isReloading: boolean;
+  isMeleeing: boolean;
   reloadProgress: number;
   adsAlpha: number;
   spreadRad: number;
@@ -109,6 +124,10 @@ export class WeaponController {
   private inspectElapsed = 0;
   private readonly inspectDuration = 1.45;
 
+  private meleeElapsed = 0;
+  private readonly meleeDuration = 0.34;
+  private meleeCooldown = 0;
+
   private recoilKickZ = 0;
   private recoilKickPitch = 0;
   private trauma = 0;
@@ -118,11 +137,13 @@ export class WeaponController {
   // Pooled bullet impact decals (Thin Instances) & short tracer ribbons
   private readonly impactMesh: Mesh;
   private readonly impactMatrices = new Float32Array(MAX_IMPACTS * 16);
+  private readonly impactPositions = new Float32Array(MAX_IMPACTS * 3);
+  private readonly impactActive = new Uint8Array(MAX_IMPACTS);
   private impactIndex = 0;
   private readonly tracers: TracerSlot[] = [];
   private readonly hiddenMatrix = Matrix.Scaling(0, 0, 0);
 
-  // Zero-GC scratch vectors & matrix
+  // Zero-GC scratch vectors, matrix & penetration dedup sets
   private readonly scratchRight = new Vector3();
   private readonly scratchUp = new Vector3();
   private readonly scratchDir = new Vector3();
@@ -134,6 +155,11 @@ export class WeaponController {
   private readonly scratchImpactOrthoUp = new Vector3();
   private readonly scratchImpactMat = Matrix.Identity();
   private readonly scratchRay = new Ray(Vector3.Zero(), Vector3.Forward(), 140);
+  private readonly visitedMeshIds = new Set<number>();
+  private readonly hitTargetIds = new Set<string>();
+  private readonly touchedSoftWalls = new Set<SoftWallPanel>();
+  private readonly touchedFloors = new Set<VerticalFloorPanel>();
+  private readonly touchedBarricades = new Set<DoorBarricade>();
 
   public onHitReport?: (report: HitReport) => void;
   public onWorldSurfaceHit?: (
@@ -276,6 +302,181 @@ export class WeaponController {
     this.inspectElapsed = 0.001;
   }
 
+  public addTrauma(amount: number): void {
+    this.trauma = Math.min(0.85, this.trauma + Math.max(0, amount));
+  }
+
+  /**
+   * Tactical CQB Melee Strike (`V`):
+   * - Punches jagged ~0.42m murder holes through soft walls (leaving wood studs exposed)
+   * - Breaks barricades plank-by-plank (1st peek gap -> 2nd vaultable -> 3rd full collapse)
+   * - Shatters glass & lights, flings clutter props, or deals 125 lethal damage to targets
+   */
+  public performMelee(forceIgnoreCooldown = false): {
+    hit: boolean;
+    kind: string;
+    detail?: string;
+  } {
+    if (!forceIgnoreCooldown && this.meleeCooldown > 0) {
+      return { hit: false, kind: 'cooldown' };
+    }
+    this.meleeCooldown = 0.46;
+    this.meleeElapsed = 0.001;
+    this.inspectElapsed = 0;
+    this.audio.playMeleeSwing();
+
+    this.fps.getAimRayToRef(this.scratchAimOrigin, this.scratchAimDir);
+    const camQ = this.fps.camera.rotationQuaternion!;
+    this.scratchRight.set(1, 0, 0).rotateByQuaternionToRef(camQ, this.scratchRight);
+    this.scratchUp.set(0, 1, 0).rotateByQuaternionToRef(camQ, this.scratchUp);
+
+    const meleeOffsets: ReadonlyArray<[number, number]> = [
+      [0, 0],
+      [0.24, 0],
+      [-0.24, 0],
+      [0, 0.32],
+      [0, -0.32],
+      [0.34, 0.24],
+      [-0.34, -0.24],
+    ];
+    const pred = (m: AbstractMesh) =>
+      m.isEnabled() && m.isPickable && m.metadata?.isViewmodel !== true;
+
+    let pick = null;
+    for (let i = 0; i < meleeOffsets.length; i++) {
+      const [ox, oy] = meleeOffsets[i];
+      this.scratchRay.origin.set(
+        this.scratchAimOrigin.x + this.scratchRight.x * ox + this.scratchUp.x * oy,
+        this.scratchAimOrigin.y + this.scratchRight.y * ox + this.scratchUp.y * oy,
+        this.scratchAimOrigin.z + this.scratchRight.z * ox + this.scratchUp.z * oy,
+      );
+      this.scratchRay.direction.copyFrom(this.scratchAimDir);
+      this.scratchRay.length = 2.15;
+      const cand = this.scene.pickWithRay(this.scratchRay, pred);
+      if (cand && cand.hit && cand.pickedMesh && cand.pickedPoint) {
+        pick = cand;
+        break;
+      }
+    }
+    if (!pick || !pick.hit || !pick.pickedMesh || !pick.pickedPoint) {
+      return { hit: false, kind: 'miss' };
+    }
+
+    const mesh = pick.pickedMesh;
+    const point = pick.pickedPoint;
+    const normal = pick.getNormal(true) ?? this.scratchAimDir.scale(-1);
+    if (Vector3.Dot(normal, this.scratchAimDir) > 0) {
+      normal.scaleInPlace(-1);
+    }
+
+    const meta = mesh.metadata ?? {};
+    const zone = meta.hitZone as HitZone | undefined;
+    if (zone && this.hitHandler) {
+      const result = this.hitHandler.onBulletHit(
+        mesh,
+        zone,
+        125,
+        pick.distance,
+        point,
+        this.scratchAimDir,
+        false,
+        28,
+      );
+      if (result) {
+        const report: HitReport = {
+          targetId: result.targetId,
+          zone,
+          damage: 125,
+          distance: Number(pick.distance.toFixed(1)),
+          killed: result.killed,
+          point: point.clone(),
+          melee: true,
+        };
+        this.lastShotHit = report;
+        this.audio.playHitmarker(false, result.killed);
+        this.onHitReport?.(report);
+        return { hit: true, kind: 'target', detail: result.targetId };
+      }
+    }
+
+    const softWall = meta.softWall as SoftWallPanel | undefined;
+    if (softWall) {
+      const punched = softWall.applyMeleeHit(point, normal);
+      if (punched) {
+        this.clearBulletImpactsInSphere(point, 0.52);
+        this.audio.playDrywallBreak();
+        this.addTrauma(0.14);
+        return { hit: true, kind: 'soft_wall', detail: softWall.id };
+      }
+      this.audio.playMetalRicochet();
+      return { hit: true, kind: 'reinforced_blocked', detail: softWall.id };
+    }
+
+    const barricade = meta.barricade as DoorBarricade | undefined;
+    if (barricade) {
+      const broke = barricade.applyMeleeHit(point, normal);
+      if (broke) {
+        this.clearBulletImpactsInSphere(point, 0.65);
+        this.audio.playWoodSplinter();
+        this.addTrauma(0.14);
+        return { hit: true, kind: 'barricade', detail: barricade.id };
+      }
+    }
+
+    const glassPane = meta.glassPane as ShatterableGlassPane | undefined;
+    if (glassPane) {
+      if (glassPane.shatter(point, this.scratchAimDir)) {
+        this.clearBulletImpactsInSphere(point, 1.4);
+        this.audio.playGlassShatter();
+        return { hit: true, kind: 'glass', detail: glassPane.id };
+      }
+    }
+
+    const shootableLight = meta.shootableLight as ShootableLightFixture | undefined;
+    if (shootableLight) {
+      if (shootableLight.shootOut(point)) {
+        this.audio.playGlassShatter();
+        return { hit: true, kind: 'light', detail: shootableLight.id };
+      }
+    }
+
+    const clutterProp = meta.clutterProp as DynamicClutterProp | undefined;
+    if (clutterProp) {
+      const wasRuptured = clutterProp.isRuptured();
+      clutterProp.applyBulletImpulse(point, this.scratchAimDir, 26);
+      if (clutterProp.kind === 'extinguisher' && !wasRuptured && clutterProp.isRuptured()) {
+        this.audio.playExtinguisherHiss();
+      } else if (clutterProp.kind === 'monitor') {
+        this.audio.playGlassShatter();
+      } else {
+        this.audio.playWoodSplinter();
+      }
+      return { hit: true, kind: 'clutter', detail: clutterProp.id };
+    }
+
+    const ceilingHatch = meta.ceilingHatch as CeilingHatch | undefined;
+    if (ceilingHatch) {
+      if (ceilingHatch.isReinforced()) {
+        this.audio.playMetalRicochet();
+        return { hit: true, kind: 'reinforced_blocked', detail: ceilingHatch.id };
+      }
+      ceilingHatch.applyDamage(65, false);
+      this.audio.playWoodSplinter();
+      return { hit: true, kind: 'hatch', detail: ceilingHatch.id };
+    }
+
+    const verticalFloor = meta.verticalFloor as VerticalFloorPanel | undefined;
+    if (verticalFloor) {
+      if (verticalFloor.applyDamage(point, 0.25, normal)) {
+        this.audio.playWoodSplinter();
+        return { hit: true, kind: 'vertical_floor', detail: verticalFloor.id };
+      }
+    }
+
+    this.spawnBulletImpact(point, normal);
+    return { hit: true, kind: 'world' };
+  }
+
   private handleMouseDown(e: MouseEvent): void {
     if (!this.fps.getState().pointerLocked) return;
     this.audio.unlock();
@@ -307,6 +508,8 @@ export class WeaponController {
       this.startReload();
     } else if (e.code === 'KeyI') {
       this.startInspect();
+    } else if (e.code === 'KeyV') {
+      this.performMelee();
     }
   }
 
@@ -316,6 +519,17 @@ export class WeaponController {
     const optic = OPTICS[this.loadout.optic];
     const fpsState = this.fps.getState();
 
+    // Melee timers
+    if (this.meleeCooldown > 0) {
+      this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
+    }
+    if (this.meleeElapsed > 0) {
+      this.meleeElapsed += dt;
+      if (this.meleeElapsed >= this.meleeDuration) {
+        this.meleeElapsed = 0;
+      }
+    }
+
     // Sprint-out penalty timer
     if (fpsState.isSprinting) {
       this.sprintOutTimer = spec.sprintOutTime;
@@ -324,7 +538,7 @@ export class WeaponController {
     }
 
     // ADS transition curve
-    const canAds = !fpsState.isSprinting && !fpsState.isVaulting && !this.isReloading;
+    const canAds = !fpsState.isSprinting && !fpsState.isVaulting && !this.isReloading && this.meleeElapsed === 0;
     const targetAds = canAds && this.adsWanted ? 1 : 0;
     const adsTime = Math.max(0.08, getEffectiveAdsTime(spec, this.loadout));
     const adsStep = dt / adsTime;
@@ -390,6 +604,7 @@ export class WeaponController {
     const canFire =
       !this.isReloading &&
       !fpsState.isVaulting &&
+      this.meleeElapsed === 0 &&
       this.sprintOutTimer <= 0 &&
       !(spec.fireMode === 'semi' && this.semiLocked);
 
@@ -448,6 +663,7 @@ export class WeaponController {
       reloadProgress: this.isReloading ? this.reloadElapsed / this.reloadDuration : 0,
       isDryReload: this.isDryReload,
       inspectProgress: this.inspectElapsed > 0 ? this.inspectElapsed / this.inspectDuration : 0,
+      meleeProgress: this.meleeElapsed > 0 ? this.meleeElapsed / this.meleeDuration : 0,
     });
 
     // Update short tracer beams
@@ -490,10 +706,16 @@ export class WeaponController {
       floorY,
     );
 
-    // 3. Ballistic raycast(s) from exact camera optical center (zero allocation, zero parallax in ADS!)
+    // 3. Multi-hit penetrating ballistic raycast(s) from exact camera optical center (zero ADS parallax!)
     this.fps.getAimRayToRef(this.scratchAimOrigin, this.scratchAimDir);
     const muzzleWorld = this.viewmodel.muzzleSocket.getAbsolutePosition();
     const pelletCount = spec.pellets;
+    const isShotgun = spec.weaponClass === 'shotgun';
+    const impulseStrength = isShotgun ? 28 : spec.weaponClass === 'dmr' ? 22 : 16;
+
+    this.touchedSoftWalls.clear();
+    this.touchedFloors.clear();
+    this.touchedBarricades.clear();
 
     for (let p = 0; p < pelletCount; p++) {
       const totalSpread = activeSpreadRad + (pelletCount > 1 ? spec.pelletSpreadRad : 0);
@@ -514,7 +736,7 @@ export class WeaponController {
       this.scratchRay.direction.copyFrom(this.scratchDir);
       this.scratchRay.length = 140;
 
-      const pick = this.scene.pickWithRay(
+      const picks = this.scene.multiPickWithRay(
         this.scratchRay,
         (m) => m.isEnabled() && m.isPickable && m.metadata?.isViewmodel !== true,
       );
@@ -524,41 +746,214 @@ export class WeaponController {
         this.scratchAimOrigin.y + this.scratchDir.y * 80,
         this.scratchAimOrigin.z + this.scratchDir.z * 80,
       );
-      if (pick && pick.hit && pick.pickedMesh && pick.pickedPoint) {
-        this.scratchHitPoint.copyFrom(pick.pickedPoint);
-        const dist = pick.distance;
-        const zone = pick.pickedMesh.metadata?.hitZone as HitZone | undefined;
 
-        if (zone && this.hitHandler) {
-          const dmg = computeBallisticDamage(spec, dist, zone, this.loadout, 1.0);
-          const result = this.hitHandler.onBulletHit(
-            pick.pickedMesh,
-            zone,
-            dmg,
-            dist,
-            pick.pickedPoint,
-            this.scratchDir,
-          );
-          if (result) {
-            const report: HitReport = {
-              targetId: result.targetId,
+      if (picks && picks.length > 0) {
+        picks.sort((a, b) => a.distance - b.distance);
+
+        let penPower = spec.penetrationPower;
+        let damageMult = 1.0;
+        let surfacesPierced = 0;
+        this.visitedMeshIds.clear();
+        this.hitTargetIds.clear();
+
+        for (let hi = 0; hi < picks.length; hi++) {
+          const pick = picks[hi];
+          if (!pick.hit || !pick.pickedMesh || !pick.pickedPoint) continue;
+          const mesh = pick.pickedMesh;
+          if (this.visitedMeshIds.has(mesh.uniqueId)) continue;
+          this.visitedMeshIds.add(mesh.uniqueId);
+
+          const point = pick.pickedPoint;
+          const dist = pick.distance;
+          this.scratchHitPoint.copyFrom(point);
+          const meta = mesh.metadata ?? {};
+          const zone = meta.hitZone as HitZone | undefined;
+
+          // Case 1: Target hitbox (supports attenuated WALLBANG kills through soft walls/barricades/glass!)
+          if (zone && this.hitHandler) {
+            const targetId = (meta.targetId as string | undefined) ?? String(mesh.uniqueId);
+            if (this.hitTargetIds.has(targetId)) continue;
+            this.hitTargetIds.add(targetId);
+
+            const dmg = computeBallisticDamage(spec, dist, zone, this.loadout, damageMult);
+            const result = this.hitHandler.onBulletHit(
+              mesh,
               zone,
-              damage: dmg,
-              distance: Number(dist.toFixed(1)),
-              killed: result.killed,
-              point: pick.pickedPoint.clone(),
-            };
-            this.lastShotHit = report;
-            this.audio.playHitmarker(zone === 'head', result.killed);
-            this.onHitReport?.(report);
+              dmg,
+              dist,
+              point,
+              this.scratchDir,
+              surfacesPierced > 0,
+              impulseStrength,
+            );
+            if (result) {
+              const report: HitReport = {
+                targetId: result.targetId,
+                zone,
+                damage: dmg,
+                distance: Number(dist.toFixed(1)),
+                killed: result.killed,
+                point: point.clone(),
+                wallbang: surfacesPierced > 0,
+                surfacesPierced,
+              };
+              this.lastShotHit = report;
+              this.audio.playHitmarker(zone === 'head', result.killed);
+              this.onHitReport?.(report);
+            }
+            break;
           }
-        } else {
+
           const normal = pick.getNormal(true) ?? this.scratchDir.scale(-1);
           if (Vector3.Dot(normal, this.scratchDir) > 0) {
             normal.scaleInPlace(-1);
           }
-          this.spawnBulletImpact(pick.pickedPoint, normal);
-          this.onWorldSurfaceHit?.(pick.pickedMesh, pick.pickedPoint, normal, this.scratchDir, spec);
+
+          const matId = (meta.surfaceMaterial as SurfaceMaterialId | undefined) ?? 'concrete';
+
+          // Case 2: Multi-layer Siege Soft Wall (or Hard Reinforcement plate)
+          const softWall = meta.softWall as SoftWallPanel | undefined;
+          if (softWall) {
+            if (!this.touchedSoftWalls.has(softWall)) {
+              softWall.beginBatch();
+              this.touchedSoftWalls.add(softWall);
+            }
+            const wallSide = (meta.wallSide as 'front' | 'back' | 'stud' | 'reinforcement') ?? 'front';
+            const shattersStuds = isShotgun && dist < 8.5;
+            const carved = softWall.applyBulletImpact(
+              point,
+              normal,
+              wallSide,
+              spec.destructionRadius,
+              isShotgun ? 55 : 22,
+              shattersStuds,
+            );
+            if (!carved) {
+              // Blocked cleanly by Hard Reinforcement steel!
+              if (p === 0) this.audio.playMetalRicochet();
+              this.spawnBulletImpact(point, normal);
+              break;
+            }
+            if (p === 0) {
+              if (wallSide === 'stud') this.audio.playWoodSplinter();
+              else this.audio.playDrywallBreak();
+            }
+            const step = resolvePenetrationStep(penPower, damageMult, matId);
+            surfacesPierced += 1;
+            if (!step.continues) break;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
+          }
+
+          // Case 3: Plank-by-plank Door/Window Barricade
+          const barricade = meta.barricade as DoorBarricade | undefined;
+          if (barricade) {
+            if (!this.touchedBarricades.has(barricade)) {
+              barricade.beginBatch();
+              this.touchedBarricades.add(barricade);
+            }
+            barricade.applyBulletHit(point, normal, isShotgun && dist < 8.5);
+            if (p === 0) this.audio.playWoodSplinter();
+            const step = resolvePenetrationStep(penPower, damageMult, 'wood_barricade');
+            surfacesPierced += 1;
+            if (!step.continues) break;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
+          }
+
+          // Case 4: Destructible Vertical Play Floor/Ceiling Panel
+          const verticalFloor = meta.verticalFloor as VerticalFloorPanel | undefined;
+          if (verticalFloor) {
+            if (!this.touchedFloors.has(verticalFloor)) {
+              verticalFloor.beginBatch();
+              this.touchedFloors.add(verticalFloor);
+            }
+            verticalFloor.applyDamage(point, isShotgun ? 0.36 : 0.13, normal);
+            if (p === 0) this.audio.playWoodSplinter();
+            const step = resolvePenetrationStep(penPower, damageMult, 'drywall_sheet');
+            surfacesPierced += 1;
+            if (!step.continues) break;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
+          }
+
+          // Case 5: Destructible / Reinforceable Ceiling Hatch
+          const ceilingHatch = meta.ceilingHatch as CeilingHatch | undefined;
+          if (ceilingHatch) {
+            if (ceilingHatch.isReinforced()) {
+              ceilingHatch.applyDamage(20, false);
+              if (p === 0) this.audio.playMetalRicochet();
+              this.spawnBulletImpact(point, normal);
+              break;
+            }
+            ceilingHatch.applyDamage(isShotgun ? 38 : 24, false);
+            if (p === 0) this.audio.playWoodSplinter();
+            const step = resolvePenetrationStep(penPower, damageMult, 'wood_barricade');
+            surfacesPierced += 1;
+            if (!step.continues) break;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
+          }
+
+          // Case 6: Shatterable Glass Pane
+          const glassPane = meta.glassPane as ShatterableGlassPane | undefined;
+          if (glassPane) {
+            if (glassPane.shatter(point, this.scratchDir) && p === 0) {
+              this.audio.playGlassShatter();
+            }
+            const step = resolvePenetrationStep(penPower, damageMult, 'glass');
+            surfacesPierced += 1;
+            if (!step.continues) break;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
+          }
+
+          // Case 7: Shootable Overhead Light Fixture
+          const shootableLight = meta.shootableLight as ShootableLightFixture | undefined;
+          if (shootableLight) {
+            if (shootableLight.shootOut(point) && p === 0) {
+              this.audio.playGlassShatter();
+            }
+            const step = resolvePenetrationStep(penPower, damageMult, 'glass');
+            surfacesPierced += 1;
+            if (!step.continues) break;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
+          }
+
+          // Case 8: Dynamic Havok Clutter Props & Rupturable CO2 Fire Extinguishers
+          const clutterProp = meta.clutterProp as DynamicClutterProp | undefined;
+          if (clutterProp) {
+            const wasRuptured = clutterProp.isRuptured();
+            clutterProp.applyBulletImpulse(point, this.scratchDir, isShotgun ? 14 : 18);
+            if (p === 0) {
+              if (clutterProp.kind === 'extinguisher' && !wasRuptured && clutterProp.isRuptured()) {
+                this.audio.playExtinguisherHiss();
+              } else if (clutterProp.kind === 'monitor') {
+                this.audio.playGlassShatter();
+              }
+            }
+            const step = resolvePenetrationStep(penPower, damageMult, matId);
+            surfacesPierced += 1;
+            if (!step.continues) break;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
+          }
+
+          // Case 9: Static architectural surfaces (indestructible concrete/brick/steel joists or calibration board)
+          this.spawnBulletImpact(point, normal);
+          this.onWorldSurfaceHit?.(mesh, point, normal, this.scratchDir, spec);
+          if (matId === 'reinforced_steel' && p === 0) {
+            this.audio.playMetalRicochet();
+          }
+          break;
         }
       }
 
@@ -567,6 +962,11 @@ export class WeaponController {
         this.spawnTracer(muzzleWorld, this.scratchHitPoint);
       }
     }
+
+    // Flush batched geometry + Havok collider rebuilds ONCE per touched destructible
+    for (const sw of this.touchedSoftWalls) sw.flushBatch();
+    for (const vf of this.touchedFloors) vf.flushBatch();
+    for (const bar of this.touchedBarricades) bar.flushBatch();
 
     // 4. Recoil kick, spread bloom & camera trauma (applied AFTER this shot's ray so shot 0 lands dead-on reticle)
     applyRecoilKick(this.recoil, spec, this.loadout);
@@ -612,7 +1012,37 @@ export class WeaponController {
       this.scratchImpactMat,
     );
     this.scratchImpactMat.copyToArray(this.impactMatrices, idx * 16);
+    this.impactPositions[idx * 3] = this.scratchImpactPos.x;
+    this.impactPositions[idx * 3 + 1] = this.scratchImpactPos.y;
+    this.impactPositions[idx * 3 + 2] = this.scratchImpactPos.z;
+    this.impactActive[idx] = 1;
     this.impactMesh.thinInstanceBufferUpdated('matrix');
+  }
+
+  /**
+   * Purges all Thin-Instance bullet-impact decals inside a breached/destroyed world sphere
+   * so bullet marks never float in mid-air after walls, reinforcements, barricades, floors, or glass shatter.
+   */
+  public clearBulletImpactsInSphere(center: Vector3, radius: number): void {
+    const rSq = radius * radius;
+    const cx = center.x;
+    const cy = center.y;
+    const cz = center.z;
+    let cleared = false;
+    for (let i = 0; i < MAX_IMPACTS; i++) {
+      if (this.impactActive[i] === 0) continue;
+      const dx = this.impactPositions[i * 3] - cx;
+      const dy = this.impactPositions[i * 3 + 1] - cy;
+      const dz = this.impactPositions[i * 3 + 2] - cz;
+      if (dx * dx + dy * dy + dz * dz <= rSq) {
+        this.impactActive[i] = 0;
+        this.hiddenMatrix.copyToArray(this.impactMatrices, i * 16);
+        cleared = true;
+      }
+    }
+    if (cleared) {
+      this.impactMesh.thinInstanceBufferUpdated('matrix');
+    }
   }
 
   private spawnTracer(from: Vector3, to: Vector3): void {
@@ -661,6 +1091,7 @@ export class WeaponController {
       magCapacity: spec.magSize,
       reserveAmmo: this.reserveAmmo,
       isReloading: this.isReloading,
+      isMeleeing: this.meleeElapsed > 0,
       reloadProgress: this.isReloading ? this.reloadElapsed / this.reloadDuration : 0,
       adsAlpha: Number(this.adsAlpha.toFixed(3)),
       spreadRad: Number(this.hipSpreadRad.toFixed(4)),

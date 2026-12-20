@@ -10,7 +10,7 @@ import {
   PhysicsCharacterController,
   CharacterSupportedState,
 } from '@babylonjs/core/Physics/v2/characterController';
-import { GRAVITY } from '../engine/physics';
+import { CollisionLayer, GRAVITY } from '../engine/physics';
 import type { PlayerSettings } from './inputSettings';
 import {
   computeAdsSensitivityRatio,
@@ -211,6 +211,7 @@ export class FpsController {
     this.characterController.maxSlopeCosine = Math.cos((50 * Math.PI) / 180);
     this.characterController.maxStepHeight = 0.36;
     this.characterController.maxCharacterSpeedForSolver = 12;
+    this.applyCharacterCollisionMask();
 
     this.camera = new FreeCamera(
       'fps_world_camera',
@@ -531,6 +532,16 @@ export class FpsController {
     }
   }
 
+  private applyCharacterCollisionMask(): void {
+    const shape = this.characterController.shape;
+    shape.filterMembershipMask = CollisionLayer.PLAYER_BODY;
+    shape.filterCollideMask =
+      CollisionLayer.WORLD_STATIC |
+      CollisionLayer.SOFT_WALL |
+      CollisionLayer.BARRICADE |
+      CollisionLayer.GLASS;
+  }
+
   private applyCapsuleStance(next: Stance, preserveFoot: boolean): void {
     if (next === this.activeCapsuleStance && preserveFoot) return;
     const spec = STANCE_SPECS[next];
@@ -538,6 +549,7 @@ export class FpsController {
       { capsuleHeight: spec.capsuleHeight, capsuleRadius: spec.radius },
       preserveFoot,
     );
+    this.applyCharacterCollisionMask();
     this.activeCapsuleStance = next;
   }
 
@@ -818,6 +830,8 @@ export class FpsController {
     let vy = currentVel.y;
     if (grounded) {
       vy = Math.max(-0.5, vy);
+    } else {
+      vy = Math.max(-24.0, vy + GRAVITY.y * dt);
     }
 
     this.tmpDesiredVel.set(

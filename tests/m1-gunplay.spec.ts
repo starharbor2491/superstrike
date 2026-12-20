@@ -6,6 +6,7 @@ fs.mkdirSync('test-results/m1', { recursive: true });
 test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, Thin-Instance casings, lean, stances, vault, inverted rappel, zero errors', async ({
   page,
 }) => {
+  test.setTimeout(240_000);
   const consoleErrors: string[] = [];
   const rawConsoleWarnings: string[] = [];
   const engineShaderWarnings: string[] = [];

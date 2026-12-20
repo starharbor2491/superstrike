@@ -136,7 +136,9 @@ export async function createTacticalFrameGraph(
     clearWorldTask.depthTexture = depthTexture;
     fg.addTask(clearWorldTask);
 
-    const renderWorldTask = new FrameGraphObjectRendererTask('renderWorld', fg, scene);
+    const renderWorldTask = new FrameGraphObjectRendererTask('renderWorld', fg, scene, {
+      enableClusteredLights: true,
+    });
     renderWorldTask.isMainObjectRenderer = true;
     renderWorldTask.targetTexture = clearWorldTask.outputTexture;
     renderWorldTask.depthTexture = clearWorldTask.outputDepthTexture;
@@ -241,6 +243,26 @@ export async function createTacticalFrameGraph(
     }
   };
 
+  // Automatically track dynamically spawned/disposed meshes (ragdolls, grenades, smoke plumes, charges)
+  // with zero per-frame allocation on static frames.
+  let listsDirty = false;
+  const newMeshObserver = scene.onNewMeshAddedObservable.add((mesh) => {
+    listsDirty = true;
+    const mat = mesh.material as { usePhysicalLightFalloff?: boolean } | null;
+    if (mat && typeof mat.usePhysicalLightFalloff === 'boolean') {
+      mat.usePhysicalLightFalloff = false;
+    }
+  });
+  const removedMeshObserver = scene.onMeshRemovedObservable.add(() => {
+    listsDirty = true;
+  });
+  const beforeRenderObserver = scene.onBeforeRenderObservable.add(() => {
+    if (listsDirty && !disposed) {
+      listsDirty = false;
+      refreshObjectLists();
+    }
+  });
+
   const handle: TacticalFrameGraphHandle = {
     frameGraph: state.frameGraph,
     active: true,
@@ -272,6 +294,9 @@ export async function createTacticalFrameGraph(
       if (resizeObserver) {
         scene.getEngine().onResizeObservable.remove(resizeObserver);
       }
+      if (newMeshObserver) scene.onNewMeshAddedObservable.remove(newMeshObserver);
+      if (removedMeshObserver) scene.onMeshRemovedObservable.remove(removedMeshObserver);
+      if (beforeRenderObserver) scene.onBeforeRenderObservable.remove(beforeRenderObserver);
       if (scene.frameGraph === state.frameGraph) {
         scene.frameGraph = null;
       }

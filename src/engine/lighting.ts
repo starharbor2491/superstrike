@@ -95,9 +95,9 @@ export function createTacticalLightingRig(
     clusteredList,
     scene,
   );
-  clusteredContainer.horizontalTiles = 32;
-  clusteredContainer.verticalTiles = 18;
-  clusteredContainer.depthSlices = 24;
+  clusteredContainer.horizontalTiles = 16;
+  clusteredContainer.verticalTiles = 9;
+  clusteredContainer.depthSlices = 16;
   clusteredContainer.maxRange = 28;
 
   const shadowCasters: AbstractMesh[] = [];

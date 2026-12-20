@@ -15,6 +15,9 @@ import type { InteriorLightSpec } from '../engine/lighting';
 import type { VaultZone, RappelZone } from '../player/fpsController';
 import type { HitZone } from '../weapons/ballisticsMath';
 import type { TargetHitHandler } from '../weapons/weaponController';
+import { buildKillhouseWing, type KillhouseWing } from './killhouseWing';
+import { HumanoidRagdoll } from '../destruction/ragdoll';
+import type { BlastableTarget } from '../destruction/explosives';
 
 export interface TargetDummy {
   id: string;
@@ -24,6 +27,7 @@ export interface TargetDummy {
   hp: number;
   alive: boolean;
   respawnTimer: number;
+  baseMesh: Mesh;
   headMesh: Mesh;
   torsoMesh: Mesh;
   limbMeshes: Mesh[];
@@ -32,6 +36,7 @@ export interface TargetDummy {
   statusBarMat: StandardMaterial;
   headWorldCenter: Vector3;
   torsoWorldCenter: Vector3;
+  activeRagdoll: HumanoidRagdoll | null;
 }
 
 export interface FiringRangeWorld {
@@ -41,13 +46,19 @@ export interface FiringRangeWorld {
   lightSpecs: InteriorLightSpec[];
   shadowCasters: AbstractMesh[];
   vaultZones: VaultZone[];
+  getActiveVaultZones: () => VaultZone[];
   rappelZones: RappelZone[];
   dummies: TargetDummy[];
+  killhouse: KillhouseWing;
+  ragdolls: HumanoidRagdoll[];
+  blastTargets: BlastableTarget[];
   hitHandler: TargetHitHandler;
   setDummyArmorHp: (hp: 100 | 110 | 125) => void;
   update: (dt: number) => void;
   dispose: () => void;
 }
+
+const MAX_ACTIVE_RAGDOLLS = 3;
 
 export function buildFiringRange(scene: Scene): FiringRangeWorld {
   const shadowCasters: AbstractMesh[] = [];
@@ -56,6 +67,13 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
   const dummies: TargetDummy[] = [];
   const dummyByMeshId = new Map<number, TargetDummy>();
   const decoBuckets = new Map<PBRMaterial | StandardMaterial, Mesh[]>();
+  const ragdolls: HumanoidRagdoll[] = [];
+
+  // Build M2 2-Story CQB Destruction Killhouse Wing in open East-North bay
+  const killhouse = buildKillhouseWing(scene);
+  for (const caster of killhouse.shadowCasters) {
+    shadowCasters.push(caster);
+  }
 
   // High-contrast grounded CQB architectural palette
   const floorTex = createRangeFloorTexture(scene);
@@ -325,75 +343,167 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
       id: 'bay_spawn_light',
       position: new Vector3(0, 5.3, 4.2),
       color: new Color3(1.0, 0.96, 0.88),
-      intensity: 3.6,
-      range: 15,
+      intensity: 1.35,
+      range: 14,
     },
     {
       id: 'bay_5m_10m_light',
       position: new Vector3(-0.8, 5.2, -4.5),
       color: new Color3(0.88, 0.94, 1.0),
-      intensity: 3.8,
-      range: 15,
+      intensity: 1.45,
+      range: 14,
     },
     {
       id: 'bay_15m_calib_light',
       position: new Vector3(3.4, 4.6, -9.8),
       color: new Color3(1.0, 0.94, 0.82),
-      intensity: 4.4,
-      range: 14,
+      intensity: 1.65,
+      range: 13,
     },
     {
       id: 'bay_25m_light',
       position: new Vector3(0.5, 5.2, -20.5),
       color: new Color3(0.88, 0.95, 1.0),
-      intensity: 3.9,
-      range: 16,
+      intensity: 1.4,
+      range: 14,
     },
     {
       id: 'bay_40m_light',
       position: new Vector3(-0.5, 5.2, -35.0),
       color: new Color3(1.0, 0.90, 0.74),
-      intensity: 4.2,
-      range: 16,
+      intensity: 1.6,
+      range: 15,
     },
     {
       id: 'course_vault_light',
       position: new Vector3(-8.5, 4.8, -3.5),
       color: new Color3(1.0, 0.88, 0.70),
-      intensity: 3.8,
-      range: 13,
+      intensity: 1.5,
+      range: 12,
     },
     {
       id: 'course_tunnel_light',
       position: new Vector3(-8.5, 4.5, -11.8),
       color: new Color3(0.80, 0.92, 1.0),
-      intensity: 3.5,
-      range: 12,
+      intensity: 1.45,
+      range: 11,
     },
     {
       id: 'rappel_tower_2f_light',
       position: new Vector3(11.8, 5.35, -2.5),
       color: new Color3(1.0, 0.88, 0.66),
-      intensity: 4.8,
-      range: 12,
+      intensity: 1.85,
+      range: 11,
     },
+    ...killhouse.lightSpecs,
   ];
+
+  // Killhouse tactical dummies: one directly behind soft_wall_breach (wallbang test) and one below 2F vertical joists
+  const killhouseDummiesSpec = [
+    { id: 'dummy_wallbang', label: 'WALLBANG', dist: 18, x: 10.45, y: 0, z: -21.0, yaw: -Math.PI * 0.5 },
+    { id: 'dummy_vertical_1f', label: 'VERT 1F', dist: 22, x: 11.30, y: 0, z: -24.0, yaw: -Math.PI * 0.5 },
+  ];
+  const indoorNoSunShadow: AbstractMesh[] = [];
+  for (const kd of killhouseDummiesSpec) {
+    const dummy = createTargetDummy(
+      scene,
+      kd.id,
+      kd.dist,
+      kd.x,
+      kd.y,
+      kd.z,
+      indoorNoSunShadow,
+      disposableMeshes,
+      kd.label,
+    );
+    dummy.root.rotation.y = kd.yaw;
+    dummies.push(dummy);
+    registerDummyMeshes(dummy, dummyByMeshId);
+  }
+
+  // Pre-allocate 3 pooled 9-body Havok ragdolls at boot (parked inactive underground) for zero mid-fight GC/allocation spikes!
+  const ragdollPool: HumanoidRagdoll[] = [];
+  for (let i = 0; i < MAX_ACTIVE_RAGDOLLS; i++) {
+    ragdollPool.push(new HumanoidRagdoll(scene, i));
+  }
+
+  const removeRagdoll = (rag: HumanoidRagdoll) => {
+    const idx = ragdolls.indexOf(rag);
+    if (idx !== -1) ragdolls.splice(idx, 1);
+    rag.deactivate();
+  };
+
+  const setDummyVisualState = (dummy: TargetDummy, alive: boolean) => {
+    dummy.headMesh.setEnabled(alive);
+    dummy.headMesh.isPickable = alive;
+    dummy.torsoMesh.setEnabled(alive);
+    dummy.torsoMesh.isPickable = alive;
+    for (const lm of dummy.limbMeshes) {
+      lm.setEnabled(alive);
+      lm.isPickable = alive;
+    }
+    dummy.signMesh.setEnabled(alive);
+    dummy.statusBarMesh.setEnabled(alive);
+  };
+
+  const eliminateDummy = (
+    dummy: TargetDummy,
+    zone: HitZone,
+    impulseDir: Vector3,
+    impulseStrength: number,
+  ) => {
+    dummy.alive = false;
+    dummy.hp = 0;
+    const isKillhouseDummy = dummy.id === 'dummy_wallbang' || dummy.id === 'dummy_vertical_1f';
+    dummy.respawnTimer = isKillhouseDummy ? 8.5 : 3.2;
+    setDummyVisualState(dummy, false);
+
+    // Replace previous ragdoll on this dummy & recycle from the pre-allocated pool (zero PhysicsAggregate churn!)
+    if (dummy.activeRagdoll) {
+      removeRagdoll(dummy.activeRagdoll);
+      dummy.activeRagdoll = null;
+    }
+    let rag = ragdollPool.find((r) => !r.isActive());
+    if (!rag) {
+      // Recycle oldest active ragdoll slot cleanly
+      rag = ragdolls.shift()!;
+      for (const d of dummies) {
+        if (d.activeRagdoll === rag) d.activeRagdoll = null;
+      }
+      rag.deactivate();
+    }
+
+    rag.activate({
+      id: `${dummy.id}_${Date.now()}`,
+      footPosition: dummy.root.position.clone(),
+      yawRad: dummy.root.rotation.y,
+      hitZone: zone,
+      impulseDir: impulseDir.lengthSquared() > 1e-5 ? impulseDir.normalize() : new Vector3(0, 0, -1),
+      impulseStrength,
+    });
+    dummy.activeRagdoll = rag;
+    ragdolls.push(rag);
+  };
 
   // --- Hit Registration Handler for Multi-Zone Dummies ---
   const hitHandler: TargetHitHandler = {
-    onBulletHit: (mesh: AbstractMesh, _zone: HitZone, damage: number) => {
+    onBulletHit: (
+      mesh: AbstractMesh,
+      zone: HitZone,
+      damage: number,
+      _distance: number,
+      _point: Vector3,
+      direction: Vector3,
+      _wallbang?: boolean,
+      impulseStrength = 18,
+    ) => {
       const dummy = dummyByMeshId.get(mesh.uniqueId);
       if (!dummy || !dummy.alive) return null;
 
       dummy.hp = Math.max(0, dummy.hp - damage);
       const killed = dummy.hp <= 0;
       if (killed) {
-        dummy.alive = false;
-        dummy.respawnTimer = 2.4;
-        dummy.root.rotation.x = -Math.PI * 0.46;
-        // Hide overhead plaque & HP bar cleanly when eliminated (zero tipped UI in floor!)
-        dummy.signMesh.setEnabled(false);
-        dummy.statusBarMesh.setEnabled(false);
+        eliminateDummy(dummy, zone, direction.clone(), impulseStrength);
       } else {
         const ratio = dummy.hp / dummy.maxHp;
         dummy.statusBarMat.emissiveColor = new Color3(1 - ratio, ratio * 0.85, 0.18);
@@ -403,29 +513,58 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
     },
   };
 
+  // Explosive splash targets for Frag/Impact/Breach/Thermite shockwaves
+  const blastTargets: BlastableTarget[] = dummies.map((dummy) => ({
+    id: dummy.id,
+    getWorldPosition: () => dummy.torsoWorldCenter.clone(),
+    isAlive: () => dummy.alive,
+    applyBlastDamage: (damage: number, blastOrigin: Vector3, impulseStrength: number) => {
+      if (!dummy.alive) return;
+      dummy.hp = Math.max(0, dummy.hp - damage);
+      if (dummy.hp <= 0) {
+        const dir = dummy.torsoWorldCenter.subtract(blastOrigin);
+        dir.y = Math.max(0.25, dir.y + 0.35);
+        eliminateDummy(dummy, 'torso', dir.normalize(), impulseStrength);
+      } else {
+        const ratio = dummy.hp / dummy.maxHp;
+        dummy.statusBarMat.emissiveColor = new Color3(1 - ratio, ratio * 0.85, 0.18);
+      }
+    },
+  }));
+
   const setDummyArmorHp = (hp: 100 | 110 | 125) => {
     for (const d of dummies) {
       d.maxHp = hp;
       d.hp = hp;
       d.alive = true;
       d.respawnTimer = 0;
-      d.root.rotation.x = 0;
-      d.signMesh.setEnabled(true);
-      d.statusBarMesh.setEnabled(true);
+      if (d.activeRagdoll) {
+        removeRagdoll(d.activeRagdoll);
+        d.activeRagdoll = null;
+      }
+      setDummyVisualState(d, true);
       d.statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
     }
   };
 
+  const getActiveVaultZones = (): VaultZone[] => [...vaultZones, ...killhouse.getDynamicVaultZones()];
+
   const update = (dt: number) => {
+    killhouse.update(dt);
+    for (let i = ragdolls.length - 1; i >= 0; i--) {
+      ragdolls[i].update(dt);
+    }
     for (const d of dummies) {
       if (!d.alive) {
         d.respawnTimer -= dt;
         if (d.respawnTimer <= 0) {
           d.alive = true;
           d.hp = d.maxHp;
-          d.root.rotation.x = 0;
-          d.signMesh.setEnabled(true);
-          d.statusBarMesh.setEnabled(true);
+          if (d.activeRagdoll) {
+            removeRagdoll(d.activeRagdoll);
+            d.activeRagdoll = null;
+          }
+          setDummyVisualState(d, true);
           d.statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
         }
       }
@@ -439,12 +578,20 @@ export function buildFiringRange(scene: Scene): FiringRangeWorld {
     lightSpecs,
     shadowCasters,
     vaultZones,
+    getActiveVaultZones,
     rappelZones,
     dummies,
+    killhouse,
+    ragdolls,
+    blastTargets,
     hitHandler,
     setDummyArmorHp,
     update,
     dispose: () => {
+      for (const r of ragdollPool) r.dispose();
+      ragdollPool.length = 0;
+      ragdolls.length = 0;
+      killhouse.dispose();
       for (const agg of aggregates) agg.dispose();
       for (const m of disposableMeshes) m.dispose();
       for (const d of dummies) d.root.dispose();
@@ -469,6 +616,7 @@ function createTargetDummy(
   z: number,
   shadowCasters: AbstractMesh[],
   disposables: AbstractMesh[],
+  customLabel?: string,
 ): TargetDummy {
   const root = new TransformNode(`target_${id}`, scene);
   root.position.set(x, baseY, z);
@@ -543,10 +691,10 @@ function createTargetDummy(
   sctx.lineWidth = 6;
   sctx.strokeRect(4, 4, 248, 88);
   sctx.fillStyle = '#f2f5f9';
-  sctx.font = 'bold 46px monospace';
+  sctx.font = 'bold 42px monospace';
   sctx.textAlign = 'center';
   sctx.textBaseline = 'middle';
-  sctx.fillText(id === 'dummy_2f_tower' ? '2F ROOM' : `${dist}M`, 128, 50);
+  sctx.fillText(customLabel ?? (id === 'dummy_2f_tower' ? '2F ROOM' : `${dist}M`), 128, 50);
   signTex.update();
 
   const signMat = new StandardMaterial(`${id}_sign_mat`, scene);
@@ -568,6 +716,7 @@ function createTargetDummy(
     hp: 110,
     alive: true,
     respawnTimer: 0,
+    baseMesh: base,
     headMesh: head,
     torsoMesh: torso,
     limbMeshes: [mergedLimbs],
@@ -576,6 +725,7 @@ function createTargetDummy(
     statusBarMat,
     headWorldCenter: new Vector3(x, baseY + 1.64, z),
     torsoWorldCenter: new Vector3(x, baseY + 1.17, z),
+    activeRagdoll: null,
   };
 }
 

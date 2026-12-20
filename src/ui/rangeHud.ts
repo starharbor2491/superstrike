@@ -14,6 +14,7 @@ import type { HitReport, WeaponHudSnapshot } from '../weapons/weaponController';
 import type { FpsControllerState } from '../player/fpsController';
 import type { PlayerSettings } from '../player/inputSettings';
 import type { TelemetrySnapshot } from '../engine/telemetry';
+import type { ExplosivesHudState } from '../destruction/explosives';
 
 export interface RangeHudCallbacks {
   onRequestLock: () => void;
@@ -48,6 +49,8 @@ export class RangeHud {
   private telemetryEl!: HTMLElement;
   private lockHintEl!: HTMLElement;
   private drawerBackdropEl!: HTMLElement;
+  private gadgetsEl!: HTMLElement;
+  private statusBannerEl!: HTMLElement;
 
   private hitmarkerTimer = 0;
   private hitReadoutTimer = 0;
@@ -83,8 +86,8 @@ export class RangeHud {
   private mountHud(): void {
     this.hudRoot.innerHTML = `
       <div class="hud-top-left">
-        <div class="title">SUPERSTRIKE // FIRING RANGE</div>
-        <div class="sub">WASD Move · Q/E Lean · C Crouch · Z Prone · SPACE Vault/Rappel · RMB ADS · TAB Loadout</div>
+        <div class="title">SUPERSTRIKE // FIRING RANGE &amp; KILLHOUSE</div>
+        <div class="sub">WASD Move · Q/E Lean · C Crouch · Z Prone · V Melee · G Frag · 4/5/6 Breach · TAB Loadout</div>
       </div>
       <div class="hud-telemetry" id="hud-telemetry-box">BOOTING...</div>
       <div class="crosshair" id="hud-crosshair">
@@ -96,11 +99,13 @@ export class RangeHud {
       </div>
       <div class="hitmarker" id="hud-hitmarker"></div>
       <div class="hit-readout" id="hud-hit-readout"></div>
+      <div class="breach-banner" id="hud-breach-banner"></div>
       <div class="action-prompt" id="hud-action-prompt"></div>
       <div class="hud-stance">
         <div class="stance-label" id="hud-stance-label">STANDING</div>
         <div class="stance-sub" id="hud-stance-sub">LEAN CENTER · 0.0 m/s</div>
       </div>
+      <div class="hud-gadgets" id="hud-gadgets-strip"></div>
       <div class="hud-weapon">
         <div class="ammo-row">
           <span class="ammo-mag" id="hud-ammo-mag">31</span>
@@ -125,6 +130,8 @@ export class RangeHud {
     this.reloadBarEl = document.getElementById('hud-reload-bar')!;
     this.reloadFillEl = document.getElementById('hud-reload-fill')!;
     this.telemetryEl = document.getElementById('hud-telemetry-box')!;
+    this.gadgetsEl = document.getElementById('hud-gadgets-strip')!;
+    this.statusBannerEl = document.getElementById('hud-breach-banner')!;
   }
 
   private mountDrawer(): void {
@@ -390,15 +397,22 @@ export class RangeHud {
     });
   }
 
+  private lastGadgetsMarkup = '';
+
   public flashHit(report: HitReport): void {
     this.hitmarkerTimer = report.killed ? 0.24 : 0.14;
-    this.hitReadoutTimer = 1.6;
+    this.hitReadoutTimer = 1.8;
     this.hitmarkerEl.classList.add('active');
     this.hitmarkerEl.classList.toggle('headshot', report.zone === 'head');
 
-    const zoneTag = report.zone.toUpperCase();
+    const prefix = report.melee ? 'MELEE · ' : report.wallbang ? 'WALLBANG · ' : '';
     const killTag = report.killed ? ' // ELIMINATED' : '';
-    this.hitReadoutEl.textContent = `${zoneTag} ${report.damage} DMG · ${report.distance}M${killTag}`;
+    if (report.zone === 'head' && report.killed) {
+      this.hitReadoutEl.textContent = `${prefix}HEADSHOT · LETHAL · ${report.distance}M${killTag}`;
+    } else {
+      const zoneTag = report.zone.toUpperCase();
+      this.hitReadoutEl.textContent = `${prefix}${zoneTag} ${report.damage} DMG · ${report.distance}M${killTag}`;
+    }
     this.hitReadoutEl.classList.add('visible');
     this.hitReadoutEl.classList.toggle('headshot', report.zone === 'head');
   }
@@ -408,6 +422,7 @@ export class RangeHud {
     fpsState: FpsControllerState,
     weaponSnap: WeaponHudSnapshot,
     telemetry?: TelemetrySnapshot,
+    explosives?: ExplosivesHudState,
   ): void {
     // Fade crosshair out cleanly when ADS so 3D optic reticle owns center screen
     const gapPx = Math.round(7 + weaponSnap.spreadRad * 340);
@@ -447,6 +462,44 @@ export class RangeHud {
       this.promptEl.classList.add('visible');
     } else {
       this.promptEl.classList.remove('visible');
+    }
+
+    // Explosives & breaching gadget strip (memoized so zero DOM churn on static frames)
+    if (explosives) {
+      const fragCls = explosives.isCookingFrag ? 'armed' : explosives.fragCount === 0 ? 'empty' : '';
+      const impCls = explosives.impactCount === 0 ? 'empty' : '';
+      const brCls =
+        explosives.deployedChargeKind === 'breach'
+          ? 'armed'
+          : explosives.breachChargeCount === 0
+            ? 'empty'
+            : '';
+      const thCls =
+        explosives.deployedChargeKind === 'thermite'
+          ? 'armed'
+          : explosives.thermiteCount === 0
+            ? 'empty'
+            : '';
+      const markup =
+        `<span class="gadget-pill">[V] MELEE</span>` +
+        `<span class="gadget-pill ${fragCls}">[G] FRAG x${explosives.fragCount}</span>` +
+        `<span class="gadget-pill ${impCls}">[4] IMPACT x${explosives.impactCount}</span>` +
+        `<span class="gadget-pill ${brCls}">[5] BREACH x${explosives.breachChargeCount}</span>` +
+        `<span class="gadget-pill ${thCls}">[6] THERMITE x${explosives.thermiteCount}</span>`;
+      if (markup !== this.lastGadgetsMarkup) {
+        this.lastGadgetsMarkup = markup;
+        this.gadgetsEl.innerHTML = markup;
+      }
+
+      const bannerText = explosives.isCookingFrag
+        ? `COOKING FRAG · ${explosives.cookRemainingSec.toFixed(1)}s`
+        : explosives.statusBanner;
+      if (bannerText) {
+        this.statusBannerEl.textContent = bannerText;
+        this.statusBannerEl.classList.add('visible');
+      } else {
+        this.statusBannerEl.classList.remove('visible');
+      }
     }
 
     // Weapon & ammo

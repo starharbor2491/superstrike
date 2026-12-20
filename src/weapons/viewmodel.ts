@@ -30,6 +30,7 @@ export interface ViewmodelAnimInput {
   reloadProgress: number;
   isDryReload: boolean;
   inspectProgress: number;
+  meleeProgress?: number;
 }
 
 /**
@@ -792,6 +793,16 @@ export class FirstPersonViewmodel {
         rotY += arc * 0.55;
         rotZ += arc * 0.42;
       }
+    }
+
+    const meleeProgress = input.meleeProgress ?? 0;
+    if (meleeProgress > 0) {
+      const thrust = Math.sin(meleeProgress * Math.PI);
+      posZ -= thrust * 0.22;
+      posX -= thrust * 0.14;
+      posY += thrust * 0.025;
+      rotY += thrust * 0.62;
+      rotZ += thrust * 0.34;
     }
 
     if (this.boltBlowback > 0) {
