@@ -31,7 +31,9 @@ import {
   PortalSpatialAudioEngine,
   type PropagationResult,
 } from './audio/portalAudio';
-import { buildFiringRange } from './maps/firingRange';
+import { buildMapById } from './maps/mapRegistry';
+import type { MapId, TacticalMapWorld } from './maps/mapTypes';
+import { TacticalNavMeshManager, type NavMeshTelemetry } from './ai/navMeshManager';
 import { RangeHud } from './ui/rangeHud';
 import { ExplosivesSystem, type ExplosivesHudState } from './destruction/explosives';
 import { prewarmRagdollResources } from './destruction/ragdoll';
@@ -306,6 +308,46 @@ export interface SuperstrikeDebugHandle {
     listenerPos: [number, number, number],
     maxRangeM?: number,
   ) => PropagationResult;
+
+  // Milestone 5 — 3 Multi-Story CQB Maps + Recast NavMesh V2 Dynamic TileCache
+  loadMap: (mapId: MapId, sitePairIndex?: number) => Promise<{
+    mapId: MapId;
+    mapName: string;
+    navMeshReady: boolean;
+    calloutCount: number;
+    cctvCount: number;
+  }>;
+  setActiveSitePair: (pairIndex: number) => Array<{ id: 'A' | 'B'; callout: string; floor: string }>;
+  getMapInfo: () => {
+    mapId: MapId;
+    mapName: string;
+    activeSitePairIndex: number;
+    sitePairs: Array<{ id: string; label: string; floorLabel: string }>;
+    bombSites: Array<{ id: 'A' | 'B'; callout: string; floor: string; center: [number, number, number] }>;
+    attackerSpawns: Array<{ id: string; label: string; position: [number, number, number] }>;
+    defenderSpawns: Array<{ id: string; label: string; position: [number, number, number] }>;
+    droneVentsCount: number;
+    rappelZonesCount: number;
+    calloutRoomCount: number;
+    calloutNames: string[];
+    cctvCount: number;
+    softWallsCount: number;
+    barricadesCount: number;
+    hatchesCount: number;
+    verticalFloorsCount: number;
+    glassPanesCount: number;
+  };
+  getNavMeshTelemetry: () => NavMeshTelemetry;
+  computeNavPath: (
+    start: [number, number, number],
+    end: [number, number, number],
+  ) => { points: Array<[number, number, number]>; lengthM: number };
+  checkSpawnPeekLineOfSight: (spawnIndex: number) => {
+    spawnId: string;
+    testedOriginCount: number;
+    exposedOrigins: string[];
+    safeFromSpawnPeeks: boolean;
+  };
 }
 
 declare global {
@@ -369,8 +411,9 @@ async function bootstrapSuperstrike(): Promise<void> {
   const audio = new TacticalAudio();
   audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
-  // Build Tactical CQB Firing Range + 2-Story Killhouse Wing with Bomb Sites, Drone Vents & Acoustic Graph
-  const range = buildFiringRange(scene, assets);
+  // Active Tactical Map World (starts on Firing Range for backward-compatible M1-M4 boot; hot-swappable to all 3 CQB maps!)
+  let range: TacticalMapWorld = buildMapById(scene, 'firing_range', assets, 0);
+  let navMesh = new TacticalNavMeshManager();
 
   // Babylon.js 9 AudioEngineV2 + Room-Portal Spatial Audio Engine
   const portalAudio = new PortalSpatialAudioEngine(range.acousticGraph);
@@ -565,7 +608,8 @@ async function bootstrapSuperstrike(): Promise<void> {
   const MATCH_DEFENDER_CALLSIGNS = ['VOLT', 'CIPHER', 'TRIPWIRE', 'ARGUS', 'WRAITH'];
   // Single canonical identity table per target dummy so Drone Scan, CCTV Scan, Killfeed & Killcam ALWAYS agree!
   const dummyIdentityById = new Map<string, { callsign: string; team: TeamSide }>();
-  {
+  const rebuildDummyIdentities = (): void => {
+    dummyIdentityById.clear();
     let atkIdx = 0;
     let defIdx = 0;
     for (const d of range.dummies) {
@@ -576,7 +620,8 @@ async function bootstrapSuperstrike(): Promise<void> {
           : MATCH_DEFENDER_CALLSIGNS[defIdx++ % MATCH_DEFENDER_CALLSIGNS.length];
       dummyIdentityById.set(d.id, { callsign, team });
     }
-  }
+  };
+  rebuildDummyIdentities();
   intel = new TacticalIntelSystem(scene, portalAudio, {
     isPositionJammed: (pos) => gadgets.isPositionJammed(pos),
     getScanTargets: () => {
@@ -887,18 +932,22 @@ async function bootstrapSuperstrike(): Promise<void> {
         intel.setDefuserPlantedPing('A', null);
         explosives.clearStatusBanner();
         if (localTeam === 'attacker') {
-          fps.teleportFoot(new Vector3(1.8, 0.02, -16.5), -Math.PI * 0.25, 0);
-          intel.deployDroneAt(new Vector3(3.4, 0.14, -19.15), -Math.PI * 0.5);
+          const atkSpawn = range.attackerSpawns[0];
+          if (atkSpawn) fps.teleportFoot(atkSpawn.position, atkSpawn.yawRad, 0);
+          const dSpawn = range.droneSpawns[0];
+          if (dSpawn) intel.deployDroneAt(dSpawn.pos, dSpawn.yawRad);
           applyCameraFeedMode('drone');
         } else {
-          fps.teleportFoot(new Vector3(10.2, 0.02, -21.5), Math.PI * 0.5, 0);
+          const defSpawn = range.defenderSpawns[0];
+          if (defSpawn) fps.teleportFoot(defSpawn.position, defSpawn.yawRad, 0);
           applyCameraFeedMode('fps');
         }
       } else if (phase === 'action_phase') {
         range.setKillcamVictimVisual(null, false);
         applyCameraFeedMode('fps');
         if (localTeam === 'attacker') {
-          fps.teleportFoot(new Vector3(1.8, 0.02, -16.5), -Math.PI * 0.25, 0);
+          const atkSpawn = range.attackerSpawns[0];
+          if (atkSpawn) fps.teleportFoot(atkSpawn.position, atkSpawn.yawRad, 0);
         }
       } else if (phase === 'post_plant') {
         explosives.clearStatusBanner();
@@ -936,6 +985,7 @@ async function bootstrapSuperstrike(): Promise<void> {
     },
     onRoundReset: () => {
       range.resetForNewRound();
+      navMesh.syncDestructibles();
       lightingRig.restoreAllLights();
       empLightTimers.clear();
       explosives.resetForNewRound();
@@ -1099,6 +1149,16 @@ async function bootstrapSuperstrike(): Promise<void> {
     onSelectCameraId: (camId) => {
       intel.selectCameraById(camId);
     },
+    onSelectMap: (mapId, sitePairIndex = 0) => {
+      if (mapId === range.mapId && sitePairIndex !== range.activeSitePairIndex) {
+        const sites = range.setActiveSitePair(sitePairIndex);
+        intel.setBombSites(sites);
+        roundManager.setBombSites(sites);
+        hud.syncMapSelection(mapId, sitePairIndex);
+        return;
+      }
+      void loadMap(mapId, sitePairIndex);
+    },
   });
   hud.syncOperatorSelection(operatorSelection);
 
@@ -1146,9 +1206,209 @@ async function bootstrapSuperstrike(): Promise<void> {
     }
   };
 
-  range.setBlastEliminationHandler((targetId, distanceM) => {
-    recordTargetElimination(targetId, lastExplosiveWeaponName, false, false, distanceM);
+  const bindBlastHandler = (): void => {
+    range.setBlastEliminationHandler((targetId, distanceM) => {
+      recordTargetElimination(targetId, lastExplosiveWeaponName, false, false, distanceM);
+    });
+  };
+  bindBlastHandler();
+
+  const buildNavMeshForActiveMap = async (): Promise<boolean> => {
+    navMesh.dispose();
+    navMesh = new TacticalNavMeshManager();
+    return navMesh.buildFromMeshes(range.navSourceMeshes, {
+      softWalls: range.killhouse.softWalls,
+      barricades: range.killhouse.barricades,
+      hatches: range.killhouse.ceilingHatches,
+      cs: 0.28,
+      ch: 0.16,
+      tileSize: 32,
+      maxObstacles: 64,
+    });
+  };
+
+  const loadMap = async (
+    mapId: MapId,
+    sitePairIndex = 0,
+  ): Promise<{
+    mapId: MapId;
+    mapName: string;
+    navMeshReady: boolean;
+    calloutCount: number;
+    cctvCount: number;
+  }> => {
+    killcam.stopPlayback();
+    killcam.resetRecording();
+    restoreLiveViewmodelWeapon();
+    applyCameraFeedMode('fps');
+
+    empLightTimers.clear();
+    weapon.clearAllBulletImpacts();
+    gadgets.clearAllDeployed();
+    explosives.resetForNewRound();
+
+    range.dispose();
+    range = buildMapById(scene, mapId, assets, sitePairIndex);
+
+    scene.clearColor = range.skyColor.clone();
+    lightingRig.rebuildForMap(range.lightSpecs, {
+      sunDirection: range.sunDirection,
+      sunColor: range.sunColor,
+      sunIntensity: range.sunIntensity,
+      hemiIntensity: range.hemiIntensity,
+      shadowCasters: range.shadowCasters,
+    });
+    range.bindShootableLights(lightingRig);
+    telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
+
+    portalAudio.setGraph(range.acousticGraph);
+    const nextDestructionWorld = {
+      softWalls: range.killhouse.softWalls,
+      verticalFloors: range.killhouse.verticalFloors,
+      ceilingHatches: range.killhouse.ceilingHatches,
+      barricades: range.killhouse.barricades,
+      glassPanes: range.killhouse.glassPanes,
+      clutterProps: range.killhouse.clutterProps,
+      shootableLights: range.killhouse.shootableLights,
+      ragdolls: range.ragdolls,
+      blastTargets: range.blastTargets,
+    };
+    explosives.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
+    gadgets.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
+    weapon.setTargetHitHandler(range.hitHandler);
+    bindBlastHandler();
+
+    range.killhouse.onVaultZonesChanged = () => {
+      fps.setVaultZones(range.getActiveVaultZones());
+    };
+    fps.setVaultZones(range.getActiveVaultZones());
+    fps.setRappelZones(range.rappelZones);
+    fps.teleportFoot(range.spawnFootPos, range.spawnYawRad, 0);
+
+    rebuildDummyIdentities();
+    intel.setBombSites(range.killhouse.bombSites);
+    intel.registerMapCameras(range.mapCameras);
+    const dSpawn = range.droneSpawns[0];
+    if (dSpawn) intel.deployDroneAt(dSpawn.pos, dSpawn.yawRad);
+    roundManager.setBombSites(range.killhouse.bombSites);
+
+    hud.syncMapSelection(mapId, range.activeSitePairIndex);
+    lightingRig.enforceClusteredMaterialCompatibility();
+    fg.refreshObjectLists();
+
+    const navMeshReady = await buildNavMeshForActiveMap();
+    await scene.whenReadyAsync(true);
+    telemetry.resetSimStats();
+
+    return {
+      mapId: range.mapId,
+      mapName: range.mapName,
+      navMeshReady,
+      calloutCount: range.acousticGraph.getAllRooms().length,
+      cctvCount: range.mapCameras.length,
+    };
+  };
+
+  const getMapInfo = () => ({
+    mapId: range.mapId,
+    mapName: range.mapName,
+    activeSitePairIndex: range.activeSitePairIndex,
+    sitePairs: range.sitePairs.map((p) => ({
+      id: p.id,
+      label: p.label,
+      floorLabel: p.floorLabel,
+    })),
+    bombSites: range.killhouse.bombSites.map((s) => ({
+      id: s.id,
+      callout: s.callout,
+      floor: s.floor ?? '1F',
+      center: [
+        Number(s.center.x.toFixed(2)),
+        Number(s.center.y.toFixed(2)),
+        Number(s.center.z.toFixed(2)),
+      ] as [number, number, number],
+    })),
+    attackerSpawns: range.attackerSpawns.map((s) => ({
+      id: s.id,
+      label: s.label,
+      position: [
+        Number(s.position.x.toFixed(2)),
+        Number(s.position.y.toFixed(2)),
+        Number(s.position.z.toFixed(2)),
+      ] as [number, number, number],
+    })),
+    defenderSpawns: range.defenderSpawns.map((s) => ({
+      id: s.id,
+      label: s.label,
+      position: [
+        Number(s.position.x.toFixed(2)),
+        Number(s.position.y.toFixed(2)),
+        Number(s.position.z.toFixed(2)),
+      ] as [number, number, number],
+    })),
+    droneVentsCount: range.droneVents.length,
+    rappelZonesCount: range.rappelZones.length,
+    calloutRoomCount: range.acousticGraph.getAllRooms().length,
+    calloutNames: range.acousticGraph.getAllRooms().map((r) => `${r.floor} · ${r.calloutName}`),
+    cctvCount: range.mapCameras.length,
+    softWallsCount: range.killhouse.softWalls.length,
+    barricadesCount: range.killhouse.barricades.length,
+    hatchesCount: range.killhouse.ceilingHatches.length,
+    verticalFloorsCount: range.killhouse.verticalFloors.length,
+    glassPanesCount: range.killhouse.glassPanes.length,
   });
+
+  /**
+   * Verifies that every exterior building window/doorway (barricade or glass opening) is physically
+   * occluded by spawn-protection cover (vans, monuments, hedges, walls) from the Attacker spawn eye!
+   */
+  const checkSpawnPeekLineOfSight = (spawnIndex: number) => {
+    const sp = range.attackerSpawns[spawnIndex] ?? range.attackerSpawns[0];
+    const targetEye = new Vector3(sp.position.x, sp.position.y + 1.62, sp.position.z);
+    const exposedOrigins: string[] = [];
+    const openings: Array<{ id: string; pos: Vector3 }> = [
+      ...range.killhouse.barricades.map((bar) => ({
+        id: bar.id,
+        pos: new Vector3(bar.root.position.x, bar.root.position.y + bar.height * 0.65, bar.root.position.z),
+      })),
+      ...range.killhouse.glassPanes.map((g) => ({
+        id: g.id,
+        pos: g.mesh.position.clone(),
+      })),
+    ];
+
+    for (const op of openings) {
+      const toSpawn = targetEye.subtract(op.pos);
+      const dist = toSpawn.length();
+      if (dist < 2.0) continue;
+      const dir = toSpawn.scale(1 / dist);
+      // Offset 0.6m outside the opening so the barricade/glass itself doesn't count as the blocker — must be blocked by REAL solid exterior cover or wall!
+      const rayStart = op.pos.add(dir.scale(0.65));
+      const ray = new Ray(rayStart, dir, Math.max(0.5, dist - 0.95));
+      const hit = scene.pickWithRay(
+        ray,
+        (m) =>
+          m.isEnabled() &&
+          m.isPickable &&
+          m.metadata?.isWorldCollider === true &&
+          !m.metadata?.barricade &&
+          m.metadata?.surfaceMaterial !== 'glass',
+      );
+      if (!hit || !hit.hit) {
+        exposedOrigins.push(op.id);
+      }
+    }
+
+    return {
+      spawnId: sp.id,
+      testedOriginCount: openings.length,
+      exposedOrigins,
+      safeFromSpawnPeeks: exposedOrigins.length === 0,
+    };
+  };
+
+  // Bake Firing Range initial NavMesh cleanly at boot (non-blocking fast TileCache)
+  await buildNavMeshForActiveMap();
 
   const tagExplosiveWeapon = (kind: string): void => {
     if (kind === 'frag') lastExplosiveWeaponName = 'FRAG GRENADE';
@@ -1529,7 +1789,7 @@ async function bootstrapSuperstrike(): Promise<void> {
   };
 
   window.__SUPERSTRIKE__ = {
-    milestone: 'M4',
+    milestone: 'M5',
     ready: true,
     havokActive: scene.getPhysicsEngine() !== null,
     getTelemetry: () => telemetry.getSnapshot(),
@@ -1723,6 +1983,37 @@ async function bootstrapSuperstrike(): Promise<void> {
     getPortalAudioState: () => portalAudio.getTelemetry(),
     testPortalPropagation: (src, dst, maxRangeM = 36) =>
       range.acousticGraph.solvePropagation(src, dst, maxRangeM),
+
+    // Milestone 5 APIs
+    loadMap: (mapId, sitePairIndex = 0) => loadMap(mapId, sitePairIndex),
+    setActiveSitePair: (pairIndex) => {
+      const sites = range.setActiveSitePair(pairIndex);
+      intel.setBombSites(sites);
+      roundManager.setBombSites(sites);
+      hud.syncMapSelection(range.mapId, range.activeSitePairIndex);
+      return sites.map((s) => ({ id: s.id, callout: s.callout, floor: s.floor ?? '1F' }));
+    },
+    getMapInfo,
+    getNavMeshTelemetry: () => navMesh.getTelemetry(),
+    computeNavPath: (start, end) => {
+      navMesh.syncDestructibles();
+      const pts = navMesh.computePath(
+        new Vector3(start[0], start[1], start[2]),
+        new Vector3(end[0], end[1], end[2]),
+      );
+      return {
+        points: pts.map(
+          (p) =>
+            [Number(p.x.toFixed(2)), Number(p.y.toFixed(2)), Number(p.z.toFixed(2))] as [
+              number,
+              number,
+              number,
+            ],
+        ),
+        lengthM: navMesh.computePathLength(pts),
+      };
+    },
+    checkSpawnPeekLineOfSight,
   };
 
   // Pre-allocated scratch vectors for 60Hz hot loop (zero GC!)
@@ -1751,6 +2042,7 @@ async function bootstrapSuperstrike(): Promise<void> {
       casings.update(FIXED_DT);
       const stepCamPos = intel.getMode() === 'fps' ? fps.camera.position : intel.intelCamera.position;
       range.update(FIXED_DT, stepCamPos);
+      navMesh.syncDestructibles();
 
       const fpsSt = fps.getState();
       fps.getAimRayToRef(scratchAimOrigin, scratchAimDir);
@@ -1870,10 +2162,11 @@ async function bootstrapSuperstrike(): Promise<void> {
         gadgets: gadgets.getHudSnapshot(),
         intel: intel.getHudSnapshot(),
         killcam: killcam.getSnapshot(),
-        calloutName: curRoom?.calloutName ?? 'FIRING RANGE HALL',
+        calloutName: curRoom?.calloutName ?? range.mapName,
         calloutFloor: curRoom?.floor ?? '1F',
         operatorSelection,
         reinforcePrompt,
+        mapName: range.mapName,
       },
     );
   });

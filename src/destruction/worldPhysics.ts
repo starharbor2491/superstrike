@@ -95,8 +95,11 @@ export class ShatterableGlassPane {
     this.mat.albedoTexture = this.glassTex;
     this.mat.useAlphaFromAlbedoTexture = true;
     this.mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    this.mat.roughness = 0.06;
-    this.mat.metallic = 0.14;
+    this.mat.roughness = 0.56;
+    this.mat.metallic = 0.04;
+    this.mat.specularIntensity = 0.16;
+    this.mat.directIntensity = 0.28;
+    this.mat.environmentIntensity = 0.25;
     this.mat.usePhysicalLightFalloff = false;
 
     this.mesh = MeshBuilder.CreateBox(

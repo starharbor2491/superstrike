@@ -88,8 +88,8 @@ const ZERO_VEC = Vector3.Zero();
  */
 export class ExplosivesSystem {
   private readonly scene: Scene;
-  private readonly debris: DestructionDebrisPool;
-  private readonly world: DestructionWorldRefs;
+  private debris: DestructionDebrisPool;
+  private world: DestructionWorldRefs;
   private readonly onExplosionAudio?: (intensity: number, origin: Vector3) => void;
   private readonly onCameraShake?: (trauma: number) => void;
   private readonly onClearDecals?: (origin: Vector3, radius: number) => void;
@@ -99,6 +99,12 @@ export class ExplosivesSystem {
     pos: Vector3,
     wallId?: string,
   ) => { blocked: boolean; reason?: string; electrified?: boolean };
+
+  public setWorldRefs(debris: DestructionDebrisPool, world: DestructionWorldRefs): void {
+    this.resetForNewRound();
+    this.debris = debris;
+    this.world = world;
+  }
 
   private readonly grenadePool: PooledGrenade[] = [];
   private deployedCharge: DeployedCharge | null = null;

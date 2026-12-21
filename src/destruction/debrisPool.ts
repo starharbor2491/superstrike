@@ -297,6 +297,7 @@ export class DestructionDebrisPool {
       });
     }
     mesh.thinInstanceSetBuffer('matrix', matrices, 16, false);
+    mesh.isVisible = false;
 
     return {
       mesh,
@@ -319,6 +320,7 @@ export class DestructionDebrisPool {
     scaleMult = 1.0,
   ): void {
     const ch = this.channels[kind];
+    if (count > 0) ch.mesh.isVisible = true;
     for (let i = 0; i < count; i++) {
       const idx = ch.cursor;
       ch.cursor = (ch.cursor + 1) % POOL_SIZE;
@@ -469,6 +471,7 @@ export class DestructionDebrisPool {
         HIDDEN_MAT.copyToArray(ch.matrices, i * 16);
       }
       ch.mesh.thinInstanceBufferUpdated('matrix');
+      ch.mesh.isVisible = false;
     }
     for (let i = 0; i < this.smokePlumes.length; i++) {
       const p = this.smokePlumes[i];
@@ -491,6 +494,7 @@ export class DestructionDebrisPool {
       const ch = this.channels[key];
       const isSpark = key === 'spark';
       let anyUpdated = ch.dirty;
+      let anyActive = false;
       ch.dirty = false;
 
       for (let i = 0; i < POOL_SIZE; i++) {
@@ -504,6 +508,7 @@ export class DestructionDebrisPool {
           anyUpdated = true;
           continue;
         }
+        anyActive = true;
 
         if (!s.settled) {
           s.vel.y += ch.gravity * dt;
@@ -546,6 +551,7 @@ export class DestructionDebrisPool {
       if (anyUpdated) {
         ch.mesh.thinInstanceBufferUpdated('matrix');
       }
+      ch.mesh.isVisible = anyActive;
     }
 
     // 2. Update pooled soft-feathered volumetric billboard CO2 / smoke plumes

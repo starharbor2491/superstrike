@@ -9,6 +9,7 @@ import { Ray } from '@babylonjs/core/Culling/ray';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 
 import type { PortalSpatialAudioEngine } from '../audio/portalAudio';
+import { createContactAoQuad } from '../engine/contactShadow';
 
 export type CameraFeedMode = 'fps' | 'drone' | 'cctv' | 'killcam';
 
@@ -29,6 +30,7 @@ export interface BombSiteZone {
   id: 'A' | 'B';
   label: string;
   callout: string;
+  floor?: 'B1' | '1F' | '2F';
   center: Vector3;
   radiusM: number;
   discovered: boolean;
@@ -213,6 +215,16 @@ export class TacticalIntelSystem {
     this.droneLedMesh.position.set(0, 0.015, -0.095);
     this.droneLedMesh.material = ledMat;
     this.droneLedMesh.isPickable = false;
+
+    const droneAo = createContactAoQuad(scene, 'attacker_recon_drone_ao', {
+      width: 0.36,
+      depth: 0.32,
+      x: 0,
+      y: -0.086,
+      z: 0,
+      parent: this.droneMesh,
+    });
+    droneAo.isPickable = false;
   }
 
   public setBombSites(sites: BombSiteZone[]): void {
@@ -290,7 +302,7 @@ export class TacticalIntelSystem {
   }
 
   public deployDroneAt(pos: Vector3, yawRad = 0): void {
-    this.dronePos.set(pos.x, Math.max(0.14, pos.y), pos.z);
+    this.dronePos.set(pos.x, Math.max(-4.5, pos.y), pos.z);
     this.droneVel.set(0, 0, 0);
     this.droneYaw = yawRad;
     this.dronePitch = 0.04;
@@ -647,14 +659,14 @@ export class TacticalIntelSystem {
       this.scratchRay.direction.set(0, -1, 0);
       this.scratchRay.length = 6.0;
       const floorHit = this.scene.pickWithRay(this.scratchRay, droneCollisionFilter);
-      const supportY = floorHit?.hit && floorHit.pickedPoint ? floorHit.pickedPoint.y + 0.095 : 0.14;
+      const supportY = floorHit?.hit && floorHit.pickedPoint ? floorHit.pickedPoint.y + 0.095 : -4.2;
 
       if (nextY <= supportY && this.droneVel.y <= 0) {
         this.dronePos.y = supportY;
         this.droneVel.y = 0;
         this.droneGrounded = true;
       } else {
-        this.dronePos.y = Math.max(0.14, nextY);
+        this.dronePos.y = Math.max(-4.2, nextY);
         this.droneGrounded = false;
       }
 

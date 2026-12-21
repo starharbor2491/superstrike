@@ -32,6 +32,16 @@ export interface TacticalLightingRig {
   disableLightById: (id: string) => boolean;
   restoreAllLights: () => void;
   enforceClusteredMaterialCompatibility: () => void;
+  rebuildForMap: (
+    interiorSpecs: InteriorLightSpec[],
+    options?: {
+      sunDirection?: Vector3;
+      sunColor?: Color3;
+      sunIntensity?: number;
+      hemiIntensity?: number;
+      shadowCasters?: AbstractMesh[];
+    },
+  ) => void;
   dispose: () => void;
 }
 
@@ -45,14 +55,15 @@ export function createTacticalLightingRig(
   interiorSpecs: InteriorLightSpec[],
   options?: {
     sunDirection?: Vector3;
+    sunColor?: Color3;
     sunIntensity?: number;
     hemiIntensity?: number;
   },
 ): TacticalLightingRig {
-  const sunDirection = options?.sunDirection ?? new Vector3(-0.45, -0.82, -0.35).normalize();
+  const sunDirection = (options?.sunDirection ?? new Vector3(-0.45, -0.82, -0.35)).clone().normalize();
   const sunLight = new DirectionalLight('sun_dir_light', sunDirection, scene);
   sunLight.position = sunDirection.scale(-40);
-  sunLight.diffuse = new Color3(1.0, 0.96, 0.89);
+  sunLight.diffuse = (options?.sunColor ?? new Color3(1.0, 0.96, 0.89)).clone();
   sunLight.specular = new Color3(1.0, 0.96, 0.9);
   sunLight.intensity = options?.sunIntensity ?? 2.05;
   sunLight.autoCalcShadowZBounds = true;
@@ -60,48 +71,52 @@ export function createTacticalLightingRig(
 
   const hemiLight = new HemisphericLight('ambient_fill_light', new Vector3(0, 1, 0), scene);
   hemiLight.diffuse = new Color3(0.68, 0.74, 0.84);
-  hemiLight.groundColor = new Color3(0.22, 0.24, 0.27);
+  hemiLight.groundColor = new Color3(0.24, 0.26, 0.30);
   hemiLight.intensity = options?.hemiIntensity ?? 0.44;
 
   const interiorLights = new Map<string, PointLight | SpotLight>();
   const initialIntensities = new Map<string, number>();
-  const clusteredList: Array<PointLight | SpotLight> = [];
-
-  for (const spec of interiorSpecs) {
-    let light: PointLight | SpotLight;
-    if (spec.spotDirection) {
-      light = new SpotLight(
-        spec.id,
-        spec.position.clone(),
-        spec.spotDirection.clone().normalize(),
-        spec.spotAngle ?? Math.PI * 0.42,
-        spec.spotExponent ?? 2.2,
-        scene,
-        true,
-      );
-    } else {
-      light = new PointLight(spec.id, spec.position.clone(), scene, true);
-    }
-    light.diffuse = spec.color.clone();
-    light.specular = spec.color.clone();
-    light.intensity = spec.intensity;
-    light.range = Math.max(2.0, Math.min(24.0, spec.range));
-    interiorLights.set(spec.id, light);
-    initialIntensities.set(spec.id, spec.intensity);
-    clusteredList.push(light);
-  }
-
-  const clusteredContainer = new ClusteredLightContainer(
-    'clustered_cqb_lights',
-    clusteredList,
-    scene,
-  );
-  clusteredContainer.horizontalTiles = 16;
-  clusteredContainer.verticalTiles = 9;
-  clusteredContainer.depthSlices = 16;
-  clusteredContainer.maxRange = 28;
-
   const shadowCasters: AbstractMesh[] = [];
+
+  const buildClustered = (specs: InteriorLightSpec[]): ClusteredLightContainer => {
+    const clusteredList: Array<PointLight | SpotLight> = [];
+    for (const spec of specs) {
+      let light: PointLight | SpotLight;
+      if (spec.spotDirection) {
+        light = new SpotLight(
+          spec.id,
+          spec.position.clone(),
+          spec.spotDirection.clone().normalize(),
+          spec.spotAngle ?? Math.PI * 0.42,
+          spec.spotExponent ?? 2.2,
+          scene,
+          true,
+        );
+      } else {
+        light = new PointLight(spec.id, spec.position.clone(), scene, true);
+      }
+      light.diffuse = spec.color.clone();
+      light.specular = spec.color.clone();
+      light.intensity = spec.intensity;
+      light.range = Math.max(2.0, Math.min(24.0, spec.range));
+      interiorLights.set(spec.id, light);
+      initialIntensities.set(spec.id, spec.intensity);
+      clusteredList.push(light);
+    }
+
+    const container = new ClusteredLightContainer(
+      'clustered_cqb_lights',
+      clusteredList,
+      scene,
+    );
+    container.horizontalTiles = 16;
+    container.verticalTiles = 9;
+    container.depthSlices = 16;
+    container.maxRange = 36;
+    return container;
+  };
+
+  let clusteredContainer = buildClustered(interiorSpecs);
 
   const enforceClusteredMaterialCompatibility = () => {
     for (const mat of scene.materials) {
@@ -113,10 +128,12 @@ export function createTacticalLightingRig(
 
   enforceClusteredMaterialCompatibility();
 
-  return {
+  const rig: TacticalLightingRig = {
     sunLight,
     hemiLight,
-    clusteredContainer,
+    get clusteredContainer() {
+      return clusteredContainer;
+    },
     interiorLights,
     shadowCasters,
     addShadowCaster: (mesh: AbstractMesh) => {
@@ -138,6 +155,35 @@ export function createTacticalLightingRig(
       }
     },
     enforceClusteredMaterialCompatibility,
+    rebuildForMap: (nextSpecs, nextOpts) => {
+      clusteredContainer.dispose();
+      for (const light of interiorLights.values()) {
+        light.dispose();
+      }
+      interiorLights.clear();
+      initialIntensities.clear();
+      shadowCasters.length = 0;
+
+      if (nextOpts?.sunDirection) {
+        const dir = nextOpts.sunDirection.clone().normalize();
+        sunLight.direction.copyFrom(dir);
+        sunLight.position = dir.scale(-40);
+      }
+      if (nextOpts?.sunColor) {
+        sunLight.diffuse.copyFrom(nextOpts.sunColor);
+      }
+      if (nextOpts?.sunIntensity !== undefined) {
+        sunLight.intensity = nextOpts.sunIntensity;
+      }
+      if (nextOpts?.hemiIntensity !== undefined) {
+        hemiLight.intensity = nextOpts.hemiIntensity;
+      }
+      if (nextOpts?.shadowCasters) {
+        for (const c of nextOpts.shadowCasters) shadowCasters.push(c);
+      }
+      clusteredContainer = buildClustered(nextSpecs);
+      enforceClusteredMaterialCompatibility();
+    },
     dispose: () => {
       clusteredContainer.dispose();
       for (const light of interiorLights.values()) {
@@ -147,4 +193,6 @@ export function createTacticalLightingRig(
       hemiLight.dispose();
     },
   };
+
+  return rig;
 }

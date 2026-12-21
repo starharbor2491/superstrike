@@ -28,6 +28,7 @@ export interface SoftWallOptions {
   rows?: number;
   initiallyReinforced?: boolean;
   tintHex?: string;
+  exteriorStyle?: 'drywall' | 'garage_door';
   onDestructionChange?: (wallId: string, openness: number, walkableBreach: boolean) => void;
 }
 
@@ -150,8 +151,8 @@ export class SoftWallPanel {
       }
     }
 
-    // Distinct, unmistakable Siege-style soft-wall drywall material (warm off-white plaster + baseboard + panel seams)
-    const drywallMat = this.createDrywallMaterial(opts.tintHex ?? '#c9bfa9');
+    // Distinct, unmistakable Siege-style soft-wall material (interior drywall OR ribbed alpine garage door!)
+    const drywallMat = this.createDrywallMaterial(opts.tintHex ?? '#c9bfa9', opts.exteriorStyle ?? 'drywall');
     const woodStudMat = this.makePbr(`${this.id}_stud_mat`, [0.58, 0.39, 0.21], 0.80, 0.04);
     const frameMat = this.makePbr(`${this.id}_frame_mat`, [0.22, 0.24, 0.28], 0.52, 0.55);
     const steelReinforceMat = this.createReinforcementMaterial();
@@ -259,39 +260,72 @@ export class SoftWallPanel {
     return mat;
   }
 
-  private createDrywallMaterial(tintHex: string): PBRMaterial {
+  private createDrywallMaterial(tintHex: string, style: 'drywall' | 'garage_door'): PBRMaterial {
     const tex = new DynamicTexture(`${this.id}_drywall_tex`, { width: 512, height: 512 }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
-    ctx.fillStyle = tintHex;
+    ctx.fillStyle = style === 'garage_door' ? '#b8b2a4' : tintHex;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle drywall board vertical tape seams + nail dots so players immediately read soft walls
-    ctx.strokeStyle = 'rgba(42, 36, 28, 0.22)';
-    ctx.lineWidth = 4;
-    for (let x = 85; x < 512; x += 85) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, 512);
-      ctx.stroke();
-    }
-    // Lower dark wooden wainscot/baseboard band
-    ctx.fillStyle = 'rgba(54, 42, 30, 0.42)';
-    ctx.fillRect(0, 442, 512, 70);
-    ctx.fillStyle = 'rgba(30, 24, 18, 0.55)';
-    ctx.fillRect(0, 438, 512, 6);
+    if (style === 'garage_door') {
+      // Ribbed horizontal insulated alpine sectional garage-door paneling + recessed shadow seams + hinges
+      const sections = 5;
+      const secH = 512 / sections;
+      for (let r = 0; r < sections; r++) {
+        const y0 = r * secH;
+        for (let c = 0; c < 3; c++) {
+          const x0 = 22 + c * 160;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.fillRect(x0, y0 + 14, 142, secH - 28);
+          ctx.strokeStyle = 'rgba(42, 46, 52, 0.36)';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(x0, y0 + 14, 142, secH - 28);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x0 + 4, y0 + 18, 134, secH - 36);
+        }
+        ctx.fillStyle = '#2d323a';
+        ctx.fillRect(0, y0 + secH - 6, 512, 6);
+        for (const hx of [14, 174, 334, 490]) {
+          ctx.fillStyle = '#3b424d';
+          ctx.fillRect(hx - 6, y0 + secH - 14, 12, 22);
+        }
+      }
+      ctx.fillStyle = '#1f2329';
+      ctx.fillRect(0, 476, 512, 36);
+      ctx.fillStyle = 'rgba(235, 168, 52, 0.70)';
+      for (let s = 0; s < STUD_COUNT; s++) {
+        const sx = ((s + 0.5) / STUD_COUNT) * 512;
+        ctx.fillRect(sx - 5, 484, 10, 20);
+      }
+    } else {
+      // Subtle drywall board vertical tape seams + nail dots so players immediately read soft walls
+      ctx.strokeStyle = 'rgba(42, 36, 28, 0.22)';
+      ctx.lineWidth = 4;
+      for (let x = 85; x < 512; x += 85) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, 512);
+        ctx.stroke();
+      }
+      // Lower dark wooden wainscot/baseboard band
+      ctx.fillStyle = 'rgba(54, 42, 30, 0.42)';
+      ctx.fillRect(0, 442, 512, 70);
+      ctx.fillStyle = 'rgba(30, 24, 18, 0.55)';
+      ctx.fillRect(0, 438, 512, 6);
 
-    // Subtle stenciled tactical soft-wall stud ticks along lower band
-    ctx.fillStyle = 'rgba(235, 168, 52, 0.55)';
-    for (let s = 0; s < STUD_COUNT; s++) {
-      const sx = ((s + 0.5) / STUD_COUNT) * 512;
-      ctx.fillRect(sx - 3, 458, 6, 22);
+      // Subtle stenciled tactical soft-wall stud ticks along lower band
+      ctx.fillStyle = 'rgba(235, 168, 52, 0.55)';
+      for (let s = 0; s < STUD_COUNT; s++) {
+        const sx = ((s + 0.5) / STUD_COUNT) * 512;
+        ctx.fillRect(sx - 3, 458, 6, 22);
+      }
     }
     tex.update(true);
 
     const mat = new PBRMaterial(`${this.id}_drywall_mat`, this.scene);
     mat.albedoTexture = tex;
-    mat.roughness = 0.84;
-    mat.metallic = 0.03;
+    mat.roughness = style === 'garage_door' ? 0.70 : 0.84;
+    mat.metallic = style === 'garage_door' ? 0.22 : 0.03;
     mat.usePhysicalLightFalloff = false;
     return mat;
   }
@@ -785,6 +819,18 @@ export class SoftWallPanel {
     }
 
     applyBoxBuffersToMesh(buf, mesh);
+    this.syncStudsVisibility();
+  }
+
+  private syncStudsVisibility(): void {
+    let hasDamage = false;
+    for (let i = 0; i < this.frontGrid.length; i++) {
+      if (this.frontGrid[i] === 0 || this.backGrid[i] === 0) {
+        hasDamage = true;
+        break;
+      }
+    }
+    this.studsMesh.isVisible = hasDamage;
   }
 
   private rebuildStudsMesh(): void {
@@ -806,6 +852,7 @@ export class SoftWallPanel {
       );
     }
     applyBoxBuffersToMesh(buf, this.studsMesh);
+    this.syncStudsVisibility();
   }
 
   private rebuildReinforceMesh(): void {

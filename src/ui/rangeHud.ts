@@ -28,6 +28,7 @@ import type { GadgetHudSnapshot } from '../gadgets/gadgetSystem';
 import type { IntelHudSnapshot } from '../intel/droneAndCameras';
 import type { KillcamPlaybackSnapshot } from '../match/killcam';
 import type { MatchHudSnapshot } from '../match/roundManager';
+import { ALL_MAP_IDS, MAP_CATALOG, type MapId } from '../maps/mapTypes';
 
 export interface RangeHudCallbacks {
   onRequestLock: () => void;
@@ -48,6 +49,7 @@ export interface RangeHudCallbacks {
   onStartBombMatch?: () => void;
   onReturnToSandbox?: () => void;
   onSelectCameraId?: (camId: string) => void;
+  onSelectMap?: (mapId: MapId, sitePairIndex?: number) => void;
 }
 
 export interface M4HudFrameData {
@@ -59,6 +61,7 @@ export interface M4HudFrameData {
   calloutFloor: string;
   operatorSelection: OperatorSelectionState;
   reinforcePrompt?: string | null;
+  mapName?: string;
 }
 
 function formatClock(seconds: number): string {
@@ -96,6 +99,8 @@ export class RangeHud {
     ...WEAPONS.m4_cqb.defaultAttachments,
   };
   private selectedSecondaryGadgetId: SecondaryGadgetId = 'smoke';
+  private currentMapId: MapId = 'firing_range';
+  private currentSitePairIndex = 0;
   private opSelectTimerEl: HTMLElement | null = null;
   private latestMatchSnap: MatchHudSnapshot | null = null;
 
@@ -711,6 +716,23 @@ export class RangeHud {
       })
       .join('');
 
+    const mapBtns = ALL_MAP_IDS.map((mid) => {
+      const m = MAP_CATALOG[mid];
+      const active = mid === this.currentMapId ? 'active' : '';
+      return `<button class="tac-btn compact ${active}" data-map-id="${mid}">${m.name}</button>`;
+    }).join('');
+
+    const curMapMeta = MAP_CATALOG[this.currentMapId];
+    const sitePairBtns =
+      curMapMeta.sitePairs.length > 1
+        ? curMapMeta.sitePairs
+            .map((sp, idx) => {
+              const active = idx === this.currentSitePairIndex ? 'active' : '';
+              return `<button class="tac-btn compact ${active}" data-site-pair="${idx}">${sp.label}</button>`;
+            })
+            .join('')
+        : '';
+
     const inMatch = Boolean(this.latestMatchSnap && this.latestMatchSnap.mode !== 'sandbox');
     const curOp = OPERATORS[this.selectedOperatorId];
 
@@ -718,6 +740,7 @@ export class RangeHud {
       ? `
         <div>
           <div class="section-label">ACTIVE MATCH OPERATOR (LOCKED DURING ROUND)</div>
+          <div class="setting-row"><span>Map</span><strong>${curMapMeta.name}</strong></div>
           <div class="setting-row"><span>Operator</span><strong>${curOp.callsign} (${curOp.team.toUpperCase()})</strong></div>
           <div class="setting-row"><span>Role / Rating</span><strong>${curOp.roleTitle} · ${curOp.armor}A/${curOp.speed}S</strong></div>
           <div class="setting-row"><span>Signature Gadget</span><strong>${curOp.signatureGadget.name}</strong></div>
@@ -731,6 +754,10 @@ export class RangeHud {
       `
       : `
         <div>
+          <div class="section-label">TACTICAL CQB MAP (4)</div>
+          <div class="chip-row">${mapBtns}</div>
+          ${sitePairBtns ? `<div class="section-label">BOMB SITE PAIR</div><div class="chip-row">${sitePairBtns}</div>` : ''}
+
           <div class="section-label">PRIMARY &amp; SECONDARY FIREARMS (12)</div>
           <div class="chip-row">${weaponBtns}</div>
 
@@ -835,6 +862,25 @@ export class RangeHud {
       this.callbacks.onReturnToSandbox?.();
     });
 
+    panel.querySelectorAll<HTMLButtonElement>('[data-map-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mid = btn.dataset.mapId as MapId;
+        this.currentMapId = mid;
+        this.currentSitePairIndex = 0;
+        this.callbacks.onSelectMap?.(mid, 0);
+        this.renderDrawerContents();
+      });
+    });
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-site-pair]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.sitePair);
+        this.currentSitePairIndex = idx;
+        this.callbacks.onSelectMap?.(this.currentMapId, idx);
+        this.renderDrawerContents();
+      });
+    });
+
     panel.querySelectorAll<HTMLButtonElement>('[data-weapon]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.weapon as WeaponId;
@@ -932,6 +978,14 @@ export class RangeHud {
       if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
       emitSettings();
     });
+  }
+
+  public syncMapSelection(mapId: MapId, sitePairIndex = 0): void {
+    this.currentMapId = mapId;
+    this.currentSitePairIndex = sitePairIndex;
+    if (this.drawerOpen) {
+      this.renderDrawerContents();
+    }
   }
 
   public flashHit(report: HitReport): void {
@@ -1034,10 +1088,11 @@ export class RangeHud {
         this.opChipRowEl.innerHTML = chipMarkup;
       }
 
+      const mapTitle = m4.mapName ?? MAP_CATALOG[this.currentMapId].name;
       this.topLeftTitleEl.textContent =
         m4.match.mode === 'sandbox'
-          ? 'SUPERSTRIKE // FIRING RANGE & KILLHOUSE'
-          : `SUPERSTRIKE // 5V5 BOMB · R${m4.match.roundNumber}`;
+          ? `SUPERSTRIKE // ${mapTitle}`
+          : `SUPERSTRIKE // ${mapTitle} · R${m4.match.roundNumber}`;
 
       this.topLeftSubEl.textContent =
         m4.match.mode === 'sandbox'

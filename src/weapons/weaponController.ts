@@ -100,7 +100,11 @@ export class WeaponController {
   private readonly viewmodel: FirstPersonViewmodel;
   private readonly casings: ShellCasingSystem;
   private readonly audio: TacticalAudio;
-  private readonly hitHandler?: TargetHitHandler;
+  private hitHandler?: TargetHitHandler;
+
+  public setTargetHitHandler(handler?: TargetHitHandler): void {
+    this.hitHandler = handler;
+  }
 
   private loadout: WeaponLoadout;
   private ammoInMag: number;

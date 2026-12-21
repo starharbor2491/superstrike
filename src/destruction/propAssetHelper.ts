@@ -78,7 +78,14 @@ export function mountEditedPropVisual(
       m.metadata = { isViewmodel: false, isWorldCollider: false, propAssetId: opts.assetId };
       if (m.material instanceof PBRMaterial) {
         m.material.usePhysicalLightFalloff = false;
-        m.material.environmentIntensity = opts.darkroomMode ? 0.14 : 0.72;
+        if (opts.assetId === 'prop_jersey_barrier') {
+          m.material.roughness = Math.max(0.88, m.material.roughness ?? 0.88);
+          m.material.metallic = Math.min(0.04, m.material.metallic ?? 0.04);
+          m.material.specularIntensity = 0.14;
+          m.material.environmentIntensity = opts.darkroomMode ? 0.12 : 0.24;
+        } else {
+          m.material.environmentIntensity = opts.darkroomMode ? 0.14 : 0.72;
+        }
       }
 
       if (m.name.includes('_COL')) {

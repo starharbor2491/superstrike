@@ -94,10 +94,9 @@ export class TacticalOperatorRig {
     this.scene = scene;
     this.id = opts.id;
     this.team = opts.team;
+    // IMPORTANT: Keep root unparented at identity world transform during AnimatorAvatar retargeting
+    // so non-zero parent yaw (e.g. Math.PI, +-Math.PI/2) NEVER corrupts bind-pose retarget deltas!
     this.root = new TransformNode(`op_rig_${opts.id}`, scene);
-    if (opts.parent) {
-      this.root.parent = opts.parent;
-    }
 
     const assetRel =
       opts.team === 'attacker'
@@ -106,6 +105,7 @@ export class TacticalOperatorRig {
 
     const inst = registry.instantiate(assetRel, `op_${opts.id}`, Boolean(opts.accentTint));
     if (!inst) {
+      if (opts.parent) this.root.parent = opts.parent;
       return;
     }
     this.instantiated = inst;
@@ -163,13 +163,20 @@ export class TacticalOperatorRig {
         }
       }
 
-      // Initialize Babylon.js 9 AnimatorAvatar & retarget unified tactical_anims.glb library!
+      // Initialize Babylon.js 9 AnimatorAvatar & retarget unified tactical_anims.glb library AT IDENTITY WORLD POSE!
+      this.root.computeWorldMatrix(true);
+      modelRoot.computeWorldMatrix(true);
       this.avatar = new AnimatorAvatar(`avatar_${opts.id}`, modelRoot, false, false);
       this.avatar.showWarnings = false;
 
       const animLib = TacticalOperatorRig.animSourceContainer;
       if (animLib && this.avatar.skeletons.size > 0) {
         this.retargetAllClips(animLib);
+      }
+
+      // NOW parent to opts.parent safely after retargeting bind-pose deltas are locked!
+      if (opts.parent) {
+        this.root.parent = opts.parent;
       }
 
       // Resolve RightHand & LeftHand transform nodes for real 3P weapon mounting
@@ -215,6 +222,8 @@ export class TacticalOperatorRig {
           this.syncWeaponToHands();
         });
       }
+    } else if (opts.parent) {
+      this.root.parent = opts.parent;
     }
 
     this.playState(opts.initialState ?? 'idle', true);
@@ -223,16 +232,33 @@ export class TacticalOperatorRig {
 
   private syncWeaponToHands(): void {
     if (!this.visible || !this.weaponHolder || !this.rightHandNode || !this.leftHandNode) return;
+    this.root.computeWorldMatrix(true);
     this.rightHandNode.computeWorldMatrix(true);
     this.leftHandNode.computeWorldMatrix(true);
     this.scratchR.copyFrom(this.rightHandNode.getAbsolutePosition());
     this.scratchL.copyFrom(this.leftHandNode.getAbsolutePosition());
 
-    // Aim weapon -Z forward axis directly from RightHand (pistol grip) through LeftHand (handguard)
+    // Aim weapon -Z forward axis from RightHand (pistol grip) through LeftHand (handguard)
     this.scratchL.subtractToRef(this.scratchR, this.scratchDir);
     const len = this.scratchDir.length();
     if (len < 0.04) return;
     this.scratchDir.scaleInPlace(1 / len);
+
+    // Guard against sideways gun orientation: verify aim vector stays aligned with operator body forward (-Z local)!
+    const rootWorld = this.root.getWorldMatrix();
+    const bodyFwdX = -rootWorld.m[8];
+    const bodyFwdZ = -rootWorld.m[10];
+    const bodyHorizLen = Math.hypot(bodyFwdX, bodyFwdZ);
+    if (bodyHorizLen > 1e-4) {
+      const bfX = bodyFwdX / bodyHorizLen;
+      const bfZ = bodyFwdZ / bodyHorizLen;
+      const dotFwd = this.scratchDir.x * bfX + this.scratchDir.z * bfZ;
+      if (dotFwd < 0.72) {
+        // Blend firmly toward operator downrange aim axis so 3P rifles NEVER point sideways out of hands!
+        this.scratchDir.x = bfX;
+        this.scratchDir.z = bfZ;
+      }
+    }
 
     // Hard tactical pitch clamp (+/- 8 deg max) so 3P rifles ALWAYS point horizontally downrange (zero chin-pointing!)
     this.scratchDir.y = Math.max(-0.14, Math.min(0.14, this.scratchDir.y));

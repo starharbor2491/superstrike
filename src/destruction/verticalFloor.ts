@@ -294,6 +294,7 @@ export class VerticalFloorPanel {
     }
 
     applyBoxBuffersToMesh(buf, mesh);
+    this.joistsMesh.isVisible = this.getIntactRatio() < 0.999;
   }
 
   /** Restores top & bottom vertical floor skins intact for a fresh match round. */
@@ -305,6 +306,7 @@ export class VerticalFloorPanel {
     this.bottomGrid.fill(1);
     this.rebuildSkin('top');
     this.rebuildSkin('bottom');
+    this.joistsMesh.isVisible = false;
   }
 
   public dispose(): void {

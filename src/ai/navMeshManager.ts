@@ -1,0 +1,388 @@
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { IObstacle } from '@babylonjs/core/Navigation/INavigationEngine';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import {
+  CreateNavigationPluginAsync,
+  type RecastNavigationJSPluginV2,
+} from '@babylonjs/addons/navigation';
+import * as RecastCore from '@recast-navigation/core';
+import * as RecastGenerators from '@recast-navigation/generators';
+
+import type { SoftWallPanel } from '../destruction/softWall';
+import type { DoorBarricade } from '../destruction/barricade';
+import type { CeilingHatch } from '../destruction/verticalFloor';
+
+export interface DynamicObstacleBinding {
+  id: string;
+  kind: 'soft_wall' | 'barricade';
+  position: Vector3;
+  halfExtents: Vector3;
+  yawRad: number;
+  blocked: boolean;
+  obstacle: IObstacle | null;
+}
+
+export interface OpenHatchDropLink {
+  id: string;
+  topPos: Vector3;
+  dropPos: Vector3;
+}
+
+export interface NavMeshTelemetry {
+  ready: boolean;
+  buildTimeMs: number;
+  sourceMeshCount: number;
+  dynamicObstacleTotal: number;
+  activeObstacles: number;
+  breachedObstacles: number;
+  openHatchLinks: number;
+}
+
+let recastInitPromise: Promise<void> | null = null;
+
+async function ensureRecastInitialized(): Promise<void> {
+  if (!recastInitPromise) {
+    recastInitPromise = RecastCore.init();
+  }
+  await recastInitPromise;
+}
+
+/**
+ * Babylon.js 9 Recast NavMesh V2 + Detour TileCache Manager.
+ *
+ * Architecture:
+ * - Initializes bundled `@recast-navigation/core` + `@recast-navigation/generators` locally
+ *   (passing `{ instance }` into `CreateNavigationPluginAsync` so zero unpkg/CDN fetches occur).
+ * - Bakes multi-story static architecture (floors, ramps/stairs, exterior yards, concrete walls),
+ *   deliberately omitting destructible soft walls & barricades from the static heightfield.
+ * - Registers every intact `SoftWallPanel` and `DoorBarricade` as a real Detour `TileCache`
+ *   oriented box obstacle (half-extents).
+ * - When a soft wall becomes walkable (`hasWalkableBreach()`) or a barricade becomes vaultable/
+ *   collapsed, `syncDestructibles()` removes its TileCache obstacle in real time (< 1ms),
+ *   immediately opening new paths through the breach for 5v5 AI bots!
+ */
+export class TacticalNavMeshManager {
+  private plugin: RecastNavigationJSPluginV2 | null = null;
+  private ready = false;
+  private buildTimeMs = 0;
+  private sourceMeshCount = 0;
+  private readonly bindings = new Map<string, DynamicObstacleBinding>();
+  private softWalls: SoftWallPanel[] = [];
+  private barricades: DoorBarricade[] = [];
+  private hatches: CeilingHatch[] = [];
+  private disposed = false;
+
+  /**
+   * Builds a tiled Detour TileCache NavMesh from static walkable/blocking meshes.
+   * Works cleanly in right-handed (`scene.useRightHandedSystem = true`) Babylon.js 9 scenes.
+   */
+  public async buildFromMeshes(
+    meshes: Mesh[],
+    options?: {
+      softWalls?: SoftWallPanel[];
+      barricades?: DoorBarricade[];
+      hatches?: CeilingHatch[];
+      doNotReverseIndices?: boolean;
+      cs?: number;
+      ch?: number;
+      tileSize?: number;
+      maxObstacles?: number;
+    },
+  ): Promise<boolean> {
+    if (this.disposed) return false;
+    const t0 = performance.now();
+
+    await ensureRecastInitialized();
+    const plugin = await CreateNavigationPluginAsync({
+      instance: {
+        ...RecastCore,
+        ...RecastGenerators,
+      },
+    });
+    if (this.disposed) {
+      plugin.dispose();
+      return false;
+    }
+
+    // Filter out empty meshes & ensure world matrices are current
+    const validMeshes: Mesh[] = [];
+    for (const m of meshes) {
+      if (!m || m.isDisposed()) continue;
+      if (m.getTotalVertices() <= 0) continue;
+      m.computeWorldMatrix(true);
+      validMeshes.push(m);
+    }
+
+    if (validMeshes.length === 0) {
+      plugin.dispose();
+      return false;
+    }
+
+    const cs = options?.cs ?? 0.24;
+    const ch = options?.ch ?? 0.16;
+    const tileSize = options?.tileSize ?? 32;
+    const maxObstacles = options?.maxObstacles ?? 128;
+
+    const params = {
+      cs,
+      ch,
+      walkableSlopeAngle: 46,
+      walkableHeight: Math.ceil(1.8 / ch),
+      walkableClimb: Math.ceil(0.42 / ch),
+      walkableRadius: Math.ceil(0.32 / cs),
+      maxEdgeLen: Math.ceil(12 / cs),
+      maxSimplificationError: 1.3,
+      minRegionArea: 6,
+      mergeRegionArea: 16,
+      maxVertsPerPoly: 6,
+      detailSampleDist: 6,
+      detailSampleMaxError: 1,
+      tileSize,
+      maxObstacles,
+      expectedLayersPerTile: 6,
+      // Empirically matched to Babylon.js right-handed CreateBox winding
+      doNotReverseIndices: options?.doNotReverseIndices ?? false,
+    };
+
+    const result = await plugin.createNavMeshAsync(validMeshes, params);
+    if (!result || !result.navMesh || !result.navMeshQuery) {
+      plugin.dispose();
+      return false;
+    }
+
+    // Dispose any prior NavMesh cleanly before swapping
+    this.clearPlugin();
+    this.plugin = plugin;
+    this.plugin.setDefaultQueryExtent({ x: 2.2, y: 2.4, z: 2.2 });
+    this.sourceMeshCount = validMeshes.length;
+    this.ready = true;
+
+    this.softWalls = options?.softWalls ?? [];
+    this.barricades = options?.barricades ?? [];
+    this.hatches = options?.hatches ?? [];
+    this.registerInitialDestructibleObstacles();
+
+    this.buildTimeMs = Number((performance.now() - t0).toFixed(1));
+    return true;
+  }
+
+  private registerInitialDestructibleObstacles(): void {
+    this.bindings.clear();
+    if (!this.plugin) return;
+
+    for (const sw of this.softWalls) {
+      const pos = sw.root.position.clone();
+      // Center obstacle vertically along the soft wall height (root is at base of wall)
+      const center = new Vector3(pos.x, pos.y + sw.height * 0.5, pos.z);
+      const halfExtents = new Vector3(
+        sw.width * 0.5 + 0.08,
+        sw.height * 0.5,
+        sw.thickness * 0.5 + 0.22,
+      );
+      const yawRad = sw.yawRad;
+      const shouldBlock = !sw.hasWalkableBreach();
+      const obstacle = shouldBlock
+        ? this.plugin.addBoxObstacle(center, halfExtents, yawRad, false)
+        : null;
+      this.bindings.set(sw.id, {
+        id: sw.id,
+        kind: 'soft_wall',
+        position: center,
+        halfExtents,
+        yawRad,
+        blocked: shouldBlock && obstacle !== null,
+        obstacle,
+      });
+    }
+
+    for (const bar of this.barricades) {
+      const pos = bar.root.position.clone();
+      const center = new Vector3(pos.x, pos.y + bar.height * 0.5, pos.z);
+      const halfExtents = new Vector3(
+        bar.width * 0.5 + 0.08,
+        bar.height * 0.5,
+        0.24,
+      );
+      const yawRad = bar.yawRad;
+      const shouldBlock = !bar.isVaultable() && !bar.isCollapsed();
+      const obstacle = shouldBlock
+        ? this.plugin.addBoxObstacle(center, halfExtents, yawRad, false)
+        : null;
+      this.bindings.set(bar.id, {
+        id: bar.id,
+        kind: 'barricade',
+        position: center,
+        halfExtents,
+        yawRad,
+        blocked: shouldBlock && obstacle !== null,
+        obstacle,
+      });
+    }
+  }
+
+  /**
+   * Synchronizes dynamic TileCache box obstacles with live soft-wall breaches & barricade breaks.
+   * Zero-cost O(N) check when no wall/barricade state changed; rebakes affected Detour tiles
+   * in < 1ms only when an obstacle actually transitions between blocked <-> open.
+   */
+  public syncDestructibles(): number {
+    if (!this.plugin || !this.ready) return 0;
+    let changed = 0;
+
+    for (const sw of this.softWalls) {
+      const b = this.bindings.get(sw.id);
+      if (!b) continue;
+      const shouldBlock = !sw.hasWalkableBreach();
+      if (shouldBlock !== b.blocked) {
+        if (!shouldBlock && b.obstacle) {
+          this.plugin.removeObstacle(b.obstacle, false);
+          b.obstacle = null;
+          b.blocked = false;
+          changed += 1;
+        } else if (shouldBlock && !b.obstacle) {
+          const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, false);
+          b.obstacle = obs;
+          b.blocked = obs !== null;
+          changed += 1;
+        }
+      }
+    }
+
+    for (const bar of this.barricades) {
+      const b = this.bindings.get(bar.id);
+      if (!b) continue;
+      const shouldBlock = !bar.isVaultable() && !bar.isCollapsed();
+      if (shouldBlock !== b.blocked) {
+        if (!shouldBlock && b.obstacle) {
+          this.plugin.removeObstacle(b.obstacle, false);
+          b.obstacle = null;
+          b.blocked = false;
+          changed += 1;
+        } else if (shouldBlock && !b.obstacle) {
+          const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, false);
+          b.obstacle = obs;
+          b.blocked = obs !== null;
+          changed += 1;
+        }
+      }
+    }
+
+    return changed;
+  }
+
+  /**
+   * Manually adds a temporary TileCache box obstacle (e.g. Deployable Shield) and returns its ID.
+   */
+  public addDynamicBoxObstacle(
+    id: string,
+    center: Vector3,
+    halfExtents: Vector3,
+    yawRad = 0,
+  ): boolean {
+    if (!this.plugin || !this.ready) return false;
+    if (this.bindings.has(id)) this.removeDynamicObstacle(id);
+    const obs = this.plugin.addBoxObstacle(center, halfExtents, yawRad, false);
+    if (!obs) return false;
+    this.bindings.set(id, {
+      id,
+      kind: 'barricade',
+      position: center.clone(),
+      halfExtents: halfExtents.clone(),
+      yawRad,
+      blocked: true,
+      obstacle: obs,
+    });
+    return true;
+  }
+
+  public removeDynamicObstacle(id: string): boolean {
+    if (!this.plugin || !this.ready) return false;
+    const b = this.bindings.get(id);
+    if (!b || !b.obstacle) return false;
+    this.plugin.removeObstacle(b.obstacle, false);
+    b.obstacle = null;
+    b.blocked = false;
+    return true;
+  }
+
+  public isReady(): boolean {
+    return this.ready && this.plugin !== null;
+  }
+
+  public getClosestPoint(pos: Vector3): Vector3 {
+    if (!this.plugin || !this.ready) return pos.clone();
+    const closest = this.plugin.getClosestPoint(pos, {
+      halfExtents: { x: 2.5, y: 3.0, z: 2.5 },
+    });
+    return closest;
+  }
+
+  public computePath(start: Vector3, end: Vector3): Vector3[] {
+    if (!this.plugin || !this.ready) return [];
+    const pts = this.plugin.computePath(start, end, {
+      halfExtents: { x: 2.2, y: 2.6, z: 2.2 },
+      maxPathPolys: 256,
+      maxStraightPathPoints: 64,
+    });
+    return pts;
+  }
+
+  public computePathLength(path: Vector3[]): number {
+    if (path.length < 2) return 0;
+    let total = 0;
+    for (let i = 1; i < path.length; i++) {
+      total += Vector3.Distance(path[i - 1], path[i]);
+    }
+    return Number(total.toFixed(3));
+  }
+
+  /** Returns active drop-in links for every blown ceiling hatch (usable by M6 AI vertical drops). */
+  public getOpenHatchDropLinks(): OpenHatchDropLink[] {
+    const out: OpenHatchDropLink[] = [];
+    for (const h of this.hatches) {
+      if (!h.isDestroyed()) continue;
+      const p = h.root.position;
+      out.push({
+        id: h.id,
+        topPos: new Vector3(p.x, p.y + 0.15, p.z),
+        dropPos: new Vector3(p.x, p.y - 3.1, p.z),
+      });
+    }
+    return out;
+  }
+
+  public getTelemetry(): NavMeshTelemetry {
+    let active = 0;
+    let breached = 0;
+    for (const b of this.bindings.values()) {
+      if (b.blocked) active += 1;
+      else breached += 1;
+    }
+    return {
+      ready: this.ready,
+      buildTimeMs: this.buildTimeMs,
+      sourceMeshCount: this.sourceMeshCount,
+      dynamicObstacleTotal: this.bindings.size,
+      activeObstacles: active,
+      breachedObstacles: breached,
+      openHatchLinks: this.getOpenHatchDropLinks().length,
+    };
+  }
+
+  private clearPlugin(): void {
+    this.bindings.clear();
+    if (this.plugin) {
+      this.plugin.dispose();
+      this.plugin = null;
+    }
+    this.ready = false;
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.clearPlugin();
+    this.softWalls = [];
+    this.barricades = [];
+    this.hatches = [];
+  }
+}

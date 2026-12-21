@@ -123,11 +123,17 @@ export interface GadgetSystemCallbacks {
 export class TacticalGadgetSystem {
   private readonly scene: Scene;
   private readonly viewmodelCamera: Camera;
-  private readonly debris: DestructionDebrisPool;
-  private readonly world: DestructionWorldRefs;
+  private debris: DestructionDebrisPool;
+  private world: DestructionWorldRefs;
   private readonly explosives: ExplosivesSystem;
   private readonly portalAudio: PortalSpatialAudioEngine;
   private readonly callbacks: GadgetSystemCallbacks;
+
+  public setWorldRefs(debris: DestructionDebrisPool, world: DestructionWorldRefs): void {
+    this.clearAllDeployed();
+    this.debris = debris;
+    this.world = world;
+  }
 
   private operatorId: OperatorId = 'vulcan';
   private secondaryId: SecondaryGadgetId = 'smoke';
@@ -560,7 +566,7 @@ export class TacticalGadgetSystem {
         const hit = this.raycastWorld(eyePos, aimDir, 42);
         if (!hit) return { ok: false, action: 'no_target' };
         this.signatureCharges -= 1;
-        this.explosives.triggerExternalBlast(hit.point, 2.25, 78, false);
+        this.explosives.triggerExternalBlast(hit.point, 3.2, 85, false);
         this.toast(`HAMMER BREACH ROUND DETONATED (${this.signatureCharges} left)`);
         return { ok: true, action: 'breach_launched', detail: hit.meshName };
       }

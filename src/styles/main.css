@@ -1066,6 +1066,9 @@ body {
 
 .intel-cam-tabs {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 96vw;
   gap: 6px;
 }
 

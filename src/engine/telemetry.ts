@@ -55,6 +55,18 @@ export class PerformanceTelemetry {
     this.instrumentation.captureFrameTime = true;
   }
 
+  public setClusteredLightsCount(count: number): void {
+    this.clusteredLightsCount = count;
+  }
+
+  public resetSimStats(): void {
+    this.filled = 0;
+    this.writeIndex = 0;
+    this.cpuSimMaxMs = 0;
+    this.gcSpikeCountOver16ms = 0;
+    this.lastTimestamp = performance.now();
+  }
+
   public tick(): number {
     const now = performance.now();
     const dtMs = Math.max(0.1, Math.min(250, now - this.lastTimestamp));

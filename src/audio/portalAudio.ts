@@ -362,7 +362,7 @@ export class PortalAcousticGraph {
  * Room-Portal Acoustic Graph so sound physically wraps through doorways, vents, and newly blown holes.
  */
 export class PortalSpatialAudioEngine {
-  public readonly graph: PortalAcousticGraph;
+  public graph: PortalAcousticGraph;
   private audioEngineV2: AudioEngineV2 | null = null;
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -379,6 +379,11 @@ export class PortalSpatialAudioEngine {
 
   constructor(graph?: PortalAcousticGraph) {
     this.graph = graph ?? new PortalAcousticGraph();
+  }
+
+  public setGraph(nextGraph: PortalAcousticGraph): void {
+    this.graph = nextGraph;
+    this.recentEvents.length = 0;
   }
 
   public async initAudioEngineV2(): Promise<boolean> {
