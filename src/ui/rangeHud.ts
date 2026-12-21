@@ -12,7 +12,15 @@ import {
 } from '../weapons/weaponData';
 import type { HitReport, WeaponHudSnapshot } from '../weapons/weaponController';
 import type { FpsControllerState } from '../player/fpsController';
-import type { PlayerSettings } from '../player/inputSettings';
+import {
+  DEFAULT_KEYBINDS,
+  KEYBIND_LABELS,
+  cloneDefaultSettings,
+  formatKeyCodeLabel,
+  type GraphicsPreset,
+  type KeybindAction,
+  type PlayerSettings,
+} from '../player/inputSettings';
 import type { TelemetrySnapshot } from '../engine/telemetry';
 import type { ExplosivesHudState } from '../destruction/explosives';
 import {
@@ -23,6 +31,7 @@ import {
   type OperatorId,
   type OperatorSelectionState,
   type SecondaryGadgetId,
+  type TeamSide,
 } from '../operators/operatorRoster';
 import type { GadgetHudSnapshot } from '../gadgets/gadgetSystem';
 import type { IntelHudSnapshot } from '../intel/droneAndCameras';
@@ -34,6 +43,9 @@ import type {
   P2pSessionSnapshot,
   P2pTransportMode,
 } from '../net/p2pSession';
+import { ASSET_CREDITS } from './creditsData';
+
+export type SettingsTabId = 'controls' | 'display' | 'keybinds';
 
 export interface RangeHudCallbacks {
   onRequestLock: () => void;
@@ -53,6 +65,7 @@ export interface RangeHudCallbacks {
   onConfirmOperatorReady?: () => void;
   onStartBombMatch?: () => void;
   onStartGameMode?: (mode: GameMode) => void;
+  onMainMenuPlay?: (mode: GameMode, mapId: MapId, side: TeamSide) => void;
   onReturnToSandbox?: () => void;
   onSelectCameraId?: (camId: string) => void;
   onSelectMap?: (mapId: MapId, sitePairIndex?: number) => void;
@@ -103,6 +116,14 @@ export class RangeHud {
   private drawerOpen = false;
   private opSelectOpen = false;
   private p2pLobbyOpen = false;
+  private mainMenuOpen = false;
+  private mainMenuMapId: MapId = 'suburban_compound';
+  private mainMenuSide: TeamSide = 'attacker';
+  private settingsOpen = false;
+  private settingsTab: SettingsTabId = 'controls';
+  private capturingKeybindAction: KeybindAction | null = null;
+  private scoreboardOpen = false;
+  private creditsOpen = false;
   private suppressEngageHint = false;
   private p2pTransport: P2pTransportMode =
     typeof window !== 'undefined' &&
@@ -184,7 +205,15 @@ export class RangeHud {
   private eliminatedTitleEl!: HTMLElement;
   private eliminatedSubEl!: HTMLElement;
 
-  // M4/M6 Modal elements
+  // M4/M6/M7 Modal elements
+  private mainMenuBackdropEl!: HTMLElement;
+  private mainMenuPanelEl!: HTMLElement;
+  private settingsBackdropEl!: HTMLElement;
+  private settingsPanelEl!: HTMLElement;
+  private scoreboardBackdropEl!: HTMLElement;
+  private scoreboardPanelEl!: HTMLElement;
+  private creditsBackdropEl!: HTMLElement;
+  private creditsPanelEl!: HTMLElement;
   private opSelectBackdropEl!: HTMLElement;
   private opSelectPanelEl!: HTMLElement;
   private matchEventBackdropEl!: HTMLElement;
@@ -201,6 +230,7 @@ export class RangeHud {
   private lastIntelTabsMarkup = '';
   private lastOpChipMarkup = '';
   private lastMatchEventKey = '';
+  private lastScoreboardKey = '';
   private lastAutoOpSelectRound = -1;
 
   private hitmarkerTimer = 0;
@@ -218,13 +248,44 @@ export class RangeHud {
     this.hudRoot = hudRoot;
     this.uiRoot = uiRoot;
     this.loadout = { ...initialLoadout };
-    this.settings = { ...initialSettings };
+    this.settings = {
+      ...initialSettings,
+      keybinds: { ...DEFAULT_KEYBINDS, ...initialSettings.keybinds },
+    };
     this.callbacks = callbacks;
 
     this.mountHud();
     this.mountModals();
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
+      // Active keybind rebind capture inside Settings -> Keybinds tab
+      if (this.settingsOpen && this.capturingKeybindAction) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code === 'Escape') {
+          this.capturingKeybindAction = null;
+          this.renderSettingsContents();
+          return;
+        }
+        const targetAction = this.capturingKeybindAction;
+        const prevCode = this.settings.keybinds[targetAction];
+        const nextKeybinds = { ...this.settings.keybinds };
+        for (const action of Object.keys(nextKeybinds) as KeybindAction[]) {
+          if (action !== targetAction && nextKeybinds[action] === e.code) {
+            nextKeybinds[action] = prevCode;
+          }
+        }
+        nextKeybinds[targetAction] = e.code;
+        this.settings = { ...this.settings, keybinds: nextKeybinds };
+        this.capturingKeybindAction = null;
+        this.callbacks.onChangeSettings({
+          ...this.settings,
+          keybinds: { ...this.settings.keybinds },
+        });
+        this.renderSettingsContents();
+        return;
+      }
+
       // Never intercept typing inside P2P room code input box!
       const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
@@ -234,15 +295,20 @@ export class RangeHud {
         return;
       }
 
+      const kb = this.settings.keybinds;
+
       if (e.code === 'Tab') {
         e.preventDefault();
+        if (this.mainMenuOpen || this.settingsOpen || this.creditsOpen) return;
         if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') {
           return;
         }
         if (this.opSelectOpen) this.setOperatorSelectOpen(false);
         if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
+        if (this.scoreboardOpen) this.setScoreboardOpen(false);
         this.setDrawerOpen(!this.drawerOpen);
-      } else if (e.code === 'KeyO' && !e.repeat) {
+      } else if (e.code === kb.operators && !e.repeat) {
+        if (this.settingsOpen || this.creditsOpen) return;
         const inActiveMatchRound =
           this.latestMatchSnap !== null &&
           this.latestMatchSnap.mode !== 'sandbox' &&
@@ -250,17 +316,35 @@ export class RangeHud {
         if (inActiveMatchRound) return;
         if (this.drawerOpen) this.setDrawerOpen(false);
         if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
+        if (this.scoreboardOpen) this.setScoreboardOpen(false);
         this.setOperatorSelectOpen(!this.opSelectOpen);
-      } else if (e.code === 'KeyL' && !e.repeat) {
+      } else if (e.code === kb.p2pLobby && !e.repeat) {
+        if (this.settingsOpen || this.creditsOpen) return;
         if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') return;
         if (this.drawerOpen) this.setDrawerOpen(false);
         if (this.opSelectOpen) this.setOperatorSelectOpen(false);
+        if (this.scoreboardOpen) this.setScoreboardOpen(false);
         this.setP2pLobbyOpen(!this.p2pLobbyOpen);
-      } else if (e.code === 'Escape') {
+      } else if (
+        (e.code === kb.scoreboard ||
+          (e.code === 'Backquote' && !Object.values(kb).includes('Backquote'))) &&
+        !e.repeat
+      ) {
+        if (this.mainMenuOpen || this.settingsOpen || this.creditsOpen) return;
+        if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') return;
         if (this.drawerOpen) this.setDrawerOpen(false);
+        if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
+        this.setScoreboardOpen(!this.scoreboardOpen);
+      } else if (e.code === 'Escape') {
+        if (this.creditsOpen) this.setCreditsOpen(false);
+        else if (this.settingsOpen) this.setSettingsOpen(false);
+        else if (this.scoreboardOpen) this.setScoreboardOpen(false);
+        else if (this.drawerOpen) this.setDrawerOpen(false);
         else if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         else if (this.opSelectOpen && this.latestMatchSnap?.phase !== 'operator_select') {
           this.setOperatorSelectOpen(false);
+        } else if (this.mainMenuOpen) {
+          this.setMainMenuOpen(false);
         }
       }
     };
@@ -441,6 +525,9 @@ export class RangeHud {
   private mountModals(): void {
     this.uiRoot.innerHTML = `
       <div class="lock-hint" id="ui-lock-hint">CLICK VIEWPORT TO ENGAGE · [O] OPERATORS · [L] P2P LOBBY · [TAB] LOADOUT &amp; MODES</div>
+      <div class="main-menu-backdrop" id="ui-main-menu-backdrop">
+        <div class="main-menu-shell" id="ui-main-menu-panel"></div>
+      </div>
       <div class="drawer-backdrop" id="ui-drawer-backdrop">
         <div class="drawer-panel" id="ui-drawer-panel"></div>
       </div>
@@ -450,17 +537,34 @@ export class RangeHud {
       <div class="modal-backdrop" id="ui-p2p-backdrop">
         <div class="p2p-lobby-panel" id="ui-p2p-panel"></div>
       </div>
+      <div class="modal-backdrop" id="ui-scoreboard-backdrop">
+        <div class="scoreboard-panel" id="ui-scoreboard-panel"></div>
+      </div>
+      <div class="modal-backdrop modal-top" id="ui-settings-backdrop">
+        <div class="settings-panel" id="ui-settings-panel"></div>
+      </div>
+      <div class="modal-backdrop modal-top" id="ui-credits-backdrop">
+        <div class="credits-panel" id="ui-credits-panel"></div>
+      </div>
       <div class="modal-backdrop" id="ui-match-event-backdrop">
         <div class="match-event-panel" id="ui-match-event-panel"></div>
       </div>
     `;
 
     this.lockHintEl = document.getElementById('ui-lock-hint')!;
+    this.mainMenuBackdropEl = document.getElementById('ui-main-menu-backdrop')!;
+    this.mainMenuPanelEl = document.getElementById('ui-main-menu-panel')!;
     this.drawerBackdropEl = document.getElementById('ui-drawer-backdrop')!;
     this.opSelectBackdropEl = document.getElementById('ui-opselect-backdrop')!;
     this.opSelectPanelEl = document.getElementById('ui-opselect-panel')!;
     this.p2pBackdropEl = document.getElementById('ui-p2p-backdrop')!;
     this.p2pPanelEl = document.getElementById('ui-p2p-panel')!;
+    this.scoreboardBackdropEl = document.getElementById('ui-scoreboard-backdrop')!;
+    this.scoreboardPanelEl = document.getElementById('ui-scoreboard-panel')!;
+    this.settingsBackdropEl = document.getElementById('ui-settings-backdrop')!;
+    this.settingsPanelEl = document.getElementById('ui-settings-panel')!;
+    this.creditsBackdropEl = document.getElementById('ui-credits-backdrop')!;
+    this.creditsPanelEl = document.getElementById('ui-credits-panel')!;
     this.matchEventBackdropEl = document.getElementById('ui-match-event-backdrop')!;
     this.matchEventPanelEl = document.getElementById('ui-match-event-panel')!;
 
@@ -470,9 +574,12 @@ export class RangeHud {
       }
     });
 
+    this.renderMainMenuContents();
     this.renderDrawerContents();
     this.renderOperatorSelectContents();
     this.renderP2pLobbyContents();
+    this.renderSettingsContents();
+    this.renderCreditsContents();
   }
 
   public syncLoadout(loadout: WeaponLoadout): void {
@@ -480,6 +587,27 @@ export class RangeHud {
     if (this.drawerOpen) {
       this.renderDrawerContents();
     }
+  }
+
+  public syncSettings(next: PlayerSettings): void {
+    this.settings = {
+      ...next,
+      keybinds: { ...DEFAULT_KEYBINDS, ...next.keybinds },
+    };
+    this.updateLockHintText();
+    if (this.settingsOpen) {
+      this.renderSettingsContents();
+    }
+    if (this.drawerOpen) {
+      this.renderDrawerContents();
+    }
+  }
+
+  private updateLockHintText(): void {
+    const kb = this.settings.keybinds;
+    this.lockHintEl.textContent =
+      `CLICK VIEWPORT TO ENGAGE · [${formatKeyCodeLabel(kb.operators)}] OPERATORS · ` +
+      `[${formatKeyCodeLabel(kb.p2pLobby)}] P2P LOBBY · [${formatKeyCodeLabel(kb.scoreboard)}] SCOREBOARD · [TAB] LOADOUT & SETTINGS`;
   }
 
   public syncOperatorSelection(sel: OperatorSelectionState): void {
@@ -506,6 +634,62 @@ export class RangeHud {
     if (this.p2pLobbyOpen) {
       this.renderP2pLobbyContents();
     }
+    if (this.scoreboardOpen) {
+      this.lastScoreboardKey = '';
+      this.renderScoreboardContents();
+    }
+  }
+
+  public setMainMenuOpen(open: boolean): void {
+    this.mainMenuOpen = open;
+    this.mainMenuBackdropEl.classList.toggle('open', open);
+    this.hudRoot.style.opacity = open ? '0' : '1';
+    if (open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.drawerOpen = false;
+      this.drawerBackdropEl.classList.remove('open');
+      this.scoreboardOpen = false;
+      this.scoreboardBackdropEl.classList.remove('open');
+      this.renderMainMenuContents();
+    }
+    this.callbacks.onDrawerToggle(this.isAnyModalOpen());
+  }
+
+  public isMainMenuOpen(): boolean {
+    return this.mainMenuOpen;
+  }
+
+  public setSettingsOpen(open: boolean, tab?: SettingsTabId): void {
+    if (tab) this.settingsTab = tab;
+    this.settingsOpen = open;
+    if (!open) this.capturingKeybindAction = null;
+    this.settingsBackdropEl.classList.toggle('open', open);
+    if (open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.renderSettingsContents();
+    }
+    this.callbacks.onDrawerToggle(this.isAnyModalOpen());
+  }
+
+  public setScoreboardOpen(open: boolean): void {
+    this.scoreboardOpen = open;
+    this.scoreboardBackdropEl.classList.toggle('open', open);
+    if (open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.lastScoreboardKey = '';
+      this.renderScoreboardContents();
+    }
+    this.callbacks.onDrawerToggle(this.isAnyModalOpen());
+  }
+
+  public setCreditsOpen(open: boolean): void {
+    this.creditsOpen = open;
+    this.creditsBackdropEl.classList.toggle('open', open);
+    if (open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.renderCreditsContents();
+    }
+    this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
   public setDrawerOpen(open: boolean): void {
@@ -539,20 +723,579 @@ export class RangeHud {
   }
 
   public isDrawerOpen(): boolean {
-    return this.drawerOpen || this.opSelectOpen || this.p2pLobbyOpen;
+    return (
+      this.mainMenuOpen ||
+      this.drawerOpen ||
+      this.opSelectOpen ||
+      this.p2pLobbyOpen ||
+      this.settingsOpen ||
+      this.scoreboardOpen ||
+      this.creditsOpen
+    );
   }
 
   public isAnyModalOpen(): boolean {
     return (
+      this.mainMenuOpen ||
       this.drawerOpen ||
       this.opSelectOpen ||
       this.p2pLobbyOpen ||
+      this.settingsOpen ||
+      this.scoreboardOpen ||
+      this.creditsOpen ||
       this.matchEventBackdropEl.classList.contains('open')
     );
   }
 
   public setSuppressEngageHint(suppress: boolean): void {
     this.suppressEngageHint = suppress;
+  }
+
+  private renderMainMenuContents(): void {
+    const mapCards = ALL_MAP_IDS.map((mid) => {
+      const m = MAP_CATALOG[mid];
+      const active = mid === this.mainMenuMapId ? 'active' : '';
+      return `
+        <button class="mm-map-chip ${active}" data-mm-map="${mid}" id="ui-mm-map-${mid}">
+          <span class="mm-map-name">${m.name}</span>
+          <span class="mm-map-sub">${m.subtitle}</span>
+        </button>
+      `;
+    }).join('');
+
+    const selMap = MAP_CATALOG[this.mainMenuMapId];
+    const isRangeSelected = this.mainMenuMapId === 'firing_range';
+
+    this.mainMenuPanelEl.innerHTML = `
+      <div class="mm-header">
+        <div>
+          <div class="mm-kicker">5V5 TACTICAL CQB BREACHING SHOOTER // RELEASE v1.0.0</div>
+          <h1 class="mm-title">SUPERSTRIKE</h1>
+          <div class="mm-stack">BABYLON.JS 9 FRAME GRAPH · CLUSTERED PBR · HAVOK WASM · RECAST NAVMESH · SERVERLESS WEBRTC P2P</div>
+        </div>
+        <div class="mm-badge-col">
+          <div class="mm-stat-pill">12 OPERATORS · 12 FIREARMS</div>
+          <div class="mm-stat-pill">3 MULTI-STORY CQB MAPS + RANGE</div>
+        </div>
+      </div>
+
+      <div class="mm-grid">
+        <div class="mm-col-modes">
+          <div class="section-label" style="margin-top:0;">1. SELECT DEPLOYMENT MODE</div>
+          <div class="mm-mode-stack">
+            <button class="mm-mode-card primary" id="ui-mm-play-bomb">
+              <div class="mm-mode-top">
+                <span class="mm-mode-title">5V5 BOMB (STANDARD)</span>
+                <span class="mm-mode-tag">TACTICAL AI / 45s PREP · 3:00 ACTION</span>
+              </div>
+              <div class="mm-mode-desc">Full Siege round loop: Recon Drones, Wall Reinforcements, Rotations, Breaches, 7s Defuser Plant/Disarm, Halftime Side Swap &amp; Killcam.</div>
+            </button>
+
+            <button class="mm-mode-card" id="ui-mm-play-tdm">
+              <div class="mm-mode-top">
+                <span class="mm-mode-title">TEAM DEATHMATCH (WARMUP)</span>
+                <span class="mm-mode-tag">5V5 RESPAWN · FIRST TO 35</span>
+              </div>
+              <div class="mm-mode-desc">Continuous CQB gunfight warmup across active bomb sites with rapid 4-second respawn and full destruction enabled.</div>
+            </button>
+
+            <button class="mm-mode-card" id="ui-mm-play-training">
+              <div class="mm-mode-top">
+                <span class="mm-mode-title">TRAINING GROUNDS (SOLO / CO-OP)</span>
+                <span class="mm-mode-tag">1V8 HOSTILE ELIMINATION</span>
+              </div>
+              <div class="mm-mode-desc">Clear 8 roaming and anchoring tactical defenders across multi-floor rooms, hatches, and soft walls.</div>
+            </button>
+
+            <div class="mm-dual-row">
+              <button class="mm-mode-card compact" id="ui-mm-play-range">
+                <div class="mm-mode-title">FIRING RANGE &amp; SANDBOX</div>
+                <div class="mm-mode-desc">Free-roam ballistics, recoil diamonds, wallbangs &amp; gadget testing.</div>
+              </button>
+              <button class="mm-mode-card compact p2p" id="ui-mm-open-p2p">
+                <div class="mm-mode-title">SERVERLESS P2P LOBBY</div>
+                <div class="mm-mode-desc">1v1–5v5 WebRTC room codes with host hit-rewind &amp; bot backfill.</div>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mm-col-config">
+          <div class="section-label" style="margin-top:0;">2. SELECT OPERATION MAP (${selMap.name})</div>
+          <div class="mm-map-grid">${mapCards}</div>
+
+          <div class="section-label">3. STARTING SIDE (${isRangeSelected ? 'SANDBOX FREE CHOICE' : 'MATCH DEPLOYMENT'})</div>
+          <div class="chip-row">
+            <button class="tac-btn ${this.mainMenuSide === 'attacker' ? 'active' : ''}" id="ui-mm-side-atk">ATTACKERS (BREACH &amp; PLANT)</button>
+            <button class="tac-btn ${this.mainMenuSide === 'defender' ? 'active' : ''}" id="ui-mm-side-def">DEFENDERS (FORTIFY &amp; DENY)</button>
+          </div>
+
+          <div class="mm-map-brief">
+            <div class="mm-brief-title">${selMap.name}</div>
+            <div class="mm-brief-sub">${selMap.subtitle}</div>
+            <div class="mm-brief-sites">
+              BOMB SITE PAIRS: ${selMap.sitePairs.map((p) => p.label).join(' · ')}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mm-footer">
+        <div class="mm-footer-left">
+          <button class="tac-btn" id="ui-mm-open-operators">OPERATOR ROSTER (12)</button>
+          <button class="tac-btn" id="ui-mm-open-settings">SETTINGS &amp; KEYBINDS</button>
+          <button class="tac-btn" id="ui-mm-open-credits">ASSET CREDITS (${ASSET_CREDITS.length})</button>
+        </div>
+        <div class="mm-footer-right">
+          <button class="tac-btn compact" id="ui-mm-resume-live">RESUME LIVE VIEWPORT [ESC]</button>
+        </div>
+      </div>
+    `;
+
+    this.mainMenuPanelEl.querySelectorAll<HTMLButtonElement>('[data-mm-map]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.mainMenuMapId = btn.dataset.mmMap as MapId;
+        this.renderMainMenuContents();
+      });
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-side-atk')?.addEventListener('click', () => {
+      this.mainMenuSide = 'attacker';
+      this.renderMainMenuContents();
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-side-def')?.addEventListener('click', () => {
+      this.mainMenuSide = 'defender';
+      this.renderMainMenuContents();
+    });
+
+    const launchMode = (mode: GameMode, forcedMapId?: MapId) => {
+      const targetMap = forcedMapId ?? this.mainMenuMapId;
+      if (this.callbacks.onMainMenuPlay) {
+        this.callbacks.onMainMenuPlay(mode, targetMap, this.mainMenuSide);
+      } else {
+        this.setMainMenuOpen(false);
+      }
+    };
+
+    this.mainMenuPanelEl.querySelector('#ui-mm-play-bomb')?.addEventListener('click', () => {
+      launchMode('bomb_5v5');
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-play-tdm')?.addEventListener('click', () => {
+      launchMode('tdm');
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-play-training')?.addEventListener('click', () => {
+      launchMode('training_grounds');
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-play-range')?.addEventListener('click', () => {
+      launchMode('sandbox', 'firing_range');
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-open-p2p')?.addEventListener('click', () => {
+      this.setP2pLobbyOpen(true);
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-open-operators')?.addEventListener('click', () => {
+      this.setOperatorSelectOpen(true);
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-open-settings')?.addEventListener('click', () => {
+      this.setSettingsOpen(true, 'controls');
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-open-credits')?.addEventListener('click', () => {
+      this.setCreditsOpen(true);
+    });
+    this.mainMenuPanelEl.querySelector('#ui-mm-resume-live')?.addEventListener('click', () => {
+      this.setMainMenuOpen(false);
+    });
+  }
+
+  private renderSettingsContents(): void {
+    const s = this.settings;
+    const emit = () =>
+      this.callbacks.onChangeSettings({
+        ...this.settings,
+        keybinds: { ...this.settings.keybinds },
+      });
+
+    let bodyHtml = '';
+    if (this.settingsTab === 'controls') {
+      bodyHtml = `
+        <div class="settings-two-col">
+          <div class="settings-card">
+            <div class="section-label" style="margin-top:0;">MOUSE &amp; PER-OPTIC ADS SENSITIVITY</div>
+            <div class="setting-row">
+              <span>Hipfire Sensitivity (<strong id="sv-hip">${(s.hipSensitivity * 1000).toFixed(1)}</strong>)</span>
+              <input type="range" id="sp-hip" min="0.5" max="6.0" step="0.1" value="${(s.hipSensitivity * 1000).toFixed(1)}" />
+            </div>
+            <div class="setting-row">
+              <span>Global ADS Multiplier (<strong id="sv-ads">${s.adsSensitivityMultiplier.toFixed(2)}x</strong>)</span>
+              <input type="range" id="sp-ads" min="0.25" max="2.0" step="0.05" value="${s.adsSensitivityMultiplier}" />
+            </div>
+            <div class="setting-row">
+              <span>1.0x Optic (Holo / Dot) (<strong id="sv-ads1x">${s.ads1xMultiplier.toFixed(2)}x</strong>)</span>
+              <input type="range" id="sp-ads1x" min="0.30" max="2.0" step="0.05" value="${s.ads1xMultiplier}" />
+            </div>
+            <div class="setting-row">
+              <span>1.5x Tactical Scope (<strong id="sv-ads15x">${s.ads15xMultiplier.toFixed(2)}x</strong>)</span>
+              <input type="range" id="sp-ads15x" min="0.30" max="2.0" step="0.05" value="${s.ads15xMultiplier}" />
+            </div>
+            <div class="setting-row">
+              <span>2.5x ACOG Scope (<strong id="sv-ads25x">${s.ads25xMultiplier.toFixed(2)}x</strong>)</span>
+              <input type="range" id="sp-ads25x" min="0.30" max="2.0" step="0.05" value="${s.ads25xMultiplier}" />
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="section-label" style="margin-top:0;">INPUT MODE (TOGGLE VS HOLD)</div>
+            <div class="setting-row">
+              <span>Toggle Aim Down Sights (ADS)</span>
+              <input type="checkbox" id="sp-tads" ${s.toggleAds ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>Toggle Crouch</span>
+              <input type="checkbox" id="sp-tcrouch" ${s.toggleCrouch ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>Toggle Prone</span>
+              <input type="checkbox" id="sp-tprone" ${s.toggleProne ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>Toggle Q/E Lean</span>
+              <input type="checkbox" id="sp-tlean" ${s.toggleLean ? 'checked' : ''} />
+            </div>
+            <div class="settings-hint">
+              Raw unaccelerated mouse deltas via Pointer Lock API. Per-optic multipliers apply monitor-distance scaling independently for 1.0x, 1.5x, and 2.5x optics.
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (this.settingsTab === 'display') {
+      bodyHtml = `
+        <div class="settings-two-col">
+          <div class="settings-card">
+            <div class="section-label" style="margin-top:0;">DISPLAY &amp; MACBOOK AIR M4/M5 PROFILE</div>
+            <div class="setting-row">
+              <span>Graphics Preset</span>
+              <div class="chip-row">
+                <button class="tac-btn compact ${s.graphicsPreset === 'macbook_air_balanced' ? 'active' : ''}" id="sp-preset-air" data-preset="macbook_air_balanced">MACBOOK AIR BALANCED</button>
+                <button class="tac-btn compact ${s.graphicsPreset === 'high_fidelity' ? 'active' : ''}" id="sp-preset-high" data-preset="high_fidelity">HIGH FIDELITY</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>Horizontal Field of View (<strong id="sv-fov">${s.fovHorizontalDeg}°</strong>)</span>
+              <input type="range" id="sp-fov" min="70" max="105" step="1" value="${s.fovHorizontalDeg}" />
+            </div>
+            <div class="setting-row">
+              <span>Render Scale (<strong id="sv-scale">${Math.round(s.renderScale * 100)}%</strong>)</span>
+              <input type="range" id="sp-scale" min="0.50" max="1.50" step="0.05" value="${s.renderScale}" />
+            </div>
+            <div class="setting-row">
+              <span>Dynamic Resolution (60 FPS Target)</span>
+              <input type="checkbox" id="sp-dynres" ${s.dynamicResolution ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>Camera Trauma / Explosion Shake (<strong id="sv-shake">${Math.round(s.screenShakeStrength * 100)}%</strong>)</span>
+              <input type="range" id="sp-shake" min="0" max="1" step="0.05" value="${s.screenShakeStrength}" />
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="section-label" style="margin-top:0;">PORTAL-BASED SPATIAL AUDIO</div>
+            <div class="setting-row">
+              <span>Master Volume (<strong id="sv-mvol">${Math.round(s.masterVolume * 100)}%</strong>)</span>
+              <input type="range" id="sp-mvol" min="0" max="1" step="0.05" value="${s.masterVolume}" />
+            </div>
+            <div class="setting-row">
+              <span>Tactical SFX &amp; Gunfire (<strong id="sv-svol">${Math.round(s.sfxVolume * 100)}%</strong>)</span>
+              <input type="range" id="sp-svol" min="0" max="1" step="0.05" value="${s.sfxVolume}" />
+            </div>
+            <div class="settings-hint">
+              MacBook Air Balanced clamps Retina DPR at ≤1.25x for locked 60+ FPS with zero thermal throttling on Safari 26+ WebGPU and Chrome. Spatial Audio routes gunfire, footsteps &amp; defuser ticks through live breach portals.
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      const actions = Object.keys(KEYBIND_LABELS) as KeybindAction[];
+      const rows = actions
+        .map((action) => {
+          const isListening = this.capturingKeybindAction === action;
+          const label = KEYBIND_LABELS[action];
+          const keyTxt = isListening ? 'PRESS KEY...' : formatKeyCodeLabel(s.keybinds[action]);
+          return `
+            <div class="kb-cell">
+              <span class="kb-name">${label}</span>
+              <button class="tac-btn compact kb-btn ${isListening ? 'listening' : ''}" data-kb-action="${action}" id="ui-kb-${action}">${keyTxt}</button>
+            </div>
+          `;
+        })
+        .join('');
+      bodyHtml = `
+        <div class="kb-banner">
+          ${
+            this.capturingKeybindAction
+              ? `LISTENING FOR NEW KEY FOR <strong>${KEYBIND_LABELS[this.capturingKeybindAction].toUpperCase()}</strong> — PRESS ANY KEY (OR ESC TO CANCEL)`
+              : 'CLICK ANY ACTION BUTTON TO REBIND · CONFLICTS AUTOMATICALLY SWAP · SAVED TO LOCAL STORAGE'
+          }
+        </div>
+        <div class="kb-grid">${rows}</div>
+      `;
+    }
+
+    this.settingsPanelEl.innerHTML = `
+      <div class="settings-header">
+        <h2>TACTICAL SETTINGS &amp; PERSISTENT KEYBINDS</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="tac-btn compact" id="ui-settings-reset">RESET DEFAULTS</button>
+          <button class="tac-btn compact active" id="ui-settings-close">CLOSE [ESC]</button>
+        </div>
+      </div>
+      <div class="settings-tabs">
+        <button class="tac-btn ${this.settingsTab === 'controls' ? 'active' : ''}" id="ui-tab-controls" data-settings-tab="controls">CONTROLS &amp; OPTICS</button>
+        <button class="tac-btn ${this.settingsTab === 'display' ? 'active' : ''}" id="ui-tab-display" data-settings-tab="display">DISPLAY &amp; AUDIO</button>
+        <button class="tac-btn ${this.settingsTab === 'keybinds' ? 'active' : ''}" id="ui-tab-keybinds" data-settings-tab="keybinds">KEYBINDS (18)</button>
+      </div>
+      <div class="settings-body">${bodyHtml}</div>
+    `;
+
+    this.settingsPanelEl.querySelector('#ui-settings-close')?.addEventListener('click', () => {
+      this.setSettingsOpen(false);
+    });
+    this.settingsPanelEl.querySelector('#ui-settings-reset')?.addEventListener('click', () => {
+      this.capturingKeybindAction = null;
+      this.settings = cloneDefaultSettings();
+      emit();
+      this.renderSettingsContents();
+    });
+    this.settingsPanelEl.querySelectorAll<HTMLButtonElement>('[data-settings-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.capturingKeybindAction = null;
+        this.settingsTab = btn.dataset.settingsTab as SettingsTabId;
+        this.renderSettingsContents();
+      });
+    });
+
+    // Controls tab bindings
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-hip')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.hipSensitivity = v / 1000;
+      const el = this.settingsPanelEl.querySelector('#sv-hip');
+      if (el) el.textContent = v.toFixed(1);
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-ads')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.adsSensitivityMultiplier = v;
+      const el = this.settingsPanelEl.querySelector('#sv-ads');
+      if (el) el.textContent = `${v.toFixed(2)}x`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-ads1x')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.ads1xMultiplier = v;
+      const el = this.settingsPanelEl.querySelector('#sv-ads1x');
+      if (el) el.textContent = `${v.toFixed(2)}x`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-ads15x')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.ads15xMultiplier = v;
+      const el = this.settingsPanelEl.querySelector('#sv-ads15x');
+      if (el) el.textContent = `${v.toFixed(2)}x`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-ads25x')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.ads25xMultiplier = v;
+      const el = this.settingsPanelEl.querySelector('#sv-ads25x');
+      if (el) el.textContent = `${v.toFixed(2)}x`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-tads')?.addEventListener('change', (e) => {
+      this.settings.toggleAds = (e.target as HTMLInputElement).checked;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-tcrouch')?.addEventListener('change', (e) => {
+      this.settings.toggleCrouch = (e.target as HTMLInputElement).checked;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-tprone')?.addEventListener('change', (e) => {
+      this.settings.toggleProne = (e.target as HTMLInputElement).checked;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-tlean')?.addEventListener('change', (e) => {
+      this.settings.toggleLean = (e.target as HTMLInputElement).checked;
+      emit();
+    });
+
+    // Display & Audio tab bindings
+    this.settingsPanelEl.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.preset as GraphicsPreset;
+        this.settings.graphicsPreset = preset;
+        this.settings.renderScale = preset === 'high_fidelity' ? 1.15 : 1.0;
+        this.settings.dynamicResolution = preset === 'macbook_air_balanced' ? this.settings.dynamicResolution : false;
+        emit();
+        this.renderSettingsContents();
+      });
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-fov')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.fovHorizontalDeg = v;
+      const el = this.settingsPanelEl.querySelector('#sv-fov');
+      if (el) el.textContent = `${v}°`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-scale')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.renderScale = v;
+      const el = this.settingsPanelEl.querySelector('#sv-scale');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-dynres')?.addEventListener('change', (e) => {
+      this.settings.dynamicResolution = (e.target as HTMLInputElement).checked;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-shake')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.screenShakeStrength = v;
+      const el = this.settingsPanelEl.querySelector('#sv-shake');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-mvol')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.masterVolume = v;
+      const el = this.settingsPanelEl.querySelector('#sv-mvol');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-svol')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      this.settings.sfxVolume = v;
+      const el = this.settingsPanelEl.querySelector('#sv-svol');
+      if (el) el.textContent = `${Math.round(v * 100)}%`;
+      emit();
+    });
+
+    // Keybinds tab bindings
+    this.settingsPanelEl.querySelectorAll<HTMLButtonElement>('[data-kb-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.capturingKeybindAction = btn.dataset.kbAction as KeybindAction;
+        this.renderSettingsContents();
+      });
+    });
+  }
+
+  private renderScoreboardContents(): void {
+    const snap = this.latestMatchSnap;
+    const mapName = MAP_CATALOG[this.currentMapId].name;
+    const p2pMembers = this.p2pSnap?.members ?? [];
+
+    const resolvePing = (slotId: string, isLocal: boolean): string => {
+      if (isLocal) return 'LOCAL';
+      const peer = p2pMembers.find((m) => m.slotId === slotId);
+      if (peer) return `${peer.rttMs} ms`;
+      return 'AI';
+    };
+
+    const modeLabel = !snap || snap.mode === 'sandbox'
+      ? 'SANDBOX / FIRING RANGE'
+      : snap.mode === 'tdm'
+        ? 'TEAM DEATHMATCH'
+        : snap.mode === 'training_grounds'
+          ? 'TRAINING GROUNDS'
+          : `5V5 BOMB · ROUND ${snap.roundNumber}`;
+
+    const roster = snap?.roster ?? [];
+    const atkRows = roster.filter((r) => r.team === 'attacker');
+    const defRows = roster.filter((r) => r.team === 'defender');
+
+    const renderTeamTable = (title: string, cls: 'atk' | 'def', score: number, list: typeof roster) => `
+      <div class="sb-team-box ${cls}">
+        <div class="sb-team-hdr">
+          <span>${title}</span>
+          <strong class="sb-team-score">${score}</strong>
+        </div>
+        <table class="scoreboard-table sb-live-table">
+          <thead>
+            <tr><th>ST</th><th>CALLSIGN</th><th>OPERATOR</th><th>SPEC</th><th>K</th><th>D</th><th>A</th><th>PING</th></tr>
+          </thead>
+          <tbody>
+            ${
+              list.length > 0
+                ? list
+                    .map((r) => {
+                      const op = OPERATORS[r.operatorId];
+                      return `
+                        <tr class="${r.isLocalPlayer ? 'sb-local-row' : ''} ${r.alive ? '' : 'sb-dead-row'}">
+                          <td><span class="sb-dot ${r.alive ? 'alive' : 'dead'}"></span></td>
+                          <td>${r.squadMemberName}${r.isLocalPlayer && r.squadMemberName !== 'YOU' ? ' (YOU)' : ''}</td>
+                          <td>${r.callsign}</td>
+                          <td>${op.armor}A/${op.speed}S</td>
+                          <td><strong>${r.kills}</strong></td>
+                          <td>${r.deaths}</td>
+                          <td>${r.assists}</td>
+                          <td>${resolvePing(r.slotId, r.isLocalPlayer)}</td>
+                        </tr>
+                      `;
+                    })
+                    .join('')
+                : `<tr><td colspan="8" style="color:var(--text-muted);text-align:center;">No active operators in sandbox mode</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    this.scoreboardPanelEl.innerHTML = `
+      <div class="settings-header">
+        <h2>TACTICAL SCOREBOARD // ${mapName} · ${modeLabel}</h2>
+        <button class="tac-btn compact active" id="ui-scoreboard-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.scoreboard)} / ESC]</button>
+      </div>
+      <div class="sb-columns">
+        ${renderTeamTable('ATTACKERS', 'atk', snap?.attackerScore ?? 0, atkRows)}
+        ${renderTeamTable('DEFENDERS', 'def', snap?.mode === 'training_grounds' ? (snap.hostilesRemaining ?? 0) : (snap?.defenderScore ?? 0), defRows)}
+      </div>
+    `;
+
+    this.scoreboardPanelEl.querySelector('#ui-scoreboard-close')?.addEventListener('click', () => {
+      this.setScoreboardOpen(false);
+    });
+  }
+
+  private renderCreditsContents(): void {
+    const rows = ASSET_CREDITS.map(
+      (c, i) => `
+        <tr>
+          <td style="color:var(--text-muted)">${String(i + 1).padStart(2, '0')}</td>
+          <td><span class="cr-cat">${c.category.toUpperCase()}</span></td>
+          <td><strong>${c.title}</strong></td>
+          <td>${c.author}</td>
+          <td style="color:var(--accent-ok)">${c.license}</td>
+          <td style="color:var(--text-muted)">${c.notes}</td>
+        </tr>
+      `,
+    ).join('');
+
+    this.creditsPanelEl.innerHTML = `
+      <div class="settings-header">
+        <h2>ASSET ATTRIBUTION &amp; SURGERY LEDGER (${ASSET_CREDITS.length} ASSETS · SELF-HOSTED)</h2>
+        <button class="tac-btn compact active" id="ui-credits-close">CLOSE [ESC]</button>
+      </div>
+      <div class="credits-sub">
+        All 22 Sketchfab CC-BY 4.0 models were surgically edited in Blender 4.0 (right-handed -Z alignment, split moving parts, LOD0–LOD2, convex Havok hulls, unified matte PBR, Meshopt + WebP compression) and bundled statically in <code>dist/assets/</code>. See <code>CREDITS.md</code> for full source URLs.
+      </div>
+      <div class="credits-table-wrap">
+        <table class="scoreboard-table credits-table">
+          <thead>
+            <tr><th>#</th><th>TYPE</th><th>ASSET TITLE</th><th>CREATOR</th><th>LICENSE</th><th>SURGERY &amp; OPTIMIZATION</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+
+    this.creditsPanelEl.querySelector('#ui-credits-close')?.addEventListener('click', () => {
+      this.setCreditsOpen(false);
+    });
   }
 
   public flashIncomingDamage(relativeAngleRad: number): void {
@@ -620,7 +1363,7 @@ export class RangeHud {
     this.p2pPanelEl.innerHTML = `
       <div class="p2p-lobby-header">
         <h2>SERVERLESS WEBRTC P2P LOBBY // HOST-AUTHORITATIVE LAG-COMP</h2>
-        <button class="tac-btn active" id="ui-p2p-close">CLOSE [L]</button>
+        <button class="tac-btn active" id="ui-p2p-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.p2pLobby)}]</button>
       </div>
       <div class="p2p-status-pill ${connected ? 'connected' : ''}">
         ${s?.statusMessage ?? 'OFFLINE — CREATE OR JOIN A ROOM CODE'}
@@ -727,6 +1470,7 @@ export class RangeHud {
     });
     this.p2pPanelEl.querySelector('#ui-p2p-launch')?.addEventListener('click', () => {
       this.setP2pLobbyOpen(false);
+      this.setMainMenuOpen(false);
       this.callbacks.onP2pLaunchMatch?.();
     });
   }
@@ -815,7 +1559,7 @@ export class RangeHud {
         <h2>${headerTitle}</h2>
         <div style="display:flex;gap:8px;">
           ${!isMatchLock ? `<button class="tac-btn" id="ui-op-start-bomb">LAUNCH 5V5 BOMB MATCH</button>` : ''}
-          ${!isMatchLock ? `<button class="tac-btn active" id="ui-op-close">CLOSE [O]</button>` : ''}
+          ${!isMatchLock ? `<button class="tac-btn active" id="ui-op-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.operators)}]</button>` : ''}
         </div>
       </div>
       <div class="opselect-body">
@@ -861,6 +1605,7 @@ export class RangeHud {
     });
     this.opSelectPanelEl.querySelector('#ui-op-start-bomb')?.addEventListener('click', () => {
       this.setOperatorSelectOpen(false);
+      this.setMainMenuOpen(false);
       this.callbacks.onStartBombMatch?.();
     });
 
@@ -1056,8 +1801,10 @@ export class RangeHud {
       <div class="drawer-header">
         <h2 style="white-space:nowrap;">${inMatch ? 'TACTICAL SETTINGS &amp; STATUS' : 'LOADOUT &amp; TACTICAL SETTINGS'}</h2>
         <div style="display:flex;gap:5px;flex-wrap:nowrap;justify-content:flex-end;white-space:nowrap;">
-          ${!inMatch ? `<button class="tac-btn compact" id="ui-open-opselect">OPERATORS [O]</button>` : ''}
-          <button class="tac-btn compact" id="ui-open-p2p">P2P [L]</button>
+          <button class="tac-btn compact" id="ui-drawer-mainmenu">MAIN MENU</button>
+          <button class="tac-btn compact" id="ui-drawer-settings">SETTINGS &amp; KEYS</button>
+          ${!inMatch ? `<button class="tac-btn compact" id="ui-open-opselect">OPS [${formatKeyCodeLabel(this.settings.keybinds.operators)}]</button>` : ''}
+          <button class="tac-btn compact" id="ui-open-p2p">P2P [${formatKeyCodeLabel(this.settings.keybinds.p2pLobby)}]</button>
           ${
             inMatch
               ? `<button class="tac-btn compact" id="ui-return-sandbox">EXIT TO RANGE</button>`
@@ -1126,6 +1873,14 @@ export class RangeHud {
 
     panel.querySelector('#ui-close-drawer')?.addEventListener('click', () => {
       this.setDrawerOpen(false);
+    });
+    panel.querySelector('#ui-drawer-mainmenu')?.addEventListener('click', () => {
+      this.setDrawerOpen(false);
+      this.setMainMenuOpen(true);
+    });
+    panel.querySelector('#ui-drawer-settings')?.addEventListener('click', () => {
+      this.setDrawerOpen(false);
+      this.setSettingsOpen(true, 'controls');
     });
     panel.querySelector('#ui-open-opselect')?.addEventListener('click', () => {
       this.setDrawerOpen(false);
@@ -1345,10 +2100,11 @@ export class RangeHud {
       } else if (m4.match.mode === 'training_grounds') {
         this.eliminatedSubEl.textContent = 'TRAINING GROUNDS // OPERATOR DOWN';
       } else {
+        const kb = this.settings.keybinds;
         this.eliminatedSubEl.textContent =
           m4.match.localPlayerTeam === 'attacker'
-            ? 'SPECTATING // PRESS [7] FOR RECON DRONE'
-            : 'SPECTATING // PRESS [8] FOR CCTV CAMERAS';
+            ? `SPECTATING // PRESS [${formatKeyCodeLabel(kb.drone)}] FOR RECON DRONE`
+            : `SPECTATING // PRESS [${formatKeyCodeLabel(kb.cameras)}] FOR CCTV CAMERAS`;
       }
     }
 
@@ -1435,12 +2191,31 @@ export class RangeHud {
           ? `SUPERSTRIKE // ${mapTitle}`
           : `SUPERSTRIKE // ${mapTitle} · ${modeTag}`;
 
+      const kb = this.settings.keybinds;
+      const moveLbl = `${formatKeyCodeLabel(kb.moveForward)}${formatKeyCodeLabel(kb.moveLeft)}${formatKeyCodeLabel(kb.moveBack)}${formatKeyCodeLabel(kb.moveRight)}`;
+      const leanLbl = `${formatKeyCodeLabel(kb.leanLeft)}/${formatKeyCodeLabel(kb.leanRight)}`;
+      const stanceLbl = `${formatKeyCodeLabel(kb.crouch)}/${formatKeyCodeLabel(kb.prone)}`;
+      const droneLbl = formatKeyCodeLabel(kb.drone);
+      const camsLbl = formatKeyCodeLabel(kb.cameras);
+      const p2pLbl = formatKeyCodeLabel(kb.p2pLobby);
+      const pingLbl = formatKeyCodeLabel(kb.ping);
+      const sbLbl = formatKeyCodeLabel(kb.scoreboard);
+      const intLbl = formatKeyCodeLabel(kb.interact);
+
       this.topLeftSubEl.textContent =
         m4.match.mode === 'sandbox'
-          ? 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [7] Drone · [8] Cams · [L] P2P · [TAB] Loadout'
+          ? `${moveLbl} · ${leanLbl} Lean · ${stanceLbl} Stance · [3] Gadget · [${droneLbl}] Drone · [${camsLbl}] Cams · [${p2pLbl}] P2P · [TAB] Loadout`
           : op.team === 'attacker'
-            ? 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [7] Drone · [B] Ping · [TAB] Settings'
-            : 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [F] Reinforce · [8] Cams · [TAB] Settings';
+            ? `${moveLbl} · ${leanLbl} Lean · [3] Gadget · [G] Secondary · [${droneLbl}] Drone · [${pingLbl}] Ping · [${sbLbl}] Scoreboard`
+            : `${moveLbl} · ${leanLbl} Lean · [3] Gadget · [${intLbl}] Reinforce · [${camsLbl}] Cams · [${sbLbl}] Scoreboard · [TAB] Settings`;
+
+      if (this.scoreboardOpen) {
+        const sbKey = `${m4.match.roundNumber}:${m4.match.attackerScore}:${m4.match.defenderScore}:${m4.match.roster.map((r) => `${r.alive ? 1 : 0}${r.kills}${r.deaths}`).join('')}`;
+        if (sbKey !== this.lastScoreboardKey) {
+          this.lastScoreboardKey = sbKey;
+          this.renderScoreboardContents();
+        }
+      }
 
       // Compass & Room Callout
       this.compassHeadingEl.textContent = formatCompassHeading(fpsState.yawRad);
@@ -1629,7 +2404,7 @@ export class RangeHud {
             status === 'RF JAMMED'
               ? isPrepLockedDrone
                 ? 'CIPHER SIGNAL JAMMER — DRONE IMMOBILIZED · AWAIT PREP PHASE END OR TEAMMATE EMP'
-                : 'CIPHER SIGNAL JAMMER — DRONE IMMOBILIZED · EXIT [7/ESC] OR EMP/DESTROY JAMMER'
+                : `CIPHER SIGNAL JAMMER — DRONE IMMOBILIZED · EXIT [${droneLbl}/ESC] OR EMP/DESTROY JAMMER`
               : status === 'EMP DISABLED'
                 ? 'STATIC EMP DISRUPTION — REBOOTING FEED'
                 : isPrepLockedDrone
@@ -1641,15 +2416,15 @@ export class RangeHud {
             ? !m4.intel.droneAlive
               ? isPrepLockedDrone
                 ? 'RECON DRONE DESTROYED — AWAIT ACTION PHASE DEPLOYMENT'
-                : '[7/ESC] RETURN TO OPERATOR VIEW'
+                : `[${droneLbl}/ESC] RETURN TO OPERATOR VIEW`
               : m4.intel.droneJammed
                 ? isPrepLockedDrone
                   ? 'DRONE RF JAMMED — WAIT FOR PREP PHASE END OR TEAMMATE EMP'
-                  : '[7/ESC] EXIT JAMMED DRONE · DESTROY OR EMP CIPHER JAMMER TO RESTORE SIGNAL'
+                  : `[${droneLbl}/ESC] EXIT JAMMED DRONE · DESTROY OR EMP CIPHER JAMMER TO RESTORE SIGNAL`
                 : isPrepLockedDrone
-                  ? '[WASD] DRIVE · [SPACE] JUMP · [X] SCAN SITE/DEFENDERS · PREP PHASE RECON'
-                  : '[WASD] DRIVE · [SPACE] JUMP · [X] SCAN SITE/DEFENDERS · [7/ESC] EXIT DRONE'
-            : '[LEFT/RIGHT] SWITCH CAM · [MOUSE] PAN/TILT · [X] SCAN · [8/ESC] EXIT CAMS';
+                  ? `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN SITE/DEFENDERS · PREP PHASE RECON`
+                  : `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN SITE/DEFENDERS · [${droneLbl}/ESC] EXIT DRONE`
+            : `[LEFT/RIGHT] SWITCH CAM · [MOUSE] PAN/TILT · [X] SCAN · [${camsLbl}/ESC] EXIT CAMS`;
         const tabsMarkup =
           camMode === 'cctv'
             ? m4.intel.cameras
@@ -1765,9 +2540,10 @@ export class RangeHud {
               <thead><tr><th>SIDE</th><th>PLAYER</th><th>OPERATOR</th><th>K</th><th>D</th><th>A</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>
-            <div style="display:flex;justify-content:center;gap:12px;">
+            <div style="display:flex;justify-content:center;gap:10px;">
               <button class="tac-btn active" id="ui-victory-rematch" ${rematchDisabledAttr}>${rematchBtnText}</button>
               <button class="tac-btn" id="ui-victory-range">RETURN TO FIRING RANGE</button>
+              <button class="tac-btn" id="ui-victory-mainmenu">MAIN MENU</button>
             </div>
           `;
           this.matchEventPanelEl.querySelector('#ui-victory-rematch')?.addEventListener('click', () => {
@@ -1787,6 +2563,12 @@ export class RangeHud {
             this.lastAutoOpSelectRound = -1;
             this.callbacks.onReturnToSandbox?.();
           });
+          this.matchEventPanelEl.querySelector('#ui-victory-mainmenu')?.addEventListener('click', () => {
+            this.lastMatchEventKey = '';
+            this.lastAutoOpSelectRound = -1;
+            this.callbacks.onReturnToSandbox?.();
+            this.setMainMenuOpen(true);
+          });
         }
       } else if (!eventPhase) {
         this.lastMatchEventKey = '';
@@ -1794,16 +2576,21 @@ export class RangeHud {
     }
 
     // Contextual action prompt (Defuser Plant/Disarm > Defender Reinforce > AEGIS Shield > Vault/Rappel)
+    const interactKeyTxt = formatKeyCodeLabel(this.settings.keybinds.interact);
     let promptText = liveFpsHud ? fpsState.promptText : null;
     if (m4 && liveFpsHud) {
       if (m4.match.canPlantNow) {
-        promptText = `[HOLD F] PLANT DEFUSER AT BOMB SITE ${m4.match.inBombSiteId}`;
+        promptText = `[HOLD ${interactKeyTxt}] PLANT DEFUSER AT BOMB SITE ${m4.match.inBombSiteId}`;
       } else if (m4.match.canDisarmNow) {
-        promptText = '[HOLD F] DISARM DEFUSER';
+        promptText = `[HOLD ${interactKeyTxt}] DISARM DEFUSER`;
       } else if (m4.reinforcePrompt) {
         promptText = m4.reinforcePrompt;
       } else if (m4.gadgets.shieldEquipped) {
-        promptText = promptText ?? (m4.gadgets.shieldExtended ? '[F] COLLAPSE AEGIS SHIELD' : '[F] EXTEND AEGIS SHIELD');
+        promptText =
+          promptText ??
+          (m4.gadgets.shieldExtended
+            ? `[${interactKeyTxt}] COLLAPSE AEGIS SHIELD`
+            : `[${interactKeyTxt}] EXTEND AEGIS SHIELD`);
       }
     }
     if (promptText && liveFpsHud) {
@@ -1826,6 +2613,8 @@ export class RangeHud {
         ? `${Math.round(sig.signatureEnergyRatio * 100)}%`
         : `x${sig.signatureCharges}`;
       const secCls = sig.secondaryCharges === 0 ? 'empty' : '';
+      const droneKeyTxt = formatKeyCodeLabel(this.settings.keybinds.drone);
+      const camsKeyTxt = formatKeyCodeLabel(this.settings.keybinds.cameras);
 
       let markup = '';
       if (m4.match.mode === 'sandbox') {
@@ -1843,13 +2632,13 @@ export class RangeHud {
               : '';
         markup =
           `<span class="gadget-pill ${sigCls}">[3] ${sig.signatureLabel} ${sigCountTxt}</span>` +
-          `<span class="gadget-pill ${secCls}">[G] ${sig.secondaryLabel} x${sig.secondaryCharges}</span>` +
           `<span class="gadget-pill ${brCls}">[5] BREACH x${explosives.breachChargeCount}</span>` +
           (this.currentMapId === 'firing_range' && sig.operatorId !== 'vulcan'
             ? `<span class="gadget-pill ${thCls}">[6] THERMITE x${explosives.thermiteCount}</span>`
             : '') +
-          `<span class="gadget-pill">[7] DRONE</span>` +
-          `<span class="gadget-pill">[8] CAMS</span>`;
+          `<span class="gadget-pill">[${droneKeyTxt}] DRONE</span>` +
+          `<span class="gadget-pill">[${camsKeyTxt}] CAMS</span>` +
+          `<span class="gadget-pill ${secCls}">[G] ${sig.secondaryLabel} x${sig.secondaryCharges}</span>`;
       } else {
         const priCls = m4.operatorSelection.activeSlot === 'primary' ? 'armed' : '';
         const sideCls = m4.operatorSelection.activeSlot === 'secondary' ? 'armed' : '';
@@ -1859,11 +2648,11 @@ export class RangeHud {
         const sideName = WEAPONS[m4.operatorSelection.secondaryLoadout.weaponId].name;
         const intelPill =
           opSpec.team === 'attacker'
-            ? `<span class="gadget-pill">[7] DRONE</span>`
-            : `<span class="gadget-pill">[8] CAMS</span>`;
+            ? `<span class="gadget-pill">[${droneKeyTxt}] DRONE</span>`
+            : `<span class="gadget-pill">[${camsKeyTxt}] CAMS</span>`;
         const reinfPill =
           opSpec.team === 'defender' && sig.reinforcementsRemaining > 0
-            ? `<span class="gadget-pill">[F] REINF x${sig.reinforcementsRemaining}</span>`
+            ? `<span class="gadget-pill">[${interactKeyTxt}] REINF x${sig.reinforcementsRemaining}</span>`
             : '';
         markup =
           `<span class="gadget-pill ${priCls}">[1] ${priName}</span>` +

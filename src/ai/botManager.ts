@@ -302,7 +302,7 @@ export class TacticalBotManager {
     };
 
     this.atkWeaponBatch = buildWeaponBatch('weapons/m4_cqb.glb', 'm4');
-    this.defWeaponBatch = buildWeaponBatch('weapons/ak_tac.glb', 'ak');
+    this.defWeaponBatch = buildWeaponBatch('weapons/mp5_k.glb', 'mp5');
 
     this.aoMasterMesh = createContactAoQuad(this.scene, 'ai_bots_thin_ao_master', {
       width: 0.78,
@@ -546,6 +546,8 @@ export class TacticalBotManager {
     });
     const room = this.mapWorld.acousticGraph.findRoomAt([pos.x, pos.y + 0.5, pos.z]);
     bot.currentFloor = room?.floor ?? (pos.y < -1.2 ? 'B1' : pos.y > 2.0 ? '2F' : '1F');
+    // Stagger initial Recast path queries across 5 ticks so 9 bots never spike CPU sim p99 on frame 0
+    bot.repathCooldownSec = (this.bots.length % 5) * 0.06;
 
     this.bots.push(bot);
     this.botBySlotId.set(slotId, bot);

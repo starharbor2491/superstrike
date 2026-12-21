@@ -12,6 +12,8 @@ import { TacticalAssetRegistry, type AssetLoadTelemetry } from './engine/assetLo
 import { createProceduralTacticalIbl } from './engine/environmentIbl';
 import { PerformanceTelemetry, type TelemetrySnapshot } from './engine/telemetry';
 import {
+  cloneDefaultSettings,
+  formatKeyCodeLabel,
   loadPlayerSettings,
   savePlayerSettings,
   type PlayerSettings,
@@ -36,7 +38,7 @@ import { buildMapById } from './maps/mapRegistry';
 import type { MapId, TacticalMapWorld } from './maps/mapTypes';
 import { TacticalNavMeshManager, type NavMeshTelemetry } from './ai/navMeshManager';
 import { TacticalBotManager, type BotManagerTelemetry } from './ai/botManager';
-import { RangeHud } from './ui/rangeHud';
+import { RangeHud, type SettingsTabId } from './ui/rangeHud';
 import { ExplosivesSystem, type BlastableTarget, type ExplosivesHudState } from './destruction/explosives';
 import { flushRagdollThinInstances, prewarmRagdollResources } from './destruction/ragdoll';
 import {
@@ -384,6 +386,16 @@ export interface SuperstrikeDebugHandle {
     distM?: number,
   ) => [number, number, number] | null;
   setRenderPaused: (paused: boolean) => void;
+
+  // Milestone 7 — Production Main Menu, Persistent Settings/Keybinds, Live Scoreboard & Asset Credits
+  setMainMenuOpen: (open: boolean) => void;
+  isMainMenuOpen: () => boolean;
+  setSettingsOpen: (open: boolean, tab?: SettingsTabId) => void;
+  setScoreboardOpen: (open: boolean) => void;
+  setCreditsOpen: (open: boolean) => void;
+  getPlayerSettings: () => PlayerSettings;
+  setPlayerSettings: (patch: Partial<PlayerSettings>) => PlayerSettings;
+  resetPlayerSettings: () => PlayerSettings;
 }
 
 declare global {
@@ -1085,16 +1097,27 @@ async function bootstrapSuperstrike(): Promise<void> {
     };
   };
   const syncKillcamViewmodelWeapon = (weaponId: WeaponId): void => {
-    if (killcamActiveViewmodelWeaponId === weaponId) return;
+    const currentEquipped = killcamActiveViewmodelWeaponId ?? weapon.getLoadout().weaponId;
+    if (currentEquipped === weaponId) return;
     killcamActiveViewmodelWeaponId = weaponId;
     viewmodel.rebuildWeapon(resolveKillcamLoadout(weaponId));
-    fg.refreshObjectLists();
+    visualListsDirty = true;
   };
   const restoreLiveViewmodelWeapon = (): void => {
     if (killcamActiveViewmodelWeaponId === null) return;
+    const liveLoadout = weapon.getLoadout();
+    const needsRebuild = killcamActiveViewmodelWeaponId !== liveLoadout.weaponId;
     killcamActiveViewmodelWeaponId = null;
-    viewmodel.rebuildWeapon(weapon.getLoadout());
-    fg.refreshObjectLists();
+    if (needsRebuild) {
+      viewmodel.rebuildWeapon(liveLoadout);
+      visualListsDirty = true;
+    }
+  };
+
+  let resetSimClockPending = false;
+  const prewarmDefuserScratch: { planted: boolean; plantedPosition: [number, number, number] | null } = {
+    planted: false,
+    plantedPosition: null,
   };
 
   const spawnMatchBotsForActiveRound = (): void => {
@@ -1124,8 +1147,19 @@ async function bootstrapSuperstrike(): Promise<void> {
     botManager.configureForMatchRound(mode, snap.roster, humanSlotIds);
     botManager.setPhase(snap.phase);
     refreshCombinedBlastTargets();
+    navMesh.syncDestructibles();
     lightingRig.enforceClusteredMaterialCompatibility();
     fg.refreshObjectLists();
+
+    // Pre-warm newly spawned bot simulation, visibility culling & Thin-Instance buffers off the live frame clock
+    const warmCam = intel.getMode() === 'fps' ? fps.camera : intel.intelCamera;
+    const warmFwd = warmCam.getForwardRay().direction;
+    botManager.update(1 / 60, prewarmDefuserScratch);
+    botManager.updateCameraVisibility(warmCam.position, warmFwd);
+    botManager.flushThinInstanceBatches(netSync.getExtraThinWeaponTransforms());
+    flushRagdollThinInstances(scene);
+    resetSimClockPending = true;
+    telemetry?.resetSimStats();
   };
 
   // Milestone 4/6 — Complete Siege Match Loop State Machine (`5v5 Bomb`, `TDM`, `Training Grounds`)
@@ -1253,6 +1287,7 @@ async function bootstrapSuperstrike(): Promise<void> {
       netSync?.resetRoundPeers();
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
+      resetSimClockPending = true;
       syncInputLock();
     },
     onLocalRespawn: (localTeam) => {
@@ -1664,6 +1699,7 @@ async function bootstrapSuperstrike(): Promise<void> {
         roundManager.setNetworkClientAuthority(isNetClient);
         weapon.isNetworkClientAuthority = isNetClient;
         hud?.setP2pLobbyOpen(false);
+        hud?.setMainMenuOpen(false);
         if (range.mapId !== pkt.config.mapId || range.activeSitePairIndex !== pkt.config.sitePairIndex) {
           await loadMap(pkt.config.mapId, pkt.config.sitePairIndex);
         }
@@ -1844,6 +1880,31 @@ async function bootstrapSuperstrike(): Promise<void> {
     lightingRig.interiorLights.size,
   );
 
+  const applyPlayerSettings = (nextSettings: PlayerSettings): PlayerSettings => {
+    settings = {
+      ...nextSettings,
+      keybinds: { ...nextSettings.keybinds },
+    };
+    savePlayerSettings(settings);
+    fps.setSettings(settings);
+    intel.setKeybinds(settings.keybinds);
+    weapon.setPreferences(settings.toggleAds, settings.screenShakeStrength);
+    weapon.reloadKeyCode = settings.keybinds.reload;
+    weapon.meleeKeyCode = settings.keybinds.melee;
+    weapon.allowInspectOnKeyI = !Object.values(settings.keybinds).includes('KeyI');
+    audio.setVolumes(settings.masterVolume, settings.sfxVolume);
+    portalAudio.setVolumes(settings.masterVolume, settings.sfxVolume);
+    engineCtx.scaleSettings.maxEffectiveDpr =
+      settings.graphicsPreset === 'high_fidelity' ? 1.5 : 1.25;
+    engineCtx.scaleSettings.renderScale = settings.renderScale;
+    engineCtx.scaleSettings.dynamicResolution = settings.dynamicResolution;
+    engineCtx.applyHardwareScaling();
+    hud?.syncSettings(settings);
+    return settings;
+  };
+
+  let mainMenuLaunchInFlight = false;
+
   hud = new RangeHud(hudRoot, uiRoot, initialLoadout, settings, {
     onRequestLock: () => {
       audio.unlock();
@@ -1861,15 +1922,7 @@ async function bootstrapSuperstrike(): Promise<void> {
       fg.refreshObjectLists();
     },
     onChangeSettings: (nextSettings) => {
-      settings = nextSettings;
-      savePlayerSettings(settings);
-      fps.setSettings(settings);
-      weapon.setPreferences(settings.toggleAds, settings.screenShakeStrength);
-      audio.setVolumes(settings.masterVolume, settings.sfxVolume);
-      portalAudio.setVolumes(settings.masterVolume, settings.sfxVolume);
-      engineCtx.scaleSettings.renderScale = settings.renderScale;
-      engineCtx.scaleSettings.dynamicResolution = settings.dynamicResolution;
-      engineCtx.applyHardwareScaling();
+      applyPlayerSettings(nextSettings);
     },
     onChangeDummyArmor: (hp) => {
       range.setDummyArmorHp(hp);
@@ -1916,6 +1969,26 @@ async function bootstrapSuperstrike(): Promise<void> {
     },
     onStartGameMode: (mode) => {
       roundManager.startMatch(mode, { localTeam: 'attacker' });
+    },
+    onMainMenuPlay: (mode, mapId, side) => {
+      if (mainMenuLaunchInFlight) return;
+      mainMenuLaunchInFlight = true;
+      void (async () => {
+        try {
+          if (range.mapId !== mapId) {
+            await loadMap(mapId, 0);
+          }
+          hud.setMainMenuOpen(false);
+          if (mode === 'sandbox') {
+            roundManager.returnToSandbox();
+          } else {
+            const team: TeamSide = mode === 'training_grounds' ? 'attacker' : side;
+            roundManager.startMatch(mode, { localTeam: team });
+          }
+        } finally {
+          mainMenuLaunchInFlight = false;
+        }
+      })();
     },
     onReturnToSandbox: () => {
       roundManager.returnToSandbox();
@@ -1966,8 +2039,13 @@ async function bootstrapSuperstrike(): Promise<void> {
       netSync.launchMatchFromHost();
     },
   });
+  applyPlayerSettings(settings);
   hud.syncOperatorSelection(operatorSelection);
   hud.syncP2pSnapshot(netSync.session.getSnapshot());
+  const skipMenuBoot = new URLSearchParams(window.location.search).get('skipMenu') === '1';
+  if (!skipMenuBoot) {
+    hud.setMainMenuOpen(true);
+  }
 
   const recordTargetElimination = (
     targetId: string,
@@ -2121,6 +2199,7 @@ async function bootstrapSuperstrike(): Promise<void> {
 
     const navMeshReady = await buildNavMeshForActiveMap();
     await scene.whenReadyAsync(true);
+    resetSimClockPending = true;
     telemetry.resetSimStats();
 
     return {
@@ -2252,6 +2331,7 @@ async function bootstrapSuperstrike(): Promise<void> {
     const mode = intel.getMode();
     const inMatch = roundManager.getMode() !== 'sandbox';
     const curTeam = OPERATORS[operatorSelection.operatorId].team;
+    const kb = settings.keybinds;
 
     // Drone / CCTV mode controls
     if (mode === 'drone' || mode === 'cctv') {
@@ -2270,8 +2350,8 @@ async function bootstrapSuperstrike(): Promise<void> {
         intel.cycleCamera(-1);
       } else if (
         e.code === 'Escape' ||
-        (e.code === 'Digit7' && mode === 'drone') ||
-        (e.code === 'Digit8' && mode === 'cctv')
+        (e.code === kb.drone && mode === 'drone') ||
+        (e.code === kb.cameras && mode === 'cctv')
       ) {
         // Attackers stay locked on Recon Drone during Prep Phase until Action Phase begins!
         if (!(mode === 'drone' && roundManager.getPhase() === 'prep_phase' && curTeam === 'attacker')) {
@@ -2284,12 +2364,12 @@ async function bootstrapSuperstrike(): Promise<void> {
     if (mode === 'killcam') return;
     if (inMatch && !roundManager.isLocalPlayerAlive()) {
       // Eliminated operator in 1-life Bomb round can view team cams/drones only, never shoot/move/plant!
-      if (!e.repeat && e.code === 'Digit7' && curTeam === 'attacker') applyCameraFeedMode('drone');
-      if (!e.repeat && e.code === 'Digit8' && curTeam === 'defender') applyCameraFeedMode('cctv');
+      if (!e.repeat && e.code === kb.drone && curTeam === 'attacker') applyCameraFeedMode('drone');
+      if (!e.repeat && e.code === kb.cameras && curTeam === 'defender') applyCameraFeedMode('cctv');
       return;
     }
 
-    if (e.code === 'KeyF') {
+    if (e.code === kb.interact) {
       holdingInteractKey = true;
       if (!e.repeat) {
         const snap = roundManager.getSnapshot(fps.getState().footPosition);
@@ -2313,7 +2393,13 @@ async function bootstrapSuperstrike(): Promise<void> {
     const aim = fps.getAimRay();
     const footPos = fps.getState().footPosition;
 
-    if (e.code === 'Digit1') {
+    if (e.code === kb.drone) {
+      if (!inMatch || curTeam === 'attacker') applyCameraFeedMode('drone');
+    } else if (e.code === kb.cameras) {
+      if (!inMatch || curTeam === 'defender') applyCameraFeedMode('cctv');
+    } else if (e.code === kb.ping) {
+      intel.placeYellowPing(aim.origin, aim.direction);
+    } else if (e.code === 'Digit1') {
       switchWeaponSlot('primary');
     } else if (e.code === 'Digit2') {
       switchWeaponSlot('secondary');
@@ -2353,18 +2439,12 @@ async function bootstrapSuperstrike(): Promise<void> {
         tagExplosiveWeapon('thermite');
         explosives.deployOrDetonateCharge('thermite', aim.origin, aim.direction);
       }
-    } else if (e.code === 'Digit7') {
-      if (!inMatch || curTeam === 'attacker') applyCameraFeedMode('drone');
-    } else if (e.code === 'Digit8') {
-      if (!inMatch || curTeam === 'defender') applyCameraFeedMode('cctv');
-    } else if (e.code === 'KeyB') {
-      intel.placeYellowPing(aim.origin, aim.direction);
     }
   });
 
   window.addEventListener('keyup', (e) => {
     intel.setDroneKey(e.code, false);
-    if (e.code === 'KeyF') {
+    if (e.code === settings.keybinds.interact) {
       holdingInteractKey = false;
     } else if (e.code === 'KeyG' && cookingSecondaryFrag) {
       cookingSecondaryFrag = false;
@@ -2611,19 +2691,29 @@ async function bootstrapSuperstrike(): Promise<void> {
     };
   };
 
+  const dismissMainMenuForApi = (): void => {
+    if (hud.isMainMenuOpen()) {
+      hud.setMainMenuOpen(false);
+    }
+  };
+
   window.__SUPERSTRIKE__ = {
-    milestone: 'M6',
+    milestone: 'M7',
     ready: true,
     havokActive: scene.getPhysicsEngine() !== null,
     getTelemetry: () => telemetry.getSnapshot(),
     getAssetPipelineReport,
     setOperatorAnimState: (dummyId: string, state: OperatorAnimState) => {
+      dismissMainMenuForApi();
       const rig = range.operatorRigs.find((r) => r.id === dummyId);
       if (!rig) return false;
       rig.playState(state, true);
       return true;
     },
-    setSuppressEngageHint: (suppress: boolean) => hud.setSuppressEngageHint(suppress),
+    setSuppressEngageHint: (suppress: boolean) => {
+      dismissMainMenuForApi();
+      hud.setSuppressEngageHint(suppress);
+    },
     getPlayerState: () => fps.getState(),
     getWeaponState: () => weapon.getHudSnapshot(),
     getExplosivesState: () => explosives.getHudState(),
@@ -2653,33 +2743,56 @@ async function bootstrapSuperstrike(): Promise<void> {
         torsoPos: [d.torsoWorldCenter.x, d.torsoWorldCenter.y, d.torsoWorldCenter.z],
       })),
     setLoadout: (l) => {
+      dismissMainMenuForApi();
       weapon.equipLoadout(l);
       hud.syncLoadout(l);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
     },
-    setStance: (s) => fps.setStance(s),
-    setLean: (d) => fps.setLean(d),
-    setAds: (a) => weapon.setSyntheticAds(a),
-    setTrigger: (d) => weapon.setSyntheticTrigger(d),
-    startReload: () => weapon.startReload(),
-    performMelee: (force = false) => weapon.performMelee(force),
+    setStance: (s) => {
+      dismissMainMenuForApi();
+      return fps.setStance(s);
+    },
+    setLean: (d) => {
+      dismissMainMenuForApi();
+      fps.setLean(d);
+    },
+    setAds: (a) => {
+      dismissMainMenuForApi();
+      weapon.setSyntheticAds(a);
+    },
+    setTrigger: (d) => {
+      dismissMainMenuForApi();
+      weapon.setSyntheticTrigger(d);
+    },
+    startReload: () => {
+      dismissMainMenuForApi();
+      return weapon.startReload();
+    },
+    performMelee: (force = false) => {
+      dismissMainMenuForApi();
+      return weapon.performMelee(force);
+    },
     throwFrag: (fuse = 1.4, speed = 13.0) => {
+      dismissMainMenuForApi();
       tagExplosiveWeapon('frag');
       const aim = fps.getAimRay();
       return explosives.throwFrag(aim.origin, aim.direction, fuse, speed);
     },
     throwImpact: (speed = 20.0) => {
+      dismissMainMenuForApi();
       tagExplosiveWeapon('impact');
       const aim = fps.getAimRay();
       return explosives.throwImpactGrenade(aim.origin, aim.direction, speed);
     },
     useBreachCharge: () => {
+      dismissMainMenuForApi();
       tagExplosiveWeapon('breach');
       const aim = fps.getAimRay();
       return explosives.deployOrDetonateCharge('breach', aim.origin, aim.direction);
     },
     useThermite: () => {
+      dismissMainMenuForApi();
       tagExplosiveWeapon('thermite');
       const aim = fps.getAimRay();
       return explosives.deployOrDetonateCharge('thermite', aim.origin, aim.direction);
@@ -2692,10 +2805,17 @@ async function bootstrapSuperstrike(): Promise<void> {
       const h = range.killhouse.ceilingHatches.find((x) => x.id === hatchId);
       return h ? h.deployReinforcement() : false;
     },
-    tryVaultOrRappel: () => fps.tryVaultOrRappel(),
+    tryVaultOrRappel: () => {
+      dismissMainMenuForApi();
+      return fps.tryVaultOrRappel();
+    },
     toggleRappelInvert: () => fps.toggleRappelInvert(),
-    teleportFoot: (x, y, z, yaw, pitch) => fps.teleportFoot(new Vector3(x, y, z), yaw, pitch),
+    teleportFoot: (x, y, z, yaw, pitch) => {
+      dismissMainMenuForApi();
+      fps.teleportFoot(new Vector3(x, y, z), yaw, pitch);
+    },
     aimAtWorldPoint: (x, y, z) => {
+      dismissMainMenuForApi();
       const eye = fps.getState().eyePosition;
       const dx = x - eye.x;
       const dy = y - eye.y;
@@ -2705,45 +2825,60 @@ async function bootstrapSuperstrike(): Promise<void> {
       const pitch = Math.atan2(dy, Math.max(1e-5, horiz));
       fps.setLookAngles(yaw, pitch);
     },
-    applyRawLookDelta: (dx, dy) => fps.applyRawLookDelta(dx, dy),
-    setDrawerOpen: (open) => hud.setDrawerOpen(open),
+    applyRawLookDelta: (dx, dy) => {
+      dismissMainMenuForApi();
+      fps.applyRawLookDelta(dx, dy);
+    },
+    setDrawerOpen: (open) => {
+      dismissMainMenuForApi();
+      hud.setDrawerOpen(open);
+    },
     setRenderScale: (scale) => {
-      settings.renderScale = scale;
-      engineCtx.scaleSettings.renderScale = scale;
-      engineCtx.applyHardwareScaling();
+      applyPlayerSettings({ ...settings, renderScale: scale });
     },
     setDynamicResolution: (enabled) => {
-      settings.dynamicResolution = enabled;
-      engineCtx.scaleSettings.dynamicResolution = enabled;
-      engineCtx.applyHardwareScaling();
+      applyPlayerSettings({ ...settings, dynamicResolution: enabled });
     },
     checkRetinaDprClamp: (simulatedDpr) => {
       const clamped = Math.min(simulatedDpr, engineCtx.scaleSettings.maxEffectiveDpr);
       return Number(Math.max(0.5, Math.min(1.75, clamped * engineCtx.scaleSettings.renderScale)).toFixed(2));
     },
     setSyntheticKey: (code, pressed) => {
+      dismissMainMenuForApi();
       fps.setSyntheticKey(code, pressed);
       intel.setDroneKey(code, pressed);
     },
 
     // Milestone 4 APIs
     getOperatorRosterIds: () => ALL_OPERATOR_IDS,
-    selectOperator: (opId, primaryId, secGadgetId) =>
-      applyOperatorSelection(opId, primaryId, secGadgetId, true),
-    setOperatorSelectOpen: (open) => hud.setOperatorSelectOpen(open),
+    selectOperator: (opId, primaryId, secGadgetId) => {
+      dismissMainMenuForApi();
+      return applyOperatorSelection(opId, primaryId, secGadgetId, true);
+    },
+    setOperatorSelectOpen: (open) => {
+      dismissMainMenuForApi();
+      hud.setOperatorSelectOpen(open);
+    },
     equipWeaponSlot: (slot) => {
+      dismissMainMenuForApi();
       switchWeaponSlot(slot);
     },
     startMatch: (mode, options) => {
+      dismissMainMenuForApi();
       roundManager.startMatch(mode, options);
       return roundManager.getSnapshot(fps.getState().footPosition);
     },
     confirmOperatorReady: () => {
+      dismissMainMenuForApi();
       hud.setOperatorSelectOpen(false);
       return roundManager.confirmOperatorReady();
     },
-    skipMatchPhase: () => roundManager.skipCurrentPhaseTimer(),
+    skipMatchPhase: () => {
+      dismissMainMenuForApi();
+      return roundManager.skipCurrentPhaseTimer();
+    },
     useSignatureGadget: () => {
+      dismissMainMenuForApi();
       tagExplosiveWeapon(OPERATORS[operatorSelection.operatorId].signatureGadget.id);
       const aim = fps.getAimRay();
       const res = gadgets.activateSignatureGadget(aim.origin, aim.direction, fps.getState().footPosition);
@@ -2751,18 +2886,26 @@ async function bootstrapSuperstrike(): Promise<void> {
       return res;
     },
     useSecondaryGadget: () => {
+      dismissMainMenuForApi();
       tagExplosiveWeapon(gadgets.getSecondaryGadgetId());
       const aim = fps.getAimRay();
       return gadgets.activateSecondaryGadget(aim.origin, aim.direction, fps.getState().footPosition);
     },
     toggleAegisShield: () => {
+      dismissMainMenuForApi();
       const ok = gadgets.toggleAegisShieldExtend();
       weapon.setFireBlocked(gadgets.isShieldExtended());
       return ok;
     },
-    tryReinforceNearby: () => tryReinforceNearby(),
+    tryReinforceNearby: () => {
+      dismissMainMenuForApi();
+      return tryReinforceNearby();
+    },
     clearDeployedGadgets: () => gadgets.clearAllDeployed(),
-    setCameraFeedMode: (mode) => applyCameraFeedMode(mode),
+    setCameraFeedMode: (mode) => {
+      dismissMainMenuForApi();
+      return applyCameraFeedMode(mode);
+    },
     cycleCamera: (delta) => intel.cycleCamera(delta)?.id ?? null,
     selectCameraById: (camId) => intel.selectCameraById(camId),
     performIntelScan: () => intel.performIntelScan(),
@@ -2808,7 +2951,10 @@ async function bootstrapSuperstrike(): Promise<void> {
       range.acousticGraph.solvePropagation(src, dst, maxRangeM),
 
     // Milestone 5 APIs
-    loadMap: (mapId, sitePairIndex = 0) => loadMap(mapId, sitePairIndex),
+    loadMap: (mapId, sitePairIndex = 0) => {
+      dismissMainMenuForApi();
+      return loadMap(mapId, sitePairIndex);
+    },
     setActiveSitePair: (pairIndex) => {
       const sites = range.setActiveSitePair(pairIndex);
       intel.setBombSites(sites);
@@ -2840,11 +2986,23 @@ async function bootstrapSuperstrike(): Promise<void> {
 
     // Milestone 6 APIs — Tactical 5v5 AI + Serverless WebRTC P2P & Lag Compensation
     getBotTelemetry: () => botManager.getTelemetry(),
-    setP2pLobbyOpen: (open) => hud.setP2pLobbyOpen(open),
-    createP2pRoom: (options) => netSync.createRoom(options),
-    joinP2pRoom: (roomCode, options) => netSync.joinRoom(roomCode, options),
+    setP2pLobbyOpen: (open) => {
+      dismissMainMenuForApi();
+      hud.setP2pLobbyOpen(open);
+    },
+    createP2pRoom: (options) => {
+      dismissMainMenuForApi();
+      return netSync.createRoom(options);
+    },
+    joinP2pRoom: (roomCode, options) => {
+      dismissMainMenuForApi();
+      return netSync.joinRoom(roomCode, options);
+    },
     leaveP2pRoom: () => netSync.leaveRoom(),
-    launchP2pMatch: () => netSync.launchMatchFromHost(),
+    launchP2pMatch: () => {
+      dismissMainMenuForApi();
+      return netSync.launchMatchFromHost();
+    },
     getP2pTelemetry: () => netSync.getTelemetry(),
     simulateP2pShotAtPeer: (targetPeerId, simulatedLatencyMs = 120) => {
       const peer = netSync.getTelemetry().remotePeers.find((p) => p.peerId === targetPeerId);
@@ -2962,6 +3120,24 @@ async function bootstrapSuperstrike(): Promise<void> {
         telemetry.onResumeFromPause();
       }
     },
+
+    // Milestone 7 APIs — Main Menu, Persistent Settings/Keybinds, Live Scoreboard & Credits
+    setMainMenuOpen: (open: boolean) => hud.setMainMenuOpen(open),
+    isMainMenuOpen: () => hud.isMainMenuOpen(),
+    setSettingsOpen: (open: boolean, tab?: SettingsTabId) => hud.setSettingsOpen(open, tab),
+    setScoreboardOpen: (open: boolean) => hud.setScoreboardOpen(open),
+    setCreditsOpen: (open: boolean) => hud.setCreditsOpen(open),
+    getPlayerSettings: () => ({ ...settings, keybinds: { ...settings.keybinds } }),
+    setPlayerSettings: (patch: Partial<PlayerSettings>) =>
+      applyPlayerSettings({
+        ...settings,
+        ...patch,
+        keybinds: {
+          ...settings.keybinds,
+          ...(patch.keybinds ?? {}),
+        },
+      }),
+    resetPlayerSettings: () => applyPlayerSettings(cloneDefaultSettings()),
   };
 
   // Pre-allocated scratch vectors for 60Hz hot loop (zero GC!)
@@ -3085,6 +3261,11 @@ async function bootstrapSuperstrike(): Promise<void> {
     if (document.hidden || renderPaused) {
       return;
     }
+    if (resetSimClockPending) {
+      resetSimClockPending = false;
+      accumulator = 0;
+      telemetry.resetSimStats();
+    }
     const frameMs = telemetry.tick();
     const dtSec = Math.min(0.066, frameMs * 0.001);
     accumulator += dtSec;
@@ -3109,8 +3290,11 @@ async function bootstrapSuperstrike(): Promise<void> {
       const now = performance.now();
       const elapsed = now - simStart;
       const stepMs = now - stepStart;
-      // Predictive spiral-of-death guard: 3 substeps on light frames (<2.6ms/step), auto-caps at 1 substep on heavy combat/P2P frames (<12ms p99)
-      if (accumulator >= FIXED_DT && (elapsed >= 2.8 || elapsed + stepMs >= 5.2)) {
+      const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
+      const budgetElapsed = heavyCombat ? 2.8 : 3.6;
+      const budgetProjected = heavyCombat ? 5.2 : 6.2;
+      // Predictive spiral-of-death guard: 2 smooth catch-up steps on light frames, hard <12ms p99 cap on breach/combat frames
+      if (accumulator >= FIXED_DT && (elapsed >= budgetElapsed || elapsed + stepMs >= budgetProjected)) {
         accumulator = Math.min(accumulator, FIXED_DT * 2);
         break;
       }
@@ -3150,10 +3334,11 @@ async function bootstrapSuperstrike(): Promise<void> {
       intel.getMode() === 'fps'
         ? findReinforceTarget(curFpsState.footPosition, scratchAimOrigin, scratchAimDir)
         : null;
+    const reinfKey = formatKeyCodeLabel(settings.keybinds.interact);
     const reinforcePrompt = reinfTarget
       ? reinfTarget.kind === 'wall'
-        ? '[F] REINFORCE WALL'
-        : '[F] REINFORCE HATCH'
+        ? `[${reinfKey}] REINFORCE WALL`
+        : `[${reinfKey}] REINFORCE HATCH`
       : null;
 
     hud.update(

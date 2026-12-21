@@ -231,7 +231,7 @@
 - **Fair Aim Model:** Human reaction delay (`240ms–420ms` scaled by difficulty), initial angular acquisition slew, first-shot offset narrowing over 0.35s, realistic recoil bursts (zero instant wallhack snapping).
 
 ### 10.2 Serverless WebRTC P2P Netcode
-- **Signaling:** `trystero` (zero-config public Nostr/MQTT relay fallback) creating 6-character shareable room codes (`STRK-XXXX`).
-- **Topology:** Host-authoritative star topology (host simulates bots, destruction state, bomb timer, hit validation; clients run full local movement/weapon prediction at 60Hz and send compact typed-array input frames at 30Hz).
-- **Reconciliation & Interpolation:** Client stores last 64 predicted states for rollback/smoothing on host delta mismatch; remote operators interpolate smoothly with a 100ms jitter buffer.
-- **Lag Compensation (Hit Rewind):** Host keeps a 500ms ring buffer of all operator hitbox poses (`head`, `torso`, `limbs`). On receiving a client shot timestamped to their render clock, host rewinds targets by `min(rtt/2 + interpDelay, 200ms)` to validate fair hits while capping peeker's advantage.
+- **Signaling:** `trystero` (zero-config public Nostr relay + local BroadcastChannel WebRTC transport for LAN/multi-tab testing) creating shareable room codes (`STRK-XXXX`).
+- **Topology:** Host-authoritative star topology (host simulates bots, destruction state, bomb timer, hit validation; clients run full local movement/weapon prediction at 60Hz and sync state snapshots at 20Hz over unreliable WebRTC DataChannels plus reliable match/destruction/objective events).
+- **Reconciliation & Interpolation:** Client stores last 64 predicted states for rollback/smoothing on host delta mismatch; remote operators interpolate smoothly with an 85ms jitter buffer.
+- **Lag Compensation (Hit Rewind):** Host keeps a 500ms ring buffer of all operator hitbox poses (`head`, `torso`, `limbs`). On receiving a client shot timestamped to their render clock, host rewinds targets by `min(rtt/2 + interpDelay, 250ms)` to validate fair hits while capping peeker's advantage.

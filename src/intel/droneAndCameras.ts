@@ -10,6 +10,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 
 import type { PortalSpatialAudioEngine } from '../audio/portalAudio';
 import { createContactAoQuad } from '../engine/contactShadow';
+import { DEFAULT_KEYBINDS, type KeybindMap } from '../player/inputSettings';
 
 export type CameraFeedMode = 'fps' | 'drone' | 'cctv' | 'killcam';
 
@@ -116,6 +117,7 @@ export class TacticalIntelSystem {
 
   // Input flags when piloting drone
   private readonly keys = new Set<string>();
+  private keybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
   private readonly scratchRay = new Ray(Vector3.Zero(), Vector3.Forward(), 30);
   private readonly scratchFwd = new Vector3();
   private readonly scratchRight = new Vector3();
@@ -597,6 +599,10 @@ export class TacticalIntelSystem {
     this.intelCamera.fov = (72 * Math.PI) / 180;
   }
 
+  public setKeybinds(next: KeybindMap): void {
+    this.keybinds = { ...next };
+  }
+
   public update(dt: number, activeWorldCamera: FreeCamera): void {
     // Decrement camera EMP timers
     for (const c of this.cameras) {
@@ -609,8 +615,9 @@ export class TacticalIntelSystem {
       if (this.droneJumpCooldown > 0) this.droneJumpCooldown = Math.max(0, this.droneJumpCooldown - dt);
 
       if (this.mode === 'drone' && !this.droneJammed) {
-        const moveF = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-        const moveR = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+        const kb = this.keybinds;
+        const moveF = (this.keys.has(kb.moveForward) ? 1 : 0) - (this.keys.has(kb.moveBack) ? 1 : 0);
+        const moveR = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
         this.scratchFwd.set(-Math.sin(this.droneYaw), 0, -Math.cos(this.droneYaw));
         this.scratchRight.set(Math.cos(this.droneYaw), 0, -Math.sin(this.droneYaw));
         let vx = this.scratchFwd.x * moveF + this.scratchRight.x * moveR;

@@ -656,14 +656,18 @@ export class WeaponController {
     }
   }
 
+  public reloadKeyCode = 'KeyR';
+  public meleeKeyCode = 'KeyV';
+  public allowInspectOnKeyI = true;
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.inputEnabled || e.repeat) return;
-    if (e.code === 'KeyR') {
+    if (e.code === this.reloadKeyCode) {
       this.startReload();
-    } else if (e.code === 'KeyI') {
-      this.startInspect();
-    } else if (e.code === 'KeyV') {
+    } else if (e.code === this.meleeKeyCode) {
       this.performMelee();
+    } else if (this.allowInspectOnKeyI && e.code === 'KeyI') {
+      this.startInspect();
     }
   }
 

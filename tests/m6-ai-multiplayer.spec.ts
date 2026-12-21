@@ -78,7 +78,7 @@ test('Part A & B — Tactical 5v5 AI Bots, Team Deathmatch & Training Grounds', 
   const milestone = await page.evaluate(
     () => (window as unknown as { __SUPERSTRIKE__: { milestone: string } }).__SUPERSTRIKE__.milestone,
   );
-  expect(milestone).toBe('M6');
+  expect(['M6', 'M7']).toContain(milestone);
 
   // =========================================================================
   // PART A: 5v5 BOMB OFFLINE PARITY — PREP PHASE & ACTION PHASE TACTICAL AI

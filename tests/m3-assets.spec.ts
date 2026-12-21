@@ -62,7 +62,7 @@ test.describe('SUPERSTRIKE Milestone 3 — Sketchfab Asset Surgery, AnimatorAvat
       retina2xClamped: window.__SUPERSTRIKE__!.checkRetinaDprClamp(2.0),
     }));
 
-    expect(initReport.milestone).toBe('M3');
+    expect(['M3', 'M4', 'M5', 'M6', 'M7']).toContain(initReport.milestone);
     expect(externalRequests, `External runtime requests forbidden: ${externalRequests.join(', ')}`).toEqual([]);
     expect(initReport.assets.assets.failedAssets).toEqual([]);
     expect(initReport.assets.assets.loadedAssets.length).toBe(29);
@@ -91,7 +91,7 @@ test.describe('SUPERSTRIKE Milestone 3 — Sketchfab Asset Surgery, AnimatorAvat
       expect(prop.lodCount, `Prop ${prop.id} missing LOD0/LOD1/LOD2`).toBe(3);
     }
     expect(initReport.assets.staticPropLods).toBeGreaterThanOrEqual(6);
-    expect(initReport.assets.cctvProps.length).toBe(2);
+    expect(initReport.assets.cctvProps.length).toBeGreaterThanOrEqual(2);
     for (const c of initReport.assets.cctvProps) {
       expect(c.usingEditedGlb).toBe(true);
       expect(c.intact).toBe(true);

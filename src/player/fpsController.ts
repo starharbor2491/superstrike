@@ -11,7 +11,7 @@ import {
   CharacterSupportedState,
 } from '@babylonjs/core/Physics/v2/characterController';
 import { CollisionLayer, GRAVITY } from '../engine/physics';
-import type { PlayerSettings } from './inputSettings';
+import { formatKeyCodeLabel, type PlayerSettings } from './inputSettings';
 import {
   computeAdsSensitivityRatio,
   computeAdsVerticalFovRad,
@@ -381,9 +381,15 @@ export class FpsController {
     const adsVFov = computeAdsVerticalFovRad(hipVFov, this.adsMagnification);
     const fovScale = computeAdsSensitivityRatio(hipVFov, adsVFov);
     const adsBlend = this.adsAlpha;
+    const opticMult =
+      this.adsMagnification >= 2.2
+        ? this.settings.ads25xMultiplier
+        : this.adsMagnification >= 1.35
+          ? this.settings.ads15xMultiplier
+          : this.settings.ads1xMultiplier;
     const effectiveSens =
       this.settings.hipSensitivity *
-      (1 - adsBlend + adsBlend * fovScale * this.settings.adsSensitivityMultiplier);
+      (1 - adsBlend + adsBlend * fovScale * this.settings.adsSensitivityMultiplier * opticMult);
 
     const invertSign = this.rappelInverted ? -1 : 1;
     const dYaw = -dx * effectiveSens * invertSign;
@@ -508,25 +514,34 @@ export class FpsController {
     this.applyRawLookDelta(e.movementX, e.movementY);
   }
 
+  private isControlLeftFallbackAllowed(): boolean {
+    const kb = this.settings.keybinds;
+    for (const val of Object.values(kb)) {
+      if (val === 'ControlLeft') return false;
+    }
+    return true;
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.inputEnabled) return;
     if (e.repeat) return;
     const code = e.code;
+    const kb = this.settings.keybinds;
     this.keys.add(code);
 
-    if (code === 'KeyQ') {
+    if (code === kb.leanLeft) {
       if (this.settings.toggleLean) {
         this.leanTarget = this.leanTarget === -1 ? 0 : -1;
       } else {
         this.leanTarget = -1;
       }
-    } else if (code === 'KeyE') {
+    } else if (code === kb.leanRight) {
       if (this.settings.toggleLean) {
         this.leanTarget = this.leanTarget === 1 ? 0 : 1;
       } else {
         this.leanTarget = 1;
       }
-    } else if (code === 'KeyC' || code === 'ControlLeft') {
+    } else if (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed())) {
       if (this.activeRappel) {
         this.toggleRappelInvert();
       } else if (this.settings.toggleCrouch) {
@@ -534,7 +549,7 @@ export class FpsController {
       } else {
         this.setStance('crouched');
       }
-    } else if (code === 'KeyZ') {
+    } else if (code === kb.prone) {
       if (this.settings.toggleProne) {
         this.setStance(this.stance === 'prone' ? 'standing' : 'prone');
       } else {
@@ -551,17 +566,21 @@ export class FpsController {
 
   private handleKeyUp(e: KeyboardEvent): void {
     const code = e.code;
+    const kb = this.settings.keybinds;
     this.keys.delete(code);
 
-    if (!this.settings.toggleLean && (code === 'KeyQ' || code === 'KeyE')) {
-      const qDown = this.keys.has('KeyQ');
-      const eDown = this.keys.has('KeyE');
+    if (!this.settings.toggleLean && (code === kb.leanLeft || code === kb.leanRight)) {
+      const qDown = this.keys.has(kb.leanLeft);
+      const eDown = this.keys.has(kb.leanRight);
       this.leanTarget = qDown ? -1 : eDown ? 1 : 0;
     }
-    if (!this.settings.toggleCrouch && (code === 'KeyC' || code === 'ControlLeft')) {
+    if (
+      !this.settings.toggleCrouch &&
+      (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed()))
+    ) {
       if (this.stance === 'crouched') this.setStance('standing');
     }
-    if (!this.settings.toggleProne && code === 'KeyZ') {
+    if (!this.settings.toggleProne && code === kb.prone) {
       if (this.stance === 'prone') this.setStance('standing');
     }
   }
@@ -802,8 +821,9 @@ export class FpsController {
 
     // 3. Normal Havok PhysicsCharacterController ground & air movement
     this.computeHorizontalBasis();
-    const moveFwd = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const moveRight = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const kb = this.settings.keybinds;
+    const moveFwd = (this.keys.has(kb.moveForward) ? 1 : 0) - (this.keys.has(kb.moveBack) ? 1 : 0);
+    const moveRight = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
 
     this.tmpMove.set(
       this.tmpForward.x * moveFwd + this.tmpRight.x * moveRight,
@@ -818,7 +838,7 @@ export class FpsController {
 
     const speeds = SPEED_TABLE[this.speedRating];
     const wantsSprint =
-      this.keys.has('ShiftLeft') &&
+      this.keys.has(kb.sprint) &&
       moveFwd > 0 &&
       !this.adsActive &&
       this.stance === 'standing';
@@ -925,10 +945,11 @@ export class FpsController {
 
     const tx = -zone.outwardNormal.z;
     const tz = zone.outwardNormal.x;
-    const moveUp = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const moveSide = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const kb = this.settings.keybinds;
+    const moveUp = (this.keys.has(kb.moveForward) ? 1 : 0) - (this.keys.has(kb.moveBack) ? 1 : 0);
+    const moveSide = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
     const climbSign = this.rappelInverted ? -1 : 1;
-    const climbSpeed = this.keys.has('ShiftLeft') ? 4.4 : 2.8;
+    const climbSpeed = this.keys.has(kb.sprint) ? 4.4 : 2.8;
 
     this.rappelPos.y = Math.max(
       zone.minY,
@@ -965,6 +986,7 @@ export class FpsController {
       );
     }
 
+    const invertLbl = formatKeyCodeLabel(this.settings.keybinds.crouch);
     const breach = zone.breachEntry;
     if (
       breach &&
@@ -972,13 +994,13 @@ export class FpsController {
         breach.halfWidth + 0.8 &&
       Math.abs(this.rappelPos.y - breach.center.y) <= breach.halfHeight + 0.65
     ) {
-      this.promptText = '[SPACE] BREACH SWING IN | [C] INVERT';
+      this.promptText = `[SPACE] BREACH SWING IN | [${invertLbl}] INVERT`;
     } else if (this.rappelPos.y <= zone.minY + 0.85) {
-      this.promptText = '[SPACE] DETACH | [C] INVERT RAPPEL';
+      this.promptText = `[SPACE] DETACH | [${invertLbl}] INVERT RAPPEL`;
     } else {
       this.promptText = this.rappelInverted
-        ? 'RAPPEL INVERTED | [C] UPRIGHT'
-        : 'RAPPELLING | [C] INVERT';
+        ? `RAPPEL INVERTED | [${invertLbl}] UPRIGHT`
+        : `RAPPELLING | [${invertLbl}] INVERT`;
     }
   }
 
@@ -1119,9 +1141,10 @@ export class FpsController {
     const vel = this.characterController.getVelocity();
     const speedHoriz = Math.hypot(vel.x, vel.z);
     const isMoving = speedHoriz > 0.25;
+    const kb = this.settings.keybinds;
     const isSprinting =
-      this.keys.has('ShiftLeft') &&
-      this.keys.has('KeyW') &&
+      this.keys.has(kb.sprint) &&
+      this.keys.has(kb.moveForward) &&
       !this.adsActive &&
       this.stance === 'standing' &&
       !this.activeRappel &&
