@@ -154,7 +154,7 @@ export async function createTacticalFrameGraph(
     let renderViewmodelTask: FrameGraphObjectRendererTask | null = null;
     let clearViewmodelDepthTask: FrameGraphClearTextureTask | null = null;
 
-    if (currentViewmodelCamera) {
+    if (viewmodelCamera) {
       clearViewmodelDepthTask = new FrameGraphClearTextureTask('clearViewmodelDepth', fg);
       clearViewmodelDepthTask.clearColor = false;
       clearViewmodelDepthTask.clearDepth = true;
@@ -167,7 +167,7 @@ export async function createTacticalFrameGraph(
       renderViewmodelTask.isMainObjectRenderer = false;
       renderViewmodelTask.targetTexture = clearViewmodelDepthTask.outputTexture;
       renderViewmodelTask.depthTexture = clearViewmodelDepthTask.outputDepthTexture;
-      renderViewmodelTask.camera = currentViewmodelCamera;
+      renderViewmodelTask.camera = currentViewmodelCamera ?? viewmodelCamera;
       renderViewmodelTask.objectList = viewmodelList;
       renderViewmodelTask.disableShadows = true;
       fg.addTask(renderViewmodelTask);
@@ -179,7 +179,8 @@ export async function createTacticalFrameGraph(
     copyTask.sourceTexture = finalColorHandle;
     fg.addTask(copyTask);
 
-    await fg.buildAsync();
+    await fg.buildAsync(false);
+    await fg.whenReadyAsync(16, 45000);
     return {
       frameGraph: fg,
       shadowTask,
@@ -237,7 +238,7 @@ export async function createTacticalFrameGraph(
     worldList.meshes = getWorldMeshes ? getWorldMeshes() : scene.meshes;
     worldList.particleSystems = getParticleSystems ? getParticleSystems() : scene.particleSystems;
     if (getViewmodelMeshes) {
-      viewmodelList.meshes = getViewmodelMeshes();
+      viewmodelList.meshes = currentViewmodelCamera ? getViewmodelMeshes() : [];
     }
     if (getShadowCasters) {
       shadowList.meshes = getShadowCasters();
@@ -277,14 +278,12 @@ export async function createTacticalFrameGraph(
     },
     setViewmodelCamera: (camera: Camera | undefined) => {
       currentViewmodelCamera = camera;
-      if (state.renderViewmodelTask && state.clearViewmodelDepthTask) {
+      if (state.renderViewmodelTask) {
         if (camera) {
           state.renderViewmodelTask.camera = camera;
-          state.renderViewmodelTask.disabled = false;
-          state.clearViewmodelDepthTask.disabled = false;
+          viewmodelList.meshes = getViewmodelMeshes ? getViewmodelMeshes() : [];
         } else {
-          state.renderViewmodelTask.disabled = true;
-          state.clearViewmodelDepthTask.disabled = true;
+          viewmodelList.meshes = [];
         }
       }
     },

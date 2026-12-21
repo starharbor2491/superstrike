@@ -105,6 +105,7 @@ export class FpsController {
   private readonly canvas: HTMLCanvasElement;
   private settings: PlayerSettings;
   private speedRating: 1 | 2 | 3 = 2;
+  private externalSpeedMultiplier = 1.0;
 
   private yawRad = 0;
   private pitchRad = 0;
@@ -264,6 +265,10 @@ export class FpsController {
 
   public setSpeedRating(rating: 1 | 2 | 3): void {
     this.speedRating = rating;
+  }
+
+  public setExternalSpeedMultiplier(mult: number): void {
+    this.externalSpeedMultiplier = Math.max(0.25, Math.min(1.5, mult));
   }
 
   public setInputEnabled(enabled: boolean): void {
@@ -808,6 +813,7 @@ export class FpsController {
     } else {
       maxSpeed = speeds.jog;
     }
+    maxSpeed *= this.externalSpeedMultiplier;
 
     const support = this.characterController.checkSupport(dt, DOWN_VEC);
     const grounded = support.supportedState === CharacterSupportedState.SUPPORTED;

@@ -84,6 +84,7 @@ export class SoftWallPanel {
   private readonly mergeVisited: Uint8Array;
   private readonly studs: StudSegment[] = [];
 
+  private readonly initiallyReinforced: boolean;
   private isReinforced = false;
   private openness = 0;
   private walkableBreach = false;
@@ -113,6 +114,7 @@ export class SoftWallPanel {
     this.yawRad = opts.yawRad ?? 0;
     this.cosYaw = Math.cos(this.yawRad);
     this.sinYaw = Math.sin(this.yawRad);
+    this.initiallyReinforced = Boolean(opts.initiallyReinforced);
     this.onDestructionChange = opts.onDestructionChange;
 
     this.root = new TransformNode(`softwall_${this.id}`, scene);
@@ -1023,6 +1025,44 @@ export class SoftWallPanel {
     this.openness = Number(nextOpenness.toFixed(3));
     this.walkableBreach = hasWalkable;
     this.onDestructionChange?.(this.id, this.openness, this.walkableBreach);
+  }
+
+  /** Restores both drywall skins, internal wood studs, initial reinforcement state, and Havok collider for a new round. */
+  public reset(): void {
+    this.batching = false;
+    this.pendingFront = false;
+    this.pendingBack = false;
+    this.pendingStuds = false;
+    this.pendingCollider = false;
+    this.smallBulletHitsSinceCollider = 0;
+
+    this.frontGrid.fill(1);
+    this.backGrid.fill(1);
+    this.reinforceGrid.fill(1);
+    for (let i = 0; i < this.studs.length; i++) {
+      this.studs[i].hp = 100;
+      this.studs[i].intact = true;
+    }
+
+    this.isReinforced = this.initiallyReinforced;
+    if (this.isReinforced) {
+      this.reinforceMesh.setEnabled(true);
+      this.reinforceMesh.isPickable = true;
+      this.reinforceMesh.checkCollisions = true;
+      this.reinforceSpikesMesh.setEnabled(true);
+      this.rebuildReinforceMesh();
+    } else {
+      this.reinforceMesh.setEnabled(false);
+      this.reinforceMesh.isPickable = false;
+      this.reinforceMesh.checkCollisions = false;
+      this.reinforceSpikesMesh.setEnabled(false);
+    }
+
+    this.rebuildDrywallMesh('front');
+    this.rebuildDrywallMesh('back');
+    this.rebuildStudsMesh();
+    this.rebuildHavokCollider();
+    this.updateOpennessAndNotify();
   }
 
   public dispose(): void {

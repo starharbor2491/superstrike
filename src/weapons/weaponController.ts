@@ -170,6 +170,9 @@ export class WeaponController {
     direction: Vector3,
     weapon: WeaponSpec,
   ) => void;
+  public onGadgetOrDroneHit?: (mesh: AbstractMesh, isMelee?: boolean) => boolean;
+  public onCctvDestroyed?: (cctvId: string) => void;
+  public onGunshotFired?: (muzzlePos: Vector3, weapon: WeaponSpec, suppressed: boolean) => void;
 
   private readonly onMouseDownBound: (e: MouseEvent) => void;
   private readonly onMouseUpBound: (e: MouseEvent) => void;
@@ -177,6 +180,8 @@ export class WeaponController {
   private readonly onContextMenuBound: (e: MouseEvent) => void;
   private toggleAds = false;
   private screenShakeStrength = 1.0;
+  private inputEnabled = true;
+  private fireBlocked = false;
 
   constructor(
     scene: Scene,
@@ -254,17 +259,41 @@ export class WeaponController {
     this.screenShakeStrength = screenShakeStrength;
   }
 
-  public equipLoadout(loadout: WeaponLoadout): void {
+  public getAmmoState(): { weaponId: WeaponId; ammoInMag: number; reserveAmmo: number } {
+    return {
+      weaponId: this.loadout.weaponId,
+      ammoInMag: this.ammoInMag,
+      reserveAmmo: this.reserveAmmo,
+    };
+  }
+
+  public equipLoadout(
+    loadout: WeaponLoadout,
+    preservedAmmo?: { ammoInMag: number; reserveAmmo: number },
+    isSlotSwap = false,
+  ): void {
     this.loadout = { ...loadout };
     const spec = WEAPONS[loadout.weaponId];
-    this.ammoInMag = spec.magSize + (spec.canChamberPlusOne ? 1 : 0);
-    this.reserveAmmo = spec.reserveAmmo;
+    if (preservedAmmo) {
+      this.ammoInMag = Math.max(0, Math.min(spec.magSize + (spec.canChamberPlusOne ? 1 : 0), preservedAmmo.ammoInMag));
+      this.reserveAmmo = Math.max(0, Math.min(spec.reserveAmmo, preservedAmmo.reserveAmmo));
+    } else {
+      this.ammoInMag = spec.magSize + (spec.canChamberPlusOne ? 1 : 0);
+      this.reserveAmmo = spec.reserveAmmo;
+    }
     this.isReloading = false;
     this.reloadElapsed = 0;
     this.inspectElapsed = 0;
-    this.recoil.offsetPitchDeg = 0;
-    this.recoil.offsetYawDeg = 0;
-    this.recoil.shotIndex = 0;
+    this.triggerDown = false;
+    this.semiLocked = false;
+    if (isSlotSwap) {
+      // Realistic weapon-draw swap delay prevents instant [2]->[1] recoil-reset fire exploits
+      this.sprintOutTimer = Math.max(this.sprintOutTimer, 0.28);
+    } else {
+      this.recoil.offsetPitchDeg = 0;
+      this.recoil.offsetYawDeg = 0;
+      this.recoil.shotIndex = 0;
+    }
     this.hipSpreadRad = spec.hipSpreadBaseRad;
     this.viewmodel.rebuildWeapon(loadout);
   }
@@ -273,16 +302,67 @@ export class WeaponController {
     return { ...this.loadout };
   }
 
+  public setFireBlocked(blocked: boolean): void {
+    this.fireBlocked = blocked;
+    if (blocked) {
+      this.triggerDown = false;
+      this.adsWanted = false;
+      this.semiLocked = false;
+      this.adsAlpha = 0;
+    }
+  }
+
+  public isFireBlocked(): boolean {
+    return this.fireBlocked;
+  }
+
+  /** Refills magazine + reserve ammo, clears recoil/reload/trauma, hides tracers, and purges bullet impact marks. */
+  public resetForNewRound(): void {
+    const spec = WEAPONS[this.loadout.weaponId];
+    this.ammoInMag = spec.magSize + (spec.canChamberPlusOne ? 1 : 0);
+    this.reserveAmmo = spec.reserveAmmo;
+    this.triggerDown = false;
+    this.semiLocked = false;
+    this.adsWanted = false;
+    this.adsAlpha = 0;
+    this.isReloading = false;
+    this.reloadElapsed = 0;
+    this.inspectElapsed = 0;
+    this.meleeElapsed = 0;
+    this.meleeCooldown = 0;
+    this.recoil.offsetPitchDeg = 0;
+    this.recoil.offsetYawDeg = 0;
+    this.recoil.shotIndex = 0;
+    this.recoilKickZ = 0;
+    this.recoilKickPitch = 0;
+    this.trauma = 0;
+    this.hipSpreadRad = spec.hipSpreadBaseRad;
+    for (let i = 0; i < this.tracers.length; i++) {
+      this.tracers[i].ttl = 0;
+      this.tracers[i].mesh.setEnabled(false);
+    }
+    this.clearAllBulletImpacts();
+  }
+
   public setSyntheticTrigger(down: boolean): void {
+    if (down && this.fireBlocked) {
+      this.triggerDown = false;
+      return;
+    }
     this.triggerDown = down;
     if (!down) this.semiLocked = false;
   }
 
   public setSyntheticAds(active: boolean): void {
+    if (active && this.fireBlocked) {
+      this.adsWanted = false;
+      return;
+    }
     this.adsWanted = active;
   }
 
   public startReload(): boolean {
+    if (this.fireBlocked) return false;
     const spec = WEAPONS[this.loadout.weaponId];
     const maxCap = spec.magSize + (spec.canChamberPlusOne && this.ammoInMag > 0 ? 1 : 0);
     if (this.isReloading || this.ammoInMag >= maxCap || this.reserveAmmo <= 0) {
@@ -318,6 +398,9 @@ export class WeaponController {
     kind: string;
     detail?: string;
   } {
+    if (this.fireBlocked) {
+      return { hit: false, kind: 'blocked' };
+    }
     if (!forceIgnoreCooldown && this.meleeCooldown > 0) {
       return { hit: false, kind: 'cooldown' };
     }
@@ -474,12 +557,27 @@ export class WeaponController {
       }
     }
 
+    if ((meta.gadgetId || meta.isDrone) && this.onGadgetOrDroneHit) {
+      if (this.onGadgetOrDroneHit(mesh, true)) {
+        this.audio.playMetalRicochet();
+        return { hit: true, kind: meta.isDrone ? 'drone' : 'gadget', detail: String(meta.gadgetId ?? 'drone') };
+      }
+    }
+
     this.spawnBulletImpact(point, normal);
     return { hit: true, kind: 'world' };
   }
 
+  public setInputEnabled(enabled: boolean): void {
+    this.inputEnabled = enabled;
+    if (!enabled) {
+      this.triggerDown = false;
+      this.adsWanted = false;
+    }
+  }
+
   private handleMouseDown(e: MouseEvent): void {
-    if (!this.fps.getState().pointerLocked) return;
+    if (!this.inputEnabled || this.fireBlocked || !this.fps.getState().pointerLocked) return;
     this.audio.unlock();
     if (e.button === 0) {
       this.triggerDown = true;
@@ -504,7 +602,7 @@ export class WeaponController {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
-    if (e.repeat) return;
+    if (!this.inputEnabled || e.repeat) return;
     if (e.code === 'KeyR') {
       this.startReload();
     } else if (e.code === 'KeyI') {
@@ -539,7 +637,12 @@ export class WeaponController {
     }
 
     // ADS transition curve
-    const canAds = !fpsState.isSprinting && !fpsState.isVaulting && !this.isReloading && this.meleeElapsed === 0;
+    const canAds =
+      !this.fireBlocked &&
+      !fpsState.isSprinting &&
+      !fpsState.isVaulting &&
+      !this.isReloading &&
+      this.meleeElapsed === 0;
     const targetAds = canAds && this.adsWanted ? 1 : 0;
     const adsTime = Math.max(0.08, getEffectiveAdsTime(spec, this.loadout));
     const adsStep = dt / adsTime;
@@ -603,6 +706,7 @@ export class WeaponController {
 
     // Scheduled frame-independent fire clock
     const canFire =
+      !this.fireBlocked &&
       !this.isReloading &&
       !fpsState.isVaulting &&
       this.meleeElapsed === 0 &&
@@ -710,6 +814,7 @@ export class WeaponController {
     // 3. Multi-hit penetrating ballistic raycast(s) from exact camera optical center (zero ADS parallax!)
     this.fps.getAimRayToRef(this.scratchAimOrigin, this.scratchAimDir);
     const muzzleWorld = this.viewmodel.muzzleSocket.getAbsolutePosition();
+    this.onGunshotFired?.(muzzleWorld, spec, barrel.suppressor);
     const pelletCount = spec.pellets;
     const isShotgun = spec.weaponClass === 'shotgun';
     const impulseStrength = isShotgun ? 28 : spec.weaponClass === 'dmr' ? 22 : 16;
@@ -931,10 +1036,19 @@ export class WeaponController {
           // Case 7b: Shootable CCTV Camera
           const cctvProp = meta.cctvProp as ShootableCctvProp | undefined;
           if (cctvProp) {
-            if (cctvProp.destroy(point) && p === 0) {
-              this.audio.playGlassShatter();
+            if (cctvProp.destroy(point)) {
+              if (p === 0) this.audio.playGlassShatter();
+              this.onCctvDestroyed?.(cctvProp.id);
             }
             break;
+          }
+
+          // Case 7c: Deployed Tactical Gadgets & Attacker Recon Drones
+          if ((meta.gadgetId || meta.isDrone) && this.onGadgetOrDroneHit) {
+            if (this.onGadgetOrDroneHit(mesh)) {
+              if (p === 0) this.audio.playMetalRicochet();
+              break;
+            }
           }
 
           // Case 8: Dynamic Havok Clutter Props & Rupturable CO2 Fire Extinguishers
@@ -1050,6 +1164,22 @@ export class WeaponController {
         cleared = true;
       }
     }
+    if (cleared) {
+      this.impactMesh.thinInstanceBufferUpdated('matrix');
+    }
+  }
+
+  /** Purges every bullet impact mark on the map for a clean new match round. */
+  public clearAllBulletImpacts(): void {
+    let cleared = false;
+    for (let i = 0; i < MAX_IMPACTS; i++) {
+      if (this.impactActive[i] !== 0) {
+        this.impactActive[i] = 0;
+        this.hiddenMatrix.copyToArray(this.impactMatrices, i * 16);
+        cleared = true;
+      }
+    }
+    this.impactIndex = 0;
     if (cleared) {
       this.impactMesh.thinInstanceBufferUpdated('matrix');
     }

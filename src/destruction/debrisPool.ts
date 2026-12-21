@@ -458,10 +458,38 @@ export class DestructionDebrisPool {
     };
   }
 
-  public update(dt: number): void {
+  /** Clears all pooled debris fragments, active smoke plumes, and blast flashes for a clean new round. */
+  public clearAll(): void {
+    for (const key of Object.keys(this.channels) as DebrisKind[]) {
+      const ch = this.channels[key];
+      ch.dirty = false;
+      for (let i = 0; i < POOL_SIZE; i++) {
+        ch.slots[i].active = false;
+        ch.slots[i].settled = false;
+        HIDDEN_MAT.copyToArray(ch.matrices, i * 16);
+      }
+      ch.mesh.thinInstanceBufferUpdated('matrix');
+    }
+    for (let i = 0; i < this.smokePlumes.length; i++) {
+      const p = this.smokePlumes[i];
+      p.active = false;
+      p.age = 0;
+      for (const m of p.meshes) m.setEnabled(false);
+    }
+    for (let i = 0; i < this.blastFlashes.length; i++) {
+      const f = this.blastFlashes[i];
+      f.active = false;
+      f.age = 0;
+      f.mesh.setEnabled(false);
+    }
+  }
+
+  public update(dt: number, cameraPos?: Vector3): void {
+    const sparkNearCullSq = 0.58 * 0.58;
     // 1. Update Thin Instance debris channels
     for (const key of Object.keys(this.channels) as DebrisKind[]) {
       const ch = this.channels[key];
+      const isSpark = key === 'spark';
       let anyUpdated = ch.dirty;
       ch.dirty = false;
 
@@ -501,9 +529,16 @@ export class DestructionDebrisPool {
             }
           }
 
-          Quaternion.FromEulerAnglesToRef(s.rot.x, s.rot.y, s.rot.z, this.scratchQuat);
-          Matrix.ComposeToRef(s.scale, this.scratchQuat, s.pos, this.scratchMat);
-          this.scratchMat.copyToArray(ch.matrices, i * 16);
+          if (isSpark && cameraPos && Vector3.DistanceSquared(s.pos, cameraPos) < sparkNearCullSq) {
+            HIDDEN_MAT.copyToArray(ch.matrices, i * 16);
+          } else {
+            Quaternion.FromEulerAnglesToRef(s.rot.x, s.rot.y, s.rot.z, this.scratchQuat);
+            Matrix.ComposeToRef(s.scale, this.scratchQuat, s.pos, this.scratchMat);
+            this.scratchMat.copyToArray(ch.matrices, i * 16);
+          }
+          anyUpdated = true;
+        } else if (isSpark && cameraPos && Vector3.DistanceSquared(s.pos, cameraPos) < sparkNearCullSq) {
+          HIDDEN_MAT.copyToArray(ch.matrices, i * 16);
           anyUpdated = true;
         }
       }

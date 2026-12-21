@@ -8,7 +8,8 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
-import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
+import { PhysicsPrestepType, PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
+import type { HavokPlugin } from '@babylonjs/core/Physics/v2/Plugins/havokPlugin';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 
 import { CollisionLayer } from '../engine/physics';
@@ -26,6 +27,7 @@ import { mountEditedPropVisual, type PropLodVisualHandle } from './propAssetHelp
 export class ShatterableGlassPane {
   public readonly id: string;
   public readonly mesh: Mesh;
+  private readonly scene: Scene;
   private aggregate: PhysicsAggregate | null = null;
   private shattered = false;
   private readonly mat: PBRMaterial;
@@ -46,6 +48,7 @@ export class ShatterableGlassPane {
       floorY?: number;
     },
   ) {
+    this.scene = scene;
     this.id = opts.id;
     this.debris = debris;
     this.floorY = opts.floorY ?? 0.02;
@@ -141,6 +144,23 @@ export class ShatterableGlassPane {
     return true;
   }
 
+  public reset(): void {
+    if (!this.shattered) return;
+    this.shattered = false;
+    this.mesh.setEnabled(true);
+    this.mesh.isPickable = true;
+    this.mesh.checkCollisions = true;
+    this.mesh.computeWorldMatrix(true);
+    this.aggregate?.dispose();
+    this.aggregate = new PhysicsAggregate(
+      this.mesh,
+      PhysicsShapeType.BOX,
+      { mass: 0, friction: 0.3 },
+      this.scene,
+    );
+    this.aggregate.shape.filterMembershipMask = CollisionLayer.GLASS | CollisionLayer.WORLD_STATIC;
+  }
+
   public dispose(): void {
     this.aggregate?.dispose();
     this.mesh.dispose();
@@ -168,8 +188,10 @@ export class DynamicClutterProp {
   public readonly kind: ClutterKind;
   public readonly mesh: Mesh;
   public readonly aggregate: PhysicsAggregate;
+  private readonly scene: Scene;
   private readonly debris: DestructionDebrisPool;
   private readonly initialPos: Vector3;
+  private readonly initialYawRad: number;
   private ruptured = false;
   private fractured = false;
   private readonly mat: PBRMaterial;
@@ -188,10 +210,12 @@ export class DynamicClutterProp {
       darkroomMode?: boolean;
     },
   ) {
+    this.scene = scene;
     this.id = opts.id;
     this.kind = opts.kind;
     this.debris = debris;
     this.initialPos = opts.position.clone();
+    this.initialYawRad = opts.yawRad ?? 0;
 
     const spec = DynamicClutterProp.getSpec(opts.kind);
     this.mat = new PBRMaterial(`clutter_mat_${this.id}`, scene);
@@ -409,6 +433,29 @@ export class DynamicClutterProp {
     return true;
   }
 
+  /** Teleports rigid body back to start pose with zero velocity and restores intact visual variant for a new round. */
+  public reset(): void {
+    this.ruptured = false;
+    this.fractured = false;
+    this.propVisual?.setFractured(false);
+    this.contactAoMesh?.setEnabled(true);
+
+    this.mesh.position.copyFrom(this.initialPos);
+    this.mesh.rotationQuaternion = Quaternion.FromEulerAngles(0, this.initialYawRad, 0);
+    this.mesh.computeWorldMatrix(true);
+
+    const body = this.aggregate.body;
+    body.setLinearVelocity(Vector3.ZeroReadOnly);
+    body.setAngularVelocity(Vector3.ZeroReadOnly);
+    const engine = this.scene.getPhysicsEngine();
+    const plugin = engine ? (engine.getPhysicsPlugin() as HavokPlugin) : null;
+    if (plugin) {
+      body.setPrestepType(PhysicsPrestepType.TELEPORT);
+      plugin.setPhysicsBodyTransformation(body, this.mesh);
+      body.setPrestepType(PhysicsPrestepType.DISABLED);
+    }
+  }
+
   public dispose(): void {
     this.propVisual?.dispose();
     this.aggregate.dispose();
@@ -436,6 +483,7 @@ export class ShootableLightFixture {
   private readonly lightingRig: TacticalLightingRig;
   private readonly debris: DestructionDebrisPool;
   private readonly propVisual: PropLodVisualHandle | null = null;
+  private readonly initialBulbEmissive: Color3;
   private intact = true;
 
   constructor(
@@ -466,8 +514,9 @@ export class ShootableLightFixture {
     this.housingMat.environmentIntensity = 0.16;
 
     const baseCol = opts.color ?? new Color3(1.0, 0.96, 0.86);
+    this.initialBulbEmissive = new Color3(baseCol.r * 2.4, baseCol.g * 2.35, baseCol.b * 2.15);
     this.bulbMat = new StandardMaterial(`light_bulb_${this.id}`, scene);
-    this.bulbMat.emissiveColor = new Color3(baseCol.r * 2.4, baseCol.g * 2.35, baseCol.b * 2.15);
+    this.bulbMat.emissiveColor = this.initialBulbEmissive.clone();
     this.bulbMat.diffuseColor = Color3.Black();
     this.bulbMat.disableLighting = true;
 
@@ -580,6 +629,15 @@ export class ShootableLightFixture {
     return true;
   }
 
+  public reset(): void {
+    this.intact = true;
+    this.haloMesh.setEnabled(true);
+    this.propVisual?.setFractured(false);
+    this.bulbMat.emissiveColor.copyFrom(this.initialBulbEmissive);
+    this.bulbMat.diffuseColor = Color3.Black();
+    this.bulbMat.disableLighting = true;
+  }
+
   public dispose(): void {
     this.propVisual?.dispose();
     this.haloMesh.dispose();
@@ -684,6 +742,12 @@ export class ShootableCctvProp {
     this.debris.spawnBurst('spark', p, Vector3.Down(), 14, 4.8, 0.02);
     this.debris.spawnBurst('glass', p, Vector3.Down(), 8, 3.6, 0.02);
     return true;
+  }
+
+  public reset(): void {
+    this.intact = true;
+    this.ledMesh.setEnabled(true);
+    this.propVisual?.setFractured(false);
   }
 
   public dispose(): void {

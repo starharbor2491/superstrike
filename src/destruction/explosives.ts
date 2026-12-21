@@ -90,9 +90,15 @@ export class ExplosivesSystem {
   private readonly scene: Scene;
   private readonly debris: DestructionDebrisPool;
   private readonly world: DestructionWorldRefs;
-  private readonly onExplosionAudio?: (intensity: number) => void;
+  private readonly onExplosionAudio?: (intensity: number, origin: Vector3) => void;
   private readonly onCameraShake?: (trauma: number) => void;
   private readonly onClearDecals?: (origin: Vector3, radius: number) => void;
+  private readonly onRadialBlast?: (origin: Vector3, radius: number, piercesReinforcement: boolean) => void;
+  private readonly onFragOvercooked?: (origin: Vector3) => void;
+  private readonly onCheckChargeBlocked?: (
+    pos: Vector3,
+    wallId?: string,
+  ) => { blocked: boolean; reason?: string; electrified?: boolean };
 
   private readonly grenadePool: PooledGrenade[] = [];
   private deployedCharge: DeployedCharge | null = null;
@@ -101,6 +107,8 @@ export class ExplosivesSystem {
   private impactCount = 4;
   private breachChargeCount = 4;
   private thermiteCount = 2;
+  private thermiteBurnSec = 0.85;
+  private matchMode = false;
 
   private cookingFrag = false;
   private cookElapsed = 0;
@@ -126,9 +134,15 @@ export class ExplosivesSystem {
     debris: DestructionDebrisPool,
     world: DestructionWorldRefs,
     callbacks?: {
-      onExplosionAudio?: (intensity: number) => void;
+      onExplosionAudio?: (intensity: number, origin: Vector3) => void;
       onCameraShake?: (trauma: number) => void;
       onClearDecals?: (origin: Vector3, radius: number) => void;
+      onRadialBlast?: (origin: Vector3, radius: number, piercesReinforcement: boolean) => void;
+      onFragOvercooked?: (origin: Vector3) => void;
+      onCheckChargeBlocked?: (
+        pos: Vector3,
+        wallId?: string,
+      ) => { blocked: boolean; reason?: string; electrified?: boolean };
     },
   ) {
     this.scene = scene;
@@ -137,6 +151,9 @@ export class ExplosivesSystem {
     this.onExplosionAudio = callbacks?.onExplosionAudio;
     this.onCameraShake = callbacks?.onCameraShake;
     this.onClearDecals = callbacks?.onClearDecals;
+    this.onRadialBlast = callbacks?.onRadialBlast;
+    this.onFragOvercooked = callbacks?.onFragOvercooked;
+    this.onCheckChargeBlocked = callbacks?.onCheckChargeBlocked;
 
     this.fragMat = this.makePbr('frag_grenade_mat', [0.22, 0.30, 0.20], 0.52, 0.35);
     this.impactMat = this.makePbr('impact_grenade_mat', [0.16, 0.18, 0.22], 0.36, 0.65);
@@ -255,6 +272,40 @@ export class ExplosivesSystem {
     this.statusTimer = seconds;
   }
 
+  public clearStatusBanner(): void {
+    this.statusBanner = null;
+    this.statusTimer = 0;
+  }
+
+  /** Parks active grenades, clears any deployed breach/thermite charges, and refills ammo for a new match round. */
+  public resetForNewRound(): void {
+    for (let i = 0; i < this.grenadePool.length; i++) {
+      if (this.grenadePool[i].active) {
+        this.parkGrenadeSlot(this.grenadePool[i]);
+      }
+    }
+    if (this.deployedCharge) {
+      this.deployedCharge.ledMesh.setEnabled(false);
+      this.deployedCharge.mesh.setEnabled(false);
+      this.deployedCharge = null;
+    }
+    this.cookingFrag = false;
+    this.cookElapsed = 0;
+    this.fragCount = 4;
+    this.impactCount = 4;
+    this.breachChargeCount = 4;
+    this.thermiteCount = 2;
+    this.clearStatusBanner();
+  }
+
+  /** Refills breach/thermite charges when switching operators in Sandbox mode. */
+  public refillGadgetCharges(): void {
+    this.fragCount = Math.max(4, this.fragCount);
+    this.impactCount = Math.max(4, this.impactCount);
+    this.breachChargeCount = Math.max(4, this.breachChargeCount);
+    this.thermiteCount = Math.max(2, this.thermiteCount);
+  }
+
   public getExplosionCount(): number {
     return this.lastExplosionCount;
   }
@@ -357,25 +408,79 @@ export class ExplosivesSystem {
     body.setLinearVelocity(launchVel);
   }
 
+  public setThermiteBurnDuration(sec: number): void {
+    this.thermiteBurnSec = Math.max(0.4, sec);
+  }
+
+  public setMatchMode(inMatch: boolean): void {
+    this.matchMode = inMatch;
+  }
+
+  public hasDeployedCharge(kind?: 'breach' | 'thermite'): boolean {
+    if (!this.deployedCharge) return false;
+    return kind ? this.deployedCharge.kind === kind : true;
+  }
+
   /**
-   * Press `5` (soft breach charge) or `6` (hard breacher thermite cutter):
-   * - If a charge of that kind is already deployed, remote detonates / ignites it!
-   * - Otherwise places it flush on the aimed destructible surface within 2.6m!
+   * BANDIT TRICKING counterplay: destroys any active or burning Breach/Thermite charge on `wallId`.
+   */
+  public destroyActiveChargeOnWall(wallId: string, reason = 'SHOCK BATTERY'): boolean {
+    const ch = this.deployedCharge;
+    if (!ch || ch.softWall?.id !== wallId) return false;
+    const pos = ch.position.clone();
+    const norm = ch.normal.clone();
+    this.deployedCharge = null;
+    ch.ledMesh.setEnabled(false);
+    ch.mesh.setEnabled(false);
+    this.debris.spawnBurst('spark', pos, norm, 28, 7.2, 0.03);
+    this.setStatus(`CHARGE DESTROYED BY ${reason}!`, 2.6);
+    return true;
+  }
+
+  /** Allows gadgets (HAMMER Launcher, Nitro Cell C4, Claymore, Tripwire EDD) to trigger full radial blasts. */
+  public triggerExternalBlast(
+    origin: Vector3,
+    radius: number,
+    maxDamage: number,
+    piercesReinforcement = false,
+  ): void {
+    this.triggerRadialExplosion(origin, radius, maxDamage, piercesReinforcement);
+  }
+
+  /**
+   * Deploys or remote-detonates a Soft Breach Charge (`[G]` in match / `[5]` in sandbox)
+   * or Hard Breacher Thermite Cutter (`[3]` in match / `[6]` in sandbox).
    */
   public deployOrDetonateCharge(
     kind: 'breach' | 'thermite',
     origin: Vector3,
     dir: Vector3,
-  ): { ok: boolean; action: 'deployed' | 'detonated' | 'blocked_reinforced' | 'no_surface' } {
+  ): { ok: boolean; action: 'deployed' | 'detonated' | 'blocked_reinforced' | 'blocked_jammed' | 'blocked_electrified' | 'no_surface' } {
+    const breachKey = this.matchMode ? '[G]' : '[5]';
+    const thermiteKey = this.matchMode ? '[3]' : '[6]';
+
     if (this.deployedCharge && this.deployedCharge.kind === kind) {
       if (this.deployedCharge.burnTimer > 0) {
         return { ok: true, action: 'detonated' };
       }
+      // Check CIPHER Signal Jammer or VOLT Shock Battery before remote ignition!
+      const check = this.onCheckChargeBlocked?.(
+        this.deployedCharge.position,
+        this.deployedCharge.softWall?.id,
+      );
+      if (check?.blocked) {
+        if (check.electrified && this.deployedCharge.softWall) {
+          this.destroyActiveChargeOnWall(this.deployedCharge.softWall.id, check.reason ?? 'ELECTRIFIED WALL');
+          return { ok: false, action: 'blocked_electrified' };
+        }
+        this.setStatus(check.reason ?? 'SIGNAL JAMMED — DETONATION BLOCKED', 2.2);
+        return { ok: false, action: 'blocked_jammed' };
+      }
       if (kind === 'thermite') {
-        // Ignite 0.85s high-heat thermite burn cutting straight through reinforced steel!
-        this.deployedCharge.burnTimer = 0.85;
+        // Ignite high-heat thermite burn cutting straight through reinforced steel!
+        this.deployedCharge.burnTimer = this.thermiteBurnSec;
         this.deployedCharge.ledMesh.material = this.ledAmberMat;
-        this.setStatus('THERMITE IGNITED — STAND CLEAR!', 1.5);
+        this.setStatus('THERMITE IGNITED — STAND CLEAR!', 1.8);
         this.debris.spawnBurst('spark', this.deployedCharge.position, this.deployedCharge.normal, 24, 6.2, 0.03);
         return { ok: true, action: 'detonated' };
       }
@@ -384,9 +489,9 @@ export class ExplosivesSystem {
     }
 
     if (this.deployedCharge) {
-      // Detonate existing charge first
-      this.detonateDeployedCharge();
-      return { ok: true, action: 'detonated' };
+      // Do not allow cross-kind shortcuts ([5] detonating Thermite) to bypass burn timer or jammer/electrified checks
+      this.setStatus('DETONATE ACTIVE CHARGE FIRST', 1.6);
+      return { ok: false, action: 'no_surface' };
     }
 
     if (kind === 'breach' && this.breachChargeCount <= 0) {
@@ -422,7 +527,12 @@ export class ExplosivesSystem {
       kind === 'breach' &&
       ((softWall && softWall.isWallReinforced()) || (hatch && hatch.isReinforced()))
     ) {
-      this.setStatus('BLOCKED BY REINFORCEMENT — USE THERMITE [6]', 2.0);
+      this.setStatus(
+        this.matchMode
+          ? 'BLOCKED BY REINFORCEMENT — HARD BREACH REQUIRED'
+          : `BLOCKED BY REINFORCEMENT — USE THERMITE ${thermiteKey}`,
+        2.0,
+      );
       return { ok: false, action: 'blocked_reinforced' };
     }
 
@@ -430,6 +540,17 @@ export class ExplosivesSystem {
     if (Vector3.Dot(normal, dir) > 0) normal.scaleInPlace(-1);
 
     const pos = pick.pickedPoint.add(normal.scale(0.035));
+
+    // Check VOLT Electrified Wall counterplay immediately on placement!
+    const preCheck = this.onCheckChargeBlocked?.(pos, softWall?.id);
+    if (preCheck?.blocked && preCheck.electrified) {
+      this.debris.spawnBurst('spark', pos, normal, 24, 6.5, 0.03);
+      this.setStatus(preCheck.reason ?? 'WALL ELECTRIFIED — CHARGE DESTROYED!', 2.4);
+      if (kind === 'breach') this.breachChargeCount = Math.max(0, this.breachChargeCount - 1);
+      else this.thermiteCount = Math.max(0, this.thermiteCount - 1);
+      return { ok: false, action: 'blocked_electrified' };
+    }
+
     const isHorizontal = Math.abs(normal.y) > 0.7;
 
     const matMesh = this.chargeMesh;
@@ -475,8 +596,8 @@ export class ExplosivesSystem {
 
     this.setStatus(
       kind === 'thermite'
-        ? 'THERMITE PLACED — PRESS [6] TO IGNITE'
-        : 'BREACH CHARGE ARMED — PRESS [5] TO DETONATE',
+        ? `THERMITE PLACED — PRESS ${thermiteKey} TO IGNITE`
+        : `BREACH CHARGE ARMED — PRESS ${breachKey} TO DETONATE`,
       3.0,
     );
     return { ok: true, action: 'deployed' };
@@ -538,8 +659,9 @@ export class ExplosivesSystem {
     this.onClearDecals?.(origin, Math.max(1.6, radius * 0.75));
     this.debris.spawnBlastFlash(origin, radius * 0.65);
     this.debris.spawnBurst('spark', origin, Vector3.Up(), 18, 7.5, Math.max(0.02, origin.y - 0.8));
-    this.onExplosionAudio?.(Math.min(1.0, radius / 3.5));
+    this.onExplosionAudio?.(Math.min(1.0, radius / 3.5), origin);
     this.onCameraShake?.(0.65);
+    this.onRadialBlast?.(origin, radius, piercesReinforcement);
 
     const breachRadius = Math.min(1.05, radius * 0.34);
 
@@ -633,6 +755,7 @@ export class ExplosivesSystem {
         this.cookElapsed = 0;
         this.fragCount = Math.max(0, this.fragCount - 1);
         this.triggerRadialExplosion(playerEyePos, 3.6, 150, false);
+        this.onFragOvercooked?.(playerEyePos);
         this.setStatus('FRAG OVERCOOKED!', 1.8);
       }
     }

@@ -377,6 +377,13 @@ export class HumanoidRagdoll {
     }
   }
 
+  public setMeshesVisible(visible: boolean): void {
+    if (this.disposed || !this.active) return;
+    for (let i = 0; i < this.parts.length; i++) {
+      this.parts[i].mesh.setEnabled(visible);
+    }
+  }
+
   public getHeadPosition(): Vector3 {
     const head = this.parts[2];
     return head ? head.mesh.position.clone() : Vector3.Zero();

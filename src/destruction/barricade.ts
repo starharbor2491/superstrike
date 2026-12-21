@@ -412,6 +412,28 @@ export class DoorBarricade {
     for (const ch of prevChildren) ch.dispose();
   }
 
+  /** Restores all 18 wooden plank segments, Havok collider, and intact state for a fresh match round. */
+  public reset(): void {
+    this.batching = false;
+    this.pendingRebuild = false;
+    this.segments.fill(1);
+    this.meleeHits = 0;
+    this.collapsed = false;
+    this.vaultable = false;
+    this.openness = 0;
+
+    this.mesh.setEnabled(true);
+    this.mesh.isPickable = true;
+    this.mesh.checkCollisions = true;
+
+    if (!this.colliderBody) {
+      this.root.computeWorldMatrix(true);
+      this.colliderBody = new PhysicsBody(this.root, PhysicsMotionType.STATIC, false, this.scene);
+    }
+    this.rebuildVisualAndCollider();
+    this.onStateChange?.(this.id, 0, false, false);
+  }
+
   public dispose(): void {
     this.colliderBody?.dispose();
     this.containerShape?.dispose();

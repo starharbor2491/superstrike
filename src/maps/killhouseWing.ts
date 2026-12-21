@@ -26,6 +26,8 @@ import {
   ShootableLightFixture,
 } from '../destruction/worldPhysics';
 import type { SurfaceMaterialId } from '../destruction/materials';
+import type { BombSiteZone } from '../intel/droneAndCameras';
+import type { PortalAcousticGraph } from '../audio/portalAudio';
 
 export interface KillhouseWing {
   debris: DestructionDebrisPool;
@@ -37,14 +39,21 @@ export interface KillhouseWing {
   clutterProps: DynamicClutterProp[];
   shootableLights: ShootableLightFixture[];
   cctvProps: ShootableCctvProp[];
+  bombSites: BombSiteZone[];
   lightSpecs: InteriorLightSpec[];
   shadowCasters: AbstractMesh[];
   /** Call once lightingRig is created to bind shootable fixtures to real ClusteredLightContainer lights. */
   bindShootableLights: (lightingRig: TacticalLightingRig) => void;
   /** Returns active vault zones produced by partially breached barricades. */
   getDynamicVaultZones: () => VaultZone[];
+  /** Syncs destructible wall/barricade/hatch/glass openness into the live PortalAcousticGraph. */
+  syncAcousticPortals: (graph: PortalAcousticGraph) => void;
+  /** Shows or hides the physical planted Defuser briefcase on the floor. */
+  setPlantedDefuserVisual: (pos: Vector3 | null) => void;
+  /** Restores all soft walls, barricades, floors, hatches, glass, clutter, lights, CCTVs, and debris for a new round. */
+  resetForNewRound: () => void;
   onVaultZonesChanged?: () => void;
-  update: (dt: number) => void;
+  update: (dt: number, cameraPos?: Vector3) => void;
   dispose: () => void;
 }
 
@@ -218,8 +227,11 @@ export function buildKillhouseWing(
   // 1. EXTERIOR SHELL (X [4.88..13.72], Z [-17.88..-30.12], 1F H=2.91, 2F Y=3.15)
   // =========================================================================
   // West Facade (X [4.88..5.12]) with recessed concrete opening Z [-21.68..-20.32], Y [0..2.21]
-  // so the dark steel doorway casing nests cleanly inside with ZERO coplanar faces!
-  addWallBounds('kh_west_south', 4.88, 0.0, -20.32, 5.12, 2.91, -17.88, concreteMat);
+  // + Floor-level Recon Drone Vent at Z [-19.45..-18.85], Y [0.0..0.34] (0.60m x 0.34m opening!)
+  addWallBounds('kh_west_south_s', 4.88, 0.0, -18.85, 5.12, 2.91, -17.88, concreteMat);
+  addWallBounds('kh_west_south_vent_lintel', 4.88, 0.34, -19.45, 5.12, 2.91, -18.85, concreteMat);
+  addWallBounds('kh_west_south_n', 4.88, 0.0, -20.32, 5.12, 2.91, -19.45, concreteMat);
+  addDecoBounds('kh_vent_w_frame_top', 4.86, 0.34, -19.48, 5.14, 0.39, -18.82, darkTrimMat);
   addWallBounds('kh_west_door_lintel', 4.88, 2.21, -21.68, 5.12, 2.91, -20.32, concreteMat);
   addWallBounds('kh_west_north', 4.88, 0.0, -30.12, 5.12, 2.91, -21.68, concreteMat);
   // West 2F slab fascia + low 2F safety parapet (protrudes cleanly with 0 overlap)
@@ -231,12 +243,90 @@ export function buildKillhouseWing(
   addDecoBounds('kh_door_header', 4.85, 2.15, -21.68, 5.15, 2.21, -20.32, darkTrimMat);
 
   // South Facade (Z [-17.88..-18.12], strictly inside X [5.12..13.48])
+  // + Floor-level Recon Drone Vent into Bomb Site A at X [9.50..10.10], Y [0.0..0.34]
   addWallBounds('kh_south_1f_w', 5.12, 0.0, -18.12, 6.00, 2.91, -17.88, concreteMat);
   addWallBounds('kh_south_1f_arch_top', 6.00, 2.35, -18.12, 8.00, 2.91, -17.88, concreteMat);
-  addWallBounds('kh_south_1f_e', 8.00, 0.0, -18.12, 13.48, 2.91, -17.88, concreteMat);
+  addWallBounds('kh_south_1f_e_w', 8.00, 0.0, -18.12, 9.50, 2.91, -17.88, concreteMat);
+  addWallBounds('kh_south_1f_e_vent_lintel', 9.50, 0.34, -18.12, 10.10, 2.91, -17.88, concreteMat);
+  addWallBounds('kh_south_1f_e_e', 10.10, 0.0, -18.12, 13.48, 2.91, -17.88, concreteMat);
+  addDecoBounds('kh_vent_s_frame_top', 9.47, 0.34, -18.14, 10.13, 0.39, -17.86, darkTrimMat);
   addWallBounds('kh_south_2f_rail_w', 5.12, 2.91, -18.12, 10.60, 4.25, -17.88, slabMat);
   addWallBounds('kh_south_2f_rail_e', 12.80, 2.91, -18.12, 13.48, 4.25, -17.88, slabMat);
   addWallBounds('kh_south_2f_ramp_sill', 10.60, 2.91, -18.12, 12.80, 3.15, -17.88, slabMat);
+
+  const bombCoreMat = makePbr(scene, 'kh_bomb_canister_mat', [1.0, 1.0, 1.0], 0.42, 0.28);
+  bombCoreMat.albedoTexture = createBombCanisterTexture(scene);
+  disposableMats.push(bombCoreMat);
+
+  const buildBombCanister = (
+    prefix: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    isOffice: boolean,
+  ): void => {
+    const wallFn = isOffice ? addOfficeWallBounds : addWallBounds;
+    const decoFn = isOffice ? addOfficeDecoBounds : addDecoBounds;
+    const bucketMap = isOffice ? officeBuckets : visualBuckets;
+    const pushBucket = (mat: PBRMaterial | StandardMaterial, mesh: Mesh) => {
+      mesh.material = mat;
+      let b = bucketMap.get(mat);
+      if (!b) {
+        b = [];
+        bucketMap.set(mat, b);
+      }
+      b.push(mesh);
+    };
+
+    // Base plinth + top steel frame plate + 4 steel corner protective roll-cage posts
+    wallFn(`${prefix}_base`, cx - 0.40, floorY, cz - 0.38, cx + 0.40, floorY + 0.12, cz + 0.38, darkTrimMat, 'thin_metal');
+    decoFn(`${prefix}_cap`, cx - 0.38, floorY + 0.96, cz - 0.36, cx + 0.38, floorY + 1.06, cz + 0.36, darkTrimMat);
+    decoFn(`${prefix}_strut_1`, cx - 0.37, floorY + 0.12, cz - 0.35, cx - 0.31, floorY + 0.96, cz - 0.29, darkTrimMat);
+    decoFn(`${prefix}_strut_2`, cx + 0.31, floorY + 0.12, cz - 0.35, cx + 0.37, floorY + 0.96, cz - 0.29, darkTrimMat);
+    decoFn(`${prefix}_strut_3`, cx - 0.37, floorY + 0.12, cz + 0.29, cx - 0.31, floorY + 0.96, cz + 0.35, darkTrimMat);
+    decoFn(`${prefix}_strut_4`, cx + 0.31, floorY + 0.12, cz + 0.29, cx + 0.37, floorY + 0.96, cz + 0.35, darkTrimMat);
+
+    // 12-sided pressurized industrial chemical cylinder (360-deg upright UVs — zero sideways side-face rotation!)
+    const cyl = MeshBuilder.CreateCylinder(
+      `${prefix}_core_cyl`,
+      { diameter: 0.58, height: 0.84, tessellation: 12 },
+      scene,
+    );
+    cyl.position.set(cx, floorY + 0.54, cz);
+    cyl.rotation.y = Math.PI * 0.25;
+    pushBucket(bombCoreMat, cyl);
+
+    // Top pressure manifold neck + flanged shutoff valve handwheel (replaces plain yellow block!)
+    const neck = MeshBuilder.CreateCylinder(
+      `${prefix}_valve_neck`,
+      { diameter: 0.16, height: 0.14, tessellation: 10 },
+      scene,
+    );
+    neck.position.set(cx, floorY + 1.13, cz);
+    pushBucket(darkTrimMat, neck);
+
+    const wheel = MeshBuilder.CreateTorus(
+      `${prefix}_valve_wheel`,
+      { diameter: 0.26, thickness: 0.036, tessellation: 14 },
+      scene,
+    );
+    wheel.position.set(cx, floorY + 1.21, cz);
+    pushBucket(accentAmberMat, wheel);
+
+    const spoke1 = MeshBuilder.CreateBox(`${prefix}_spoke_1`, { width: 0.24, height: 0.022, depth: 0.024 }, scene);
+    spoke1.position.set(cx, floorY + 1.21, cz);
+    pushBucket(darkTrimMat, spoke1);
+
+    const spoke2 = MeshBuilder.CreateBox(`${prefix}_spoke_2`, { width: 0.024, height: 0.022, depth: 0.24 }, scene);
+    spoke2.position.set(cx, floorY + 1.21, cz);
+    pushBucket(darkTrimMat, spoke2);
+  };
+
+  // Bomb Site A Chemical Canister Objective (X=11.80, Z=-22.80)
+  buildBombCanister('bomb_a', 11.80, 0.0, -22.80, false);
+
+  // Bomb Site B Chemical Canister Objective inside Darkroom Office (X=10.05, Z=-28.15 — sun-excluded office batch!)
+  buildBombCanister('bomb_b', 10.05, 0.008, -28.15, true);
 
   // North & East Walls: split Room B North Darkroom Office (1F, X>=8.92, Z<=-25.52) into sun-excluded interior batch
   // so shooting out the interior office light plunges the enclosed darkroom into dramatic localized darkness!
@@ -330,7 +420,7 @@ export function buildKillhouseWing(
   sctx.fillText('KILLHOUSE // BREACH WING', 320, 38);
   sctx.fillStyle = '#cfd8e3';
   sctx.font = 'bold 14px monospace';
-  sctx.fillText('[V] MELEE · [G] FRAG · [4] IMPACT · [5] BREACH · [6] THERMITE', 320, 78);
+  sctx.fillText('[V] MELEE · [3] GADGET · [G] SECONDARY · [F] REINFORCE', 320, 78);
   signTex.update(true);
   const signMat = new StandardMaterial('kh_wing_sign_mat', scene);
   signMat.emissiveTexture = signTex;
@@ -371,7 +461,11 @@ export function buildKillhouseWing(
   for (const [mat, list] of officeBuckets.entries()) {
     let darkMat: PBRMaterial | StandardMaterial = mat;
     if (mat instanceof PBRMaterial) {
+      const sharedAlbedo = mat.albedoTexture;
+      mat.albedoTexture = null;
       darkMat = mat.clone(`${mat.name}_darkroom_${officeBatchId}`);
+      mat.albedoTexture = sharedAlbedo;
+      darkMat.albedoTexture = sharedAlbedo;
       darkMat.environmentIntensity = 0.08;
       darkMat.usePhysicalLightFalloff = false;
       disposableMats.push(darkMat);
@@ -544,6 +638,13 @@ export function buildKillhouseWing(
       pitchRad: 0.0,
       assetRegistry,
     }),
+    new ShootableCctvProp(scene, debris, {
+      id: 'cctv_site_a_breach',
+      position: new Vector3(13.475, 2.55, -18.60),
+      yawRad: -Math.PI * 0.5,
+      pitchRad: 0.0,
+      assetRegistry,
+    }),
   ];
 
   const shootableLights: ShootableLightFixture[] = [];
@@ -603,6 +704,105 @@ export function buildKillhouseWing(
     for (const lm of lamp.getAllMeshes()) excluded.push(lm);
   };
 
+  const bombSites: BombSiteZone[] = [
+    {
+      id: 'A',
+      label: 'BOMB SITE A',
+      callout: '1F · BREACH ROOM',
+      center: new Vector3(11.80, 0.02, -22.80),
+      radiusM: 2.85,
+      discovered: false,
+    },
+    {
+      id: 'B',
+      label: 'BOMB SITE B',
+      callout: '1F · DARKROOM OFFICE',
+      center: new Vector3(10.05, 0.02, -28.15),
+      radiusM: 2.65,
+      discovered: false,
+    },
+  ];
+
+  // Detailed tactical Planted Defuser briefcase (0 draw calls until planted in Post-Plant!)
+  const defuserScreenMat = new StandardMaterial('planted_defuser_screen_mat', scene);
+  defuserScreenMat.emissiveTexture = createDefuserScreenTexture(scene);
+  defuserScreenMat.disableLighting = true;
+  disposableMats.push(defuserScreenMat);
+
+  const plantedDefuserMesh = MeshBuilder.CreateBox(
+    'planted_defuser_case',
+    { width: 0.44, height: 0.11, depth: 0.32 },
+    scene,
+  );
+  plantedDefuserMesh.material = darkTrimMat;
+  plantedDefuserMesh.isPickable = false;
+  plantedDefuserMesh.setEnabled(false);
+  plantedDefuserMesh.metadata = { isWorldCollider: false };
+  disposableMeshes.push(plantedDefuserMesh);
+
+  const plantedDefuserLid = MeshBuilder.CreateBox(
+    'planted_defuser_lid',
+    { width: 0.42, height: 0.24, depth: 0.03 },
+    scene,
+  );
+  plantedDefuserLid.parent = plantedDefuserMesh;
+  plantedDefuserLid.position.set(0, 0.145, -0.14);
+  plantedDefuserLid.rotation.x = -0.32;
+  plantedDefuserLid.material = darkTrimMat;
+  plantedDefuserLid.isPickable = false;
+  plantedDefuserLid.setEnabled(false);
+  disposableMeshes.push(plantedDefuserLid);
+
+  const plantedDefuserLed = MeshBuilder.CreatePlane(
+    'planted_defuser_screen',
+    { width: 0.36, height: 0.18 },
+    scene,
+  );
+  plantedDefuserLed.parent = plantedDefuserLid;
+  plantedDefuserLed.position.set(0, 0.0, 0.018);
+  plantedDefuserLed.material = defuserScreenMat;
+  plantedDefuserLed.isPickable = false;
+  plantedDefuserLed.setEnabled(false);
+  disposableMeshes.push(plantedDefuserLed);
+
+  const plantedDefuserAntenna = MeshBuilder.CreateCylinder(
+    'planted_defuser_antenna',
+    { diameter: 0.016, height: 0.34, tessellation: 6 },
+    scene,
+  );
+  plantedDefuserAntenna.parent = plantedDefuserMesh;
+  plantedDefuserAntenna.position.set(0.18, 0.22, -0.12);
+  plantedDefuserAntenna.material = accentAmberMat;
+  plantedDefuserAntenna.isPickable = false;
+  plantedDefuserAntenna.setEnabled(false);
+  disposableMeshes.push(plantedDefuserAntenna);
+
+  const setPlantedDefuserVisual = (pos: Vector3 | null): void => {
+    const show = pos !== null;
+    if (pos) {
+      plantedDefuserMesh.position.set(pos.x, pos.y + 0.055, pos.z);
+      // Face the open glowing laptop screen cleanly toward Breach Room center (+X / +Z viewer)
+      plantedDefuserMesh.rotation.y = Math.PI * 0.22;
+      plantedDefuserLid.position.set(0, 0.145, -0.14);
+      plantedDefuserLid.rotation.x = -0.26;
+      plantedDefuserLed.position.set(0, 0.0, 0.018);
+      defuserScreenMat.backFaceCulling = false;
+    }
+    plantedDefuserMesh.setEnabled(show);
+    plantedDefuserLid.setEnabled(show);
+    plantedDefuserLed.setEnabled(show);
+    plantedDefuserAntenna.setEnabled(show);
+  };
+
+  const syncAcousticPortals = (graph: PortalAcousticGraph): void => {
+    graph.setPortalOpenness('portal_barricade_entry', barricadeEntry.getOpenness());
+    graph.setPortalOpenness('portal_soft_wall_breach', softWallBreach.getOpenness());
+    graph.setPortalOpenness('portal_soft_wall_reinforced', softWallReinforced.getOpenness());
+    graph.setPortalOpenness('portal_glass_office', glassPartition.isShattered() ? 0.96 : 0.06);
+    graph.setPortalOpenness('portal_hatch_2f', hatch2f.isDestroyed() ? 1.0 : 0.0);
+    graph.setPortalOpenness('portal_vfloor_2f', Math.min(1.0, Math.max(0, 1.0 - vfloor2f.getIntactRatio()) * 1.6));
+  };
+
   const getDynamicVaultZones = (): VaultZone[] => {
     const zones: VaultZone[] = [];
     for (const b of barricades) {
@@ -610,6 +810,20 @@ export function buildKillhouseWing(
       if (vz) zones.push(vz);
     }
     return zones;
+  };
+
+  const resetForNewRound = (): void => {
+    for (const sw of softWalls) sw.reset();
+    for (const vf of verticalFloors) vf.reset();
+    for (const ch of ceilingHatches) ch.reset();
+    for (const b of barricades) b.reset();
+    for (const g of glassPanes) g.reset();
+    for (const p of clutterProps) p.reset();
+    for (const l of shootableLights) l.reset();
+    for (const c of cctvProps) c.reset();
+    debris.clearAll();
+    setPlantedDefuserVisual(null);
+    wingRef.onVaultZonesChanged?.();
   };
 
   const wing: KillhouseWing = {
@@ -622,18 +836,22 @@ export function buildKillhouseWing(
     clutterProps,
     shootableLights,
     cctvProps,
+    bombSites,
     lightSpecs,
     shadowCasters,
     bindShootableLights,
     getDynamicVaultZones,
+    syncAcousticPortals,
+    setPlantedDefuserVisual,
+    resetForNewRound,
     set onVaultZonesChanged(cb: (() => void) | undefined) {
       wingRef.onVaultZonesChanged = cb;
     },
     get onVaultZonesChanged() {
       return wingRef.onVaultZonesChanged;
     },
-    update: (dt: number) => {
-      debris.update(dt);
+    update: (dt: number, cameraPos?: Vector3) => {
+      debris.update(dt, cameraPos);
     },
     dispose: () => {
       for (const sw of softWalls) sw.dispose();
@@ -652,6 +870,116 @@ export function buildKillhouseWing(
   };
 
   return wing;
+}
+
+function createBombCanisterTexture(scene: Scene): DynamicTexture {
+  const tex = new DynamicTexture('kh_bomb_canister_tex', { width: 512, height: 256 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  // Brushed industrial chemical hazard yellow housing wrapping 360 deg around cylindrical tank
+  ctx.fillStyle = '#c8921c';
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Horizontal metallic seam bands
+  for (let y = 0; y < 256; y += 16) {
+    ctx.fillStyle = y % 32 === 0 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.06)';
+    ctx.fillRect(0, y, 512, 4);
+  }
+
+  // Top & bottom black/amber diagonal hazmat chevrons across full 512px circumference
+  ctx.fillStyle = '#181c22';
+  ctx.fillRect(0, 0, 512, 32);
+  ctx.fillRect(0, 224, 512, 32);
+  ctx.fillStyle = '#eab308';
+  for (let x = -32; x < 544; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 14, 0);
+    ctx.lineTo(x + 2, 32);
+    ctx.lineTo(x - 12, 32);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(x, 224);
+    ctx.lineTo(x + 14, 224);
+    ctx.lineTo(x + 2, 256);
+    ctx.lineTo(x - 12, 256);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Two opposing recessed pressure-gauge & status LED panels (visible upright from every side!)
+  for (const offsetX of [0, 256]) {
+    ctx.fillStyle = '#171b21';
+    ctx.fillRect(offsetX + 36, 62, 184, 132);
+    ctx.strokeStyle = '#3c4552';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(offsetX + 38, 64, 180, 128);
+
+    // Circular analog pressure dial
+    ctx.beginPath();
+    ctx.arc(offsetX + 92, 118, 28, 0, Math.PI * 2);
+    ctx.fillStyle = '#0e1217';
+    ctx.fill();
+    ctx.strokeStyle = '#9aa8b8';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(offsetX + 92, 118);
+    ctx.lineTo(offsetX + 110, 102);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Digital telemetry bars & armed stencil
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(offsetX + 138, 84, 62, 14);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(offsetX + 138, 106, 48, 10);
+    ctx.fillRect(offsetX + 138, 122, 56, 10);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('CHEM-C4 // ARMED', offsetX + 128, 174);
+  }
+
+  // Cylindrical side UV has v=1 at top -> invertY=true keeps text and pressure gauges upright on every angle!
+  tex.update(true);
+  return tex;
+}
+
+function createDefuserScreenTexture(scene: Scene): DynamicTexture {
+  const tex = new DynamicTexture('kh_defuser_screen_tex', { width: 256, height: 128 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.fillStyle = '#08141e';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 120);
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('DEFUSER ACTIVE', 16, 30);
+
+  // Signal decryption waveform
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let x = 16; x <= 240; x += 12) {
+    const y = 66 + Math.sin(x * 0.14) * 18;
+    if (x === 16) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Progress bar + LED status row
+  ctx.fillStyle = 'rgba(56,189,248,0.22)';
+  ctx.fillRect(16, 94, 224, 16);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(16, 94, 148, 16);
+  tex.update(true);
+  return tex;
 }
 
 function makePbr(

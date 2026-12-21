@@ -296,6 +296,17 @@ export class VerticalFloorPanel {
     applyBoxBuffersToMesh(buf, mesh);
   }
 
+  /** Restores top & bottom vertical floor skins intact for a fresh match round. */
+  public reset(): void {
+    this.batching = false;
+    this.pendingTop = false;
+    this.pendingBottom = false;
+    this.topGrid.fill(1);
+    this.bottomGrid.fill(1);
+    this.rebuildSkin('top');
+    this.rebuildSkin('bottom');
+  }
+
   public dispose(): void {
     this.floorAggregate.dispose();
     this.floorColliderMesh.dispose();
@@ -333,6 +344,7 @@ export class CeilingHatch {
 
   private readonly scene: Scene;
   private readonly debris: DestructionDebrisPool;
+  private readonly initiallyReinforced: boolean;
   private readonly onHatchStateChange?: (hatchId: string, destroyed: boolean, reinforced: boolean) => void;
   private panelAggregate: PhysicsAggregate | null = null;
   private hp = 120;
@@ -346,6 +358,7 @@ export class CeilingHatch {
     this.id = opts.id;
     this.size = opts.size ?? 1.24;
     this.thickness = opts.thickness ?? 0.22;
+    this.initiallyReinforced = Boolean(opts.initiallyReinforced);
     this.onHatchStateChange = opts.onHatchStateChange;
 
     this.root = new TransformNode(`hatch_${this.id}`, scene);
@@ -528,6 +541,25 @@ export class CeilingHatch {
     }
     this.onHatchStateChange?.(this.id, true, this.reinforced);
     return true;
+  }
+
+  /** Restores the ceiling hatch intact (and its initial reinforcement state) for a new match round. */
+  public reset(): void {
+    this.hp = 120;
+    this.destroyed = false;
+    this.reinforced = false;
+    this.panelMesh.setEnabled(true);
+    this.panelMesh.isPickable = true;
+    this.panelMesh.checkCollisions = true;
+    this.panelMesh.metadata.surfaceMaterial = 'wood_barricade';
+    this.reinforceMesh.setEnabled(false);
+    this.reinforceMesh.isPickable = false;
+    this.createCollider();
+    if (this.initiallyReinforced) {
+      this.deployReinforcement();
+    } else {
+      this.onHatchStateChange?.(this.id, false, false);
+    }
   }
 
   public dispose(): void {

@@ -26,6 +26,7 @@ import {
   type OperatorTeam,
 } from '../operators/operatorRig';
 import { createContactAoQuad } from '../engine/contactShadow';
+import { PortalAcousticGraph } from '../audio/portalAudio';
 
 export interface TargetDummy {
   id: string;
@@ -48,6 +49,13 @@ export interface TargetDummy {
   operatorRig: TacticalOperatorRig | null;
 }
 
+export interface MapCctvFeedSpec {
+  id: string;
+  label: string;
+  position: Vector3;
+  lookTarget: Vector3;
+}
+
 export interface FiringRangeWorld {
   spawnFootPos: Vector3;
   spawnYawRad: number;
@@ -61,11 +69,18 @@ export interface FiringRangeWorld {
   operatorRigs: TacticalOperatorRig[];
   editedStaticProps: PropLodVisualHandle[];
   killhouse: KillhouseWing;
+  acousticGraph: PortalAcousticGraph;
+  mapCameras: MapCctvFeedSpec[];
   ragdolls: HumanoidRagdoll[];
   blastTargets: BlastableTarget[];
   hitHandler: TargetHitHandler;
   setDummyArmorHp: (hp: 100 | 110 | 125) => void;
-  update: (dt: number) => void;
+  setAutoRespawnEnabled: (enabled: boolean) => void;
+  setBlastEliminationHandler: (cb: ((targetId: string, distanceM: number) => void) | null) => void;
+  setRangeDebugOverlaysVisible: (visible: boolean) => void;
+  setKillcamVictimVisual: (targetId: string | null, showAlivePose: boolean) => void;
+  resetForNewRound: () => void;
+  update: (dt: number, cameraPos?: Vector3) => void;
   dispose: () => void;
 }
 
@@ -540,6 +555,8 @@ export function buildFiringRange(
     rag.deactivate();
   };
 
+  let rangeDebugVisible = true;
+
   const setDummyVisualState = (dummy: TargetDummy, alive: boolean) => {
     dummy.headMesh.setEnabled(alive);
     dummy.headMesh.isPickable = alive;
@@ -550,8 +567,16 @@ export function buildFiringRange(
       lm.isPickable = alive;
     }
     dummy.operatorRig?.setVisible(alive);
-    dummy.signMesh.setEnabled(alive);
-    dummy.statusBarMesh.setEnabled(alive);
+    dummy.signMesh.setEnabled(alive && rangeDebugVisible);
+    dummy.statusBarMesh.setEnabled(alive && rangeDebugVisible);
+  };
+
+  const setRangeDebugOverlaysVisible = (visible: boolean) => {
+    rangeDebugVisible = visible;
+    for (const d of dummies) {
+      d.signMesh.setEnabled(d.alive && visible);
+      d.statusBarMesh.setEnabled(d.alive && visible);
+    }
   };
 
   const eliminateDummy = (
@@ -621,6 +646,13 @@ export function buildFiringRange(
     },
   };
 
+  let blastEliminationHandler: ((targetId: string, distanceM: number) => void) | null = null;
+  const setBlastEliminationHandler = (
+    cb: ((targetId: string, distanceM: number) => void) | null,
+  ) => {
+    blastEliminationHandler = cb;
+  };
+
   // Explosive splash targets for Frag/Impact/Breach/Thermite shockwaves
   const blastTargets: BlastableTarget[] = dummies.map((dummy) => ({
     id: dummy.id,
@@ -630,9 +662,11 @@ export function buildFiringRange(
       if (!dummy.alive) return;
       dummy.hp = Math.max(0, dummy.hp - damage);
       if (dummy.hp <= 0) {
+        const dist = Vector3.Distance(blastOrigin, dummy.torsoWorldCenter);
         const dir = dummy.torsoWorldCenter.subtract(blastOrigin);
         dir.y = Math.max(0.25, dir.y + 0.35);
         eliminateDummy(dummy, 'torso', dir.normalize(), impulseStrength);
+        blastEliminationHandler?.(dummy.id, dist);
       } else {
         const ratio = dummy.hp / dummy.maxHp;
         dummy.statusBarMat.emissiveColor = new Color3(1 - ratio, ratio * 0.85, 0.18);
@@ -655,15 +689,91 @@ export function buildFiringRange(
     }
   };
 
+  const acousticGraph = createFiringRangeAcousticGraph();
+  killhouse.syncAcousticPortals(acousticGraph);
+
+  const mapCameras: MapCctvFeedSpec[] = [
+    {
+      id: 'cctv_killhouse_hall',
+      label: 'CAM 01 · KILLHOUSE ENTRY HALL',
+      position: new Vector3(5.35, 2.42, -18.75),
+      lookTarget: new Vector3(8.5, 1.35, -23.5),
+    },
+    {
+      id: 'cctv_range_east',
+      label: 'CAM 02 · FIRING RANGE LANE',
+      position: new Vector3(4.55, 3.45, -18.80),
+      lookTarget: new Vector3(-0.8, 1.35, -9.0),
+    },
+    {
+      id: 'cctv_site_a_breach',
+      label: 'CAM 03 · BOMB SITE A BREACH ROOM',
+      position: new Vector3(13.20, 2.55, -18.60),
+      lookTarget: new Vector3(9.4, 1.15, -22.5),
+    },
+  ];
+
+  let killcamVictimTargetId: string | null = null;
+
+  const setKillcamVictimVisual = (targetId: string | null, showAlivePose: boolean) => {
+    // Restore previous override first if clearing or changing target
+    if (killcamVictimTargetId && killcamVictimTargetId !== targetId) {
+      const prev = dummies.find((d) => d.id === killcamVictimTargetId);
+      if (prev) {
+        setDummyVisualState(prev, prev.alive);
+        prev.activeRagdoll?.setMeshesVisible(!prev.alive);
+      }
+    }
+    killcamVictimTargetId = targetId;
+    if (!targetId) return;
+
+    const target = dummies.find((d) => d.id === targetId);
+    if (!target) return;
+    if (showAlivePose) {
+      // Restore standing combat-ready 3P operator rig in killer's ADS sightline & hide post-death ragdoll
+      target.operatorRig?.setVisible(true);
+      target.operatorRig?.playState('ads', true);
+      target.activeRagdoll?.setMeshesVisible(false);
+    } else {
+      // At lethal impact moment -> drop into post-elimination ragdoll!
+      target.operatorRig?.setVisible(false);
+      target.activeRagdoll?.setMeshesVisible(true);
+    }
+  };
+
   const getActiveVaultZones = (): VaultZone[] => [...vaultZones, ...killhouse.getDynamicVaultZones()];
 
-  const update = (dt: number) => {
-    killhouse.update(dt);
+  let autoRespawnEnabled = true;
+
+  const setAutoRespawnEnabled = (enabled: boolean) => {
+    autoRespawnEnabled = enabled;
+  };
+
+  const resetForNewRound = () => {
+    killcamVictimTargetId = null;
+    killhouse.resetForNewRound();
+    for (const d of dummies) {
+      d.alive = true;
+      d.hp = d.maxHp;
+      d.respawnTimer = 0;
+      if (d.activeRagdoll) {
+        removeRagdoll(d.activeRagdoll);
+        d.activeRagdoll = null;
+      }
+      setDummyVisualState(d, true);
+      d.statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
+    }
+    killhouse.syncAcousticPortals(acousticGraph);
+  };
+
+  const update = (dt: number, cameraPos?: Vector3) => {
+    killhouse.update(dt, cameraPos);
+    killhouse.syncAcousticPortals(acousticGraph);
     for (let i = ragdolls.length - 1; i >= 0; i--) {
       ragdolls[i].update(dt);
     }
     for (const d of dummies) {
-      if (!d.alive) {
+      if (autoRespawnEnabled && !d.alive && d.id !== killcamVictimTargetId) {
         d.respawnTimer -= dt;
         if (d.respawnTimer <= 0) {
           d.alive = true;
@@ -692,10 +802,17 @@ export function buildFiringRange(
     operatorRigs,
     editedStaticProps,
     killhouse,
+    acousticGraph,
+    mapCameras,
     ragdolls,
     blastTargets,
     hitHandler,
+    setBlastEliminationHandler,
     setDummyArmorHp,
+    setAutoRespawnEnabled,
+    setRangeDebugOverlaysVisible,
+    setKillcamVictimVisual,
+    resetForNewRound,
     update,
     dispose: () => {
       for (const r of ragdollPool) r.dispose();
@@ -709,6 +826,164 @@ export function buildFiringRange(
       for (const d of dummies) d.root.dispose();
     },
   };
+}
+
+/**
+ * Pure convex Room-Portal Acoustic Graph for the Firing Range + 2-Story Killhouse Wing.
+ * Sound occlusion & low-pass filtering update dynamically as barricades, soft walls,
+ * glass partitions, hatches, and vertical floors are breached.
+ */
+export function createFiringRangeAcousticGraph(): PortalAcousticGraph {
+  return new PortalAcousticGraph(
+    [
+      {
+        id: 'kh_entry',
+        calloutName: 'KILLHOUSE ENTRY',
+        floor: '1F',
+        min: [5.0, 0.0, -30.0],
+        max: [8.8, 2.95, -18.0],
+        surface: 'concrete',
+      },
+      {
+        id: 'kh_site_a',
+        calloutName: 'BOMB SITE A — BREACH ROOM',
+        floor: '1F',
+        min: [8.8, 0.0, -25.4],
+        max: [13.6, 2.95, -18.0],
+        surface: 'wood',
+      },
+      {
+        id: 'kh_site_b',
+        calloutName: 'BOMB SITE B — DARKROOM OFFICE',
+        floor: '1F',
+        min: [8.8, 0.0, -30.0],
+        max: [13.6, 2.95, -25.4],
+        surface: 'tile',
+      },
+      {
+        id: 'kh_2f_catwalk',
+        calloutName: 'KILLHOUSE 2F CATWALK',
+        floor: '2F',
+        min: [5.0, 2.95, -30.0],
+        max: [13.6, 6.2, -18.0],
+        surface: 'metal',
+      },
+      {
+        id: 'rappel_2f_room',
+        calloutName: 'RAPPEL TOWER 2F',
+        floor: '2F',
+        min: [9.7, 3.0, -6.5],
+        max: [14.0, 6.1, 1.5],
+        surface: 'wood',
+      },
+      {
+        id: 'range_hall',
+        calloutName: 'FIRING RANGE HALL',
+        floor: '1F',
+        min: [-14.2, 0.0, -46.2],
+        max: [14.2, 6.4, 12.2],
+        surface: 'concrete',
+      },
+    ],
+    [
+      {
+        id: 'portal_barricade_entry',
+        roomA: 'range_hall',
+        roomB: 'kh_entry',
+        position: [5.0, 1.1, -21.0],
+        kind: 'barricade',
+        openness: 0.0,
+      },
+      {
+        id: 'portal_vent_west',
+        roomA: 'range_hall',
+        roomB: 'kh_entry',
+        position: [5.0, 0.2, -19.15],
+        kind: 'vent',
+        openness: 0.35,
+      },
+      {
+        id: 'portal_vent_site_a',
+        roomA: 'range_hall',
+        roomB: 'kh_site_a',
+        position: [9.8, 0.2, -18.0],
+        kind: 'vent',
+        openness: 0.35,
+      },
+      {
+        id: 'portal_soft_wall_breach',
+        roomA: 'kh_entry',
+        roomB: 'kh_site_a',
+        position: [8.8, 1.2, -21.0],
+        kind: 'soft_wall',
+        openness: 0.0,
+      },
+      {
+        id: 'portal_soft_wall_reinforced',
+        roomA: 'kh_entry',
+        roomB: 'kh_site_a',
+        position: [8.8, 1.2, -23.76],
+        kind: 'soft_wall',
+        openness: 0.0,
+      },
+      {
+        id: 'portal_glass_office',
+        roomA: 'kh_entry',
+        roomB: 'kh_site_b',
+        position: [8.8, 1.6, -26.7],
+        kind: 'window',
+        openness: 0.06,
+      },
+      {
+        id: 'portal_north_doorway',
+        roomA: 'kh_entry',
+        roomB: 'kh_site_b',
+        position: [8.8, 1.1, -28.85],
+        kind: 'door',
+        openness: 1.0,
+      },
+      {
+        id: 'portal_site_split_door',
+        roomA: 'kh_site_a',
+        roomB: 'kh_site_b',
+        position: [12.7, 1.1, -25.4],
+        kind: 'door',
+        openness: 1.0,
+      },
+      {
+        id: 'portal_hatch_2f',
+        roomA: 'kh_site_a',
+        roomB: 'kh_2f_catwalk',
+        position: [12.2, 3.1, -20.6],
+        kind: 'hatch',
+        openness: 0.0,
+      },
+      {
+        id: 'portal_vfloor_2f',
+        roomA: 'kh_site_a',
+        roomB: 'kh_2f_catwalk',
+        position: [11.3, 3.1, -24.0],
+        kind: 'soft_wall',
+        openness: 0.0,
+      },
+      {
+        id: 'portal_ramp_2f',
+        roomA: 'range_hall',
+        roomB: 'kh_2f_catwalk',
+        position: [11.7, 3.1, -17.9],
+        kind: 'open',
+        openness: 1.0,
+      },
+      {
+        id: 'portal_rappel_window',
+        roomA: 'range_hall',
+        roomB: 'rappel_2f_room',
+        position: [9.8, 4.1, -2.5],
+        kind: 'window',
+        openness: 1.0,
+      },
+    ],
+  );
 }
 
 function registerDummyMeshes(dummy: TargetDummy, map: Map<number, TargetDummy>): void {
@@ -850,7 +1125,7 @@ function createTargetDummy(
   const signMat = new StandardMaterial(`${id}_sign_mat`, scene);
   signMat.emissiveTexture = signTex;
   signMat.disableLighting = true;
-  signMat.backFaceCulling = false;
+  signMat.backFaceCulling = true;
   const sign = MeshBuilder.CreatePlane(`${id}_sign`, { width: 0.72, height: 0.25 }, scene);
   sign.position.set(0, 2.22, 0);
   sign.parent = root;
