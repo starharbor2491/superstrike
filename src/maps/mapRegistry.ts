@@ -144,6 +144,25 @@ function adaptFiringRangeToTacticalMap(
     setBlastEliminationHandler: range.setBlastEliminationHandler,
     setDummyArmorHp: range.setDummyArmorHp,
     setAutoRespawnEnabled: range.setAutoRespawnEnabled,
+    setSandboxDummiesEnabled: (enabled: boolean) => {
+      for (const d of range.dummies) {
+        const show = enabled && d.alive;
+        d.headMesh.setEnabled(show);
+        d.headMesh.isPickable = show;
+        d.torsoMesh.setEnabled(show);
+        d.torsoMesh.isPickable = show;
+        for (const lm of d.limbMeshes) {
+          lm.setEnabled(show);
+          lm.isPickable = show;
+        }
+        d.operatorRig?.setVisible(show);
+        d.signMesh.setEnabled(enabled);
+        d.statusBarMesh.setEnabled(false);
+        if (!enabled && d.activeRagdoll) {
+          d.activeRagdoll.setMeshesVisible(false);
+        }
+      }
+    },
     setRangeDebugOverlaysVisible: range.setRangeDebugOverlaysVisible,
     setKillcamVictimVisual: range.setKillcamVictimVisual,
     bindShootableLights: (rig) => range.killhouse.bindShootableLights(rig),

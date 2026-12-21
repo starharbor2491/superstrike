@@ -1,17 +1,20 @@
 import type { Scene } from '@babylonjs/core/scene';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
 import {
   PhysicsActivationControl,
+  PhysicsConstraintAxis,
   PhysicsPrestepType,
   PhysicsShapeType,
 } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
 import type { HavokPlugin } from '@babylonjs/core/Physics/v2/Plugins/havokPlugin';
-import { BallAndSocketConstraint } from '@babylonjs/core/Physics/v2/physicsConstraint';
-import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { Physics6DoFConstraint } from '@babylonjs/core/Physics/v2/physicsConstraint';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import '@babylonjs/core/Meshes/thinInstanceMesh';
 
 import { CollisionLayer } from '../engine/physics';
 import type { HitZone } from '../weapons/ballisticsMath';
@@ -43,6 +46,7 @@ interface RagdollPartSpec {
   lz: number;
   mass: number;
   matKind: 'torso' | 'head' | 'limb';
+  shapeKind: 'torso' | 'pelvis' | 'helmet' | 'capsule';
 }
 
 interface RagdollPart {
@@ -58,84 +62,400 @@ interface TeamRagdollPalette {
   limbMat: PBRMaterial;
 }
 
+interface RagdollThinBatch {
+  mesh: Mesh;
+  buf: Float32Array;
+  capacity: number;
+  count: number;
+}
+
+interface TeamRagdollBatches {
+  torso: RagdollThinBatch;
+  pelvis: RagdollThinBatch;
+  helmet: RagdollThinBatch;
+  capsule: RagdollThinBatch;
+}
+
 interface SharedRagdollResources {
-  unitBox: Mesh;
-  unitSphere: Mesh;
-  unitCyl: Mesh;
+  unitTorso: Mesh;
+  unitPelvis: Mesh;
+  unitHelmet: Mesh;
+  unitCapsule: Mesh;
   attacker: TeamRagdollPalette;
   defender: TeamRagdollPalette;
+  batches: {
+    attacker: TeamRagdollBatches;
+    defender: TeamRagdollBatches;
+  };
+  allBatches: RagdollThinBatch[];
+  instances: Set<HumanoidRagdoll>;
 }
 
 const SHARED_RAGDOLL_RES = new WeakMap<Scene, SharedRagdollResources>();
 
-// 9 articulated body segments matching our 1.80m real-world metric operator rig
+// 9 anatomically proportioned body segments matching our 1.80m real-world metric operator rig
 const PART_SPECS: ReadonlyArray<RagdollPartSpec> = [
-  { name: 'pelvis', w: 0.34, h: 0.20, d: 0.20, lx: 0, ly: 0.90, lz: 0, mass: 12, matKind: 'limb' },
-  { name: 'torso', w: 0.40, h: 0.44, d: 0.22, lx: 0, ly: 1.24, lz: 0, mass: 22, matKind: 'torso' },
-  { name: 'head', w: 0.21, h: 0.24, d: 0.22, lx: 0, ly: 1.62, lz: 0, mass: 5, matKind: 'head' },
-  { name: 'armL', w: 0.11, h: 0.54, d: 0.11, lx: -0.27, ly: 1.18, lz: 0, mass: 4, matKind: 'limb' },
-  { name: 'armR', w: 0.11, h: 0.54, d: 0.11, lx: 0.27, ly: 1.18, lz: 0, mass: 4, matKind: 'limb' },
-  { name: 'thighL', w: 0.15, h: 0.38, d: 0.15, lx: -0.11, ly: 0.62, lz: 0, mass: 7, matKind: 'limb' },
-  { name: 'shinL', w: 0.13, h: 0.38, d: 0.13, lx: -0.11, ly: 0.22, lz: 0, mass: 5, matKind: 'limb' },
-  { name: 'thighR', w: 0.15, h: 0.38, d: 0.15, lx: 0.11, ly: 0.62, lz: 0, mass: 7, matKind: 'limb' },
-  { name: 'shinR', w: 0.13, h: 0.38, d: 0.13, lx: 0.11, ly: 0.22, lz: 0, mass: 5, matKind: 'limb' },
+  { name: 'pelvis', w: 0.34, h: 0.21, d: 0.23, lx: 0, ly: 0.90, lz: 0, mass: 14, matKind: 'limb', shapeKind: 'pelvis' },
+  { name: 'torso', w: 0.42, h: 0.46, d: 0.26, lx: 0, ly: 1.24, lz: 0, mass: 24, matKind: 'torso', shapeKind: 'torso' },
+  { name: 'head', w: 0.23, h: 0.26, d: 0.25, lx: 0, ly: 1.62, lz: 0, mass: 5.5, matKind: 'head', shapeKind: 'helmet' },
+  { name: 'armL', w: 0.12, h: 0.52, d: 0.12, lx: -0.28, ly: 1.18, lz: 0, mass: 4.5, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'armR', w: 0.12, h: 0.52, d: 0.12, lx: 0.28, ly: 1.18, lz: 0, mass: 4.5, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'thighL', w: 0.155, h: 0.39, d: 0.155, lx: -0.115, ly: 0.62, lz: 0, mass: 8, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'shinL', w: 0.13, h: 0.39, d: 0.13, lx: -0.115, ly: 0.22, lz: 0, mass: 5.5, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'thighR', w: 0.155, h: 0.39, d: 0.155, lx: 0.115, ly: 0.62, lz: 0, mass: 8, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'shinR', w: 0.13, h: 0.39, d: 0.13, lx: 0.115, ly: 0.22, lz: 0, mass: 5.5, matKind: 'limb', shapeKind: 'capsule' },
 ];
 
 const ZERO_VEC = Vector3.Zero();
 
+function createTacticalUniformTexture(
+  scene: Scene,
+  name: string,
+  team: 'attacker' | 'defender',
+  kind: 'torso' | 'head' | 'limb',
+): DynamicTexture {
+  const tex = new DynamicTexture(name, { width: 128, height: 128 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+
+  if (team === 'attacker') {
+    // Matte SWAT Charcoal-Navy BDU + Cordura Plate Carrier + Matte Combat Helmet & Balaclava (matching swat_operator.glb)
+    ctx.fillStyle = kind === 'head' ? '#1e2228' : kind === 'torso' ? '#242931' : '#282e37';
+    ctx.fillRect(0, 0, 128, 128);
+    // Subtle ripstop weave
+    ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 128; i += 6) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 128);
+      ctx.moveTo(0, i);
+      ctx.lineTo(128, i);
+      ctx.stroke();
+    }
+    if (kind === 'torso') {
+      // Tactical MOLLE plate carrier webbing + matte charcoal rifle mag pouches
+      ctx.fillStyle = '#1b1f25';
+      ctx.fillRect(10, 12, 108, 102);
+      ctx.fillStyle = '#2d333d';
+      for (let row = 20; row <= 92; row += 14) {
+        ctx.fillRect(14, row, 100, 7);
+      }
+      ctx.fillStyle = '#16191e';
+      for (let col = 18; col <= 82; col += 32) {
+        ctx.fillRect(col, 62, 26, 42);
+      }
+      // Subtle muted shoulder patch (no bright neon stripes!)
+      ctx.fillStyle = '#2a4162';
+      ctx.fillRect(20, 22, 24, 7);
+    } else if (kind === 'head') {
+      // Matte FAST ballistic helmet shell + dark smoked ballistic goggles + dark balaclava (zero glowing visor!)
+      ctx.fillStyle = '#232830';
+      ctx.fillRect(0, 0, 128, 56);
+      ctx.fillStyle = '#13161b';
+      ctx.fillRect(0, 56, 128, 72);
+      ctx.fillStyle = '#2e3540';
+      ctx.fillRect(24, 48, 80, 14);
+      ctx.fillStyle = '#1a1e24';
+      ctx.fillRect(30, 51, 30, 8);
+      ctx.fillRect(68, 51, 30, 8);
+    } else {
+      // Matte BDU trousers, dark knee guards & combat boots
+      ctx.fillStyle = '#181b20';
+      ctx.fillRect(0, 86, 128, 42);
+      ctx.fillStyle = '#20252d';
+      ctx.fillRect(14, 40, 100, 20);
+      ctx.fillStyle = '#323945';
+      ctx.fillRect(14, 40, 100, 3);
+    }
+  } else {
+    // Matte FSB Woodland Digital Camo + Olive Cordura Plate Carrier + Matte Olive Combat Helmet (matching fsb_operator.glb)
+    ctx.fillStyle = kind === 'head' ? '#333b2c' : kind === 'torso' ? '#3d4431' : '#3a4630';
+    ctx.fillRect(0, 0, 128, 128);
+    const patches = [
+      { x: 4, y: 8, w: 28, h: 18, c: '#27301f' },
+      { x: 42, y: 4, w: 34, h: 20, c: '#545138' },
+      { x: 84, y: 16, w: 32, h: 24, c: '#232b1c' },
+      { x: 12, y: 40, w: 36, h: 22, c: '#4f5436' },
+      { x: 60, y: 46, w: 42, h: 24, c: '#2b3422' },
+      { x: 8, y: 80, w: 32, h: 26, c: '#222a1b' },
+      { x: 52, y: 86, w: 38, h: 22, c: '#58543b' },
+      { x: 94, y: 72, w: 28, h: 32, c: '#2e3825' },
+    ];
+    for (const p of patches) {
+      ctx.fillStyle = p.c;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+    }
+    if (kind === 'torso') {
+      ctx.fillStyle = '#323625';
+      ctx.fillRect(10, 12, 108, 102);
+      ctx.fillStyle = '#4a4c36';
+      for (let row = 20; row <= 92; row += 14) {
+        ctx.fillRect(14, row, 100, 7);
+      }
+      ctx.fillStyle = '#25291c';
+      for (let col = 18; col <= 82; col += 32) {
+        ctx.fillRect(col, 62, 26, 42);
+      }
+      ctx.fillStyle = '#753932';
+      ctx.fillRect(80, 22, 22, 7);
+    } else if (kind === 'head') {
+      // Matte olive tactical helmet + charcoal balaclava + smoked tactical goggles
+      ctx.fillStyle = '#343c2c';
+      ctx.fillRect(0, 0, 128, 56);
+      ctx.fillStyle = '#1b1f19';
+      ctx.fillRect(0, 56, 128, 72);
+      ctx.fillStyle = '#2c3128';
+      ctx.fillRect(24, 48, 80, 14);
+      ctx.fillStyle = '#171a15';
+      ctx.fillRect(30, 51, 30, 8);
+      ctx.fillRect(68, 51, 30, 8);
+    } else {
+      ctx.fillStyle = '#1e211a';
+      ctx.fillRect(0, 88, 128, 40);
+      ctx.fillStyle = '#3e422e';
+      ctx.fillRect(14, 40, 100, 20);
+    }
+  }
+
+  tex.update(true);
+  return tex;
+}
+
+function buildSculptedTorsoTemplate(scene: Scene): Mesh {
+  const parts: Mesh[] = [];
+  // Rounded anatomical chest core (eliminates sharp cube silhouette!)
+  const core = MeshBuilder.CreateCapsule('rag_t_core', { radius: 0.44, height: 0.96, tessellation: 10 }, scene);
+  core.scaling.set(1.0, 1.0, 0.72);
+  parts.push(core);
+  // Front & rear armored ballistic plate carrier shells
+  const frontPlate = MeshBuilder.CreateBox('rag_t_fp', { width: 0.74, height: 0.74, depth: 0.24 }, scene);
+  frontPlate.position.set(0, 0.02, -0.32);
+  parts.push(frontPlate);
+  const backPack = MeshBuilder.CreateBox('rag_t_bp', { width: 0.66, height: 0.68, depth: 0.28 }, scene);
+  backPack.position.set(0, 0.04, 0.34);
+  parts.push(backPack);
+  // Triple front rifle magazine pouches
+  for (const px of [-0.22, 0, 0.22]) {
+    const pouch = MeshBuilder.CreateBox(`rag_t_mag_${px}`, { width: 0.16, height: 0.28, depth: 0.14 }, scene);
+    pouch.position.set(px, -0.18, -0.46);
+    parts.push(pouch);
+  }
+  // Dual armored shoulder deltoid pads
+  for (const sx of [-0.46, 0.46]) {
+    const pad = MeshBuilder.CreateSphere(`rag_t_sh_${sx}`, { diameter: 0.34, segments: 8 }, scene);
+    pad.position.set(sx, 0.34, 0);
+    pad.scaling.set(0.85, 0.9, 1.05);
+    parts.push(pad);
+  }
+  for (const p of parts) p.computeWorldMatrix(true);
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+  merged.name = 'ragdoll_unit_torso_tpl';
+  merged.setEnabled(false);
+  merged.isPickable = false;
+  merged.checkCollisions = false;
+  merged.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+  return merged;
+}
+
+function buildSculptedPelvisTemplate(scene: Scene): Mesh {
+  const parts: Mesh[] = [];
+  const core = MeshBuilder.CreateCylinder('rag_p_core', { diameterTop: 0.96, diameterBottom: 0.88, height: 0.92, tessellation: 10 }, scene);
+  core.scaling.set(1.0, 1.0, 0.82);
+  parts.push(core);
+  // Tactical duty belt + side utility pouches
+  const belt = MeshBuilder.CreateCylinder('rag_p_belt', { diameter: 1.04, height: 0.32, tessellation: 10 }, scene);
+  belt.position.set(0, 0.24, 0);
+  belt.scaling.set(1.0, 1.0, 0.88);
+  parts.push(belt);
+  for (const sx of [-0.48, 0.48]) {
+    const holster = MeshBuilder.CreateBox(`rag_p_h_${sx}`, { width: 0.18, height: 0.46, depth: 0.32 }, scene);
+    holster.position.set(sx, -0.05, -0.04);
+    parts.push(holster);
+  }
+  for (const p of parts) p.computeWorldMatrix(true);
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+  merged.name = 'ragdoll_unit_pelvis_tpl';
+  merged.setEnabled(false);
+  merged.isPickable = false;
+  merged.checkCollisions = false;
+  merged.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+  return merged;
+}
+
+function buildSculptedHelmetTemplate(scene: Scene): Mesh {
+  const parts: Mesh[] = [];
+  // Balaclava head/jaw core
+  const headCore = MeshBuilder.CreateSphere('rag_h_core', { diameter: 0.84, segments: 10 }, scene);
+  headCore.scaling.set(0.92, 1.04, 0.96);
+  headCore.position.set(0, -0.06, 0);
+  parts.push(headCore);
+  // Sculpted FAST ballistic combat helmet dome perched cleanly over upper cranium
+  const dome = MeshBuilder.CreateSphere('rag_h_dome', { diameter: 1.04, segments: 10 }, scene);
+  dome.scaling.set(1.02, 0.72, 1.08);
+  dome.position.set(0, 0.16, 0.04);
+  parts.push(dome);
+  // Front NVG mount shroud + dual tactical comtac earpro muffs
+  const nvgMount = MeshBuilder.CreateBox('rag_h_nvg', { width: 0.34, height: 0.22, depth: 0.24 }, scene);
+  nvgMount.position.set(0, 0.22, -0.48);
+  parts.push(nvgMount);
+  for (const ex of [-0.46, 0.46]) {
+    const ear = MeshBuilder.CreateCylinder(`rag_h_ear_${ex}`, { diameter: 0.28, height: 0.14, tessellation: 8 }, scene);
+    ear.rotation.z = Math.PI * 0.5;
+    ear.position.set(ex, -0.04, 0.02);
+    parts.push(ear);
+  }
+  for (const p of parts) p.computeWorldMatrix(true);
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+  merged.name = 'ragdoll_unit_helmet_tpl';
+  merged.setEnabled(false);
+  merged.isPickable = false;
+  merged.checkCollisions = false;
+  merged.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+  return merged;
+}
+
 function getSharedRagdollResources(scene: Scene): SharedRagdollResources {
   const existing = SHARED_RAGDOLL_RES.get(scene);
-  if (existing && !existing.unitBox.isDisposed()) return existing;
+  if (existing && !existing.unitTorso.isDisposed()) return existing;
 
-  const makeMat = (name: string, rgb: [number, number, number], roughness: number): PBRMaterial => {
+  const makeMat = (
+    name: string,
+    team: 'attacker' | 'defender',
+    kind: 'torso' | 'head' | 'limb',
+    roughness: number,
+  ): PBRMaterial => {
     const mat = new PBRMaterial(name, scene);
-    mat.albedoColor = new Color3(rgb[0], rgb[1], rgb[2]);
+    mat.albedoColor = Color3.White();
+    mat.albedoTexture = createTacticalUniformTexture(scene, `${name}_tex`, team, kind);
     mat.roughness = roughness;
-    mat.metallic = 0.08;
+    mat.metallic = 0.04;
     mat.usePhysicalLightFalloff = false;
-    mat.environmentIntensity = 0.55;
+    mat.environmentIntensity = 0.42;
     return mat;
   };
 
-  const unitBox = MeshBuilder.CreateBox('ragdoll_unit_box_tpl', { size: 1.0 }, scene);
-  unitBox.setEnabled(false);
-  unitBox.isPickable = false;
-  unitBox.checkCollisions = false;
-  unitBox.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+  const unitTorso = buildSculptedTorsoTemplate(scene);
+  const unitPelvis = buildSculptedPelvisTemplate(scene);
+  const unitHelmet = buildSculptedHelmetTemplate(scene);
 
-  const unitSphere = MeshBuilder.CreateSphere('ragdoll_unit_sphere_tpl', { diameter: 1.0, segments: 10 }, scene);
-  unitSphere.setEnabled(false);
-  unitSphere.isPickable = false;
-  unitSphere.checkCollisions = false;
-  unitSphere.metadata = { isWorldCollider: false, isRagdollTemplate: true };
-
-  const unitCyl = MeshBuilder.CreateCylinder(
-    'ragdoll_unit_cyl_tpl',
-    { diameter: 1.0, height: 1.0, tessellation: 10 },
+  const unitCapsule = MeshBuilder.CreateCapsule(
+    'ragdoll_unit_capsule_tpl',
+    { radius: 0.5, height: 1.0, tessellation: 10, subdivisions: 2 },
     scene,
   );
-  unitCyl.setEnabled(false);
-  unitCyl.isPickable = false;
-  unitCyl.checkCollisions = false;
-  unitCyl.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+  unitCapsule.setEnabled(false);
+  unitCapsule.isPickable = false;
+  unitCapsule.checkCollisions = false;
+  unitCapsule.metadata = { isWorldCollider: false, isRagdollTemplate: true };
+
+  const attacker: TeamRagdollPalette = {
+    torsoMat: makeMat('rag_atk_vest_mat', 'attacker', 'torso', 0.88),
+    headMat: makeMat('rag_atk_helmet_mat', 'attacker', 'head', 0.78),
+    limbMat: makeMat('rag_atk_bdu_mat', 'attacker', 'limb', 0.90),
+  };
+  const defender: TeamRagdollPalette = {
+    torsoMat: makeMat('rag_def_vest_mat', 'defender', 'torso', 0.88),
+    headMat: makeMat('rag_def_helmet_mat', 'defender', 'head', 0.80),
+    limbMat: makeMat('rag_def_bdu_mat', 'defender', 'limb', 0.90),
+  };
+
+  const makeThinBatch = (
+    name: string,
+    tpl: Mesh,
+    mat: PBRMaterial,
+    capacity: number,
+  ): RagdollThinBatch => {
+    const m = tpl.clone(name, null)!;
+    m.setEnabled(true);
+    m.isVisible = false;
+    m.isPickable = false;
+    m.checkCollisions = false;
+    m.receiveShadows = true;
+    m.alwaysSelectAsActiveMesh = true;
+    m.material = mat;
+    m.metadata = { isWorldCollider: false, isRagdoll: true, isRagdollThinMaster: true };
+    const buf = new Float32Array(capacity * 16);
+    m.thinInstanceSetBuffer('matrix', buf, 16, false);
+    m.thinInstanceCount = 0;
+    return { mesh: m, buf, capacity, count: 0 };
+  };
+
+  const makeTeamBatches = (prefix: string, pal: TeamRagdollPalette): TeamRagdollBatches => ({
+    torso: makeThinBatch(`rag_ti_${prefix}_torso`, unitTorso, pal.torsoMat, 16),
+    pelvis: makeThinBatch(`rag_ti_${prefix}_pelvis`, unitPelvis, pal.limbMat, 16),
+    helmet: makeThinBatch(`rag_ti_${prefix}_helmet`, unitHelmet, pal.headMat, 16),
+    capsule: makeThinBatch(`rag_ti_${prefix}_capsule`, unitCapsule, pal.limbMat, 96),
+  });
+
+  const attackerBatches = makeTeamBatches('atk', attacker);
+  const defenderBatches = makeTeamBatches('def', defender);
+  const allBatches: RagdollThinBatch[] = [
+    attackerBatches.torso,
+    attackerBatches.pelvis,
+    attackerBatches.helmet,
+    attackerBatches.capsule,
+    defenderBatches.torso,
+    defenderBatches.pelvis,
+    defenderBatches.helmet,
+    defenderBatches.capsule,
+  ];
 
   const res: SharedRagdollResources = {
-    unitBox,
-    unitSphere,
-    unitCyl,
-    attacker: {
-      torsoMat: makeMat('rag_atk_vest_mat', [0.12, 0.14, 0.17], 0.84),
-      headMat: makeMat('rag_atk_helmet_mat', [0.11, 0.13, 0.16], 0.72),
-      limbMat: makeMat('rag_atk_bdu_mat', [0.16, 0.19, 0.24], 0.88),
+    unitTorso,
+    unitPelvis,
+    unitHelmet,
+    unitCapsule,
+    attacker,
+    defender,
+    batches: {
+      attacker: attackerBatches,
+      defender: defenderBatches,
     },
-    defender: {
-      torsoMat: makeMat('rag_def_vest_mat', [0.27, 0.25, 0.18], 0.84),
-      headMat: makeMat('rag_def_helmet_mat', [0.18, 0.21, 0.15], 0.74),
-      limbMat: makeMat('rag_def_bdu_mat', [0.22, 0.26, 0.18], 0.88),
-    },
+    allBatches,
+    instances: new Set<HumanoidRagdoll>(),
   };
   SHARED_RAGDOLL_RES.set(scene, res);
   return res;
+}
+
+/**
+ * Updates all 8 shared Thin-Instanced ragdoll master meshes from live Havok 6DoF part transforms (zero-GC).
+ * Cuts active ragdoll draw calls from 9*N (36 for 4 corpses) down to <= 8 total across the entire scene!
+ */
+export function flushRagdollThinInstances(scene: Scene): void {
+  const shared = SHARED_RAGDOLL_RES.get(scene);
+  if (!shared) return;
+
+  const allBatches = shared.allBatches;
+  for (let i = 0; i < allBatches.length; i++) {
+    allBatches[i].count = 0;
+  }
+
+  for (const rag of shared.instances) {
+    if (!rag.isActive() || !rag.isVisualVisible()) continue;
+    const teamBatches = rag.team === 'defender' ? shared.batches.defender : shared.batches.attacker;
+    for (let i = 0; i < rag.parts.length; i++) {
+      const part = rag.parts[i];
+      const batch = teamBatches[part.spec.shapeKind];
+      if (batch.count >= batch.capacity) continue;
+      const mat = part.mesh.computeWorldMatrix(true);
+      batch.buf.set(mat.m, batch.count * 16);
+      batch.count += 1;
+    }
+  }
+
+  for (let i = 0; i < allBatches.length; i++) {
+    const b = allBatches[i];
+    if (b.mesh.isDisposed()) continue;
+    if (b.count > 0) {
+      b.mesh.isVisible = true;
+      b.mesh.thinInstanceCount = b.count;
+      b.mesh.thinInstanceBufferUpdated('matrix');
+    } else if (b.mesh.thinInstanceCount !== 0 || b.mesh.isVisible) {
+      b.mesh.thinInstanceCount = 0;
+      b.mesh.isVisible = false;
+    }
+  }
 }
 
 /** Pre-creates shared ragdoll template mesh and PBR materials at boot to eliminate mid-fight allocation & shader stalls. */
@@ -144,48 +464,41 @@ export function prewarmRagdollResources(scene: Scene): void {
 }
 
 /**
- * Poolable 9-body constrained Havok physics humanoid ragdoll:
+ * Poolable 9-body anatomically-constrained Havok physics humanoid ragdoll:
  * `pelvis`, `torso`, `head`, `armL`, `armR`, `thighL`, `shinL`, `thighR`, `shinR`
- * joined via 8 BallAndSocketConstraints with angular/linear damping.
- *
- * Pre-instantiated at map load and recycled in <0.3ms via Havok `TELEPORT` +
- * `PhysicsActivationControl`, delivering zero mid-firefight PhysicsAggregate allocations,
- * zero shader stalls, and zero GC spikes on eliminations.
+ * joined via 8 `Physics6DoFConstraint`s with real anatomical angular limits so corpses
+ * collapse naturally in a sculpted tactical SWAT/FSB operator silhouette rendered via Thin Instances.
  */
 export class HumanoidRagdoll {
   public id: string;
+  public team: 'attacker' | 'defender';
   public readonly parts: RagdollPart[] = [];
   private readonly scene: Scene;
   private readonly parkOrigin: Vector3;
-  private readonly constraints: BallAndSocketConstraint[] = [];
+  private readonly constraints: Physics6DoFConstraint[] = [];
   private readonly scratchPos = new Vector3();
   private readonly scratchQuat = new Quaternion();
   private readonly scratchImp = new Vector3();
   private readonly scratchDiff = new Vector3();
   private active = false;
+  private visualVisible = true;
   private age = 0;
   private disposed = false;
 
   constructor(scene: Scene, slotIndex: number, initialOpts?: RagdollSpawnOptions) {
     this.scene = scene;
     this.id = initialOpts?.id ?? `ragdoll_pool_${slotIndex}`;
+    this.team = initialOpts?.team === 'defender' ? 'defender' : 'attacker';
     this.parkOrigin = new Vector3(0, -40 - slotIndex * 5, 0);
 
     const shared = getSharedRagdollResources(scene);
-    const palette = initialOpts?.team === 'defender' ? shared.defender : shared.attacker;
-
-    const getMat = (kind: RagdollPartSpec['matKind']): PBRMaterial =>
-      kind === 'torso' ? palette.torsoMat : kind === 'head' ? palette.headMat : palette.limbMat;
+    shared.instances.add(this);
 
     const makePart = (spec: RagdollPartSpec): RagdollPart => {
-      const tpl =
-        spec.matKind === 'head'
-          ? shared.unitSphere
-          : spec.matKind === 'limb' && spec.name !== 'pelvis'
-            ? shared.unitCyl
-            : shared.unitBox;
-      const m = tpl.clone(`rag_slot${slotIndex}_${spec.name}`, null)!;
+      // Invisible lightweight Havok physics transform proxy — visual rendering is batched via shared Thin Instances!
+      const m = MeshBuilder.CreateBox(`rag_slot${slotIndex}_${spec.name}`, { size: 1.0 }, scene);
       m.setEnabled(true);
+      m.isVisible = false;
       m.scaling.set(spec.w, spec.h, spec.d);
       m.position.set(
         this.parkOrigin.x + spec.lx,
@@ -193,21 +506,19 @@ export class HumanoidRagdoll {
         this.parkOrigin.z + spec.lz,
       );
       m.rotationQuaternion = Quaternion.Identity();
-      m.material = getMat(spec.matKind);
       m.isPickable = false;
       m.checkCollisions = false;
-      m.receiveShadows = true;
       m.metadata = { isWorldCollider: false, isRagdoll: true };
       m.computeWorldMatrix(true);
 
       const agg = new PhysicsAggregate(
         m,
         PhysicsShapeType.BOX,
-        { mass: spec.mass, friction: 0.72, restitution: 0.12 },
+        { mass: spec.mass, friction: 0.82, restitution: 0.06 },
         scene,
       );
-      agg.body.setLinearDamping(0.45);
-      agg.body.setAngularDamping(1.8);
+      agg.body.setLinearDamping(0.95);
+      agg.body.setAngularDamping(3.4);
       agg.body.setPrestepType(PhysicsPrestepType.TELEPORT);
       agg.body.disablePreStep = true;
       // Collide ONLY with world architecture (never self-collide ragdoll limbs or trap player capsule!)
@@ -235,27 +546,49 @@ export class HumanoidRagdoll {
     const thighR = byName.get('thighR')!;
     const shinR = byName.get('shinR')!;
 
-    const link = (
+    const linkAnatomical = (
       parent: RagdollPart,
       child: RagdollPart,
       pivotA: Vector3,
       pivotB: Vector3,
+      angX: [number, number],
+      angY: [number, number],
+      angZ: [number, number],
     ) => {
-      const c = new BallAndSocketConstraint(pivotA, pivotB, Vector3.Up(), Vector3.Up(), scene);
+      const c = new Physics6DoFConstraint(
+        {
+          pivotA,
+          pivotB,
+          axisA: new Vector3(1, 0, 0),
+          axisB: new Vector3(1, 0, 0),
+          perpAxisA: new Vector3(0, 1, 0),
+          perpAxisB: new Vector3(0, 1, 0),
+          collision: false,
+        },
+        [
+          { axis: PhysicsConstraintAxis.LINEAR_X, minLimit: 0, maxLimit: 0 },
+          { axis: PhysicsConstraintAxis.LINEAR_Y, minLimit: 0, maxLimit: 0 },
+          { axis: PhysicsConstraintAxis.LINEAR_Z, minLimit: 0, maxLimit: 0 },
+          { axis: PhysicsConstraintAxis.ANGULAR_X, minLimit: angX[0], maxLimit: angX[1] },
+          { axis: PhysicsConstraintAxis.ANGULAR_Y, minLimit: angY[0], maxLimit: angY[1] },
+          { axis: PhysicsConstraintAxis.ANGULAR_Z, minLimit: angZ[0], maxLimit: angZ[1] },
+        ],
+        scene,
+      );
       parent.agg.body.addConstraint(child.agg.body, c);
       c.isCollisionsEnabled = false;
       this.constraints.push(c);
     };
 
-    // Spine, neck, shoulders, hips, and knees (8 Havok BallAndSocket joints)
-    link(pelvis, torso, new Vector3(0, 0.11, 0), new Vector3(0, -0.23, 0));
-    link(torso, head, new Vector3(0, 0.24, 0), new Vector3(0, -0.13, 0));
-    link(torso, armL, new Vector3(-0.23, 0.17, 0), new Vector3(0, 0.26, 0));
-    link(torso, armR, new Vector3(0.23, 0.17, 0), new Vector3(0, 0.26, 0));
-    link(pelvis, thighL, new Vector3(-0.12, -0.10, 0), new Vector3(0, 0.19, 0));
-    link(thighL, shinL, new Vector3(0, -0.20, 0), new Vector3(0, 0.20, 0));
-    link(pelvis, thighR, new Vector3(0.12, -0.10, 0), new Vector3(0, 0.19, 0));
-    link(thighR, shinR, new Vector3(0, -0.20, 0), new Vector3(0, 0.20, 0));
+    // Spine, neck, shoulders, hips, and single-hinge knees (real human angular limits prevent implosion!)
+    linkAnatomical(pelvis, torso, new Vector3(0, 0.11, 0), new Vector3(0, -0.23, 0), [-0.35, 0.45], [-0.30, 0.30], [-0.28, 0.28]);
+    linkAnatomical(torso, head, new Vector3(0, 0.24, 0), new Vector3(0, -0.13, 0), [-0.45, 0.45], [-0.45, 0.45], [-0.32, 0.32]);
+    linkAnatomical(torso, armL, new Vector3(-0.24, 0.17, 0), new Vector3(0, 0.25, 0), [-0.85, 0.85], [-0.45, 0.45], [-0.25, 1.15]);
+    linkAnatomical(torso, armR, new Vector3(0.24, 0.17, 0), new Vector3(0, 0.25, 0), [-0.85, 0.85], [-0.45, 0.45], [-1.15, 0.25]);
+    linkAnatomical(pelvis, thighL, new Vector3(-0.115, -0.10, 0), new Vector3(0, 0.19, 0), [-0.95, 0.35], [-0.25, 0.25], [-0.15, 0.35]);
+    linkAnatomical(thighL, shinL, new Vector3(0, -0.20, 0), new Vector3(0, 0.20, 0), [0.0, 1.45], [-0.08, 0.08], [-0.08, 0.08]);
+    linkAnatomical(pelvis, thighR, new Vector3(0.115, -0.10, 0), new Vector3(0, 0.19, 0), [-0.95, 0.35], [-0.25, 0.25], [-0.35, 0.15]);
+    linkAnatomical(thighR, shinR, new Vector3(0, -0.20, 0), new Vector3(0, 0.20, 0), [0.0, 1.45], [-0.08, 0.08], [-0.08, 0.08]);
 
     if (initialOpts) {
       this.activate(initialOpts);
@@ -273,6 +606,10 @@ export class HumanoidRagdoll {
     return this.active && !this.disposed;
   }
 
+  public isVisualVisible(): boolean {
+    return this.visualVisible;
+  }
+
   /**
    * Teleports this pooled ragdoll directly into the eliminated operator's exact metric pose,
    * wakes its 9 Havok bodies, and applies the killing-shot momentum in <0.3ms (zero allocations).
@@ -280,11 +617,11 @@ export class HumanoidRagdoll {
   public activate(opts: RagdollSpawnOptions): void {
     if (this.disposed) return;
     this.id = opts.id;
+    this.team = opts.team === 'defender' ? 'defender' : 'attacker';
     this.age = 0;
     this.active = true;
+    this.visualVisible = true;
 
-    const shared = getSharedRagdollResources(this.scene);
-    const palette = opts.team === 'defender' ? shared.defender : shared.attacker;
     const base = opts.footPosition;
     const cosY = Math.cos(opts.yawRad);
     const sinY = Math.sin(opts.yawRad);
@@ -294,8 +631,6 @@ export class HumanoidRagdoll {
     for (let i = 0; i < this.parts.length; i++) {
       const part = this.parts[i];
       const s = part.spec;
-      part.mesh.material =
-        s.matKind === 'torso' ? palette.torsoMat : s.matKind === 'head' ? palette.headMat : palette.limbMat;
       part.mesh.position.set(
         base.x + s.lx * cosY + s.lz * sinY,
         base.y + s.ly,
@@ -347,6 +682,7 @@ export class HumanoidRagdoll {
   public deactivate(): void {
     if (this.disposed) return;
     this.active = false;
+    this.visualVisible = false;
     this.age = 0;
     const plugin = this.getPlugin();
     this.scratchQuat.set(0, 0, 0, 1);
@@ -379,9 +715,8 @@ export class HumanoidRagdoll {
 
   public setMeshesVisible(visible: boolean): void {
     if (this.disposed || !this.active) return;
-    for (let i = 0; i < this.parts.length; i++) {
-      this.parts[i].mesh.setEnabled(visible);
-    }
+    this.visualVisible = visible;
+    flushRagdollThinInstances(this.scene);
   }
 
   public getHeadPosition(): Vector3 {
@@ -429,6 +764,9 @@ export class HumanoidRagdoll {
     if (this.disposed) return;
     this.disposed = true;
     this.active = false;
+    this.visualVisible = false;
+    const shared = SHARED_RAGDOLL_RES.get(this.scene);
+    shared?.instances.delete(this);
     for (const c of this.constraints) c.dispose();
     for (const p of this.parts) {
       p.agg.dispose();
@@ -436,5 +774,6 @@ export class HumanoidRagdoll {
     }
     this.constraints.length = 0;
     this.parts.length = 0;
+    flushRagdollThinInstances(this.scene);
   }
 }

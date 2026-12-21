@@ -159,8 +159,11 @@ export class FpsController {
   private promptText: string | null = null;
   private lastPlayerPitchDeltaDeg = 0;
   private inputEnabled = true;
+  private downedCamera = false;
+  private downedAlpha = 0;
 
   // Pre-allocated zero-GC scratch vectors/quaternions
+  private readonly tmpNetPos = new Vector3();
   private readonly tmpForward = new Vector3();
   private readonly tmpRight = new Vector3();
   private readonly tmpMove = new Vector3();
@@ -278,6 +281,30 @@ export class FpsController {
     }
   }
 
+  public setDownedCamera(downed: boolean): void {
+    this.downedCamera = downed;
+    if (!downed) {
+      this.downedAlpha = 0;
+    }
+  }
+
+  /**
+   * Applies authoritative P2P Host reconciliation position correction onto the
+   * Havok PhysicsCharacterController (snap for large divergence, smooth blend for jitter).
+   */
+  public applyNetworkCorrection(dx: number, dy: number, dz: number, snap: boolean): void {
+    if (this.activeRappel || this.isVaulting) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) return;
+    // ClientPredictionBuffer.reconcile() already applies smooth 0.35x damping for minor drift & 1.0x for snaps
+    const cur = this.characterController.getPosition();
+    this.tmpNetPos.set(cur.x + dx, cur.y + dy, cur.z + dz);
+    this.characterController.setPosition(this.tmpNetPos);
+    if (snap) {
+      this.characterController.setVelocity(Vector3.Zero());
+    }
+    this.updateCameraTransform(0.016);
+  }
+
   public setVaultZones(zones: VaultZone[]): void {
     this.vaultZones = zones;
   }
@@ -330,6 +357,8 @@ export class FpsController {
     this.rappelInvertAlpha = 0;
     this.rappelSwinging = false;
     this.isVaulting = false;
+    this.downedCamera = false;
+    this.downedAlpha = 0;
     this.stance = 'standing';
     this.applyCapsuleStance('standing', false);
     this.currentEyeHeight = STANCE_SPECS.standing.eyeOffset;
@@ -954,7 +983,14 @@ export class FpsController {
   }
 
   private updateCameraTransform(dt: number): void {
-    const targetEye = STANCE_SPECS[this.stance].eyeOffset;
+    const downedTarget = this.downedCamera ? 1 : 0;
+    this.downedAlpha += (downedTarget - this.downedAlpha) * Math.min(1, 7.5 * dt);
+    if (!this.downedCamera && this.downedAlpha < 0.002) {
+      this.downedAlpha = 0;
+    }
+
+    const standEye = STANCE_SPECS[this.stance].eyeOffset;
+    const targetEye = standEye + (0.42 - standEye) * this.downedAlpha;
     const stanceRate = 1 / Math.max(0.08, this.crouchTransitionDuration);
     this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, stanceRate * 2.8 * dt);
 
@@ -1009,11 +1045,12 @@ export class FpsController {
     const totalYaw = this.yawRad + this.recoilYawRad + this.shakeYawRad;
     const totalPitch = Math.max(
       -MAX_PITCH,
-      Math.min(MAX_PITCH, this.pitchRad + this.recoilPitchRad + this.shakePitchRad),
+      Math.min(MAX_PITCH, this.pitchRad + this.recoilPitchRad + this.shakePitchRad + this.downedAlpha * 0.18),
     );
     this.currentRollRad =
       (effectiveLeanDist / LEAN_LATERAL_M) * LEAN_ROLL_RAD +
       this.rappelInvertAlpha * Math.PI +
+      this.downedAlpha * 0.26 +
       this.shakeRollRad;
 
     Quaternion.RotationAxisToRef(AXIS_Y, totalYaw, this.qYaw);

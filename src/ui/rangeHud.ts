@@ -27,8 +27,13 @@ import {
 import type { GadgetHudSnapshot } from '../gadgets/gadgetSystem';
 import type { IntelHudSnapshot } from '../intel/droneAndCameras';
 import type { KillcamPlaybackSnapshot } from '../match/killcam';
-import type { MatchHudSnapshot } from '../match/roundManager';
+import type { GameMode, MatchHudSnapshot } from '../match/roundManager';
 import { ALL_MAP_IDS, MAP_CATALOG, type MapId } from '../maps/mapTypes';
+import type {
+  P2pLobbyConfig,
+  P2pSessionSnapshot,
+  P2pTransportMode,
+} from '../net/p2pSession';
 
 export interface RangeHudCallbacks {
   onRequestLock: () => void;
@@ -47,9 +52,16 @@ export interface RangeHudCallbacks {
   ) => void;
   onConfirmOperatorReady?: () => void;
   onStartBombMatch?: () => void;
+  onStartGameMode?: (mode: GameMode) => void;
   onReturnToSandbox?: () => void;
   onSelectCameraId?: (camId: string) => void;
   onSelectMap?: (mapId: MapId, sitePairIndex?: number) => void;
+  onP2pCreateRoom?: (transport: P2pTransportMode) => void;
+  onP2pJoinRoom?: (roomCode: string, transport: P2pTransportMode) => void;
+  onP2pLeaveRoom?: () => void;
+  onP2pToggleTeam?: () => void;
+  onP2pUpdateConfig?: (patch: Partial<P2pLobbyConfig>) => void;
+  onP2pLaunchMatch?: () => void;
 }
 
 export interface M4HudFrameData {
@@ -90,7 +102,14 @@ export class RangeHud {
   private dummyArmorHp: 100 | 110 | 125 = 110;
   private drawerOpen = false;
   private opSelectOpen = false;
+  private p2pLobbyOpen = false;
   private suppressEngageHint = false;
+  private p2pTransport: P2pTransportMode =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+      ? 'local_webrtc'
+      : 'nostr';
+  private p2pSnap: P2pSessionSnapshot | null = null;
 
   private selectedOperatorId: OperatorId = 'vulcan';
   private selectedPrimaryId: WeaponId = 'm4_cqb';
@@ -130,7 +149,7 @@ export class RangeHud {
   private gadgetsEl!: HTMLElement;
   private statusBannerEl!: HTMLElement;
 
-  // M4 HUD elements
+  // M4/M6 HUD elements
   private matchBarEl!: HTMLElement;
   private compassEl!: HTMLElement;
   private compassHeadingEl!: HTMLElement;
@@ -146,6 +165,8 @@ export class RangeHud {
   private fxBioEl!: HTMLElement;
   private fxBioHudEl!: HTMLElement;
   private fxBioPingsEl!: HTMLElement;
+  private fxDamageRingEl!: HTMLElement;
+  private fxLowHpEl!: HTMLElement;
   private pingsLayerEl!: HTMLElement;
   private intelOverlayEl!: HTMLElement;
   private intelHeaderEl!: HTMLElement;
@@ -159,12 +180,17 @@ export class RangeHud {
   private killcamMainEl!: HTMLElement;
   private killcamSubEl!: HTMLElement;
   private killcamFillEl!: HTMLElement;
+  private eliminatedBannerEl!: HTMLElement;
+  private eliminatedTitleEl!: HTMLElement;
+  private eliminatedSubEl!: HTMLElement;
 
-  // M4 Modal elements
+  // M4/M6 Modal elements
   private opSelectBackdropEl!: HTMLElement;
   private opSelectPanelEl!: HTMLElement;
   private matchEventBackdropEl!: HTMLElement;
   private matchEventPanelEl!: HTMLElement;
+  private p2pBackdropEl!: HTMLElement;
+  private p2pPanelEl!: HTMLElement;
 
   // Memoization keys for zero DOM churn
   private lastGadgetsMarkup = '';
@@ -179,6 +205,7 @@ export class RangeHud {
 
   private hitmarkerTimer = 0;
   private hitReadoutTimer = 0;
+  private damageIndicatorTimer = 0;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(
@@ -198,14 +225,22 @@ export class RangeHud {
     this.mountModals();
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
+      // Never intercept typing inside P2P room code input box!
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        if (e.code === 'Escape' && this.p2pLobbyOpen) {
+          this.setP2pLobbyOpen(false);
+        }
+        return;
+      }
+
       if (e.code === 'Tab') {
         e.preventDefault();
         if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') {
           return;
         }
-        if (this.opSelectOpen) {
-          this.setOperatorSelectOpen(false);
-        }
+        if (this.opSelectOpen) this.setOperatorSelectOpen(false);
+        if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         this.setDrawerOpen(!this.drawerOpen);
       } else if (e.code === 'KeyO' && !e.repeat) {
         const inActiveMatchRound =
@@ -214,9 +249,16 @@ export class RangeHud {
           this.latestMatchSnap.phase !== 'operator_select';
         if (inActiveMatchRound) return;
         if (this.drawerOpen) this.setDrawerOpen(false);
+        if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         this.setOperatorSelectOpen(!this.opSelectOpen);
+      } else if (e.code === 'KeyL' && !e.repeat) {
+        if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') return;
+        if (this.drawerOpen) this.setDrawerOpen(false);
+        if (this.opSelectOpen) this.setOperatorSelectOpen(false);
+        this.setP2pLobbyOpen(!this.p2pLobbyOpen);
       } else if (e.code === 'Escape') {
         if (this.drawerOpen) this.setDrawerOpen(false);
+        else if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         else if (this.opSelectOpen && this.latestMatchSnap?.phase !== 'operator_select') {
           this.setOperatorSelectOpen(false);
         }
@@ -286,6 +328,8 @@ export class RangeHud {
       </div>
 
       <div class="hud-pings-layer" id="hud-pings-layer"></div>
+      <div class="fx-low-hp-vignette" id="hud-fx-low-hp"></div>
+      <div class="fx-damage-ring" id="hud-fx-damage-ring"><div class="fx-damage-arc"></div></div>
       <div class="fx-flash-overlay" id="hud-fx-flash"></div>
       <div class="fx-concuss-overlay" id="hud-fx-concuss"></div>
       <div class="fx-bioscanner-overlay" id="hud-fx-bio">
@@ -321,6 +365,11 @@ export class RangeHud {
           <div class="kc-sub" id="hud-killcam-sub">HEADSHOT · 15.0M · ROUND WIN</div>
           <div class="kc-track"><div class="kc-fill" id="hud-killcam-fill"></div></div>
         </div>
+      </div>
+
+      <div class="hud-eliminated-banner" id="hud-eliminated-banner">
+        <div class="elim-title" id="hud-elim-title">ELIMINATED</div>
+        <div class="elim-sub" id="hud-elim-sub">SPECTATING // PRESS [7] DRONE OR [8] CAMS</div>
       </div>
     `;
 
@@ -362,6 +411,8 @@ export class RangeHud {
     this.fxBioEl = document.getElementById('hud-fx-bio')!;
     this.fxBioHudEl = document.getElementById('hud-fx-bio-label')!;
     this.fxBioPingsEl = document.getElementById('hud-fx-bio-pings')!;
+    this.fxDamageRingEl = document.getElementById('hud-fx-damage-ring')!;
+    this.fxLowHpEl = document.getElementById('hud-fx-low-hp')!;
     this.pingsLayerEl = document.getElementById('hud-pings-layer')!;
     this.intelOverlayEl = document.getElementById('hud-intel-overlay')!;
     this.intelHeaderEl = document.getElementById('hud-intel-header')!;
@@ -382,16 +433,22 @@ export class RangeHud {
     this.killcamMainEl = document.getElementById('hud-killcam-main')!;
     this.killcamSubEl = document.getElementById('hud-killcam-sub')!;
     this.killcamFillEl = document.getElementById('hud-killcam-fill')!;
+    this.eliminatedBannerEl = document.getElementById('hud-eliminated-banner')!;
+    this.eliminatedTitleEl = document.getElementById('hud-elim-title')!;
+    this.eliminatedSubEl = document.getElementById('hud-elim-sub')!;
   }
 
   private mountModals(): void {
     this.uiRoot.innerHTML = `
-      <div class="lock-hint" id="ui-lock-hint">CLICK VIEWPORT TO ENGAGE · [O] OPERATORS · [TAB] LOADOUT &amp; 5V5 BOMB</div>
+      <div class="lock-hint" id="ui-lock-hint">CLICK VIEWPORT TO ENGAGE · [O] OPERATORS · [L] P2P LOBBY · [TAB] LOADOUT &amp; MODES</div>
       <div class="drawer-backdrop" id="ui-drawer-backdrop">
         <div class="drawer-panel" id="ui-drawer-panel"></div>
       </div>
       <div class="modal-backdrop" id="ui-opselect-backdrop">
         <div class="opselect-panel" id="ui-opselect-panel"></div>
+      </div>
+      <div class="modal-backdrop" id="ui-p2p-backdrop">
+        <div class="p2p-lobby-panel" id="ui-p2p-panel"></div>
       </div>
       <div class="modal-backdrop" id="ui-match-event-backdrop">
         <div class="match-event-panel" id="ui-match-event-panel"></div>
@@ -402,6 +459,8 @@ export class RangeHud {
     this.drawerBackdropEl = document.getElementById('ui-drawer-backdrop')!;
     this.opSelectBackdropEl = document.getElementById('ui-opselect-backdrop')!;
     this.opSelectPanelEl = document.getElementById('ui-opselect-panel')!;
+    this.p2pBackdropEl = document.getElementById('ui-p2p-backdrop')!;
+    this.p2pPanelEl = document.getElementById('ui-p2p-panel')!;
     this.matchEventBackdropEl = document.getElementById('ui-match-event-backdrop')!;
     this.matchEventPanelEl = document.getElementById('ui-match-event-panel')!;
 
@@ -413,6 +472,7 @@ export class RangeHud {
 
     this.renderDrawerContents();
     this.renderOperatorSelectContents();
+    this.renderP2pLobbyContents();
   }
 
   public syncLoadout(loadout: WeaponLoadout): void {
@@ -427,8 +487,24 @@ export class RangeHud {
     this.selectedPrimaryId = sel.primaryLoadout.weaponId;
     this.selectedPrimaryLoadout = { ...sel.primaryLoadout };
     this.selectedSecondaryGadgetId = sel.secondaryGadget;
+    const op = OPERATORS[sel.operatorId];
+    const chipMarkup =
+      `<span class="op-badge ${op.team}">${op.callsign}</span>` +
+      `<span>${op.armor}A/${op.speed}S · ${op.roleTitle.toUpperCase()}</span>`;
+    if (this.opChipRowEl && chipMarkup !== this.lastOpChipMarkup) {
+      this.lastOpChipMarkup = chipMarkup;
+      this.opChipRowEl.innerHTML = chipMarkup;
+    }
     if (this.opSelectOpen) {
       this.renderOperatorSelectContents();
+    }
+  }
+
+  public syncP2pSnapshot(snap: P2pSessionSnapshot): void {
+    this.p2pSnap = snap;
+    this.p2pTransport = snap.transport;
+    if (this.p2pLobbyOpen) {
+      this.renderP2pLobbyContents();
     }
   }
 
@@ -452,20 +528,207 @@ export class RangeHud {
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
+  public setP2pLobbyOpen(open: boolean): void {
+    this.p2pLobbyOpen = open;
+    this.p2pBackdropEl.classList.toggle('open', open);
+    if (open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.renderP2pLobbyContents();
+    }
+    this.callbacks.onDrawerToggle(this.isAnyModalOpen());
+  }
+
   public isDrawerOpen(): boolean {
-    return this.drawerOpen || this.opSelectOpen;
+    return this.drawerOpen || this.opSelectOpen || this.p2pLobbyOpen;
   }
 
   public isAnyModalOpen(): boolean {
     return (
       this.drawerOpen ||
       this.opSelectOpen ||
+      this.p2pLobbyOpen ||
       this.matchEventBackdropEl.classList.contains('open')
     );
   }
 
   public setSuppressEngageHint(suppress: boolean): void {
     this.suppressEngageHint = suppress;
+  }
+
+  public flashIncomingDamage(relativeAngleRad: number): void {
+    this.damageIndicatorTimer = 0.72;
+    const deg = Math.round((relativeAngleRad * 180) / Math.PI);
+    this.fxDamageRingEl.style.transform = `rotate(${deg}deg)`;
+    this.fxDamageRingEl.style.opacity = '1';
+  }
+
+  private renderP2pLobbyContents(): void {
+    const s = this.p2pSnap;
+    const connected = Boolean(s?.connected);
+    const isHost = Boolean(s?.isHost);
+    const cfg = s?.config ?? {
+      mapId: this.currentMapId === 'firing_range' ? 'suburban_compound' : this.currentMapId,
+      sitePairIndex: 0,
+      mode: 'bomb_5v5' as GameMode,
+      fillWithBots: true,
+    };
+    const members = s?.members ?? [];
+
+    const transportButtons = `
+      <button class="tac-btn compact ${this.p2pTransport === 'nostr' ? 'active' : ''}" data-p2p-transport="nostr" ${connected ? 'disabled' : ''}>PUBLIC WEBRTC (NOSTR)</button>
+      <button class="tac-btn compact ${this.p2pTransport === 'local_webrtc' ? 'active' : ''}" data-p2p-transport="local_webrtc" ${connected ? 'disabled' : ''}>LOCAL WEBRTC (LAN/TABS)</button>
+    `;
+
+    const cqbMaps: MapId[] = ['suburban_compound', 'embassy_vault', 'mountain_chalet', 'firing_range'];
+    const mapChips = cqbMaps
+      .map(
+        (mid) =>
+          `<button class="tac-btn compact ${cfg.mapId === mid ? 'active' : ''}" data-p2p-map="${mid}" ${connected && !isHost ? 'disabled' : ''}>${MAP_CATALOG[mid].name}</button>`,
+      )
+      .join('');
+
+    const modeChips = (
+      [
+        ['bomb_5v5', '5V5 BOMB'],
+        ['tdm', 'TEAM DEATHMATCH'],
+        ['training_grounds', 'TRAINING GROUNDS'],
+      ] as const
+    )
+      .map(
+        ([modeId, label]) =>
+          `<button class="tac-btn compact ${cfg.mode === modeId ? 'active' : ''}" data-p2p-mode="${modeId}" ${connected && !isHost ? 'disabled' : ''}>${label}</button>`,
+      )
+      .join('');
+
+    const peerRows =
+      members.length > 0
+        ? members
+            .map((m) => {
+              const isMe = m.peerId === s?.localPeerId;
+              return `
+                <div class="p2p-peer-row ${m.team === 'attacker' ? 'atk' : 'def'}">
+                  <div><strong>${m.callsign}</strong> ${isMe ? '(YOU)' : ''} · ${m.isHost ? 'HOST' : 'PEER'}</div>
+                  <div style="color:${m.team === 'attacker' ? 'var(--accent-atk)' : 'var(--accent-def)'};font-weight:700">${m.team.toUpperCase()}</div>
+                  <div>${m.operatorId.toUpperCase()}</div>
+                  <div class="p2p-rtt">${isMe ? 'LOCAL' : `${m.rttMs} ms`}</div>
+                </div>
+              `;
+            })
+            .join('')
+        : `<div style="font-size:11px;color:var(--text-muted);padding:10px 0;">No peers in lobby yet. Create a shareable room code or join a friend's code.</div>`;
+
+    this.p2pPanelEl.innerHTML = `
+      <div class="p2p-lobby-header">
+        <h2>SERVERLESS WEBRTC P2P LOBBY // HOST-AUTHORITATIVE LAG-COMP</h2>
+        <button class="tac-btn active" id="ui-p2p-close">CLOSE [L]</button>
+      </div>
+      <div class="p2p-status-pill ${connected ? 'connected' : ''}">
+        ${s?.statusMessage ?? 'OFFLINE — CREATE OR JOIN A ROOM CODE'}
+        ${connected ? ` · RTC: ${s!.webrtcConnectionsOpen} · DC: ${s!.dataChannelsOpen} · TX/RX: ${s!.packetsSent}/${s!.packetsReceived}` : ''}
+      </div>
+      <div class="p2p-lobby-grid">
+        <div class="p2p-card">
+          <div class="section-label">1. ROOM CODE &amp; SIGNALING TRANSPORT</div>
+          <div class="chip-row">${transportButtons}</div>
+          ${
+            connected && s?.roomCode
+              ? `
+                <div class="p2p-code-box">
+                  <div>
+                    <div style="font-size:10px;color:var(--text-muted);letter-spacing:0.12em;">SHAREABLE ROOM CODE</div>
+                    <div class="p2p-code-value" id="ui-p2p-room-code">${s.roomCode}</div>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="tac-btn compact" id="ui-p2p-copy">COPY</button>
+                    <button class="tac-btn compact" id="ui-p2p-leave">LEAVE</button>
+                  </div>
+                </div>
+              `
+              : `
+                <button class="op-ready-btn" id="ui-p2p-create">CREATE P2P ROOM CODE</button>
+                <div class="p2p-input-row">
+                  <input class="p2p-input" id="ui-p2p-join-input" placeholder="STRK-XXXX" maxlength="9" />
+                  <button class="tac-btn active" id="ui-p2p-join-btn">JOIN ROOM</button>
+                </div>
+              `
+          }
+
+          <div class="section-label" style="margin-top:4px;">2. MATCH CONFIGURATION</div>
+          <div class="chip-row">${modeChips}</div>
+          <div class="chip-row">${mapChips}</div>
+          <div class="setting-row">
+            <span>Fill Remaining 5v5 Slots with Tactical AI Bots</span>
+            <input type="checkbox" id="ui-p2p-fillbots" ${cfg.fillWithBots ? 'checked' : ''} ${connected && !isHost ? 'disabled' : ''} />
+          </div>
+        </div>
+
+        <div class="p2p-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div class="section-label" style="margin:0;">CONNECTED SQUAD (${members.length} / 10)</div>
+            ${connected ? `<button class="tac-btn compact" id="ui-p2p-swap-side">SWITCH SIDE (ATK/DEF)</button>` : ''}
+          </div>
+          <div class="p2p-peer-list">${peerRows}</div>
+          <div style="font-size:10px;color:var(--text-muted);line-height:1.45;margin-top:auto;">
+            NETCODE: 20 Hz Unreliable WebRTC State Channel + Reliable Events · Client Prediction &amp; Reconciliation · 85 ms Entity Interpolation · Host Hit-Rewind Capped at 250 ms.
+          </div>
+          ${
+            connected && isHost
+              ? `<button class="op-ready-btn" id="ui-p2p-launch">LAUNCH P2P MATCH (${MAP_CATALOG[cfg.mapId].name})</button>`
+              : connected
+                ? `<div class="p2p-status-pill">WAITING FOR HOST TO LAUNCH MATCH...</div>`
+                : ''
+          }
+        </div>
+      </div>
+    `;
+
+    this.p2pPanelEl.querySelector('#ui-p2p-close')?.addEventListener('click', () => {
+      this.setP2pLobbyOpen(false);
+    });
+    this.p2pPanelEl.querySelectorAll<HTMLButtonElement>('[data-p2p-transport]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.p2pTransport = btn.dataset.p2pTransport as P2pTransportMode;
+        this.renderP2pLobbyContents();
+      });
+    });
+    this.p2pPanelEl.querySelector('#ui-p2p-create')?.addEventListener('click', () => {
+      this.callbacks.onP2pCreateRoom?.(this.p2pTransport);
+    });
+    this.p2pPanelEl.querySelector('#ui-p2p-join-btn')?.addEventListener('click', () => {
+      const inp = this.p2pPanelEl.querySelector<HTMLInputElement>('#ui-p2p-join-input');
+      const code = inp?.value.trim() ?? '';
+      if (code.length >= 4) {
+        this.callbacks.onP2pJoinRoom?.(code, this.p2pTransport);
+      }
+    });
+    this.p2pPanelEl.querySelector('#ui-p2p-copy')?.addEventListener('click', () => {
+      if (s?.roomCode && navigator.clipboard) {
+        void navigator.clipboard.writeText(s.roomCode).catch(() => {});
+      }
+    });
+    this.p2pPanelEl.querySelector('#ui-p2p-leave')?.addEventListener('click', () => {
+      this.callbacks.onP2pLeaveRoom?.();
+    });
+    this.p2pPanelEl.querySelector('#ui-p2p-swap-side')?.addEventListener('click', () => {
+      this.callbacks.onP2pToggleTeam?.();
+    });
+    this.p2pPanelEl.querySelectorAll<HTMLButtonElement>('[data-p2p-map]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onP2pUpdateConfig?.({ mapId: btn.dataset.p2pMap as MapId, sitePairIndex: 0 });
+      });
+    });
+    this.p2pPanelEl.querySelectorAll<HTMLButtonElement>('[data-p2p-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onP2pUpdateConfig?.({ mode: btn.dataset.p2pMode as GameMode });
+      });
+    });
+    this.p2pPanelEl.querySelector<HTMLInputElement>('#ui-p2p-fillbots')?.addEventListener('change', (e) => {
+      this.callbacks.onP2pUpdateConfig?.({ fillWithBots: (e.target as HTMLInputElement).checked });
+    });
+    this.p2pPanelEl.querySelector('#ui-p2p-launch')?.addEventListener('click', () => {
+      this.setP2pLobbyOpen(false);
+      this.callbacks.onP2pLaunchMatch?.();
+    });
   }
 
   private renderOperatorSelectContents(): void {
@@ -536,9 +799,16 @@ export class RangeHud {
       ? `ROUND ${this.latestMatchSnap!.roundNumber} // SELECT ${lockedTeam!.toUpperCase()} OPERATOR (<span id="ui-opselect-timer">${Math.ceil(this.latestMatchSnap!.phaseTimeRemainingSec)}s</span>)`
       : 'OPERATOR ROSTER (12) — ATTACKERS & DEFENDERS';
 
-    const readyText = isMatchLock
-      ? `LOCK IN ${selOp.callsign} & START PREP PHASE`
-      : `DEPLOY AS ${selOp.callsign}`;
+    const isP2pClient = Boolean(this.p2pSnap?.connected && !this.p2pSnap.isHost);
+    const waitingForHost = Boolean(isMatchLock && isP2pClient && this.latestMatchSnap?.waitingForHostReady);
+
+    const readyText = waitingForHost
+      ? `LOCKED IN ${selOp.callsign} — WAITING FOR HOST`
+      : isMatchLock && isP2pClient
+        ? `LOCK IN ${selOp.callsign} (READY FOR HOST)`
+        : isMatchLock
+          ? `LOCK IN ${selOp.callsign} & START PREP PHASE`
+          : `DEPLOY AS ${selOp.callsign}`;
 
     this.opSelectPanelEl.innerHTML = `
       <div class="opselect-header">
@@ -579,7 +849,7 @@ export class RangeHud {
           <div class="section-label" style="margin-bottom:0;">SECONDARY GADGET</div>
           <div class="chip-row">${secGadgetChips}</div>
 
-          <button class="op-ready-btn" id="ui-op-ready-btn">${readyText}</button>
+          <button class="op-ready-btn" id="ui-op-ready-btn" ${waitingForHost ? 'disabled' : ''}>${readyText}</button>
         </div>
       </div>
     `;
@@ -670,10 +940,17 @@ export class RangeHud {
     });
 
     this.opSelectPanelEl.querySelector('#ui-op-ready-btn')?.addEventListener('click', () => {
-      this.setOperatorSelectOpen(false);
       if (isMatchLock) {
         this.callbacks.onConfirmOperatorReady?.();
+        if (isP2pClient) {
+          if (this.latestMatchSnap) {
+            this.latestMatchSnap = { ...this.latestMatchSnap, waitingForHostReady: true };
+          }
+          this.renderOperatorSelectContents();
+          return;
+        }
       }
+      this.setOperatorSelectOpen(false);
     });
   }
 
@@ -748,7 +1025,7 @@ export class RangeHud {
           <div class="setting-row"><span>Equipped Firearm</span><strong>${spec.name}</strong></div>
           <div class="setting-row"><span>Optic / Barrel / Grip</span><strong>${OPTICS[this.loadout.optic].name} · ${BARRELS[this.loadout.barrel].name} · ${GRIPS[this.loadout.grip].name}</strong></div>
           <div style="margin-top:14px;font-size:11px;color:var(--text-muted);line-height:1.5;">
-            Loadout and operator switching are locked while a 5v5 Bomb round is live. Choose your next operator and kit during the pre-round Operator Select phase.
+            Loadout and operator switching are locked while a ${this.latestMatchSnap?.mode === 'tdm' ? 'Team Deathmatch' : this.latestMatchSnap?.mode === 'training_grounds' ? 'Training Grounds' : '5v5 Bomb'} match is live. Choose your next operator and kit between rounds or in Firing Range.
           </div>
         </div>
       `
@@ -777,15 +1054,16 @@ export class RangeHud {
 
     panel.innerHTML = `
       <div class="drawer-header">
-        <h2>${inMatch ? 'TACTICAL SETTINGS &amp; MATCH STATUS' : 'LOADOUT &amp; TACTICAL SETTINGS'}</h2>
-        <div style="display:flex;gap:8px;">
-          ${!inMatch ? `<button class="tac-btn" id="ui-open-opselect">OPERATORS [O]</button>` : ''}
+        <h2 style="white-space:nowrap;">${inMatch ? 'TACTICAL SETTINGS &amp; STATUS' : 'LOADOUT &amp; TACTICAL SETTINGS'}</h2>
+        <div style="display:flex;gap:5px;flex-wrap:nowrap;justify-content:flex-end;white-space:nowrap;">
+          ${!inMatch ? `<button class="tac-btn compact" id="ui-open-opselect">OPERATORS [O]</button>` : ''}
+          <button class="tac-btn compact" id="ui-open-p2p">P2P [L]</button>
           ${
             inMatch
-              ? `<button class="tac-btn" id="ui-return-sandbox">EXIT TO RANGE</button>`
-              : `<button class="tac-btn active" id="ui-launch-bomb">START 5V5 BOMB</button>`
+              ? `<button class="tac-btn compact" id="ui-return-sandbox">EXIT TO RANGE</button>`
+              : `<button class="tac-btn compact active" id="ui-launch-bomb">5V5 BOMB</button><button class="tac-btn compact" id="ui-launch-tdm">TDM</button><button class="tac-btn compact" id="ui-launch-training">TRAINING</button>`
           }
-          <button class="tac-btn active" id="ui-close-drawer">RESUME [TAB]</button>
+          <button class="tac-btn compact active" id="ui-close-drawer">RESUME [TAB]</button>
         </div>
       </div>
       <div class="drawer-grid">
@@ -853,9 +1131,22 @@ export class RangeHud {
       this.setDrawerOpen(false);
       this.setOperatorSelectOpen(true);
     });
+    panel.querySelector('#ui-open-p2p')?.addEventListener('click', () => {
+      this.setDrawerOpen(false);
+      this.setP2pLobbyOpen(true);
+    });
     panel.querySelector('#ui-launch-bomb')?.addEventListener('click', () => {
       this.setDrawerOpen(false);
-      this.callbacks.onStartBombMatch?.();
+      if (this.callbacks.onStartGameMode) this.callbacks.onStartGameMode('bomb_5v5');
+      else this.callbacks.onStartBombMatch?.();
+    });
+    panel.querySelector('#ui-launch-tdm')?.addEventListener('click', () => {
+      this.setDrawerOpen(false);
+      this.callbacks.onStartGameMode?.('tdm');
+    });
+    panel.querySelector('#ui-launch-training')?.addEventListener('click', () => {
+      this.setDrawerOpen(false);
+      this.callbacks.onStartGameMode?.('training_grounds');
     });
     panel.querySelector('#ui-return-sandbox')?.addEventListener('click', () => {
       this.setDrawerOpen(false);
@@ -1016,24 +1307,59 @@ export class RangeHud {
   ): void {
     const camMode = m4?.intel.mode ?? 'fps';
     const isFpsView = camMode === 'fps';
+    const localDeadInMatch = Boolean(
+      m4 &&
+        m4.match.mode !== 'sandbox' &&
+        m4.match.roster.find((r) => r.isLocalPlayer)?.alive === false,
+    );
+    const liveFpsHud = isFpsView && !localDeadInMatch;
 
-    // Hide crosshair & FPS corner panels while piloting Drone, viewing CCTV, watching Killcam, or extending AEGIS shield
+    // Hide crosshair & FPS corner panels while piloting Drone, viewing CCTV, watching Killcam, eliminated, or extending AEGIS shield
     const gapPx = Math.round(7 + weaponSnap.spreadRad * 340);
     this.crosshairEl.style.setProperty('--gap', `${gapPx}px`);
-    const hideCrosshair = !isFpsView || Boolean(m4?.gadgets.shieldExtended);
+    const hideCrosshair = !liveFpsHud || Boolean(m4?.gadgets.shieldExtended);
     this.crosshairEl.style.opacity = hideCrosshair
       ? '0'
       : String(Math.max(0, 1 - weaponSnap.adsAlpha * 2.2));
-    this.stanceBoxEl.style.display = isFpsView ? '' : 'none';
-    this.weaponBoxEl.style.display = isFpsView ? '' : 'none';
-    this.gadgetsEl.style.display = isFpsView ? '' : 'none';
-    this.compassEl.style.display = isFpsView ? '' : 'none';
+    this.stanceBoxEl.style.display = liveFpsHud ? '' : 'none';
+    this.weaponBoxEl.style.display = liveFpsHud ? '' : 'none';
+    this.gadgetsEl.style.display = liveFpsHud ? '' : 'none';
+    this.compassEl.style.display = liveFpsHud ? '' : 'none';
 
-    if (!isFpsView || this.isAnyModalOpen()) {
+    const showEliminatedBanner = Boolean(
+      localDeadInMatch &&
+        isFpsView &&
+        m4 &&
+        m4.match.phase !== 'round_end_killcam' &&
+        m4.match.phase !== 'match_victory' &&
+        m4.match.phase !== 'side_swap' &&
+        m4.match.phase !== 'operator_select',
+    );
+    this.eliminatedBannerEl.classList.toggle('active', showEliminatedBanner);
+    if (showEliminatedBanner && m4) {
+      this.eliminatedTitleEl.textContent = m4.match.lastLocalKillerCallsign
+        ? `ELIMINATED BY ${m4.match.lastLocalKillerCallsign}`
+        : 'OPERATOR ELIMINATED';
+      if (m4.match.mode === 'tdm') {
+        this.eliminatedSubEl.textContent = `TEAM DEATHMATCH // RESPAWNING IN ${Math.max(0.1, m4.match.localRespawnTimerSec).toFixed(1)}S`;
+      } else if (m4.match.mode === 'training_grounds') {
+        this.eliminatedSubEl.textContent = 'TRAINING GROUNDS // OPERATOR DOWN';
+      } else {
+        this.eliminatedSubEl.textContent =
+          m4.match.localPlayerTeam === 'attacker'
+            ? 'SPECTATING // PRESS [7] FOR RECON DRONE'
+            : 'SPECTATING // PRESS [8] FOR CCTV CAMERAS';
+      }
+    }
+
+    if (!liveFpsHud || this.isAnyModalOpen()) {
       this.hitmarkerTimer = 0;
       this.hitReadoutTimer = 0;
+      this.damageIndicatorTimer = 0;
       this.hitmarkerEl.classList.remove('active');
       this.hitReadoutEl.classList.remove('visible');
+      this.fxDamageRingEl.style.opacity = '0';
+      this.fxLowHpEl.style.opacity = '0';
     } else {
       if (this.hitmarkerTimer > 0) {
         this.hitmarkerTimer -= dt;
@@ -1042,6 +1368,12 @@ export class RangeHud {
       if (this.hitReadoutTimer > 0) {
         this.hitReadoutTimer -= dt;
         if (this.hitReadoutTimer <= 0) this.hitReadoutEl.classList.remove('visible');
+      }
+      if (this.damageIndicatorTimer > 0) {
+        this.damageIndicatorTimer = Math.max(0, this.damageIndicatorTimer - dt);
+        this.fxDamageRingEl.style.opacity = String(
+          Number(Math.min(1, this.damageIndicatorTimer / 0.55).toFixed(2)),
+        );
       }
     }
 
@@ -1079,6 +1411,9 @@ export class RangeHud {
       this.hpFillEl.style.width = `${pct}%`;
       this.hpFillEl.classList.toggle('overheal', hp > maxHp);
       this.hpFillEl.classList.toggle('low', hp <= 35);
+      if (liveFpsHud && !this.isAnyModalOpen()) {
+        this.fxLowHpEl.style.opacity = hp > 0 && hp <= 35 ? '0.85' : '0';
+      }
 
       const chipMarkup =
         `<span class="op-badge ${op.team}">${op.callsign}</span>` +
@@ -1089,17 +1424,23 @@ export class RangeHud {
       }
 
       const mapTitle = m4.mapName ?? MAP_CATALOG[this.currentMapId].name;
+      const modeTag =
+        m4.match.mode === 'tdm'
+          ? 'TDM'
+          : m4.match.mode === 'training_grounds'
+            ? 'TRAINING GROUNDS'
+            : `R${m4.match.roundNumber}`;
       this.topLeftTitleEl.textContent =
         m4.match.mode === 'sandbox'
           ? `SUPERSTRIKE // ${mapTitle}`
-          : `SUPERSTRIKE // ${mapTitle} · R${m4.match.roundNumber}`;
+          : `SUPERSTRIKE // ${mapTitle} · ${modeTag}`;
 
       this.topLeftSubEl.textContent =
         m4.match.mode === 'sandbox'
-          ? 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [7] Drone · [8] Cams · [O] Ops · [TAB] Loadout'
+          ? 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [7] Drone · [8] Cams · [L] P2P · [TAB] Loadout'
           : op.team === 'attacker'
-            ? 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [7] Drone · [B] Ping · [TAB] Loadout'
-            : 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [F] Reinforce · [8] Cams · [TAB] Loadout';
+            ? 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [7] Drone · [B] Ping · [TAB] Settings'
+            : 'WASD · Q/E Lean · C/Z Stance · [3] Gadget · [G] Secondary · [F] Reinforce · [8] Cams · [TAB] Settings';
 
       // Compass & Room Callout
       this.compassHeadingEl.textContent = formatCompassHeading(fpsState.yawRad);
@@ -1125,20 +1466,26 @@ export class RangeHud {
           )
           .join('');
         const phaseTxt =
-          m4.match.phase === 'prep_phase'
-            ? `PREP · SITES: ${m4.intel.discoveredSites.length > 0 ? m4.intel.discoveredSites.join('/') : '??'}`
-            : m4.match.phase === 'post_plant'
-              ? `DEFUSER PLANTED · SITE ${m4.match.defuser.plantedSite ?? 'A'}`
-              : m4.match.phase.replace(/_/g, ' ').toUpperCase();
+          m4.match.mode === 'tdm'
+            ? `TDM · FIRST TO ${m4.match.tdmTargetKills}${m4.match.localRespawnTimerSec > 0 ? ` · RESPAWN ${m4.match.localRespawnTimerSec.toFixed(1)}S` : ''}`
+            : m4.match.mode === 'training_grounds'
+              ? `TRAINING · ${m4.match.hostilesRemaining} HOSTILES LEFT`
+              : m4.match.phase === 'prep_phase'
+                ? m4.match.localPlayerTeam === 'defender'
+                  ? 'PREP · FORTIFY SITES'
+                  : `PREP · SITES: ${m4.intel.discoveredSites.length > 0 ? m4.intel.discoveredSites.join('/') : '??'}`
+                : m4.match.phase === 'post_plant'
+                  ? `DEFUSER PLANTED · SITE ${m4.match.defuser.plantedSite ?? 'A'}`
+                  : m4.match.phase.replace(/_/g, ' ').toUpperCase();
         const urgent = m4.match.phase === 'post_plant' || m4.match.phaseTimeRemainingSec <= 15;
         const barMarkup =
           `<div class="match-pips">${atkPips}</div>` +
           `<div class="match-score atk">${m4.match.attackerScore}</div>` +
           `<div class="match-center-clock">` +
           `<div class="match-timer ${urgent ? 'urgent' : ''}">${formatClock(m4.match.phaseTimeRemainingSec)}</div>` +
-          `<div class="match-phase-lbl">R${m4.match.roundNumber} · ${phaseTxt}</div>` +
+          `<div class="match-phase-lbl">${m4.match.mode === 'bomb_5v5' ? `R${m4.match.roundNumber} · ` : ''}${phaseTxt}</div>` +
           `</div>` +
-          `<div class="match-score def">${m4.match.defenderScore}</div>` +
+          `<div class="match-score def">${m4.match.mode === 'training_grounds' ? m4.match.hostilesRemaining : m4.match.defenderScore}</div>` +
           `<div class="match-pips">${defPips}</div>`;
         if (barMarkup !== this.lastMatchBarMarkup) {
           this.lastMatchBarMarkup = barMarkup;
@@ -1190,7 +1537,7 @@ export class RangeHud {
       // Fullscreen FX Overlays (Flashbang, Concussion, PULSEWAVE Bio-Scanner)
       this.fxFlashEl.style.opacity = String(m4.gadgets.flashBlindAlpha);
       this.fxConcussEl.style.opacity = String(m4.gadgets.concussionAlpha);
-      const bioVisible = m4.gadgets.bioScannerActive && isFpsView;
+      const bioVisible = m4.gadgets.bioScannerActive && liveFpsHud;
       this.fxBioEl.classList.toggle('active', bioVisible);
       if (bioVisible) {
         this.fxBioHudEl.classList.toggle('jammed', m4.gadgets.bioScannerJammed);
@@ -1336,7 +1683,7 @@ export class RangeHud {
           ? m4.match.phase
           : null;
       const eventKey = eventPhase
-        ? `${eventPhase}_${m4.match.attackerScore}_${m4.match.defenderScore}_${m4.match.roundNumber}`
+        ? `${eventPhase}_${m4.match.mode}_${m4.match.attackerScore}_${m4.match.defenderScore}_${m4.match.hostilesRemaining}_${m4.match.roundNumber}`
         : '';
       const wasEventOpen = this.matchEventBackdropEl.classList.contains('open');
       const nextEventOpen = eventPhase !== null;
@@ -1382,25 +1729,58 @@ export class RangeHud {
           const histHtml = secondHalf
             ? `${firstHalf} <strong style="color:var(--accent-amber)">| HALFTIME SWAP |</strong> ${secondHalf}`
             : firstHalf;
+
+          const activeMode = m4.match.mode;
+          const resolvedWinner =
+            m4.match.matchWinner ??
+            (m4.match.defenderScore > m4.match.attackerScore ? 'defender' : 'attacker');
+          const isAtkWin = resolvedWinner === 'attacker';
+          let titleText = isAtkWin ? 'ATTACKER VICTORY' : 'DEFENDER VICTORY';
+          let titleColor = isAtkWin ? 'var(--accent-atk)' : 'var(--accent-def)';
+          let scoreBigHtml = `<span style="color:var(--accent-atk)">ATK ${m4.match.attackerScore}</span> - <span style="color:var(--accent-def)">${m4.match.defenderScore} DEF</span>`;
+          let rematchLabel = 'PLAY AGAIN (5V5 BOMB)';
+
+          if (activeMode === 'training_grounds') {
+            titleText = isAtkWin ? 'TRAINING GROUNDS // CLEARED' : 'TRAINING GROUNDS // OPERATOR DOWN';
+            titleColor = isAtkWin ? 'var(--accent-ok)' : 'var(--accent-danger)';
+            const totalHostiles = m4.match.roster.filter((r) => r.team === 'defender').length;
+            scoreBigHtml = `<span style="color:var(--accent-atk)">${m4.match.attackerScore} / ${totalHostiles} HOSTILES ELIMINATED</span> <span style="font-size:15px;color:var(--text-muted)">(${m4.match.hostilesRemaining} REMAINING)</span>`;
+            rematchLabel = 'PLAY AGAIN (TRAINING GROUNDS)';
+          } else if (activeMode === 'tdm') {
+            titleText = isAtkWin ? 'TDM // ATTACKER VICTORY' : 'TDM // DEFENDER VICTORY';
+            scoreBigHtml = `<span style="color:var(--accent-atk)">ATK ${m4.match.attackerScore} KILLS</span> - <span style="color:var(--accent-def)">${m4.match.defenderScore} DEF</span>`;
+            rematchLabel = 'PLAY AGAIN (TDM)';
+          }
+
+          const p2pConnected = Boolean(this.p2pSnap?.connected);
+          const p2pIsHost = Boolean(this.p2pSnap?.isHost);
+          const rematchBtnText = p2pConnected && !p2pIsHost ? 'WAITING FOR HOST REMATCH' : rematchLabel;
+          const rematchDisabledAttr = p2pConnected && !p2pIsHost ? 'disabled' : '';
+
           this.matchEventPanelEl.innerHTML = `
-            <h2 style="color:${m4.match.matchWinner === 'attacker' ? 'var(--accent-atk)' : 'var(--accent-def)'}">
-              ${(m4.match.matchWinner ?? 'attacker').toUpperCase()} VICTORY
-            </h2>
-            <div class="score-big"><span style="color:var(--accent-atk)">ATK ${m4.match.attackerScore}</span> - <span style="color:var(--accent-def)">${m4.match.defenderScore} DEF</span></div>
+            <h2 style="color:${titleColor}">${titleText}</h2>
+            <div class="score-big">${scoreBigHtml}</div>
             <p style="font-size:11px;color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${histHtml}</p>
             <table class="scoreboard-table">
               <thead><tr><th>SIDE</th><th>PLAYER</th><th>OPERATOR</th><th>K</th><th>D</th><th>A</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>
             <div style="display:flex;justify-content:center;gap:12px;">
-              <button class="tac-btn active" id="ui-victory-rematch">PLAY AGAIN (5V5 BOMB)</button>
+              <button class="tac-btn active" id="ui-victory-rematch" ${rematchDisabledAttr}>${rematchBtnText}</button>
               <button class="tac-btn" id="ui-victory-range">RETURN TO FIRING RANGE</button>
             </div>
           `;
           this.matchEventPanelEl.querySelector('#ui-victory-rematch')?.addEventListener('click', () => {
+            if (p2pConnected && !p2pIsHost) return;
             this.lastMatchEventKey = '';
             this.lastAutoOpSelectRound = -1;
-            this.callbacks.onStartBombMatch?.();
+            if (p2pConnected && p2pIsHost) {
+              this.callbacks.onP2pLaunchMatch?.();
+            } else if (this.callbacks.onStartGameMode) {
+              this.callbacks.onStartGameMode(activeMode);
+            } else {
+              this.callbacks.onStartBombMatch?.();
+            }
           });
           this.matchEventPanelEl.querySelector('#ui-victory-range')?.addEventListener('click', () => {
             this.lastMatchEventKey = '';
@@ -1414,8 +1794,8 @@ export class RangeHud {
     }
 
     // Contextual action prompt (Defuser Plant/Disarm > Defender Reinforce > AEGIS Shield > Vault/Rappel)
-    let promptText = fpsState.promptText;
-    if (m4 && isFpsView) {
+    let promptText = liveFpsHud ? fpsState.promptText : null;
+    if (m4 && liveFpsHud) {
       if (m4.match.canPlantNow) {
         promptText = `[HOLD F] PLANT DEFUSER AT BOMB SITE ${m4.match.inBombSiteId}`;
       } else if (m4.match.canDisarmNow) {
@@ -1426,7 +1806,7 @@ export class RangeHud {
         promptText = promptText ?? (m4.gadgets.shieldExtended ? '[F] COLLAPSE AEGIS SHIELD' : '[F] EXTEND AEGIS SHIELD');
       }
     }
-    if (promptText && isFpsView) {
+    if (promptText && liveFpsHud) {
       this.promptEl.textContent = promptText;
       this.promptEl.classList.add('visible');
     } else {
@@ -1465,7 +1845,7 @@ export class RangeHud {
           `<span class="gadget-pill ${sigCls}">[3] ${sig.signatureLabel} ${sigCountTxt}</span>` +
           `<span class="gadget-pill ${secCls}">[G] ${sig.secondaryLabel} x${sig.secondaryCharges}</span>` +
           `<span class="gadget-pill ${brCls}">[5] BREACH x${explosives.breachChargeCount}</span>` +
-          (sig.operatorId !== 'vulcan'
+          (this.currentMapId === 'firing_range' && sig.operatorId !== 'vulcan'
             ? `<span class="gadget-pill ${thCls}">[6] THERMITE x${explosives.thermiteCount}</span>`
             : '') +
           `<span class="gadget-pill">[7] DRONE</span>` +
@@ -1502,7 +1882,7 @@ export class RangeHud {
       const bannerText = explosives.isCookingFrag
         ? `COOKING FRAG · ${explosives.cookRemainingSec.toFixed(1)}s`
         : sig.statusToast ?? explosives.statusBanner ?? (m4.match.phase !== 'sandbox' ? m4.match.phaseBanner : null);
-      if (bannerText && isFpsView) {
+      if (bannerText && liveFpsHud && !this.isAnyModalOpen()) {
         this.statusBannerEl.textContent = bannerText;
         this.statusBannerEl.classList.add('visible');
       } else {

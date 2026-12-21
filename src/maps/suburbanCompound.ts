@@ -79,9 +79,9 @@ export function buildSuburbanCompoundMap(
   b.addDeco('lawn_strip_nw', -12.6, 0.0, -12.2, -2.2, 0.03, -10.24, grassMat);
   b.addDeco('lawn_strip_ne', 2.2, 0.0, -12.2, 12.6, 0.03, -10.24, grassMat);
   // Keep North Drone Vent at X = -8.04 completely unobstructed!
-  b.addDeco('shrub_n_1', -6.8, 0.0, -11.0, -3.2, 0.68, -10.28, hedgeMat);
-  b.addDeco('shrub_n_2', 3.2, 0.0, -11.0, 9.6, 0.68, -10.28, hedgeMat);
-  b.addDeco('shrub_n_3', -11.8, 0.0, -11.0, -9.2, 0.64, -10.28, hedgeMat);
+  b.addSolid('shrub_n_1', -6.8, 0.0, -11.0, -3.2, 0.72, -10.28, hedgeMat);
+  b.addSolid('shrub_n_2', 3.2, 0.0, -11.0, 9.6, 0.72, -10.28, hedgeMat);
+  b.addSolid('shrub_n_3', -11.8, 0.0, -11.0, -9.2, 0.68, -10.28, hedgeMat);
   b.addAlpinePineTree('sc_tree_nw', -16.8, 0.0, -13.8, 6.2, cedarMat, hedgeMat);
   b.addAlpinePineTree('sc_tree_ne', 16.8, 0.0, -13.8, 6.8, cedarMat, hedgeMat);
   b.addAlpinePineTree('sc_tree_sw', -17.2, 0.0, 14.5, 6.0, cedarMat, hedgeMat);
@@ -265,8 +265,8 @@ export function buildSuburbanCompoundMap(
       b.addDeco(`sc_corner_${cx}_${cz}`, cx - 0.14, 0.42, cz - 0.14, cx + 0.14, 6.24, cz + 0.14, creamTrimMat);
     }
   }
-  // Covered Front Porch Stoop, Twin Columns & Shingled Porch Canopy over Main Front Door
-  b.addDeco('sc_porch_stoop', -2.05, 0.0, -12.10, 2.05, 0.16, -10.24, slabMat);
+  // Covered Front Porch Stoop (solid walkable step so players & AI bots stand cleanly on top with zero boot clipping!), Twin Columns & Shingled Porch Canopy
+  b.addSolid('sc_porch_stoop', -2.05, 0.0, -12.10, 2.05, 0.16, -10.24, slabMat, 'concrete');
   b.addDeco('sc_porch_col_l', -1.88, 0.16, -11.96, -1.66, 2.66, -11.74, creamTrimMat);
   b.addDeco('sc_porch_col_r', 1.66, 0.16, -11.96, 1.88, 2.66, -11.74, creamTrimMat);
   b.addDeco('sc_porch_beam', -2.14, 2.62, -12.16, 2.14, 2.82, -10.24, creamTrimMat);
@@ -417,10 +417,10 @@ export function buildSuburbanCompoundMap(
   // Kitchen Island, Dining Table & Living Room Sofa (sculpted furniture — 0 extra draw calls!)
   b.addTacticalDeskOrTable('f1_kitchen_island', -9.4, 0, -3.0, -6.6, 0.96, -1.8, slabMat, woodFloorMat, 'z');
   b.addTacticalDeskOrTable('f1_dining_table', -8.2, 0, 4.4, -5.6, 0.82, 5.8, woodFloorMat, trimMat, 'z');
-  b.addVaultCover('f1_living_sofa', 6.8, 0, -3.2, 9.6, 0.86, -2.1, trimMat, 'z', 'furniture');
-  b.addDeco('f1_living_sofa_back', 6.8, 0.45, -2.28, 9.6, 1.06, -2.08, plasterMat);
-  b.addDeco('f1_living_sofa_arm_l', 6.76, 0.0, -3.22, 6.98, 0.72, -2.08, trimMat);
-  b.addDeco('f1_living_sofa_arm_r', 9.42, 0.0, -3.22, 9.64, 0.72, -2.08, trimMat);
+  b.addVaultCover('f1_living_sofa', 6.98, 0, -3.18, 9.42, 0.56, -2.30, trimMat, 'z', 'furniture');
+  b.addDeco('f1_living_sofa_back', 6.98, 0.02, -2.28, 9.42, 1.04, -2.06, plasterMat);
+  b.addDeco('f1_living_sofa_arm_l', 6.74, 0.0, -3.22, 6.96, 0.76, -2.04, trimMat);
+  b.addDeco('f1_living_sofa_arm_r', 9.44, 0.0, -3.22, 9.66, 0.76, -2.04, trimMat);
 
   // Grand Central Staircase rising cleanly 1F (0.00) -> 2F (3.20) along X[-3.2..-1.0], Z[1.2..8.2] (+Z rise!)
   b.addStaircase({

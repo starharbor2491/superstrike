@@ -89,6 +89,7 @@ export class TacticalOperatorRig {
       parent?: TransformNode;
       accentTint?: Color3;
       initialState?: OperatorAnimState;
+      externalWeaponManaged?: boolean;
     },
   ) {
     this.scene = scene;
@@ -189,38 +190,40 @@ export class TacticalOperatorRig {
       this.rightHandNode = rBone?.getTransformNode() ?? null;
       this.leftHandNode = lBone?.getTransformNode() ?? null;
 
-      // Mount a real edited Sketchfab 3P firearm into this operator's hands!
-      const weaponRel = opts.team === 'attacker' ? 'weapons/m4_cqb.glb' : 'weapons/ak_tac.glb';
-      const wInst = registry.instantiate(weaponRel, `op3p_wep_${opts.id}`, false);
-      if (wInst && wInst.rootNodes.length > 0 && this.rightHandNode && this.leftHandNode) {
-        this.weaponInstantiated = wInst;
-        this.weaponHolder = new TransformNode(`op3p_weapon_holder_${opts.id}`, scene);
-        this.weaponHolder.rotationQuaternion = Quaternion.Identity();
-        const wRoot = wInst.rootNodes[0] as TransformNode;
-        wRoot.parent = this.weaponHolder;
-        // Slight offset so pistol grip sits squarely inside RightHand palm and barrel passes cleanly through LeftHand
-        wRoot.position.set(0.0, 0.042, -0.04);
-        wRoot.scaling.set(1.12, 1.12, 1.12);
-        for (const wm of wRoot.getChildMeshes(false)) {
-          if (wm.getTotalVertices() > 0) {
-            // Keep Receiver & Magazine for full 3P silhouette while hiding tiny 4mm internal FP sub-parts (saves 24+ draw calls!)
-            const n = wm.name.toLowerCase();
-            if (n.includes('trigger') || n.includes('bolt') || n.includes('charging')) {
-              wm.setEnabled(false);
-              continue;
+      // Mount a real edited Sketchfab 3P firearm into this operator's hands (unless batched externally via Thin Instances!)
+      if (!opts.externalWeaponManaged) {
+        const weaponRel = opts.team === 'attacker' ? 'weapons/m4_cqb.glb' : 'weapons/ak_tac.glb';
+        const wInst = registry.instantiate(weaponRel, `op3p_wep_${opts.id}`, false);
+        if (wInst && wInst.rootNodes.length > 0 && this.rightHandNode && this.leftHandNode) {
+          this.weaponInstantiated = wInst;
+          this.weaponHolder = new TransformNode(`op3p_weapon_holder_${opts.id}`, scene);
+          this.weaponHolder.rotationQuaternion = Quaternion.Identity();
+          const wRoot = wInst.rootNodes[0] as TransformNode;
+          wRoot.parent = this.weaponHolder;
+          // Slight offset so pistol grip sits squarely inside RightHand palm and barrel passes cleanly through LeftHand
+          wRoot.position.set(0.0, 0.042, -0.04);
+          wRoot.scaling.set(1.12, 1.12, 1.12);
+          for (const wm of wRoot.getChildMeshes(false)) {
+            if (wm.getTotalVertices() > 0) {
+              // Keep Receiver & Magazine for full 3P silhouette while hiding tiny 4mm internal FP sub-parts (saves 24+ draw calls!)
+              const n = wm.name.toLowerCase();
+              if (n.includes('trigger') || n.includes('bolt') || n.includes('charging')) {
+                wm.setEnabled(false);
+                continue;
+              }
+              wm.isPickable = false;
+              wm.checkCollisions = false;
+              if (wm instanceof Mesh) {
+                wm.receiveShadows = true;
+              }
+              wm.metadata = { isViewmodel: false, isWorldCollider: false, operatorRigId: opts.id, is3pWeapon: true };
+              this.weaponMeshes.push(wm);
             }
-            wm.isPickable = false;
-            wm.checkCollisions = false;
-            if (wm instanceof Mesh) {
-              wm.receiveShadows = true;
-            }
-            wm.metadata = { isViewmodel: false, isWorldCollider: false, operatorRigId: opts.id, is3pWeapon: true };
-            this.weaponMeshes.push(wm);
           }
+          this.weaponSyncObserver = scene.onBeforeRenderObservable.add(() => {
+            this.syncWeaponToHands();
+          });
         }
-        this.weaponSyncObserver = scene.onBeforeRenderObservable.add(() => {
-          this.syncWeaponToHands();
-        });
       }
     } else if (opts.parent) {
       this.root.parent = opts.parent;
@@ -230,8 +233,8 @@ export class TacticalOperatorRig {
     this.syncWeaponToHands();
   }
 
-  private syncWeaponToHands(): void {
-    if (!this.visible || !this.weaponHolder || !this.rightHandNode || !this.leftHandNode) return;
+  private computeHandWeaponPose(outPos: Vector3, outQuat: Quaternion): boolean {
+    if (!this.visible || !this.rightHandNode || !this.leftHandNode) return false;
     this.root.computeWorldMatrix(true);
     this.rightHandNode.computeWorldMatrix(true);
     this.leftHandNode.computeWorldMatrix(true);
@@ -241,10 +244,11 @@ export class TacticalOperatorRig {
     // Aim weapon -Z forward axis from RightHand (pistol grip) through LeftHand (handguard)
     this.scratchL.subtractToRef(this.scratchR, this.scratchDir);
     const len = this.scratchDir.length();
-    if (len < 0.04) return;
+    if (len < 0.04) return false;
     this.scratchDir.scaleInPlace(1 / len);
 
-    // Guard against sideways gun orientation: verify aim vector stays aligned with operator body forward (-Z local)!
+    // Enforce realistic tactical weapon discipline: keep 3P rifle barrel aligned closely with operator body forward (-Z local)
+    // so hands in idle/sprint animations never swing the muzzle 60 deg sideways across the torso!
     const rootWorld = this.root.getWorldMatrix();
     const bodyFwdX = -rootWorld.m[8];
     const bodyFwdZ = -rootWorld.m[10];
@@ -253,15 +257,25 @@ export class TacticalOperatorRig {
       const bfX = bodyFwdX / bodyHorizLen;
       const bfZ = bodyFwdZ / bodyHorizLen;
       const dotFwd = this.scratchDir.x * bfX + this.scratchDir.z * bfZ;
-      if (dotFwd < 0.72) {
-        // Blend firmly toward operator downrange aim axis so 3P rifles NEVER point sideways out of hands!
-        this.scratchDir.x = bfX;
-        this.scratchDir.z = bfZ;
+      if (dotFwd < 0.965) {
+        // Blend smoothly toward body forward, capping lateral deflection to ~14 degrees max
+        const handLatX = this.scratchDir.x - bfX * dotFwd;
+        const handLatZ = this.scratchDir.z - bfZ * dotFwd;
+        const latLen = Math.hypot(handLatX, handLatZ);
+        if (latLen > 1e-4) {
+          const maxLat = 0.22; // ~12.5 deg max natural carry cant
+          const latScale = Math.min(latLen, maxLat) / latLen;
+          this.scratchDir.x = bfX * 0.975 + handLatX * latScale;
+          this.scratchDir.z = bfZ * 0.975 + handLatZ * latScale;
+        } else {
+          this.scratchDir.x = bfX;
+          this.scratchDir.z = bfZ;
+        }
       }
     }
 
-    // Hard tactical pitch clamp (+/- 8 deg max) so 3P rifles ALWAYS point horizontally downrange (zero chin-pointing!)
-    this.scratchDir.y = Math.max(-0.14, Math.min(0.14, this.scratchDir.y));
+    // Level tactical pitch clamp (-4.5 deg to +3 deg) so 3P rifles always aim cleanly downrange
+    this.scratchDir.y = Math.max(-0.08, Math.min(0.05, this.scratchDir.y));
     this.scratchDir.normalize();
 
     const negFwdX = -this.scratchDir.x;
@@ -272,7 +286,7 @@ export class TacticalOperatorRig {
       this.scratchUp.z * negFwdX - this.scratchUp.x * negFwdZ,
       this.scratchUp.x * negFwdY - this.scratchUp.y * negFwdX,
     );
-    if (this.scratchRight.lengthSquared() < 1e-6) return;
+    if (this.scratchRight.lengthSquared() < 1e-6) return false;
     this.scratchRight.normalize();
     this.scratchOrthoUp.set(
       negFwdY * this.scratchRight.z - negFwdZ * this.scratchRight.y,
@@ -288,12 +302,31 @@ export class TacticalOperatorRig {
       0, 0, 0, 1,
       this.scratchMat,
     );
-    Quaternion.FromRotationMatrixToRef(this.scratchMat, this.scratchQuat);
-    this.weaponHolder.position.set(
+    Quaternion.FromRotationMatrixToRef(this.scratchMat, outQuat);
+    outPos.set(
       this.scratchR.x + this.scratchDir.x * 0.025,
       this.scratchR.y + this.scratchDir.y * 0.025,
       this.scratchR.z + this.scratchDir.z * 0.025,
     );
+    return true;
+  }
+
+  private readonly scratchExtPos = new Vector3();
+  private readonly scratchExtScale = new Vector3(1.12, 1.12, 1.12);
+  private readonly scratchExtOffset = Matrix.Translation(0.0, 0.042, -0.04);
+  private readonly scratchExtHolder = Matrix.Identity();
+
+  /** Writes this operator's held 3P firearm world transform for Thin-Instanced 5v5 weapon batching (zero GC). */
+  public computeWeaponWorldMatrixToRef(outMat: Matrix): boolean {
+    if (!this.computeHandWeaponPose(this.scratchExtPos, this.scratchQuat)) return false;
+    Matrix.ComposeToRef(this.scratchExtScale, this.scratchQuat, this.scratchExtPos, this.scratchExtHolder);
+    this.scratchExtOffset.multiplyToRef(this.scratchExtHolder, outMat);
+    return true;
+  }
+
+  private syncWeaponToHands(): void {
+    if (!this.weaponHolder) return;
+    if (!this.computeHandWeaponPose(this.weaponHolder.position, this.scratchQuat)) return;
     if (this.weaponHolder.rotationQuaternion) {
       this.weaponHolder.rotationQuaternion.copyFrom(this.scratchQuat);
     } else {
@@ -438,10 +471,16 @@ export class TacticalOperatorRig {
     this.activeGroup = next;
     if (next && this.visible) {
       next.start(loop, 1.0, next.from, next.to, false);
+      next.goToFrame(next.from);
     }
   }
 
+  public isVisible(): boolean {
+    return this.visible;
+  }
+
   public setVisible(visible: boolean): void {
+    if (this.visible === visible) return;
     this.visible = visible;
     for (const m of this.meshes) {
       m.setEnabled(visible);
@@ -450,9 +489,10 @@ export class TacticalOperatorRig {
       wm.setEnabled(visible);
     }
     if (!visible && this.activeGroup) {
-      this.activeGroup.pause();
-    } else if (visible && this.activeGroup && !this.activeGroup.isPlaying) {
+      this.activeGroup.stop();
+    } else if (visible && this.activeGroup) {
       this.activeGroup.start(true, 1.0, this.activeGroup.from, this.activeGroup.to, false);
+      this.activeGroup.goToFrame(this.activeGroup.from);
     }
   }
 

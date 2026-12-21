@@ -791,7 +791,31 @@ export class SoftWallPanel {
     return broken;
   }
 
+  private isDrywallCompletelyIntact(): boolean {
+    for (let i = 0; i < this.frontGrid.length; i++) {
+      if (this.frontGrid[i] === 0 || this.backGrid[i] === 0) return false;
+    }
+    return true;
+  }
+
+  private isReinforcementCompletelyIntact(): boolean {
+    if (!this.isReinforced) return false;
+    for (let i = 0; i < this.reinforceGrid.length; i++) {
+      if (this.reinforceGrid[i] === 0) return false;
+    }
+    return true;
+  }
+
+  private frontIsCombinedSolid = false;
+
   private rebuildDrywallMesh(side: 'front' | 'back'): void {
+    const allIntact = this.isDrywallCompletelyIntact();
+    // If transitioning from combined solid intact slab to split damaged skins via a back-only hit,
+    // rebuild frontMesh into thin front skin too so internal studs show cleanly!
+    if (side === 'back' && !allIntact && this.frontIsCombinedSolid) {
+      this.rebuildDrywallMesh('front');
+    }
+
     const grid = side === 'front' ? this.frontGrid : this.backGrid;
     const mesh = side === 'front' ? this.frontMesh : this.backMesh;
     const rects = greedyMergeGrid(grid, this.cols, this.rows, this.mergeVisited);
@@ -802,8 +826,11 @@ export class SoftWallPanel {
     const halfW = this.width * 0.5;
     const halfD = this.thickness * 0.5;
     const skinThick = 0.028;
-    const z0 = side === 'front' ? halfD - skinThick : -halfD;
-    const z1 = side === 'front' ? halfD : -halfD + skinThick;
+    const combineFrontSolid = side === 'front' && allIntact;
+    if (side === 'front') this.frontIsCombinedSolid = combineFrontSolid;
+
+    const z0 = combineFrontSolid ? -halfD : side === 'front' ? halfD - skinThick : -halfD;
+    const z1 = combineFrontSolid ? halfD : side === 'front' ? halfD : -halfD + skinThick;
 
     for (let i = 0; i < rects.length; i++) {
       const rc = rects[i];
@@ -823,14 +850,19 @@ export class SoftWallPanel {
   }
 
   private syncStudsVisibility(): void {
-    let hasDamage = false;
-    for (let i = 0; i < this.frontGrid.length; i++) {
-      if (this.frontGrid[i] === 0 || this.backGrid[i] === 0) {
-        hasDamage = true;
-        break;
-      }
+    const allIntact = this.isDrywallCompletelyIntact();
+    const fullyReinforced = this.isReinforcementCompletelyIntact();
+    if (fullyReinforced) {
+      // Unbreached metallic steel reinforcement completely encloses front/back drywall & studs!
+      this.frontMesh.isVisible = false;
+      this.backMesh.isVisible = false;
+      this.studsMesh.isVisible = false;
+      return;
     }
-    this.studsMesh.isVisible = hasDamage;
+    this.frontMesh.isVisible = true;
+    // Keep backMesh pickable for authentic 2-skin bullet attenuation, but skip drawing while intact slab covers both faces!
+    this.backMesh.isVisible = !allIntact;
+    this.studsMesh.isVisible = !allIntact;
   }
 
   private rebuildStudsMesh(): void {
@@ -877,6 +909,7 @@ export class SoftWallPanel {
     }
     applyBoxBuffersToMesh(buf, this.reinforceMesh);
     this.rebuildReinforceSpikesMesh();
+    this.syncStudsVisibility();
   }
 
   /**
@@ -1119,7 +1152,7 @@ export class SoftWallPanel {
     this.frontMesh.dispose();
     this.backMesh.dispose();
     this.studsMesh.dispose();
-    this.frameMesh.dispose();
+    if (!this.frameMesh.isDisposed()) this.frameMesh.dispose();
     this.reinforceMesh.dispose();
     this.reinforceSpikesMesh.dispose();
     for (const m of this.disposableMats) m.dispose();

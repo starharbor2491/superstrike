@@ -41,6 +41,16 @@ export interface DestructionWorldRefs {
   blastTargets: BlastableTarget[];
 }
 
+export interface RadialBlastAffected {
+  breachRadius: number;
+  softWallIds: string[];
+  verticalFloorIds: string[];
+  hatchIds: string[];
+  barricadeIds: string[];
+  glassIds: string[];
+  lightIds: string[];
+}
+
 export interface ExplosivesHudState {
   fragCount: number;
   impactCount: number;
@@ -93,7 +103,12 @@ export class ExplosivesSystem {
   private readonly onExplosionAudio?: (intensity: number, origin: Vector3) => void;
   private readonly onCameraShake?: (trauma: number) => void;
   private readonly onClearDecals?: (origin: Vector3, radius: number) => void;
-  private readonly onRadialBlast?: (origin: Vector3, radius: number, piercesReinforcement: boolean) => void;
+  private readonly onRadialBlast?: (
+    origin: Vector3,
+    radius: number,
+    piercesReinforcement: boolean,
+    affected: RadialBlastAffected,
+  ) => void;
   private readonly onFragOvercooked?: (origin: Vector3) => void;
   private readonly onCheckChargeBlocked?: (
     pos: Vector3,
@@ -143,7 +158,12 @@ export class ExplosivesSystem {
       onExplosionAudio?: (intensity: number, origin: Vector3) => void;
       onCameraShake?: (trauma: number) => void;
       onClearDecals?: (origin: Vector3, radius: number) => void;
-      onRadialBlast?: (origin: Vector3, radius: number, piercesReinforcement: boolean) => void;
+      onRadialBlast?: (
+        origin: Vector3,
+        radius: number,
+        piercesReinforcement: boolean,
+        affected: RadialBlastAffected,
+      ) => void;
       onFragOvercooked?: (origin: Vector3) => void;
       onCheckChargeBlocked?: (
         pos: Vector3,
@@ -620,30 +640,49 @@ export class ExplosivesSystem {
     ch.ledMesh.setEnabled(false);
     ch.mesh.setEnabled(false);
 
+    const preAffected: RadialBlastAffected = {
+      breachRadius: isThermite ? 0.90 : 0.92,
+      softWallIds: [],
+      verticalFloorIds: [],
+      hatchIds: [],
+      barricadeIds: [],
+      glassIds: [],
+      lightIds: [],
+    };
     if (ch.softWall) {
       if (isThermite) {
-        ch.softWall.breachReinforcement(blastPos, 0.78, 1.02);
+        if (ch.softWall.breachReinforcement(blastPos, 0.78, 1.02)) {
+          preAffected.softWallIds.push(ch.softWall.id);
+        }
         this.onClearDecals?.(blastPos, 1.65);
       } else {
-        ch.softWall.applyBlast(blastPos, 0.92, 320, false);
+        if (ch.softWall.applyBlast(blastPos, 0.92, 320, false)) {
+          preAffected.softWallIds.push(ch.softWall.id);
+        }
         this.onClearDecals?.(blastPos, 1.45);
       }
     }
     if (ch.barricade) {
-      ch.barricade.collapse(blastPos, normal.scale(-1));
+      if (ch.barricade.collapse(blastPos, normal.scale(-1))) {
+        preAffected.barricadeIds.push(ch.barricade.id);
+      }
       this.onClearDecals?.(blastPos, 1.6);
     }
     if (ch.hatch) {
-      ch.hatch.destroy(isThermite);
+      if (ch.hatch.destroy(isThermite)) {
+        preAffected.hatchIds.push(ch.hatch.id);
+      }
       this.onClearDecals?.(blastPos, 1.4);
     }
     if (ch.verticalFloor) {
-      ch.verticalFloor.applyDamage(blastPos, 0.95, normal);
+      if (ch.verticalFloor.applyDamage(blastPos, 0.95, normal)) {
+        preAffected.verticalFloorIds.push(ch.verticalFloor.id);
+      }
       this.onClearDecals?.(blastPos, 1.4);
     }
 
     // Directional breach shockwave across the wall without rebuilding ch.softWall twice or bleeding into separate rooms
-    this.triggerRadialExplosion(blastPos, 2.2, isThermite ? 140 : 120, isThermite, ch.softWall);
+    this.triggerRadialExplosion(blastPos, 2.2, isThermite ? 140 : 120, isThermite, ch.softWall, preAffected);
     this.setStatus(isThermite ? 'THERMITE BREACH COMPLETE!' : 'BREACH DETONATED!', 1.8);
     return true;
   }
@@ -660,6 +699,7 @@ export class ExplosivesSystem {
     maxDamage: number,
     piercesReinforcement = false,
     skipSoftWall?: SoftWallPanel,
+    seedAffected?: RadialBlastAffected,
   ): void {
     this.lastExplosionCount += 1;
     this.onClearDecals?.(origin, Math.max(1.6, radius * 0.75));
@@ -667,35 +707,61 @@ export class ExplosivesSystem {
     this.debris.spawnBurst('spark', origin, Vector3.Up(), 18, 7.5, Math.max(0.02, origin.y - 0.8));
     this.onExplosionAudio?.(Math.min(1.0, radius / 3.5), origin);
     this.onCameraShake?.(0.65);
-    this.onRadialBlast?.(origin, radius, piercesReinforcement);
 
     const breachRadius = Math.min(1.05, radius * 0.34);
+    const affected: RadialBlastAffected = seedAffected
+      ? {
+          breachRadius: Math.max(seedAffected.breachRadius, breachRadius),
+          softWallIds: [...seedAffected.softWallIds],
+          verticalFloorIds: [...seedAffected.verticalFloorIds],
+          hatchIds: [...seedAffected.hatchIds],
+          barricadeIds: [...seedAffected.barricadeIds],
+          glassIds: [...seedAffected.glassIds],
+          lightIds: [...seedAffected.lightIds],
+        }
+      : {
+          breachRadius,
+          softWallIds: [],
+          verticalFloorIds: [],
+          hatchIds: [],
+          barricadeIds: [],
+          glassIds: [],
+          lightIds: [],
+        };
 
     // 1. Soft walls
     for (const wall of this.world.softWalls) {
       if (wall === skipSoftWall) continue;
-      wall.applyBlast(origin, breachRadius, 300, piercesReinforcement);
+      if (wall.applyBlast(origin, breachRadius, 300, piercesReinforcement)) {
+        if (!affected.softWallIds.includes(wall.id)) affected.softWallIds.push(wall.id);
+      }
     }
 
     // 2. Vertical floors
     for (const vf of this.world.verticalFloors) {
       const distY = Math.abs(origin.y - vf.root.position.y);
       if (distY <= radius * 0.7) {
-        vf.applyDamage(origin, breachRadius * 0.95, Vector3.Up());
+        if (vf.applyDamage(origin, breachRadius * 0.95, Vector3.Up())) {
+          if (!affected.verticalFloorIds.includes(vf.id)) affected.verticalFloorIds.push(vf.id);
+        }
       }
     }
 
     // 3. Ceiling hatches
     for (const hatch of this.world.ceilingHatches) {
       if (!hatch.isDestroyed() && Vector3.Distance(origin, hatch.root.position) <= radius * 0.75) {
-        hatch.destroy(piercesReinforcement);
+        if (hatch.destroy(piercesReinforcement)) {
+          if (!affected.hatchIds.includes(hatch.id)) affected.hatchIds.push(hatch.id);
+        }
       }
     }
 
     // 4. Barricades
     for (const bar of this.world.barricades) {
       if (!bar.isCollapsed() && Vector3.Distance(origin, bar.root.position.add(new Vector3(0, 1.0, 0))) <= radius * 0.85) {
-        bar.collapse(origin, bar.root.position.subtract(origin).normalize());
+        if (bar.collapse(origin, bar.root.position.subtract(origin).normalize())) {
+          if (!affected.barricadeIds.includes(bar.id)) affected.barricadeIds.push(bar.id);
+        }
       }
     }
 
@@ -706,7 +772,9 @@ export class ExplosivesSystem {
         Math.abs(g.mesh.position.y - origin.y) <= 2.2 &&
         Vector3.Distance(origin, g.mesh.position) <= radius * 0.95
       ) {
-        g.shatter(g.mesh.position, g.mesh.position.subtract(origin).normalize());
+        if (g.shatter(g.mesh.position, g.mesh.position.subtract(origin).normalize())) {
+          if (!affected.glassIds.includes(g.id)) affected.glassIds.push(g.id);
+        }
       }
     }
 
@@ -717,9 +785,14 @@ export class ExplosivesSystem {
         Math.abs(l.root.position.y - origin.y) <= 2.4 &&
         Vector3.Distance(origin, l.root.position) <= radius * 0.85
       ) {
-        l.shootOut(l.root.position);
+        if (l.shootOut(l.root.position)) {
+          if (!affected.lightIds.includes(l.id)) affected.lightIds.push(l.id);
+        }
       }
     }
+
+    // Notify listeners AFTER all local destruction applied so P2P replication matches local physics 1:1!
+    this.onRadialBlast?.(origin, radius, piercesReinforcement, affected);
 
     // 7. Dynamic Havok clutter & CO2 extinguishers (never bleed through 2F/1F concrete slabs!)
     for (const prop of this.world.clutterProps) {

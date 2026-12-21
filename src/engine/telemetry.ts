@@ -67,6 +67,10 @@ export class PerformanceTelemetry {
     this.lastTimestamp = performance.now();
   }
 
+  public onResumeFromPause(): void {
+    this.lastTimestamp = performance.now();
+  }
+
   public tick(): number {
     const now = performance.now();
     const dtMs = Math.max(0.1, Math.min(250, now - this.lastTimestamp));

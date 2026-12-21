@@ -193,7 +193,7 @@ export function buildMountainChaletMap(
   b.addDeco('mc_garage_beam_1', -11.8, -0.46, -8.2, 0.8, -0.24, -7.9, darkIronMat);
   b.addDeco('mc_garage_beam_2', -11.8, -0.46, -3.4, 0.8, -0.24, -3.1, darkIronMat);
   b.addStaticSketchfabProp('prop_monitor', new Vector3(-5.9, -2.30, -1.6), 0);
-  b.addStaticSketchfabProp('prop_office_chair', new Vector3(-2.4, -3.20, -2.5), 2.7);
+  b.addStaticSketchfabProp('prop_crate', new Vector3(-2.4, -3.20, -2.5), 0.35);
   b.addStaticSketchfabProp('prop_crate', new Vector3(-0.6, -3.20, -5.8), 0.22);
   b.addStaticSketchfabProp('prop_crate', new Vector3(-4.2, -3.20, -1.8), -0.18);
   b.addStaticSketchfabProp('prop_extinguisher', new Vector3(-0.5, -3.20, -8.8), 0);
@@ -390,7 +390,8 @@ export function buildMountainChaletMap(
   b.addDeco('mc_1f_sofa_cush', -5.88, 0.42, -1.44, -3.72, 0.56, -0.72, cellarBrickMat);
   b.addTacticalDeskOrTable('mc_1f_coffee_table', -5.3, 0.0, -3.1, -3.7, 0.54, -2.2, pineFloorMat, darkIronMat, 'z');
   b.addDeco('mc_1f_log_rack', -1.92, 0.0, -2.24, -1.44, 0.66, -1.36, logMat);
-  b.addStaticSketchfabProp('prop_office_chair', new Vector3(-2.3, 0.0, -4.2), 2.3);
+  b.addDeco('mc_1f_ottoman', -2.7, 0.0, -4.5, -1.9, 0.44, -3.7, logMat);
+  b.addDeco('mc_1f_ottoman_pad', -2.66, 0.44, -4.46, -1.94, 0.56, -3.74, cellarBrickMat);
   b.addStaticSketchfabProp('prop_crate', new Vector3(-2.0, 0.0, 0.5), 0.35);
   b.addStaticSketchfabProp('prop_extinguisher', new Vector3(1.6, 0.0, -1.4), 0);
 

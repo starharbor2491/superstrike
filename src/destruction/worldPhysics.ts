@@ -632,10 +632,40 @@ export class ShootableLightFixture {
     return true;
   }
 
+  public updateCameraLod(cameraPos: Vector3): void {
+    const p = this.root.position;
+    const dx = p.x - cameraPos.x;
+    const dy = Math.abs(p.y - cameraPos.y);
+    const dz = p.z - cameraPos.z;
+    const horizSq = dx * dx + dz * dz;
+    // Skip rendering ceiling lamps separated by multiple solid floor slabs or far off-floor (keeps double-height Atrium visible!)
+    const occludedOffFloor = dy > 4.6 || (dy > 3.2 && horizSq > 13.5 * 13.5);
+    const vis = !occludedOffFloor;
+    this.bulbMesh.isVisible = vis;
+    if (this.propVisual) {
+      if (this.propVisual.lod0Mesh) {
+        this.propVisual.lod0Mesh.isVisible = vis && this.intact;
+      }
+      for (const m of this.propVisual.meshes) {
+        if (m !== this.propVisual.lod0Mesh) {
+          m.isVisible = vis;
+        }
+      }
+    }
+    const showHalo = vis && this.intact && horizSq + dy * dy <= 13.5 * 13.5;
+    if (this.haloMesh.isEnabled() !== showHalo) {
+      this.haloMesh.setEnabled(showHalo);
+    }
+  }
+
   public reset(): void {
     this.intact = true;
+    this.bulbMesh.isVisible = true;
     this.haloMesh.setEnabled(true);
     this.propVisual?.setFractured(false);
+    if (this.propVisual) {
+      for (const m of this.propVisual.meshes) m.isVisible = true;
+    }
     this.bulbMat.emissiveColor.copyFrom(this.initialBulbEmissive);
     this.bulbMat.diffuseColor = Color3.Black();
     this.bulbMat.disableLighting = true;
@@ -747,10 +777,32 @@ export class ShootableCctvProp {
     return true;
   }
 
+  public updateCameraLod(cameraPos: Vector3): void {
+    const p = this.root.position;
+    const dx = p.x - cameraPos.x;
+    const dy = Math.abs(p.y - cameraPos.y);
+    const dz = p.z - cameraPos.z;
+    const horizSq = dx * dx + dz * dz;
+    const occludedOffFloor = dy > 4.6 || (dy > 3.2 && horizSq > 13.5 * 13.5);
+    const vis = !occludedOffFloor;
+    if (this.propVisual) {
+      for (const m of this.propVisual.meshes) {
+        m.isVisible = vis;
+      }
+    }
+    const showLed = vis && this.intact && horizSq + dy * dy <= 14.0 * 14.0;
+    if (this.ledMesh.isEnabled() !== showLed) {
+      this.ledMesh.setEnabled(showLed);
+    }
+  }
+
   public reset(): void {
     this.intact = true;
     this.ledMesh.setEnabled(true);
     this.propVisual?.setFractured(false);
+    if (this.propVisual) {
+      for (const m of this.propVisual.meshes) m.isVisible = true;
+    }
   }
 
   public dispose(): void {

@@ -123,6 +123,21 @@ export class FirstPersonViewmodel {
     this.rebuildWeapon(initialLoadout);
   }
 
+  private visible = true;
+
+  public setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.root.setEnabled(visible);
+    if (!visible && this.muzzleFlashMesh) {
+      this.muzzleFlashTimer = 0;
+      this.muzzleFlashMesh.setEnabled(false);
+    }
+  }
+
+  public isVisible(): boolean {
+    return this.visible;
+  }
+
   public getMeshes(): AbstractMesh[] {
     return this.viewmodelMeshes;
   }
@@ -237,17 +252,14 @@ export class FirstPersonViewmodel {
         m.metadata = { isViewmodel: true, isWorldCollider: false, weaponAssetId: loadout.weaponId };
         if (m.material instanceof PBRMaterial) {
           m.material.usePhysicalLightFalloff = false;
-          m.material.environmentIntensity = isAk ? 0.36 : isM4 ? 0.42 : 0.72;
+          // Uniform tactical matte gunmetal calibration across ALL 12 firearms (eliminates bright ceiling-light washout on MP7A2 & others!)
+          m.material.environmentIntensity = isAk ? 0.34 : isM4 ? 0.38 : 0.30;
+          m.material.directIntensity = isM4 || isAk ? 0.62 : 0.44;
+          m.material.specularIntensity = isM4 || isAk ? 0.48 : 0.26;
+          m.material.roughness = Math.max(isM4 || isAk ? 0.62 : 0.76, m.material.roughness ?? 0.72);
+          m.material.metallic = Math.min(isM4 || isAk ? 0.28 : 0.22, m.material.metallic ?? 0.22);
           if (isAk) {
-            // Tame AK-47M Sketchfab metallic/roughness texture chrome glare into authentic matte blued steel
-            m.material.roughness = Math.max(0.64, m.material.roughness ?? 0.64);
-            m.material.metallic = Math.min(0.32, m.material.metallic ?? 0.32);
             m.material.microSurface = 0.42;
-          } else if (isM4) {
-            m.material.roughness = Math.max(0.62, m.material.roughness ?? 0.62);
-            m.material.metallic = Math.min(0.26, m.material.metallic ?? 0.26);
-          } else if (m.material.roughness !== null && m.material.roughness !== undefined) {
-            m.material.roughness = Math.max(0.48, m.material.roughness);
           }
         }
         if (m.getTotalVertices() > 0) {

@@ -88,7 +88,7 @@ export class VerticalFloorPanel {
     this.topMesh.isPickable = true;
     this.topMesh.checkCollisions = false;
     this.topMesh.metadata = {
-      isWorldCollider: false,
+      isWorldCollider: true,
       surfaceMaterial: 'drywall_sheet' as SurfaceMaterialId,
       verticalFloor: this,
       floorSide: 'top',
@@ -101,7 +101,7 @@ export class VerticalFloorPanel {
     this.bottomMesh.isPickable = true;
     this.bottomMesh.checkCollisions = false;
     this.bottomMesh.metadata = {
-      isWorldCollider: false,
+      isWorldCollider: true,
       surfaceMaterial: 'drywall_sheet' as SurfaceMaterialId,
       verticalFloor: this,
       floorSide: 'bottom',
@@ -114,7 +114,7 @@ export class VerticalFloorPanel {
     this.joistsMesh.isPickable = true;
     this.joistsMesh.checkCollisions = false;
     this.joistsMesh.metadata = {
-      isWorldCollider: false,
+      isWorldCollider: true,
       surfaceMaterial: 'reinforced_steel' as SurfaceMaterialId,
     };
     this.buildJoists(opts.joistSpacing ?? 0.45);
@@ -270,7 +270,14 @@ export class VerticalFloorPanel {
     return carved;
   }
 
+  private topIsCombinedSolid = false;
+
   private rebuildSkin(side: 'top' | 'bottom'): void {
+    const allIntact = this.getIntactRatio() >= 0.999;
+    if (side === 'bottom' && !allIntact && this.topIsCombinedSolid) {
+      this.rebuildSkin('top');
+    }
+
     const grid = side === 'top' ? this.topGrid : this.bottomGrid;
     const mesh = side === 'top' ? this.topMesh : this.bottomMesh;
     const rects = greedyMergeGrid(grid, this.cols, this.rows, this.mergeVisited);
@@ -281,8 +288,10 @@ export class VerticalFloorPanel {
     const halfW = this.width * 0.5;
     const halfD = this.depth * 0.5;
     const skinH = 0.03;
-    const y0 = side === 'top' ? -skinH : -this.thickness;
-    const y1 = side === 'top' ? 0 : -this.thickness + skinH;
+    const combineSolid = side === 'top' && allIntact;
+    if (side === 'top') this.topIsCombinedSolid = combineSolid;
+    const y0 = combineSolid ? -this.thickness : side === 'top' ? -skinH : -this.thickness;
+    const y1 = combineSolid ? 0 : side === 'top' ? 0 : -this.thickness + skinH;
 
     for (let i = 0; i < rects.length; i++) {
       const rc = rects[i];
@@ -294,7 +303,8 @@ export class VerticalFloorPanel {
     }
 
     applyBoxBuffersToMesh(buf, mesh);
-    this.joistsMesh.isVisible = this.getIntactRatio() < 0.999;
+    this.bottomMesh.isVisible = !allIntact;
+    this.joistsMesh.isVisible = !allIntact;
   }
 
   /** Restores top & bottom vertical floor skins intact for a fresh match round. */
@@ -306,6 +316,7 @@ export class VerticalFloorPanel {
     this.bottomGrid.fill(1);
     this.rebuildSkin('top');
     this.rebuildSkin('bottom');
+    this.bottomMesh.isVisible = false;
     this.joistsMesh.isVisible = false;
   }
 
@@ -566,10 +577,10 @@ export class CeilingHatch {
 
   public dispose(): void {
     this.panelAggregate?.dispose();
-    this.frameMesh.dispose();
-    this.panelMesh.dispose();
-    this.reinforceMesh.dispose();
+    if (!this.frameMesh.isDisposed()) this.frameMesh.dispose();
+    if (!this.panelMesh.isDisposed()) this.panelMesh.dispose();
+    if (!this.reinforceMesh.isDisposed()) this.reinforceMesh.dispose();
     for (const m of this.disposableMats) m.dispose();
-    this.root.dispose();
+    if (!this.root.isDisposed()) this.root.dispose();
   }
 }

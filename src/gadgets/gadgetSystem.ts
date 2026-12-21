@@ -408,9 +408,18 @@ export class TacticalGadgetSystem {
     };
   }
 
+  private viewmodelHidden = false;
+
+  public setViewmodelVisible(visible: boolean): void {
+    const nextHidden = !visible;
+    if (this.viewmodelHidden === nextHidden) return;
+    this.viewmodelHidden = nextHidden;
+    this.setShieldVisibility(this.shieldEquipped, this.shieldExtended);
+  }
+
   private setShieldVisibility(equipped: boolean, extended: boolean): void {
     this.shieldEquipped = equipped;
-    const visible = equipped && !this.shieldStowed;
+    const visible = equipped && !this.shieldStowed && !this.viewmodelHidden;
     this.shieldExtended = visible && extended;
     for (const m of this.shieldBaseMeshes) m.setEnabled(visible);
     this.shieldGlassMesh?.setEnabled(visible);

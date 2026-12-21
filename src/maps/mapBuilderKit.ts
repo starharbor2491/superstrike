@@ -99,6 +99,7 @@ export class CqbMapBuilder {
 
   private readonly visualBuckets = new Map<PBRMaterial | StandardMaterial, Mesh[]>();
   private readonly shadowBuckets = new Set<PBRMaterial | StandardMaterial>();
+  private readonly rugMatCache = new Map<string, PBRMaterial>();
   private readonly staticAoQuads: Mesh[] = [];
   private readonly staticPropInstances = new Map<
     StaticSketchfabPropId,
@@ -1718,7 +1719,7 @@ export class CqbMapBuilder {
     });
   }
 
-  /** Patterned woven tactical area rug resting cleanly 1.2cm above floor (1 shared draw call per rug color!). */
+  /** Patterned woven tactical area rug resting cleanly 1.2cm above floor (batched into 1 draw call per color palette!). */
   public addAreaRug(
     name: string,
     x0: number,
@@ -1729,14 +1730,19 @@ export class CqbMapBuilder {
     primaryHex: string,
     borderHex: string,
   ): void {
-    const tex = createAreaRugTexture(this.scene, `${this.mapId}_${name}_rtex`, primaryHex, borderHex);
-    this.disposableTextures.push(tex);
-    const mat = new PBRMaterial(`${this.mapId}_${name}_rmat`, this.scene);
-    mat.albedoTexture = tex;
-    mat.roughness = 0.94;
-    mat.metallic = 0.0;
-    mat.usePhysicalLightFalloff = false;
-    this.disposableMats.push(mat);
+    const key = `${primaryHex}_${borderHex}`;
+    let mat = this.rugMatCache.get(key);
+    if (!mat) {
+      const tex = createAreaRugTexture(this.scene, `${this.mapId}_rtex_${this.rugMatCache.size}`, primaryHex, borderHex);
+      this.disposableTextures.push(tex);
+      mat = new PBRMaterial(`${this.mapId}_rmat_${this.rugMatCache.size}`, this.scene);
+      mat.albedoTexture = tex;
+      mat.roughness = 0.94;
+      mat.metallic = 0.0;
+      mat.usePhysicalLightFalloff = false;
+      this.disposableMats.push(mat);
+      this.rugMatCache.set(key, mat);
+    }
 
     const rug = MeshBuilder.CreateBox(
       `${this.mapId}_${name}_rug`,
@@ -1744,12 +1750,7 @@ export class CqbMapBuilder {
       this.scene,
     );
     rug.position.set((x0 + x1) * 0.5, floorY + 0.008, (z0 + z1) * 0.5);
-    rug.material = mat;
-    rug.isPickable = false;
-    rug.checkCollisions = false;
-    rug.receiveShadows = true;
-    rug.freezeWorldMatrix();
-    this.disposableMeshes.push(rug);
+    this.addBucketMesh(rug, mat);
   }
 
   /** Non-openable recessed exterior architectural facade window with sill, frame, mullions & tinted glass (breaks up flat walls without creating spawn-peeks!). */
@@ -2078,6 +2079,7 @@ export class CqbMapBuilder {
 
     // 1. Merge visual geometry buckets -> strictly 1 draw call per architectural material!
     let bucketIdx = 0;
+    const shadowSourceMeshes: Mesh[] = [];
     for (const [mat, list] of this.visualBuckets.entries()) {
       if (list.length === 0) continue;
       const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
@@ -2089,11 +2091,42 @@ export class CqbMapBuilder {
         merged.freezeWorldMatrix();
         this.disposableMeshes.push(merged);
         if (this.shadowBuckets.has(mat)) {
-          this.shadowCasters.push(merged);
+          shadowSourceMeshes.push(merged);
         }
       }
     }
     this.visualBuckets.clear();
+
+    // Collapse all static shadow-casting architecture into ONE shadow-only depth proxy (1 draw call for entire sun shadow pass!)
+    if (shadowSourceMeshes.length > 1) {
+      const shadowProxyMat = new StandardMaterial(`${this.mapId}_shadow_proxy_mat`, this.scene);
+      shadowProxyMat.disableLighting = true;
+      this.disposableMats.push(shadowProxyMat);
+      const clones: Mesh[] = [];
+      for (let i = 0; i < shadowSourceMeshes.length; i++) {
+        const clone = shadowSourceMeshes[i].clone(`${this.mapId}_sh_cl_${i}`, null, true, false);
+        if (clone) {
+          clone.material = shadowProxyMat;
+          clones.push(clone);
+        }
+      }
+      const mergedShadow = Mesh.MergeMeshes(clones, true, true, undefined, false, false);
+      if (mergedShadow) {
+        mergedShadow.name = `${this.mapId}_static_shadow_proxy`;
+        mergedShadow.material = shadowProxyMat;
+        mergedShadow.isPickable = false;
+        mergedShadow.checkCollisions = false;
+        mergedShadow.receiveShadows = false;
+        mergedShadow.metadata = { isShadowOnlyProxy: true };
+        mergedShadow.freezeWorldMatrix();
+        this.disposableMeshes.push(mergedShadow);
+        this.shadowCasters.push(mergedShadow);
+      } else {
+        this.shadowCasters.push(...shadowSourceMeshes);
+      }
+    } else if (shadowSourceMeshes.length === 1) {
+      this.shadowCasters.push(shadowSourceMeshes[0]);
+    }
 
     // 1b. Merge all static prop Contact AO quads into 1 draw call total across the entire 3-story map!
     if (this.staticAoQuads.length > 0) {
@@ -2193,6 +2226,66 @@ export class CqbMapBuilder {
       this.staticPropInstances.clear();
     }
 
+    // 1d. Merge all static SoftWall perimeter steel channel frames into 1 shared pickable draw call (-6 to -8 draw calls!)
+    if (this.softWalls.length > 1) {
+      const frameMeshes: Mesh[] = [];
+      let frameMat: PBRMaterial | null = null;
+      for (const sw of this.softWalls) {
+        if (!sw.frameMesh || sw.frameMesh.isDisposed() || sw.frameMesh.getTotalVertices() <= 0) continue;
+        sw.root.computeWorldMatrix(true);
+        sw.frameMesh.computeWorldMatrix(true);
+        sw.frameMesh.setParent(null);
+        if (!frameMat && sw.frameMesh.material instanceof PBRMaterial) {
+          frameMat = sw.frameMesh.material;
+        }
+        frameMeshes.push(sw.frameMesh);
+      }
+      if (frameMeshes.length > 1 && frameMat) {
+        const mergedFrames = Mesh.MergeMeshes(frameMeshes, true, true, undefined, false, false);
+        if (mergedFrames) {
+          mergedFrames.name = `${this.mapId}_softwall_frames_batch`;
+          mergedFrames.material = frameMat;
+          mergedFrames.receiveShadows = true;
+          mergedFrames.isPickable = true;
+          mergedFrames.checkCollisions = true;
+          mergedFrames.metadata = {
+            isWorldCollider: true,
+            surfaceMaterial: 'concrete' as SurfaceMaterialId,
+          };
+          mergedFrames.freezeWorldMatrix();
+          this.disposableMeshes.push(mergedFrames);
+        }
+      }
+    }
+
+    // 1e. Merge all static CeilingHatch perimeter rims into 1 shared draw call (-2 to -3 draw calls!)
+    if (this.ceilingHatches.length > 1) {
+      const hatchFrames: Mesh[] = [];
+      let hatchFrameMat: PBRMaterial | null = null;
+      for (const ch of this.ceilingHatches) {
+        if (!ch.frameMesh || ch.frameMesh.isDisposed() || ch.frameMesh.getTotalVertices() <= 0) continue;
+        ch.root.computeWorldMatrix(true);
+        ch.frameMesh.computeWorldMatrix(true);
+        ch.frameMesh.setParent(null);
+        if (!hatchFrameMat && ch.frameMesh.material instanceof PBRMaterial) {
+          hatchFrameMat = ch.frameMesh.material;
+        }
+        hatchFrames.push(ch.frameMesh);
+      }
+      if (hatchFrames.length > 1 && hatchFrameMat) {
+        const mergedHatchFrames = Mesh.MergeMeshes(hatchFrames, true, true, undefined, false, false);
+        if (mergedHatchFrames) {
+          mergedHatchFrames.name = `${this.mapId}_hatch_frames_batch`;
+          mergedHatchFrames.material = hatchFrameMat;
+          mergedHatchFrames.receiveShadows = true;
+          mergedHatchFrames.isPickable = false;
+          mergedHatchFrames.checkCollisions = false;
+          mergedHatchFrames.freezeWorldMatrix();
+          this.disposableMeshes.push(mergedHatchFrames);
+        }
+      }
+    }
+
     // 2. Planted Defuser Pelican briefcase visual (toggled on post_plant)
     const defuserGroup = new TransformNode(`${this.mapId}_planted_defuser_root`, this.scene);
     const defBodyMat = this.makeFlatMaterial('defuser_case', [0.16, 0.18, 0.22], 0.48, 0.52);
@@ -2290,20 +2383,27 @@ export class CqbMapBuilder {
 
     let rangeDebugVisible = false;
     let autoRespawnEnabled = true;
+    let sandboxDummiesEnabled = true;
     let killcamVictimTargetId: string | null = null;
     let blastEliminationHandler: ((targetId: string, distanceM: number) => void) | null = null;
 
     const setDummyVisualState = (d: MapDummyEntry, alive: boolean) => {
-      d.headMesh.setEnabled(alive);
-      d.headMesh.isPickable = alive;
-      d.torsoMesh.setEnabled(alive);
-      d.torsoMesh.isPickable = alive;
+      const show = alive && sandboxDummiesEnabled;
+      d.headMesh.setEnabled(show);
+      d.headMesh.isPickable = show;
+      d.torsoMesh.setEnabled(show);
+      d.torsoMesh.isPickable = show;
       for (const lm of d.limbMeshes) {
-        lm.setEnabled(alive);
-        lm.isPickable = alive;
+        lm.setEnabled(show);
+        lm.isPickable = show;
       }
-      d.operatorRig?.setVisible(alive);
-      d.statusBarMesh.setEnabled(alive && rangeDebugVisible);
+      d.operatorRig?.setVisible(show);
+      d.statusBarMesh.setEnabled(show && rangeDebugVisible);
+      for (const child of d.root.getChildMeshes(true)) {
+        if (child.metadata?.isContactAo) {
+          child.setEnabled(show);
+        }
+      }
     };
 
     const eliminateDummy = (
@@ -2436,6 +2536,14 @@ export class CqbMapBuilder {
       },
       update: (dt: number, cameraPos?: Vector3) => {
         this.debris.update(dt, cameraPos);
+        if (cameraPos) {
+          for (let i = 0; i < this.shootableLights.length; i++) {
+            this.shootableLights[i].updateCameraLod(cameraPos);
+          }
+          for (let i = 0; i < this.cctvProps.length; i++) {
+            this.cctvProps[i].updateCameraLod(cameraPos);
+          }
+        }
       },
       dispose: () => {
         this.debris.dispose();
@@ -2531,10 +2639,20 @@ export class CqbMapBuilder {
       setAutoRespawnEnabled: (enabled) => {
         autoRespawnEnabled = enabled;
       },
+      setSandboxDummiesEnabled: (enabled) => {
+        sandboxDummiesEnabled = enabled;
+        for (const d of this.dummies) {
+          setDummyVisualState(d, d.alive);
+          if (!enabled && d.activeRagdoll) {
+            removeRagdoll(d.activeRagdoll);
+            d.activeRagdoll = null;
+          }
+        }
+      },
       setRangeDebugOverlaysVisible: (visible) => {
         rangeDebugVisible = visible;
         for (const d of this.dummies) {
-          d.statusBarMesh.setEnabled(d.alive && visible);
+          d.statusBarMesh.setEnabled(d.alive && sandboxDummiesEnabled && visible);
         }
       },
       setKillcamVictimVisual: (targetId, showAlivePose) => {

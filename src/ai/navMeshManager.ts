@@ -118,7 +118,7 @@ export class TacticalNavMeshManager {
       return false;
     }
 
-    const cs = options?.cs ?? 0.24;
+    const cs = options?.cs ?? 0.22;
     const ch = options?.ch ?? 0.16;
     const tileSize = options?.tileSize ?? 32;
     const maxObstacles = options?.maxObstacles ?? 128;
@@ -129,7 +129,8 @@ export class TacticalNavMeshManager {
       walkableSlopeAngle: 46,
       walkableHeight: Math.ceil(1.8 / ch),
       walkableClimb: Math.ceil(0.42 / ch),
-      walkableRadius: Math.ceil(0.32 / cs),
+      // 1-voxel agent radius (0.22m) leaves ~0.62m open Recast corridor through every 1.28m tactical doorway
+      walkableRadius: Math.max(1, Math.floor(0.28 / cs)),
       maxEdgeLen: Math.ceil(12 / cs),
       maxSimplificationError: 1.3,
       minRegionArea: 6,
@@ -220,50 +221,62 @@ export class TacticalNavMeshManager {
     }
   }
 
+  /** Zero-cost O(N) check for whether any soft wall or barricade transitioned since last sync. */
+  public hasPendingDestructibleSync(): boolean {
+    if (!this.plugin || !this.ready) return false;
+    for (const sw of this.softWalls) {
+      const b = this.bindings.get(sw.id);
+      if (b && !sw.hasWalkableBreach() !== b.blocked) return true;
+    }
+    for (const bar of this.barricades) {
+      const b = this.bindings.get(bar.id);
+      if (b && (!bar.isVaultable() && !bar.isCollapsed()) !== b.blocked) return true;
+    }
+    return false;
+  }
+
   /**
    * Synchronizes dynamic TileCache box obstacles with live soft-wall breaches & barricade breaks.
-   * Zero-cost O(N) check when no wall/barricade state changed; rebakes affected Detour tiles
-   * in < 1ms only when an obstacle actually transitions between blocked <-> open.
+   * Zero-cost O(N) check when no wall/barricade state changed; batches all obstacle edits into a
+   * single TileCache rebuild (`WaitForFullTileCacheUpdate` runs at most once per call!).
    */
   public syncDestructibles(): number {
     if (!this.plugin || !this.ready) return 0;
-    let changed = 0;
 
+    const ops: Array<{ binding: DynamicObstacleBinding; shouldBlock: boolean }> = [];
     for (const sw of this.softWalls) {
       const b = this.bindings.get(sw.id);
       if (!b) continue;
       const shouldBlock = !sw.hasWalkableBreach();
       if (shouldBlock !== b.blocked) {
-        if (!shouldBlock && b.obstacle) {
-          this.plugin.removeObstacle(b.obstacle, false);
-          b.obstacle = null;
-          b.blocked = false;
-          changed += 1;
-        } else if (shouldBlock && !b.obstacle) {
-          const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, false);
-          b.obstacle = obs;
-          b.blocked = obs !== null;
-          changed += 1;
-        }
+        ops.push({ binding: b, shouldBlock });
       }
     }
-
     for (const bar of this.barricades) {
       const b = this.bindings.get(bar.id);
       if (!b) continue;
       const shouldBlock = !bar.isVaultable() && !bar.isCollapsed();
       if (shouldBlock !== b.blocked) {
-        if (!shouldBlock && b.obstacle) {
-          this.plugin.removeObstacle(b.obstacle, false);
-          b.obstacle = null;
-          b.blocked = false;
-          changed += 1;
-        } else if (shouldBlock && !b.obstacle) {
-          const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, false);
-          b.obstacle = obs;
-          b.blocked = obs !== null;
-          changed += 1;
-        }
+        ops.push({ binding: b, shouldBlock });
+      }
+    }
+
+    if (ops.length === 0) return 0;
+
+    let changed = 0;
+    for (let i = 0; i < ops.length; i++) {
+      const { binding: b, shouldBlock } = ops[i];
+      const deferRebuild = i < ops.length - 1;
+      if (!shouldBlock && b.obstacle) {
+        this.plugin.removeObstacle(b.obstacle, deferRebuild);
+        b.obstacle = null;
+        b.blocked = false;
+        changed += 1;
+      } else if (shouldBlock && !b.obstacle) {
+        const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, deferRebuild);
+        b.obstacle = obs;
+        b.blocked = obs !== null;
+        changed += 1;
       }
     }
 

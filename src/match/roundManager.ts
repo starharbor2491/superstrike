@@ -93,6 +93,11 @@ export interface MatchHudSnapshot {
   inBombSiteId: 'A' | 'B' | null;
   canPlantNow: boolean;
   canDisarmNow: boolean;
+  tdmTargetKills: number;
+  hostilesRemaining: number;
+  localRespawnTimerSec: number;
+  lastLocalKillerCallsign: string | null;
+  waitingForHostReady: boolean;
 }
 
 export interface RoundManagerCallbacks {
@@ -101,6 +106,10 @@ export interface RoundManagerCallbacks {
   onDefuserPlantAudio?: (pos: Vector3) => void;
   onStartKillcam?: (meta: KillcamMetadata) => void;
   onRoundReset?: (roundNumber: number, localTeam: TeamSide) => void;
+  onLocalRespawn?: (localTeam: TeamSide) => void;
+  onRemoteSlotRespawned?: (slotId: string) => void;
+  onClientRequestDefuserPlant?: (siteId: 'A' | 'B', pos: Vector3) => void;
+  onClientRequestDefuserDisarm?: (pos: Vector3) => void;
 }
 
 /**
@@ -113,6 +122,9 @@ export class TacticalRoundManager {
   public static readonly OPERATOR_SELECT_SEC = 20.0;
   public static readonly PREP_PHASE_SEC = 45.0;
   public static readonly ACTION_PHASE_SEC = 180.0;
+  public static readonly TDM_DURATION_SEC = 300.0;
+  public static readonly TRAINING_DURATION_SEC = 300.0;
+  public static readonly TDM_RESPAWN_SEC = 3.5;
   public static readonly POST_PLANT_SEC = 45.0;
   public static readonly PLANT_CHANNEL_SEC = 7.0;
   public static readonly DISARM_CHANNEL_SEC = 7.0;
@@ -125,6 +137,12 @@ export class TacticalRoundManager {
   private roundsToWin = 4;
   private sideSwapAfterRound = 3;
   private sidesSwapped = false;
+  private tdmTargetKills = 35;
+  private hostilesRemaining = 8;
+  private localRespawnTimerSec = 0;
+  private networkClientAuthority = false;
+  private localClientReadyWaiting = false;
+  private clientObjectiveSentForPhase = false;
 
   private localPlayerTeam: TeamSide = 'attacker';
   private localOperatorId: OperatorId = 'vulcan';
@@ -139,6 +157,7 @@ export class TacticalRoundManager {
 
   private readonly roster: RosterSlot[] = [];
   private readonly cumulativeStats = new Map<string, { kills: number; deaths: number; assists: number }>();
+  private readonly slotRespawnTimers = new Map<string, number>();
   private readonly killfeed: KillfeedEntry[] = [];
   private readonly history: RoundHistoryRecord[] = [];
   private killfeedSeq = 0;
@@ -163,11 +182,18 @@ export class TacticalRoundManager {
 
   private defuserTickAccum = 0;
   private lastKillMeta: KillcamMetadata | null = null;
+  private lastLocalKillerCallsign: string | null = null;
+  private customTeamCounts: { attackers: number; defenders: number } | null = null;
+  private localSlotId: string | null = null;
   private readonly callbacks: RoundManagerCallbacks;
 
   constructor(callbacks: RoundManagerCallbacks = {}) {
     this.callbacks = callbacks;
     this.buildRosterForRound();
+  }
+
+  public getLastKillMeta(): KillcamMetadata | null {
+    return this.lastKillMeta;
   }
 
   public setBombSites(sites: BombSiteZone[]): void {
@@ -221,6 +247,7 @@ export class TacticalRoundManager {
         targetSlot.kills = k;
         targetSlot.deaths = d;
         targetSlot.assists = a;
+        this.localSlotId = targetSlot.slotId;
       }
       this.localPlayerTeam = op.team;
     }
@@ -238,20 +265,30 @@ export class TacticalRoundManager {
   }
 
   /**
-   * Launches a full 5v5 Bomb match (or TDM / Training Grounds) starting at Operator Select.
+   * Launches a full 5v5 Bomb match, Team Deathmatch (TDM), Training Grounds, or Sandbox.
    */
   public startMatch(
     mode: GameMode,
     options?: {
       localTeam?: TeamSide;
+      localSlotId?: string;
       roundsToWin?: number;
       sideSwapAfterRound?: number;
+      tdmTargetKills?: number;
+      customTeamCounts?: { attackers: number; defenders: number } | null;
     },
   ): void {
     this.mode = mode;
     this.roundNumber = 1;
     this.roundsToWin = options?.roundsToWin ?? 4;
     this.sideSwapAfterRound = options?.sideSwapAfterRound ?? 3;
+    this.tdmTargetKills = options?.tdmTargetKills ?? 35;
+    this.customTeamCounts = options?.customTeamCounts ?? null;
+    this.hostilesRemaining =
+      mode === 'training_grounds' ? (this.customTeamCounts?.defenders ?? 8) : 8;
+    this.localRespawnTimerSec = 0;
+    this.lastLocalKillerCallsign = null;
+    this.lastKillMeta = null;
     this.sidesSwapped = false;
     this.attackerScore = 0;
     this.defenderScore = 0;
@@ -261,7 +298,9 @@ export class TacticalRoundManager {
     this.history.length = 0;
     this.killfeed.length = 0;
     this.cumulativeStats.clear();
-    this.localPlayerTeam = options?.localTeam ?? 'attacker';
+    this.slotRespawnTimers.clear();
+    this.localPlayerTeam = mode === 'training_grounds' ? 'attacker' : (options?.localTeam ?? 'attacker');
+    this.localSlotId = options?.localSlotId ?? (this.localPlayerTeam === 'attacker' ? 'atk_0' : 'def_0');
 
     // Ensure local operator matches side
     if (OPERATORS[this.localOperatorId].team !== this.localPlayerTeam) {
@@ -269,6 +308,8 @@ export class TacticalRoundManager {
     }
 
     if (mode === 'sandbox') {
+      this.customTeamCounts = null;
+      this.localSlotId = this.localPlayerTeam === 'attacker' ? 'atk_0' : 'def_0';
       this.buildRosterForRound();
       this.callbacks.onRoundReset?.(1, this.localPlayerTeam);
       this.transitionTo('sandbox', 0, null);
@@ -278,16 +319,68 @@ export class TacticalRoundManager {
     this.buildRosterForRound();
     this.resetDefuserForRound();
     this.callbacks.onRoundReset?.(1, this.localPlayerTeam);
+
+    if (mode === 'tdm') {
+      this.transitionTo(
+        'action_phase',
+        TacticalRoundManager.TDM_DURATION_SEC,
+        `TEAM DEATHMATCH // FIRST TO ${this.tdmTargetKills} KILLS`,
+      );
+      return;
+    }
+
+    if (mode === 'training_grounds') {
+      this.transitionTo(
+        'action_phase',
+        TacticalRoundManager.TRAINING_DURATION_SEC,
+        `TRAINING GROUNDS // ELIMINATE ${this.hostilesRemaining} HOSTILES`,
+      );
+      return;
+    }
+
     this.transitionTo('operator_select', TacticalRoundManager.OPERATOR_SELECT_SEC, `ROUND ${this.roundNumber} // SELECT OPERATOR`);
+  }
+
+  public setTdmTargetKills(kills: number): void {
+    this.tdmTargetKills = Math.max(1, Math.round(kills));
+    if (this.mode === 'tdm' && this.phase === 'action_phase') {
+      this.phaseBanner = `TEAM DEATHMATCH // FIRST TO ${this.tdmTargetKills} KILLS`;
+    }
   }
 
   public returnToSandbox(): void {
     this.startMatch('sandbox', { localTeam: this.localPlayerTeam });
   }
 
-  /** Player clicks READY in Operator Select -> jumps straight into 45s Prep Phase. */
+  public setNetworkClientAuthority(isClient: boolean): void {
+    this.networkClientAuthority = isClient;
+    if (!isClient) {
+      this.localClientReadyWaiting = false;
+      this.clientObjectiveSentForPhase = false;
+    }
+  }
+
+  public isNetworkClient(): boolean {
+    return this.networkClientAuthority;
+  }
+
+  /** Synchronizes Host-authoritative non-lethal or lethal HP into roster immediately for 20Hz world_snapshot parity. */
+  public setSlotHealth(slotId: string, hp: number, alive: boolean): void {
+    const slot = this.roster.find((r) => r.slotId === slotId);
+    if (!slot) return;
+    slot.hp = Math.max(0, Math.min(slot.maxHp + 45, Math.round(hp)));
+    slot.alive = alive;
+  }
+
+  /** Player clicks READY in Operator Select -> Host/Offline enters 45s Prep Phase; P2P Client locks in & waits cleanly for Host. */
   public confirmOperatorReady(): boolean {
     if (this.phase !== 'operator_select') return false;
+    if (this.networkClientAuthority) {
+      this.localClientReadyWaiting = true;
+      this.phaseBanner = 'OPERATOR LOCKED IN // WAITING FOR HOST';
+      return true;
+    }
+    this.localClientReadyWaiting = false;
     this.enterPrepPhase();
     return true;
   }
@@ -366,24 +459,90 @@ export class TacticalRoundManager {
 
   private buildRosterForRound(): void {
     this.roster.length = 0;
+    this.lastLocalKillerCallsign = null;
+
+    if (this.mode === 'training_grounds') {
+      const atkCount = Math.max(1, Math.min(5, this.customTeamCounts?.attackers ?? 1));
+      const defCount = Math.max(1, Math.min(12, this.customTeamCounts?.defenders ?? 8));
+      this.hostilesRemaining = defCount;
+
+      const targetLocalSlotId = this.localSlotId ?? 'atk_0';
+      const atkPool: OperatorId[] = [
+        this.localPlayerTeam === 'attacker' ? this.localOperatorId : 'vulcan',
+        ...ATTACKER_IDS.filter((id) => id !== (this.localPlayerTeam === 'attacker' ? this.localOperatorId : 'vulcan')),
+      ];
+      for (let i = 0; i < atkCount; i++) {
+        const slotId = `atk_${i}`;
+        const isLocal = slotId === targetLocalSlotId;
+        const opId = isLocal ? this.localOperatorId : atkPool[i % atkPool.length];
+        const op = OPERATORS[opId];
+        const st = this.getOrCreateStat(this.getSquadKey('attacker', i));
+        this.roster.push({
+          slotId,
+          squadMemberName: isLocal ? 'YOU' : `ALPHA-${i + 1}`,
+          team: 'attacker',
+          operatorId: opId,
+          callsign: op.callsign,
+          isLocalPlayer: isLocal,
+          alive: true,
+          hp: op.maxHp,
+          maxHp: op.maxHp,
+          kills: st.kills,
+          deaths: st.deaths,
+          assists: st.assists,
+        });
+      }
+
+      // Exact 1-to-1 match with TacticalBotManager Training Grounds slot IDs (`th_def_0`..`th_def_7`)!
+      for (let i = 0; i < defCount; i++) {
+        const opId = DEFENDER_IDS[i % DEFENDER_IDS.length];
+        const op = OPERATORS[opId];
+        const st = this.getOrCreateStat(`th_def_${i}`);
+        this.roster.push({
+          slotId: `th_def_${i}`,
+          squadMemberName: `HOSTILE-${i + 1}`,
+          team: 'defender',
+          operatorId: opId,
+          callsign: op.callsign,
+          isLocalPlayer: false,
+          alive: true,
+          hp: op.maxHp,
+          maxHp: op.maxHp,
+          kills: st.kills,
+          deaths: st.deaths,
+          assists: st.assists,
+        });
+      }
+      return;
+    }
+
+    const atkCount =
+      this.customTeamCounts !== null ? Math.max(1, Math.min(5, this.customTeamCounts.attackers)) : 5;
+    const defCount =
+      this.customTeamCounts !== null ? Math.max(1, Math.min(5, this.customTeamCounts.defenders)) : 5;
+    const targetLocalSlotId =
+      this.localSlotId ?? (this.localPlayerTeam === 'attacker' ? 'atk_0' : 'def_0');
+
     const atkOps: OperatorId[] = [
       this.localPlayerTeam === 'attacker' ? this.localOperatorId : 'vulcan',
       ...ATTACKER_IDS.filter((id) => id !== (this.localPlayerTeam === 'attacker' ? this.localOperatorId : 'vulcan')),
-    ].slice(0, 5);
+    ].slice(0, atkCount);
     const defOps: OperatorId[] = [
       this.localPlayerTeam === 'defender' ? this.localOperatorId : 'volt',
       ...DEFENDER_IDS.filter((id) => id !== (this.localPlayerTeam === 'defender' ? this.localOperatorId : 'volt')),
-    ].slice(0, 5);
+    ].slice(0, defCount);
 
     atkOps.forEach((opId, i) => {
-      const op = OPERATORS[opId];
-      const isLocal = this.localPlayerTeam === 'attacker' && i === 0;
+      const slotId = `atk_${i}`;
+      const isLocal = this.localPlayerTeam === 'attacker' && slotId === targetLocalSlotId;
+      const effectiveOpId = isLocal ? this.localOperatorId : opId;
+      const op = OPERATORS[effectiveOpId];
       const st = this.getOrCreateStat(this.getSquadKey('attacker', i));
       this.roster.push({
-        slotId: `atk_${i}`,
+        slotId,
         squadMemberName: this.getSquadMemberName('attacker', i, isLocal),
         team: 'attacker',
-        operatorId: opId,
+        operatorId: effectiveOpId,
         callsign: op.callsign,
         isLocalPlayer: isLocal,
         alive: true,
@@ -396,14 +555,16 @@ export class TacticalRoundManager {
     });
 
     defOps.forEach((opId, i) => {
-      const op = OPERATORS[opId];
-      const isLocal = this.localPlayerTeam === 'defender' && i === 0;
+      const slotId = `def_${i}`;
+      const isLocal = this.localPlayerTeam === 'defender' && slotId === targetLocalSlotId;
+      const effectiveOpId = isLocal ? this.localOperatorId : opId;
+      const op = OPERATORS[effectiveOpId];
       const st = this.getOrCreateStat(this.getSquadKey('defender', i));
       this.roster.push({
-        slotId: `def_${i}`,
+        slotId,
         squadMemberName: this.getSquadMemberName('defender', i, isLocal),
         team: 'defender',
-        operatorId: opId,
+        operatorId: effectiveOpId,
         callsign: op.callsign,
         isLocalPlayer: isLocal,
         alive: true,
@@ -460,13 +621,18 @@ export class TacticalRoundManager {
     });
     if (this.killfeed.length > 5) this.killfeed.pop();
 
+    const getStatKeyForSlot = (slot: RosterSlot): string => {
+      if (slot.slotId.startsWith('th_def_')) return slot.slotId;
+      const idx = Number(slot.slotId.split('_').pop() ?? 0);
+      return this.getSquadKey(slot.team, idx);
+    };
+
     const killerSlot =
       this.roster.find((r) => r.callsign === params.killerCallsign && r.team === params.killerTeam) ??
       this.roster.find((r) => r.team === params.killerTeam && r.alive);
     if (killerSlot) {
       killerSlot.kills += 1;
-      const idx = Number(killerSlot.slotId.split('_')[1] ?? 0);
-      this.getOrCreateStat(this.getSquadKey(killerSlot.team, idx)).kills = killerSlot.kills;
+      this.getOrCreateStat(getStatKeyForSlot(killerSlot)).kills = killerSlot.kills;
     }
 
     if (params.assistCallsign) {
@@ -475,8 +641,7 @@ export class TacticalRoundManager {
       );
       if (assistSlot) {
         assistSlot.assists += 1;
-        const idx = Number(assistSlot.slotId.split('_')[1] ?? 0);
-        this.getOrCreateStat(this.getSquadKey(assistSlot.team, idx)).assists = assistSlot.assists;
+        this.getOrCreateStat(getStatKeyForSlot(assistSlot)).assists = assistSlot.assists;
       }
     }
 
@@ -488,8 +653,10 @@ export class TacticalRoundManager {
       victimSlot.alive = false;
       victimSlot.hp = 0;
       victimSlot.deaths += 1;
-      const idx = Number(victimSlot.slotId.split('_')[1] ?? 0);
-      this.getOrCreateStat(this.getSquadKey(victimSlot.team, idx)).deaths = victimSlot.deaths;
+      this.getOrCreateStat(getStatKeyForSlot(victimSlot)).deaths = victimSlot.deaths;
+      if (victimSlot.isLocalPlayer) {
+        this.lastLocalKillerCallsign = params.killerCallsign;
+      }
     }
 
     this.lastKillMeta = {
@@ -504,6 +671,47 @@ export class TacticalRoundManager {
     };
 
     if (this.phase === 'action_phase' || this.phase === 'post_plant') {
+      if (this.mode === 'tdm') {
+        if (params.killerTeam === 'attacker') this.attackerScore += 1;
+        else this.defenderScore += 1;
+        if (victimSlot?.isLocalPlayer) {
+          this.localRespawnTimerSec = TacticalRoundManager.TDM_RESPAWN_SEC;
+        } else if (victimSlot) {
+          // Hold non-local TDM victim dead for full 3.5s respawn timer (prevents 50ms P2P Client resurrection & avatar desync!)
+          victimSlot.alive = false;
+          victimSlot.hp = 0;
+          this.slotRespawnTimers.set(victimSlot.slotId, TacticalRoundManager.TDM_RESPAWN_SEC);
+        }
+        if (this.attackerScore >= this.tdmTargetKills || this.defenderScore >= this.tdmTargetKills) {
+          this.matchWinner = this.attackerScore >= this.tdmTargetKills ? 'attacker' : 'defender';
+          this.transitionTo(
+            'match_victory',
+            0,
+            `TDM ${this.matchWinner.toUpperCase()} VICTORY // ${this.attackerScore} - ${this.defenderScore}`,
+          );
+        }
+        return;
+      }
+
+      if (this.mode === 'training_grounds') {
+        if (params.victimTeam === 'defender') {
+          this.hostilesRemaining = Math.max(0, this.hostilesRemaining - 1);
+          this.attackerScore += 1;
+          this.phaseBanner = `TRAINING GROUNDS // ${this.hostilesRemaining} HOSTILES REMAINING`;
+          if (this.hostilesRemaining <= 0) {
+            this.matchWinner = 'attacker';
+            this.transitionTo('match_victory', 0, 'TRAINING GROUNDS COMPLETE // ALL HOSTILES ELIMINATED');
+          }
+        } else {
+          const aliveAtkTh = this.roster.filter((r) => r.team === 'attacker' && r.alive).length;
+          if (aliveAtkTh === 0) {
+            this.matchWinner = 'defender';
+            this.transitionTo('match_victory', 0, 'TRAINING GROUNDS FAILED // OPERATOR ELIMINATED');
+          }
+        }
+        return;
+      }
+
       const aliveAtk = this.roster.filter((r) => r.team === 'attacker' && r.alive).length;
       const aliveDef = this.roster.filter((r) => r.team === 'defender' && r.alive).length;
 
@@ -517,13 +725,31 @@ export class TacticalRoundManager {
 
   public applyDamageToLocalPlayer(
     amount: number,
-    source?: { killerCallsign: string; killerTeam: TeamSide; weaponName: string },
+    source?: {
+      killerCallsign: string;
+      killerTeam: TeamSide;
+      weaponName: string;
+      headshot?: boolean;
+      wallbang?: boolean;
+      distanceM?: number;
+    },
   ): { hp: number; alive: boolean } {
     const slot = this.getLocalSlot();
     if (!slot || !slot.alive) return { hp: 0, alive: false };
     slot.hp = Math.max(0, slot.hp - amount);
     if (slot.hp <= 0) {
       slot.alive = false;
+      if (source?.killerCallsign) {
+        this.lastLocalKillerCallsign = source.killerCallsign;
+      }
+      // On a P2P Client, Host is strictly authoritative for round conclusions & Killcam POV;
+      // do NOT locally call recordElimination/concludeRound/onStartKillcam (which would replay victim POV!).
+      if (this.networkClientAuthority) {
+        if (this.mode === 'tdm' && this.localRespawnTimerSec <= 0) {
+          this.localRespawnTimerSec = TacticalRoundManager.TDM_RESPAWN_SEC;
+        }
+        return { hp: 0, alive: false };
+      }
       if (this.phase === 'action_phase' || this.phase === 'post_plant') {
         const oppTeam: TeamSide = slot.team === 'attacker' ? 'defender' : 'attacker';
         this.recordElimination({
@@ -533,9 +759,9 @@ export class TacticalRoundManager {
           victimCallsign: slot.callsign,
           victimTeam: slot.team,
           weaponName: source?.weaponName ?? 'TACTICAL TRAP',
-          headshot: false,
-          wallbang: false,
-          distanceM: 1.0,
+          headshot: Boolean(source?.headshot),
+          wallbang: Boolean(source?.wallbang),
+          distanceM: source?.distanceM ?? 1.0,
         });
       }
     }
@@ -565,6 +791,34 @@ export class TacticalRoundManager {
       local.hp = Math.max(local.maxHp, local.hp - dt * 0.65);
     }
 
+    // TDM local player & remote-slot 3.5s respawn countdowns
+    if (this.mode === 'tdm' && this.phase === 'action_phase') {
+      if (local && !local.alive) {
+        this.localRespawnTimerSec = Math.max(0, this.localRespawnTimerSec - dt);
+        if (this.localRespawnTimerSec <= 0) {
+          local.alive = true;
+          local.hp = local.maxHp;
+          this.callbacks.onLocalRespawn?.(this.localPlayerTeam);
+        }
+      }
+      if (this.slotRespawnTimers.size > 0) {
+        for (const [slotId, rem] of this.slotRespawnTimers.entries()) {
+          const next = rem - dt;
+          if (next <= 0) {
+            this.slotRespawnTimers.delete(slotId);
+            const s = this.roster.find((r) => r.slotId === slotId);
+            if (s) {
+              s.alive = true;
+              s.hp = s.maxHp;
+            }
+            this.callbacks.onRemoteSlotRespawned?.(slotId);
+          } else {
+            this.slotRespawnTimers.set(slotId, next);
+          }
+        }
+      }
+    }
+
     // Determine whether player stands inside Bomb Site A or B
     this.inBombSiteId = null;
     for (let i = 0; i < this.bombSites.length; i++) {
@@ -583,20 +837,39 @@ export class TacticalRoundManager {
     this.phaseTimer = Math.max(0, this.phaseTimer - dt);
 
     if (this.phase === 'operator_select') {
-      if (this.phaseTimer <= 0) {
+      if (!this.networkClientAuthority && this.phaseTimer <= 0) {
         this.enterPrepPhase();
       }
       return;
     }
 
     if (this.phase === 'prep_phase') {
-      if (this.phaseTimer <= 0) {
+      if (!this.networkClientAuthority && this.phaseTimer <= 0) {
         this.enterActionPhase();
       }
       return;
     }
 
     if (this.phase === 'action_phase') {
+      if (this.mode === 'tdm' || this.mode === 'training_grounds') {
+        this.defuser.isPlanting = false;
+        this.defuser.plantProgressSec = 0;
+        if (!this.networkClientAuthority && this.phaseTimer <= 0) {
+          if (this.mode === 'tdm') {
+            this.matchWinner = this.attackerScore >= this.defenderScore ? 'attacker' : 'defender';
+            this.transitionTo(
+              'match_victory',
+              0,
+              `TDM TIME UP // ${this.matchWinner.toUpperCase()} WINS ${this.attackerScore} - ${this.defenderScore}`,
+            );
+          } else {
+            this.matchWinner = 'defender';
+            this.transitionTo('match_victory', 0, 'TRAINING GROUNDS TIME EXPIRED');
+          }
+        }
+        return;
+      }
+
       // Attacker 7s Defuser Plant channel inside Bomb Site A or B (requires living Attacker operator!)
       const localAlive = this.isLocalPlayerAlive();
       const opTeamMatches = OPERATORS[this.localOperatorId].team === this.localPlayerTeam;
@@ -616,7 +889,14 @@ export class TacticalRoundManager {
           this.defuser.plantProgressSec + dt,
         );
         if (this.defuser.plantProgressSec >= this.defuser.plantRequiredSec) {
-          this.completeDefuserPlant(this.inBombSiteId!, playerFootPos);
+          if (this.networkClientAuthority) {
+            if (!this.clientObjectiveSentForPhase) {
+              this.clientObjectiveSentForPhase = true;
+              this.callbacks.onClientRequestDefuserPlant?.(this.inBombSiteId!, playerFootPos);
+            }
+          } else {
+            this.completeDefuserPlant(this.inBombSiteId!, playerFootPos);
+          }
           return;
         }
       } else {
@@ -624,7 +904,7 @@ export class TacticalRoundManager {
         this.defuser.plantProgressSec = 0;
       }
 
-      if (this.phaseTimer <= 0 && !this.defuser.isPlanting) {
+      if (!this.networkClientAuthority && this.phaseTimer <= 0 && !this.defuser.isPlanting) {
         this.concludeRound('defender', 'TIME EXPIRED — BOMB SITES SECURED');
       }
       return;
@@ -664,7 +944,14 @@ export class TacticalRoundManager {
           this.defuser.disarmProgressSec + dt,
         );
         if (this.defuser.disarmProgressSec >= this.defuser.disarmRequiredSec) {
-          this.concludeRound('defender', 'DEFUSER DISABLED');
+          if (this.networkClientAuthority) {
+            if (!this.clientObjectiveSentForPhase) {
+              this.clientObjectiveSentForPhase = true;
+              this.callbacks.onClientRequestDefuserDisarm?.(playerFootPos);
+            }
+          } else {
+            this.concludeRound('defender', 'DEFUSER DISABLED');
+          }
           return;
         }
       } else {
@@ -672,21 +959,21 @@ export class TacticalRoundManager {
         this.defuser.disarmProgressSec = 0;
       }
 
-      if (this.phaseTimer <= 0 && !this.defuser.isDisarming) {
+      if (!this.networkClientAuthority && this.phaseTimer <= 0 && !this.defuser.isDisarming) {
         this.concludeRound('attacker', 'DEFUSER COMPLETE — BOMB NEUTRALIZED');
       }
       return;
     }
 
     if (this.phase === 'round_end_killcam') {
-      if (this.phaseTimer <= 0) {
+      if (!this.networkClientAuthority && this.phaseTimer <= 0) {
         this.advanceAfterKillcam();
       }
       return;
     }
 
     if (this.phase === 'side_swap') {
-      if (this.phaseTimer <= 0) {
+      if (!this.networkClientAuthority && this.phaseTimer <= 0) {
         this.startNextRound();
       }
     }
@@ -781,6 +1068,10 @@ export class TacticalRoundManager {
     if (!this.sidesSwapped && this.roundNumber === this.sideSwapAfterRound) {
       this.sidesSwapped = true;
       this.localPlayerTeam = this.localPlayerTeam === 'attacker' ? 'defender' : 'attacker';
+      if (this.localSlotId) {
+        const idx = this.localSlotId.split('_')[1] ?? '0';
+        this.localSlotId = `${this.localPlayerTeam === 'attacker' ? 'atk' : 'def'}_${idx}`;
+      }
       this.localOperatorId = this.localPlayerTeam === 'attacker' ? 'vulcan' : 'volt';
       // Swap team score labels so each squad keeps its earned round wins!
       const prevAtk = this.attackerScore;
@@ -827,11 +1118,204 @@ export class TacticalRoundManager {
     return local ? local.alive : true;
   }
 
+  /** Synchronizes authoritative match phase/scores/timer/defuser/roster/killfeed state from P2P Host snapshots. */
+  public syncAuthoritativeNetworkState(snap: {
+    phase: MatchPhase;
+    roundNumber: number;
+    attackerScore: number;
+    defenderScore: number;
+    phaseTimeRemainingSec: number;
+    defuserPlanted: boolean;
+    defuserSite: 'A' | 'B' | null;
+    defuserPos: [number, number, number] | null;
+    roundWinner?: TeamSide | null;
+    roundWinReason?: string | null;
+    matchWinner?: TeamSide | null;
+    sidesSwapped?: boolean;
+    roster?: Array<{
+      slotId: string;
+      team?: TeamSide;
+      callsign?: string;
+      hp: number;
+      alive: boolean;
+      kills: number;
+      deaths: number;
+      assists: number;
+    }>;
+    killfeed?: Array<{
+      id?: string;
+      killer: string;
+      killerTeam: TeamSide;
+      victim: string;
+      victimTeam: TeamSide;
+      weaponName: string;
+      headshot: boolean;
+      wallbang: boolean;
+    }>;
+  }): void {
+    if (this.mode !== 'sandbox' && snap.phase === 'sandbox') {
+      return;
+    }
+
+    const prevRound = this.roundNumber;
+    const prevPhase = this.phase;
+    const phaseChanged = snap.phase !== this.phase;
+    const roundAdvanced = snap.roundNumber > prevRound;
+
+    if (snap.sidesSwapped !== undefined && snap.sidesSwapped !== this.sidesSwapped) {
+      this.sidesSwapped = snap.sidesSwapped;
+      this.localPlayerTeam = this.localPlayerTeam === 'attacker' ? 'defender' : 'attacker';
+      if (this.localSlotId) {
+        const idx = this.localSlotId.split('_')[1] ?? '0';
+        this.localSlotId = `${this.localPlayerTeam === 'attacker' ? 'atk' : 'def'}_${idx}`;
+      }
+      if (OPERATORS[this.localOperatorId].team !== this.localPlayerTeam) {
+        this.localOperatorId = this.localPlayerTeam === 'attacker' ? 'vulcan' : 'volt';
+      }
+    }
+
+    this.roundNumber = snap.roundNumber;
+    this.attackerScore = snap.attackerScore;
+    this.defenderScore = snap.defenderScore;
+    this.phaseTimer = snap.phaseTimeRemainingSec;
+    this.defuser.planted = snap.defuserPlanted;
+    this.defuser.plantedSite = snap.defuserSite;
+    this.defuser.plantedPosition = snap.defuserPos;
+    if (snap.roundWinner !== undefined) this.roundWinner = snap.roundWinner;
+    if (snap.roundWinReason !== undefined) this.roundWinReason = snap.roundWinReason;
+    if (snap.matchWinner !== undefined) this.matchWinner = snap.matchWinner;
+
+    // Trigger full world/ammo/gadget/peer reset on Client whenever Host advances to a new round!
+    if (
+      roundAdvanced ||
+      (phaseChanged &&
+        (snap.phase === 'operator_select' || snap.phase === 'prep_phase') &&
+        (prevPhase === 'round_end_killcam' || prevPhase === 'side_swap' || prevPhase === 'match_victory'))
+    ) {
+      this.lastLocalKillerCallsign = null;
+      this.resetDefuserForRound();
+      this.buildRosterForRound();
+      this.callbacks.onRoundReset?.(this.roundNumber, this.localPlayerTeam);
+    }
+
+    if (snap.roster && snap.roster.length > 0) {
+      const authoritativeIds = new Set<string>();
+      for (const netSlot of snap.roster) {
+        authoritativeIds.add(netSlot.slotId);
+        let localSlot = this.roster.find((r) => r.slotId === netSlot.slotId);
+        if (!localSlot && netSlot.team) {
+          const isLocal = netSlot.slotId === this.localSlotId;
+          const fallbackOp: OperatorId = netSlot.team === 'attacker' ? 'vulcan' : 'volt';
+          const op = OPERATORS[fallbackOp];
+          localSlot = {
+            slotId: netSlot.slotId,
+            squadMemberName: isLocal ? 'YOU' : netSlot.slotId.toUpperCase(),
+            team: netSlot.team,
+            operatorId: fallbackOp,
+            callsign: netSlot.callsign ?? op.callsign,
+            isLocalPlayer: isLocal,
+            alive: netSlot.alive,
+            hp: netSlot.hp,
+            maxHp: op.maxHp,
+            kills: netSlot.kills,
+            deaths: netSlot.deaths,
+            assists: netSlot.assists,
+          };
+          this.roster.push(localSlot);
+        }
+        if (localSlot) {
+          const wasAlive = localSlot.alive;
+          localSlot.hp = netSlot.hp;
+          localSlot.alive = netSlot.alive;
+          localSlot.kills = netSlot.kills;
+          localSlot.deaths = netSlot.deaths;
+          localSlot.assists = netSlot.assists;
+          if (!localSlot.isLocalPlayer && netSlot.callsign) {
+            localSlot.callsign = netSlot.callsign;
+          }
+          if (this.mode === 'tdm' && localSlot.isLocalPlayer) {
+            if (wasAlive && !netSlot.alive && this.localRespawnTimerSec <= 0) {
+              this.localRespawnTimerSec = TacticalRoundManager.TDM_RESPAWN_SEC;
+            } else if (!wasAlive && netSlot.alive) {
+              this.localRespawnTimerSec = 0;
+              this.callbacks.onLocalRespawn?.(this.localPlayerTeam);
+            }
+          }
+        }
+      }
+      for (let i = this.roster.length - 1; i >= 0; i--) {
+        if (!authoritativeIds.has(this.roster[i].slotId)) {
+          this.roster.splice(i, 1);
+        }
+      }
+      if (this.mode === 'training_grounds') {
+        this.hostilesRemaining = this.roster.filter((r) => r.team === 'defender' && r.alive).length;
+      }
+    }
+
+    if (snap.killfeed) {
+      this.killfeed.length = 0;
+      for (let i = 0; i < snap.killfeed.length; i++) {
+        const k = snap.killfeed[i];
+        this.killfeed.push({
+          id: k.id ?? `net_kf_${i}_${k.killer}_${k.victim}`,
+          killer: k.killer,
+          killerTeam: k.killerTeam,
+          victim: k.victim,
+          victimTeam: k.victimTeam,
+          weaponName: k.weaponName,
+          headshot: k.headshot,
+          wallbang: k.wallbang,
+          remainingSec: 5.0,
+        });
+      }
+    }
+
+    if (phaseChanged) {
+      let nextBanner: string | null = null;
+      if (snap.phase === 'operator_select') {
+        nextBanner = `ROUND ${snap.roundNumber} // SELECT ${this.localPlayerTeam.toUpperCase()} OPERATOR`;
+      } else if (snap.phase === 'prep_phase') {
+        nextBanner =
+          this.localPlayerTeam === 'attacker'
+            ? 'PREP PHASE // PILOT DRONE TO LOCATE BOMB SITES'
+            : 'PREP PHASE // REINFORCE WALLS & DEPLOY GADGETS';
+      } else if (snap.phase === 'action_phase') {
+        nextBanner =
+          this.mode === 'tdm'
+            ? `TEAM DEATHMATCH // FIRST TO ${this.tdmTargetKills} KILLS`
+            : this.mode === 'training_grounds'
+              ? `TRAINING GROUNDS // ${this.hostilesRemaining} HOSTILES REMAINING`
+              : this.localPlayerTeam === 'attacker'
+                ? 'ACTION PHASE // BREACH & PLANT DEFUSER'
+                : 'ACTION PHASE // DEFEND BOMB SITES';
+      } else if (snap.phase === 'post_plant') {
+        nextBanner = `DEFUSER PLANTED AT SITE ${snap.defuserSite ?? 'A'} // 45S TIMER`;
+      } else if (snap.phase === 'round_end_killcam') {
+        nextBanner = snap.roundWinReason ?? 'ROUND COMPLETE';
+      }
+      if (snap.phase !== 'operator_select') {
+        this.localClientReadyWaiting = false;
+      }
+      this.clientObjectiveSentForPhase = false;
+      this.transitionTo(snap.phase, snap.phaseTimeRemainingSec, nextBanner);
+    }
+  }
+
+  public copyDefuserStateToRef(out: {
+    planted: boolean;
+    plantedPosition: [number, number, number] | null;
+  }): void {
+    out.planted = this.defuser.planted;
+    out.plantedPosition = this.defuser.plantedPosition;
+  }
+
   public getSnapshot(playerFootPos?: Vector3): MatchHudSnapshot {
     const localAlive = this.isLocalPlayerAlive();
     const opTeamMatches = OPERATORS[this.localOperatorId].team === this.localPlayerTeam;
     let canDisarmNow = false;
     if (
+      this.mode === 'bomb_5v5' &&
       localAlive &&
       opTeamMatches &&
       this.phase === 'post_plant' &&
@@ -865,12 +1349,18 @@ export class TacticalRoundManager {
       history: this.history.map((h) => ({ ...h })),
       inBombSiteId: this.inBombSiteId,
       canPlantNow:
+        this.mode === 'bomb_5v5' &&
         localAlive &&
         opTeamMatches &&
         this.phase === 'action_phase' &&
         this.localPlayerTeam === 'attacker' &&
         this.inBombSiteId !== null,
       canDisarmNow,
+      tdmTargetKills: this.tdmTargetKills,
+      hostilesRemaining: this.hostilesRemaining,
+      localRespawnTimerSec: Number(this.localRespawnTimerSec.toFixed(1)),
+      lastLocalKillerCallsign: this.lastLocalKillerCallsign,
+      waitingForHostReady: this.localClientReadyWaiting && this.phase === 'operator_select',
     };
   }
 }

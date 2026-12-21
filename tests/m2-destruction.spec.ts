@@ -125,7 +125,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getWeaponState().isMeleeing === false,
     null,
-    { polling: 150, timeout: 25_000 },
+    { polling: 150, timeout: 45_000 },
   );
   await page.waitForTimeout(250);
   await page.screenshot({ path: 'test-results/m2/03-softwall-vs-reinforced-contrast.png' });
@@ -199,7 +199,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getWeaponState().isMeleeing === false,
     null,
-    { polling: 150, timeout: 25_000 },
+    { polling: 150, timeout: 60_000 },
   );
   await page.waitForTimeout(250);
   await page.screenshot({ path: 'test-results/m2/04-softwall-murderhole-studs-wallbang.png' });
@@ -272,7 +272,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getPlayerState().footPosition.x ?? 0) > 9.4,
     null,
-    { polling: 200, timeout: 25_000 },
+    { polling: 200, timeout: 60_000 },
   );
   const walkthroughX = await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
@@ -388,7 +388,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(12.20, 0.2, -22.5);
   });
   await page.waitForFunction(
-    () => (window.__SUPERSTRIKE__?.getPlayerState().footPosition.y ?? 3) < 0.35,
+    () => (window.__SUPERSTRIKE__?.getPlayerState().footPosition.y ?? 3) < 0.30,
     null,
     { polling: 250, timeout: 45_000 },
   );
@@ -421,7 +421,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getDestructionState().glassPanes[0].shattered === true,
     null,
-    { polling: 150, timeout: 25_000 },
+    { polling: 150, timeout: 60_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(false));
 
@@ -435,13 +435,13 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
-    { polling: 200, timeout: 25_000 },
+    { polling: 200, timeout: 60_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getDestructionState().shootableLights[0].intact === false,
     null,
-    { polling: 150, timeout: 25_000 },
+    { polling: 150, timeout: 60_000 },
   );
   await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;

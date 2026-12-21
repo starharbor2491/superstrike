@@ -13,6 +13,7 @@ import {
   BARRELS,
   OPTICS,
   WEAPONS,
+  type BarrelId,
   type WeaponId,
   type WeaponLoadout,
   type WeaponSpec,
@@ -177,6 +178,31 @@ export class WeaponController {
   public onGadgetOrDroneHit?: (mesh: AbstractMesh, isMelee?: boolean) => boolean;
   public onCctvDestroyed?: (cctvId: string) => void;
   public onGunshotFired?: (muzzlePos: Vector3, weapon: WeaponSpec, suppressed: boolean) => void;
+  public isNetworkClientAuthority = false;
+  public onBallisticRayFired?: (
+    origin: Vector3,
+    direction: Vector3,
+    weaponId: WeaponId,
+    maxWorldDistM: number,
+    barrel: BarrelId,
+    isMelee?: boolean,
+  ) => void;
+  public onDestructionImpact?: (
+    kind:
+      | 'soft_wall_bullet'
+      | 'soft_wall_melee'
+      | 'barricade_damage'
+      | 'barricade_melee'
+      | 'vertical_floor'
+      | 'hatch_destroy'
+      | 'glass_shatter'
+      | 'shootable_light'
+      | 'cctv_destroy',
+    targetId: string,
+    point: Vector3,
+    radiusM: number,
+    direction: Vector3,
+  ) => void;
 
   private readonly onMouseDownBound: (e: MouseEvent) => void;
   private readonly onMouseUpBound: (e: MouseEvent) => void;
@@ -459,6 +485,22 @@ export class WeaponController {
 
     const meta = mesh.metadata ?? {};
     const zone = meta.hitZone as HitZone | undefined;
+    if (
+      zone &&
+      (meta.isRemotePeer === true || (meta.isAiBot === true && this.isNetworkClientAuthority))
+    ) {
+      // P2P remote peer or Client->AI-bot melee: route through Host-authoritative lag-compensated melee RPC (<=2.4m, 125 DMG)!
+      // Suppress unconfirmed optimistic kill flash/hitmarker so HUD waits cleanly for Host hit_confirm.
+      this.onBallisticRayFired?.(
+        this.scratchAimOrigin,
+        this.scratchAimDir,
+        this.loadout.weaponId,
+        Math.min(2.4, pick.distance + 0.35),
+        this.loadout.barrel,
+        true,
+      );
+      return { hit: true, kind: 'target', detail: String(meta.peerId ?? meta.targetId ?? 'net_target') };
+    }
     if (zone && this.hitHandler) {
       const result = this.hitHandler.onBulletHit(
         mesh,
@@ -494,6 +536,7 @@ export class WeaponController {
         this.clearBulletImpactsInSphere(point, 0.52);
         this.audio.playDrywallBreak();
         this.addTrauma(0.14);
+        this.onDestructionImpact?.('soft_wall_melee', softWall.id, point, 0.42, normal);
         return { hit: true, kind: 'soft_wall', detail: softWall.id };
       }
       this.audio.playMetalRicochet();
@@ -507,6 +550,7 @@ export class WeaponController {
         this.clearBulletImpactsInSphere(point, 0.65);
         this.audio.playWoodSplinter();
         this.addTrauma(0.14);
+        this.onDestructionImpact?.('barricade_melee', barricade.id, point, 0.45, normal);
         return { hit: true, kind: 'barricade', detail: barricade.id };
       }
     }
@@ -516,6 +560,7 @@ export class WeaponController {
       if (glassPane.shatter(point, this.scratchAimDir)) {
         this.clearBulletImpactsInSphere(point, 1.4);
         this.audio.playGlassShatter();
+        this.onDestructionImpact?.('glass_shatter', glassPane.id, point, 0.4, this.scratchAimDir);
         return { hit: true, kind: 'glass', detail: glassPane.id };
       }
     }
@@ -524,6 +569,7 @@ export class WeaponController {
     if (shootableLight) {
       if (shootableLight.shootOut(point)) {
         this.audio.playGlassShatter();
+        this.onDestructionImpact?.('shootable_light', shootableLight.id, point, 0.25, this.scratchAimDir);
         return { hit: true, kind: 'light', detail: shootableLight.id };
       }
     }
@@ -548,8 +594,12 @@ export class WeaponController {
         this.audio.playMetalRicochet();
         return { hit: true, kind: 'reinforced_blocked', detail: ceilingHatch.id };
       }
+      const wasDestroyed = ceilingHatch.isDestroyed();
       ceilingHatch.applyDamage(65, false);
       this.audio.playWoodSplinter();
+      if (!wasDestroyed && ceilingHatch.isDestroyed()) {
+        this.onDestructionImpact?.('hatch_destroy', ceilingHatch.id, point, 0.9, normal);
+      }
       return { hit: true, kind: 'hatch', detail: ceilingHatch.id };
     }
 
@@ -557,6 +607,7 @@ export class WeaponController {
     if (verticalFloor) {
       if (verticalFloor.applyDamage(point, 0.25, normal)) {
         this.audio.playWoodSplinter();
+        this.onDestructionImpact?.('vertical_floor', verticalFloor.id, point, 0.25, normal);
         return { hit: true, kind: 'vertical_floor', detail: verticalFloor.id };
       }
     }
@@ -825,6 +876,20 @@ export class WeaponController {
 
     this.touchedSoftWalls.clear();
     this.touchedFloors.clear();
+    const queuedDestructionImpacts: Array<{
+      kind:
+        | 'soft_wall_bullet'
+        | 'barricade_damage'
+        | 'vertical_floor'
+        | 'hatch_destroy'
+        | 'glass_shatter'
+        | 'shootable_light'
+        | 'cctv_destroy';
+      targetId: string;
+      pos: Vector3;
+      radiusM: number;
+      dir: Vector3;
+    }> = [];
     this.touchedBarricades.clear();
 
     for (let p = 0; p < pelletCount; p++) {
@@ -947,6 +1012,13 @@ export class WeaponController {
             if (p === 0) {
               if (wallSide === 'stud') this.audio.playWoodSplinter();
               else this.audio.playDrywallBreak();
+              queuedDestructionImpacts.push({
+                kind: 'soft_wall_bullet',
+                targetId: softWall.id,
+                pos: point.clone(),
+                radiusM: spec.destructionRadius,
+                dir: this.scratchDir.clone(),
+              });
             }
             const step = resolvePenetrationStep(penPower, damageMult, matId);
             surfacesPierced += 1;
@@ -964,7 +1036,16 @@ export class WeaponController {
               this.touchedBarricades.add(barricade);
             }
             barricade.applyBulletHit(point, normal, isShotgun && dist < 8.5);
-            if (p === 0) this.audio.playWoodSplinter();
+            if (p === 0) {
+              this.audio.playWoodSplinter();
+              queuedDestructionImpacts.push({
+                kind: 'barricade_damage',
+                targetId: barricade.id,
+                pos: point.clone(),
+                radiusM: 0.35,
+                dir: this.scratchDir.clone(),
+              });
+            }
             const step = resolvePenetrationStep(penPower, damageMult, 'wood_barricade');
             surfacesPierced += 1;
             if (!step.continues) break;
@@ -980,8 +1061,18 @@ export class WeaponController {
               verticalFloor.beginBatch();
               this.touchedFloors.add(verticalFloor);
             }
-            verticalFloor.applyDamage(point, isShotgun ? 0.36 : 0.13, normal);
-            if (p === 0) this.audio.playWoodSplinter();
+            const floorRadius = isShotgun ? 0.36 : 0.13;
+            verticalFloor.applyDamage(point, floorRadius, normal);
+            if (p === 0) {
+              this.audio.playWoodSplinter();
+              queuedDestructionImpacts.push({
+                kind: 'vertical_floor',
+                targetId: verticalFloor.id,
+                pos: point.clone(),
+                radiusM: floorRadius,
+                dir: normal.clone(),
+              });
+            }
             const step = resolvePenetrationStep(penPower, damageMult, 'drywall_sheet');
             surfacesPierced += 1;
             if (!step.continues) break;
@@ -999,8 +1090,18 @@ export class WeaponController {
               this.spawnBulletImpact(point, normal);
               break;
             }
+            const wasDestroyed = ceilingHatch.isDestroyed();
             ceilingHatch.applyDamage(isShotgun ? 38 : 24, false);
             if (p === 0) this.audio.playWoodSplinter();
+            if (!wasDestroyed && ceilingHatch.isDestroyed()) {
+              queuedDestructionImpacts.push({
+                kind: 'hatch_destroy',
+                targetId: ceilingHatch.id,
+                pos: point.clone(),
+                radiusM: 0.9,
+                dir: normal.clone(),
+              });
+            }
             const step = resolvePenetrationStep(penPower, damageMult, 'wood_barricade');
             surfacesPierced += 1;
             if (!step.continues) break;
@@ -1014,6 +1115,13 @@ export class WeaponController {
           if (glassPane) {
             if (glassPane.shatter(point, this.scratchDir) && p === 0) {
               this.audio.playGlassShatter();
+              queuedDestructionImpacts.push({
+                kind: 'glass_shatter',
+                targetId: glassPane.id,
+                pos: point.clone(),
+                radiusM: 0.4,
+                dir: this.scratchDir.clone(),
+              });
             }
             const step = resolvePenetrationStep(penPower, damageMult, 'glass');
             surfacesPierced += 1;
@@ -1028,6 +1136,13 @@ export class WeaponController {
           if (shootableLight) {
             if (shootableLight.shootOut(point) && p === 0) {
               this.audio.playGlassShatter();
+              queuedDestructionImpacts.push({
+                kind: 'shootable_light',
+                targetId: shootableLight.id,
+                pos: point.clone(),
+                radiusM: 0.25,
+                dir: this.scratchDir.clone(),
+              });
             }
             const step = resolvePenetrationStep(penPower, damageMult, 'glass');
             surfacesPierced += 1;
@@ -1043,6 +1158,13 @@ export class WeaponController {
             if (cctvProp.destroy(point)) {
               if (p === 0) this.audio.playGlassShatter();
               this.onCctvDestroyed?.(cctvProp.id);
+              queuedDestructionImpacts.push({
+                kind: 'cctv_destroy',
+                targetId: cctvProp.id,
+                pos: point.clone(),
+                radiusM: 0.25,
+                dir: this.scratchDir.clone(),
+              });
             }
             break;
           }
@@ -1085,10 +1207,24 @@ export class WeaponController {
         }
       }
 
-      // Brief tracer streak for unsuppressed rounds
-      if (!barrel.suppressor && p === 0) {
+      // Brief tracer streak for unsuppressed rounds (primary pellet)
+      if (p === 0 && !barrel.suppressor) {
         this.spawnTracer(muzzleWorld, this.scratchHitPoint);
       }
+      // Dispatch EVERY ballistic pellet BEFORE destruction packets so P2P Host evaluates opening wallbangs against intact drywall!
+      const hitDist = Vector3.Distance(this.scratchAimOrigin, this.scratchHitPoint);
+      this.onBallisticRayFired?.(
+        this.scratchAimOrigin,
+        this.scratchDir,
+        spec.id,
+        Math.max(2.0, hitDist + 0.5),
+        this.loadout.barrel,
+      );
+      for (let d = 0; d < queuedDestructionImpacts.length; d++) {
+        const imp = queuedDestructionImpacts[d];
+        this.onDestructionImpact?.(imp.kind, imp.targetId, imp.pos, imp.radiusM, imp.dir);
+      }
+      queuedDestructionImpacts.length = 0;
     }
 
     // Flush batched geometry + Havok collider rebuilds ONCE per touched destructible

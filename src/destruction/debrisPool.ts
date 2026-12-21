@@ -434,6 +434,18 @@ export class DestructionDebrisPool {
     return n;
   }
 
+  /** Returns active volumetric smoke/CO2 plume spheres so AI bots respect smoke LOS occlusion. */
+  public getActiveSmokePlumePositions(): Array<{ position: Vector3; radius: number }> {
+    const out: Array<{ position: Vector3; radius: number }> = [];
+    for (let i = 0; i < this.smokePlumes.length; i++) {
+      const sp = this.smokePlumes[i];
+      if (sp.active) {
+        out.push({ position: sp.rootPos, radius: 1.95 });
+      }
+    }
+    return out;
+  }
+
   public getActiveDebrisCount(): number {
     let total = 0;
     for (const key of Object.keys(this.channels) as DebrisKind[]) {

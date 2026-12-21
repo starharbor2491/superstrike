@@ -231,6 +231,11 @@ export class TacticalIntelSystem {
     this.bombSites = sites;
   }
 
+  public markSiteDiscovered(siteId: 'A' | 'B'): void {
+    const s = this.bombSites.find((b) => b.id === siteId);
+    if (s) s.discovered = true;
+  }
+
   public registerMapCameras(
     cams: Array<{ id: string; label: string; position: Vector3; lookTarget: Vector3 }>,
   ): void {
@@ -302,7 +307,17 @@ export class TacticalIntelSystem {
   }
 
   public deployDroneAt(pos: Vector3, yawRad = 0): void {
-    this.dronePos.set(pos.x, Math.max(-4.5, pos.y), pos.z);
+    // Ground drone wheels flush on floor surface so Contact AO never floats on exterior lawns/concrete!
+    let groundedY = Math.max(-4.5, pos.y);
+    const downRay = new Ray(new Vector3(pos.x, pos.y + 0.45, pos.z), new Vector3(0, -1, 0), 1.4);
+    const hit = this.scene.pickWithRay(
+      downRay,
+      (m) => m.isEnabled() && m.isPickable && m.metadata?.isWorldCollider === true,
+    );
+    if (hit?.hit && hit.pickedPoint) {
+      groundedY = hit.pickedPoint.y + 0.092;
+    }
+    this.dronePos.set(pos.x, groundedY, pos.z);
     this.droneVel.set(0, 0, 0);
     this.droneYaw = yawRad;
     this.dronePitch = 0.04;

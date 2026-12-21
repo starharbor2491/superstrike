@@ -223,6 +223,7 @@ export interface TacticalMapWorld {
   setBlastEliminationHandler: (cb: ((targetId: string, distanceM: number) => void) | null) => void;
   setDummyArmorHp: (hp: 100 | 110 | 125) => void;
   setAutoRespawnEnabled: (enabled: boolean) => void;
+  setSandboxDummiesEnabled: (enabled: boolean) => void;
   setRangeDebugOverlaysVisible: (visible: boolean) => void;
   setKillcamVictimVisual: (targetId: string | null, showAlivePose: boolean) => void;
   bindShootableLights: (lightingRig: TacticalLightingRig) => void;

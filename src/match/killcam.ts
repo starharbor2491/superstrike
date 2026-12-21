@@ -196,6 +196,68 @@ export class KillcamSystem {
     return true;
   }
 
+  /**
+   * Starts a Host-synchronized Killcam replay on a P2P Client using the killer's & victim's
+   * authoritative positions so `intelCamera` and the Killcam HUD render accurately even when
+   * another peer scored the final round-winning elimination!
+   */
+  public startRemotePlayback(
+    meta: KillcamMetadata,
+    killerPos: [number, number, number],
+    victimPos: [number, number, number],
+    weaponId: WeaponId = 'm4_cqb',
+    durationSec = 3.2,
+  ): boolean {
+    this.metadata = { ...meta };
+    this.playbackFrames.length = 0;
+    const eyeX = killerPos[0];
+    const eyeY = killerPos[1] + 1.56;
+    const eyeZ = killerPos[2];
+    const dx = victimPos[0] - eyeX;
+    const dy = victimPos[1] + 1.38 - eyeY;
+    const dz = victimPos[2] - eyeZ;
+    const horiz = Math.hypot(dx, dz);
+    const yawRad = Math.atan2(-dx, -dz);
+    const pitchRad = Math.atan2(dy, Math.max(0.1, horiz));
+    this.playbackFrames.push(
+      {
+        timeSec: 0,
+        eyeX,
+        eyeY,
+        eyeZ,
+        yawRad: yawRad - 0.04,
+        pitchRad,
+        adsAlpha: 0.72,
+        firing: false,
+        weaponId,
+        victimX: victimPos[0],
+        victimY: victimPos[1],
+        victimZ: victimPos[2],
+      },
+      {
+        timeSec: durationSec,
+        eyeX,
+        eyeY,
+        eyeZ,
+        yawRad,
+        pitchRad,
+        adsAlpha: 1.0,
+        firing: true,
+        weaponId,
+        victimX: victimPos[0],
+        victimY: victimPos[1],
+        victimZ: victimPos[2],
+      },
+    );
+    this.playbackDuration = durationSec;
+    this.playbackElapsed = 0;
+    this.playbackActive = true;
+    this.currentWeaponId = weaponId;
+    this.currentAdsAlpha = 0.85;
+    this.currentFiring = true;
+    return true;
+  }
+
   public stopPlayback(): void {
     this.playbackActive = false;
     this.playbackElapsed = 0;

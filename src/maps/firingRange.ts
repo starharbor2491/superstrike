@@ -569,6 +569,11 @@ export function buildFiringRange(
     dummy.operatorRig?.setVisible(alive);
     dummy.signMesh.setEnabled(alive && rangeDebugVisible);
     dummy.statusBarMesh.setEnabled(alive && rangeDebugVisible);
+    for (const child of dummy.root.getChildMeshes(true)) {
+      if (child.metadata?.isContactAo) {
+        child.setEnabled(alive);
+      }
+    }
   };
 
   const setRangeDebugOverlaysVisible = (visible: boolean) => {

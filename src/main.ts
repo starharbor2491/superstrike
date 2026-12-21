@@ -22,6 +22,7 @@ import { ShellCasingSystem } from './weapons/shellCasings';
 import {
   WeaponController,
   type HitReport,
+  type TargetHitHandler,
   type WeaponHudSnapshot,
 } from './weapons/weaponController';
 import { WEAPONS, WEAPON_IDS, type WeaponId, type WeaponLoadout } from './weapons/weaponData';
@@ -34,9 +35,10 @@ import {
 import { buildMapById } from './maps/mapRegistry';
 import type { MapId, TacticalMapWorld } from './maps/mapTypes';
 import { TacticalNavMeshManager, type NavMeshTelemetry } from './ai/navMeshManager';
+import { TacticalBotManager, type BotManagerTelemetry } from './ai/botManager';
 import { RangeHud } from './ui/rangeHud';
-import { ExplosivesSystem, type ExplosivesHudState } from './destruction/explosives';
-import { prewarmRagdollResources } from './destruction/ragdoll';
+import { ExplosivesSystem, type BlastableTarget, type ExplosivesHudState } from './destruction/explosives';
+import { flushRagdollThinInstances, prewarmRagdollResources } from './destruction/ragdoll';
 import {
   TacticalOperatorRig,
   type OperatorAnimState,
@@ -66,6 +68,13 @@ import {
   type GameMode,
   type MatchHudSnapshot,
 } from './match/roundManager';
+import { P2pNetSync, type P2pNetTelemetry } from './net/netSync';
+import {
+  computeReservedHumanSlotIds,
+  shouldSpawnBotsForMatch,
+  type P2pLobbyConfig,
+  type P2pTransportMode,
+} from './net/p2pSession';
 
 export interface BallisticsAuditReport {
   fireRateFrameIndependence: Array<{
@@ -348,6 +357,33 @@ export interface SuperstrikeDebugHandle {
     exposedOrigins: string[];
     safeFromSpawnPeeks: boolean;
   };
+
+  // Milestone 6 — Tactical 5v5 AI Bots + Serverless WebRTC P2P Multiplayer & Lag Compensation
+  getBotTelemetry: () => BotManagerTelemetry;
+  setP2pLobbyOpen: (open: boolean) => void;
+  createP2pRoom: (options?: {
+    roomCode?: string;
+    transport?: P2pTransportMode;
+    config?: Partial<P2pLobbyConfig>;
+  }) => string;
+  joinP2pRoom: (roomCode: string, options?: { transport?: P2pTransportMode }) => string;
+  leaveP2pRoom: () => void;
+  launchP2pMatch: () => boolean;
+  getP2pTelemetry: () => P2pNetTelemetry;
+  simulateP2pShotAtPeer: (targetPeerId: string, simulatedLatencyMs?: number) => string | null;
+  simulateP2pShotAtBot: (slotId: string, simulatedLatencyMs?: number) => string | null;
+  triggerP2pSoftWallBreach: (wallId?: string) => boolean;
+  setTdmScoreLimit: (kills: number) => void;
+  getViewmodelVisible: () => boolean;
+  damageLocalPlayerForTest: (damage: number, killerCallsign?: string) => boolean;
+  advanceSimSeconds: (seconds: number) => Promise<number>;
+  findClearViewpointNear: (
+    tx: number,
+    ty: number,
+    tz: number,
+    distM?: number,
+  ) => [number, number, number] | null;
+  setRenderPaused: (paused: boolean) => void;
 }
 
 declare global {
@@ -460,11 +496,35 @@ async function bootstrapSuperstrike(): Promise<void> {
   let gadgets!: TacticalGadgetSystem;
   let intel!: TacticalIntelSystem;
   let roundManager!: TacticalRoundManager;
+  let botManager!: TacticalBotManager;
+  let netSync!: P2pNetSync;
   let fg!: Awaited<ReturnType<typeof createTacticalFrameGraph>>;
   let hud!: RangeHud;
+  let visualListsDirty = false;
+  let navMeshSyncPending = false;
   const empLightTimers = new Map<string, number>();
   let cookingSecondaryFrag = false;
   let lastExplosiveWeaponName = 'EXPLOSIVE';
+  const combinedBlastTargets: BlastableTarget[] = [...range.blastTargets];
+  const refreshCombinedBlastTargets = (): void => {
+    combinedBlastTargets.length = 0;
+    const inMatch = Boolean(roundManager && roundManager.getMode() !== 'sandbox');
+    if (!inMatch) {
+      combinedBlastTargets.push(...range.blastTargets);
+    }
+    if (botManager) {
+      combinedBlastTargets.push(...botManager.getBlastTargets());
+    }
+  };
+  const triggerDamageFeedback = (fromPos: Vector3): void => {
+    const st = fps.getState();
+    const dx = fromPos.x - st.footPosition.x;
+    const dz = fromPos.z - st.footPosition.z;
+    const worldAngleToSource = Math.atan2(-dx, -dz);
+    const relAngle = st.yawRad - worldAngleToSource;
+    hud?.flashIncomingDamage(relAngle);
+    weapon.addTrauma(0.32);
+  };
 
   // Tactical Explosives & Breaching Manager with Bandit Tricking & CIPHER Jammer counterplay hooks
   const explosives = new ExplosivesSystem(
@@ -479,24 +539,73 @@ async function bootstrapSuperstrike(): Promise<void> {
       clutterProps: range.killhouse.clutterProps,
       shootableLights: range.killhouse.shootableLights,
       ragdolls: range.ragdolls,
-      blastTargets: range.blastTargets,
+      blastTargets: combinedBlastTargets,
     },
     {
       onExplosionAudio: (intensity, origin) => {
         audio.playExplosion(intensity);
         portalAudio.emitTacticalCue('breach', origin, 48);
+        botManager?.notifySoundEvent(OPERATORS[operatorSelection.operatorId].team, origin, 'breach');
       },
       onCameraShake: (trauma) => weapon.addTrauma(trauma),
       onClearDecals: (origin, radius) => weapon.clearBulletImpactsInSphere(origin, radius),
-      onRadialBlast: (origin, radius) => {
+      onRadialBlast: (origin, radius, piercesReinforcement, affected) => {
         gadgets?.destroyGadgetsInRadius(origin, radius);
         intel?.destroyDroneIfInRadius(origin, radius);
+        const destroyedCctvIds: string[] = [];
         for (const cctv of range.killhouse.cctvProps) {
           if (cctv.isIntact() && Vector3.Distance(origin, cctv.root.position) <= radius) {
             if (cctv.destroy(origin)) {
               intel?.markCameraDestroyed(cctv.id);
+              destroyedCctvIds.push(cctv.id);
             }
           }
+        }
+        // Replicate ONLY exact locally affected destructibles across P2P peers with exact breachRadius & piercesReinforcement!
+        if (netSync?.session.isConnected()) {
+          for (const id of affected.softWallIds) {
+            netSync.broadcastDestruction('soft_wall_breach', id, {
+              pos: origin,
+              radiusM: affected.breachRadius,
+              piercesReinforcement,
+            });
+          }
+          for (const id of affected.verticalFloorIds) {
+            netSync.broadcastDestruction('vertical_floor', id, {
+              pos: origin,
+              radiusM: affected.breachRadius * 0.95,
+              dir: Vector3.Up(),
+            });
+          }
+          for (const id of affected.barricadeIds) {
+            netSync.broadcastDestruction('barricade_destroy', id, {
+              pos: origin,
+              radiusM: affected.breachRadius,
+            });
+          }
+          for (const id of affected.hatchIds) {
+            netSync.broadcastDestruction('hatch_destroy', id, {
+              pos: origin,
+              radiusM: affected.breachRadius,
+              piercesReinforcement,
+            });
+          }
+          for (const id of affected.glassIds) {
+            netSync.broadcastDestruction('glass_shatter', id, { pos: origin });
+          }
+          for (const id of affected.lightIds) {
+            netSync.broadcastDestruction('shootable_light', id, { pos: origin });
+          }
+          for (const id of destroyedCctvIds) {
+            netSync.broadcastDestruction('cctv_destroy', id, { pos: origin });
+          }
+          // Host-authoritative radial explosive splash across enemy human P2P peers & AI bots!
+          netSync.broadcastRadialBlastDamage({
+            origin,
+            radiusM: radius,
+            maxDamage: piercesReinforcement ? 140 : 125,
+            weaponName: lastExplosiveWeaponName || 'EXPLOSIVE',
+          });
         }
       },
       onFragOvercooked: () => {
@@ -547,7 +656,7 @@ async function bootstrapSuperstrike(): Promise<void> {
       clutterProps: range.killhouse.clutterProps,
       shootableLights: range.killhouse.shootableLights,
       ragdolls: range.ragdolls,
-      blastTargets: range.blastTargets,
+      blastTargets: combinedBlastTargets,
     },
     explosives,
     portalAudio,
@@ -565,7 +674,7 @@ async function bootstrapSuperstrike(): Promise<void> {
         }
       },
       onPlayerHeal: (amount, maxOverheal) => roundManager?.healLocalPlayer(amount, maxOverheal),
-      onPlayerDamage: (amount, _pos, label) => {
+      onPlayerDamage: (amount, pos, label) => {
         const myTeam = OPERATORS[operatorSelection.operatorId].team;
         const oppTeam: TeamSide = myTeam === 'attacker' ? 'defender' : 'attacker';
         const upper = (label ?? '').toUpperCase();
@@ -581,16 +690,34 @@ async function bootstrapSuperstrike(): Promise<void> {
           killerTeam: oppTeam,
           weaponName: label || 'TACTICAL TRAP',
         });
-        weapon.addTrauma(0.45);
+        triggerDamageFeedback(pos);
         syncInputLock();
       },
       onCameraShake: (trauma) => weapon.addTrauma(trauma),
       onVisualChanged: () => {
-        lightingRig.enforceClusteredMaterialCompatibility();
-        fg?.refreshObjectLists();
+        visualListsDirty = true;
       },
       getEnemyTargets: () => {
         const myTeam = OPERATORS[operatorSelection.operatorId].team;
+        const inMatch = Boolean(roundManager && roundManager.getMode() !== 'sandbox');
+        if (inMatch) {
+          const out: Array<{ id: string; team: TeamSide; position: Vector3; alive: boolean }> = [];
+          if (botManager) {
+            for (const b of botManager.getAllBots()) {
+              if (b.team !== myTeam) {
+                out.push({ id: b.slotId, team: b.team, position: b.torsoWorldPos, alive: b.alive });
+              }
+            }
+          }
+          if (netSync) {
+            for (const p of netSync.getRemotePeerBotTargets()) {
+              if (p.team !== myTeam) {
+                out.push({ id: p.id, team: p.team, position: p.eyePos, alive: p.alive });
+              }
+            }
+          }
+          return out;
+        }
         return range.dummies
           .filter((d) => (d.operatorRig?.team ?? 'defender') !== myTeam)
           .map((d) => ({
@@ -626,6 +753,32 @@ async function bootstrapSuperstrike(): Promise<void> {
     isPositionJammed: (pos) => gadgets.isPositionJammed(pos),
     getScanTargets: () => {
       const inMatch = roundManager && roundManager.getMode() !== 'sandbox';
+      if (inMatch) {
+        const out: Array<{ id: string; callsign: string; team: TeamSide; position: Vector3; alive: boolean }> = [];
+        if (botManager) {
+          for (const b of botManager.getAllBots()) {
+            out.push({
+              id: b.slotId,
+              callsign: b.callsign,
+              team: b.team,
+              position: b.footPos,
+              alive: b.alive,
+            });
+          }
+        }
+        if (netSync) {
+          for (const p of netSync.getRemotePeerBotTargets()) {
+            out.push({
+              id: p.id,
+              callsign: p.callsign,
+              team: p.team,
+              position: p.footPos,
+              alive: p.alive,
+            });
+          }
+        }
+        return out;
+      }
       return range.dummies.map((d) => {
         const ident = dummyIdentityById.get(d.id);
         const team: TeamSide = ident?.team ?? (d.operatorRig?.team ?? 'defender');
@@ -666,7 +819,10 @@ async function bootstrapSuperstrike(): Promise<void> {
     viewmodelCamera: fps.viewmodelCamera,
     shadowLight: lightingRig.sunLight,
     getShadowCasters: () => lightingRig.shadowCasters,
-    getWorldMeshes: () => scene.meshes.filter((m) => m.metadata?.isViewmodel !== true),
+    getWorldMeshes: () =>
+      scene.meshes.filter(
+        (m) => m.metadata?.isViewmodel !== true && m.metadata?.isShadowOnlyProxy !== true,
+      ),
     getViewmodelMeshes: () =>
       gadgets.isShieldExtended()
         ? gadgets.getViewmodelMeshes()
@@ -685,9 +841,14 @@ async function bootstrapSuperstrike(): Promise<void> {
       roundManager !== undefined &&
       roundManager.getMode() !== 'sandbox' &&
       !roundManager.isLocalPlayerAlive();
+    const inKillcamNow = killcam.isPlaying() || intel.getMode() === 'killcam';
     const fpsActive = intel.getMode() === 'fps' && !modalBlocked && !deadInMatch;
     fps.setInputEnabled(fpsActive);
     weapon.setInputEnabled(fpsActive);
+    fps.setDownedCamera(deadInMatch && !inKillcamNow);
+    const showVm = inKillcamNow || !deadInMatch;
+    viewmodel.setVisible(showVm);
+    gadgets.setViewmodelVisible(!deadInMatch && !inKillcamNow);
     if (modalBlocked && document.pointerLockElement) {
       document.exitPointerLock();
     }
@@ -799,6 +960,18 @@ async function bootstrapSuperstrike(): Promise<void> {
     gadgets.configureForOperator(operatorId, nextSel.secondaryGadget);
     weapon.setFireBlocked(gadgets.isShieldExtended());
     roundManager?.setLocalOperator(operatorId, allowTeamSync);
+    if (netSync?.session.isConnected()) {
+      const targetTeam = roundManager?.getMode() === 'sandbox' ? op.team : roundManager.getLocalTeam();
+      const me = netSync.session.getMembers().find((m) => m.peerId === netSync.session.getLocalPeerId());
+      if (me && (me.operatorId !== operatorId || me.callsign !== op.callsign || me.team !== targetTeam)) {
+        netSync.session.updateLocalMember({
+          operatorId,
+          callsign: op.callsign,
+          team: targetTeam,
+          slotId: roundManager?.getLocalSlot()?.slotId ?? me.slotId,
+        });
+      }
+    }
     weapon.equipLoadout(nextSel.primaryLoadout);
     hud?.syncLoadout(nextSel.primaryLoadout);
     hud?.syncOperatorSelection(nextSel);
@@ -875,6 +1048,11 @@ async function bootstrapSuperstrike(): Promise<void> {
     gadgets.consumeReinforcement();
     audio.playMetalRicochet();
     portalAudio.emitTacticalCue('gadget', target.position, 24);
+    netSync?.broadcastDestruction(
+      target.kind === 'wall' ? 'soft_wall_reinforce' : 'hatch_reinforce',
+      target.id,
+      { pos: target.position },
+    );
     const left = gadgets.getHudSnapshot().reinforcementsRemaining;
     gadgets.showToast(
       target.kind === 'wall'
@@ -882,6 +1060,7 @@ async function bootstrapSuperstrike(): Promise<void> {
         : `HATCH REINFORCED (${left} LEFT)`,
     );
     range.killhouse.syncAcousticPortals(range.acousticGraph);
+    navMesh.syncDestructibles();
     lightingRig.enforceClusteredMaterialCompatibility();
     fg.refreshObjectLists();
     return { ok: true, kind: target.kind, id: target.id };
@@ -889,6 +1068,7 @@ async function bootstrapSuperstrike(): Promise<void> {
 
   // Killcam viewmodel weapon sync helper (ensures Killcam ALWAYS renders the recorded killer weapon & optic)
   let killcamActiveViewmodelWeaponId: WeaponId | null = null;
+  let lastRemoteKillcamKey = '';
   const resolveKillcamLoadout = (weaponId: WeaponId): WeaponLoadout => {
     if (operatorSelection.primaryLoadout.weaponId === weaponId) {
       return operatorSelection.primaryLoadout;
@@ -917,39 +1097,94 @@ async function bootstrapSuperstrike(): Promise<void> {
     fg.refreshObjectLists();
   };
 
-  // Milestone 4 — Complete Siege Match Loop State Machine
+  const spawnMatchBotsForActiveRound = (): void => {
+    const mode = roundManager.getMode();
+    const p2pConnected = Boolean(netSync?.session.isConnected());
+    const p2pFillBots = p2pConnected ? netSync.session.getLobbyConfig().fillWithBots : true;
+    const isP2pClient = p2pConnected && !netSync.session.getIsHost();
+    botManager.setAuthorityEnabled(!isP2pClient);
+
+    if (!shouldSpawnBotsForMatch(mode, p2pConnected, p2pFillBots)) {
+      botManager?.clearAllBots();
+      refreshCombinedBlastTargets();
+      return;
+    }
+
+    const snap = roundManager.getSnapshot();
+    const localSlot = roundManager.getLocalSlot();
+    // Reserve exact canonical roster slotIds for all connected human P2P peers (zero duplicate ghost bots!)
+    const humanSlotIds = p2pConnected
+      ? computeReservedHumanSlotIds(
+          localSlot?.slotId,
+          netSync.session.getMembers(),
+          netSync.session.getLocalPeerId(),
+        )
+      : new Set<string>(localSlot ? [localSlot.slotId] : []);
+
+    botManager.configureForMatchRound(mode, snap.roster, humanSlotIds);
+    botManager.setPhase(snap.phase);
+    refreshCombinedBlastTargets();
+    lightingRig.enforceClusteredMaterialCompatibility();
+    fg.refreshObjectLists();
+  };
+
+  // Milestone 4/6 — Complete Siege Match Loop State Machine (`5v5 Bomb`, `TDM`, `Training Grounds`)
   roundManager = new TacticalRoundManager({
     onPhaseChanged: (phase, _roundNum, localTeam) => {
       const inMatch = phase !== 'sandbox';
+      fps.setRappelZones(inMatch && localTeam === 'defender' ? [] : range.rappelZones);
       explosives.setMatchMode(inMatch);
       explosives.setThermiteBurnDuration(inMatch ? 3.2 : 0.85);
       range.setRangeDebugOverlaysVisible(!inMatch);
       range.setAutoRespawnEnabled(!inMatch);
+      // Hide Firing Range / Sandbox training dummies during real matches (-32 draw calls!)
+      range.setSandboxDummiesEnabled(!inMatch);
 
       if (phase === 'prep_phase') {
+        const targetOp = roundManager.getLocalOperatorId();
+        if (operatorSelection.operatorId !== targetOp) {
+          applyOperatorSelection(targetOp);
+        }
         range.setKillcamVictimVisual(null, false);
         range.killhouse.setPlantedDefuserVisual(null);
         intel.setDefuserPlantedPing('A', null);
         explosives.clearStatusBanner();
+        spawnMatchBotsForActiveRound();
+        const localSlotIdx = parseInt(roundManager.getLocalSlot()?.slotId.split('_')[1] ?? '0', 10) || 0;
         if (localTeam === 'attacker') {
-          const atkSpawn = range.attackerSpawns[0];
+          const atkSpawn = range.attackerSpawns[localSlotIdx % Math.max(1, range.attackerSpawns.length)];
           if (atkSpawn) fps.teleportFoot(atkSpawn.position, atkSpawn.yawRad, 0);
-          const dSpawn = range.droneSpawns[0];
+          const dSpawn = range.droneSpawns[localSlotIdx % Math.max(1, range.droneSpawns.length)];
           if (dSpawn) intel.deployDroneAt(dSpawn.pos, dSpawn.yawRad);
           applyCameraFeedMode('drone');
         } else {
-          const defSpawn = range.defenderSpawns[0];
+          const defSpawn = range.defenderSpawns[localSlotIdx % Math.max(1, range.defenderSpawns.length)];
           if (defSpawn) fps.teleportFoot(defSpawn.position, defSpawn.yawRad, 0);
           applyCameraFeedMode('fps');
         }
       } else if (phase === 'action_phase') {
+        const targetOp = roundManager.getLocalOperatorId();
+        if (operatorSelection.operatorId !== targetOp) {
+          applyOperatorSelection(targetOp);
+        }
         range.setKillcamVictimVisual(null, false);
         applyCameraFeedMode('fps');
+        // TDM and Training Grounds skip Prep Phase -> spawn bots on entry to Action Phase
+        if (botManager && botManager.getAllBots().length === 0) {
+          spawnMatchBotsForActiveRound();
+        } else {
+          botManager?.setPhase('action_phase');
+        }
+        const localSlotIdx = parseInt(roundManager.getLocalSlot()?.slotId.split('_')[1] ?? '0', 10) || 0;
         if (localTeam === 'attacker') {
-          const atkSpawn = range.attackerSpawns[0];
+          const atkSpawn = range.attackerSpawns[localSlotIdx % Math.max(1, range.attackerSpawns.length)];
           if (atkSpawn) fps.teleportFoot(atkSpawn.position, atkSpawn.yawRad, 0);
+        } else if (roundManager.getMode() === 'tdm') {
+          const defSpawn = range.defenderSpawns[localSlotIdx % Math.max(1, range.defenderSpawns.length)];
+          if (defSpawn) fps.teleportFoot(defSpawn.position, defSpawn.yawRad, 0);
         }
       } else if (phase === 'post_plant') {
+        botManager?.setPhase('post_plant');
         explosives.clearStatusBanner();
         const snap = roundManager.getSnapshot();
         const dp = snap.defuser.plantedPosition;
@@ -959,6 +1194,7 @@ async function bootstrapSuperstrike(): Promise<void> {
           intel.setDefuserPlantedPing(snap.defuser.plantedSite ?? 'A', v);
         }
       } else if (phase === 'round_end_killcam') {
+        botManager?.setPhase('round_end_killcam');
         applyCameraFeedMode('killcam');
       } else if (
         phase === 'side_swap' ||
@@ -966,6 +1202,15 @@ async function bootstrapSuperstrike(): Promise<void> {
         phase === 'match_victory' ||
         phase === 'sandbox'
       ) {
+        botManager?.setPhase(phase);
+        if (phase === 'sandbox' || phase === 'operator_select') {
+          botManager?.clearAllBots();
+          refreshCombinedBlastTargets();
+        }
+        if (phase === 'side_swap' && netSync?.session.isConnected() && netSync.session.getIsHost()) {
+          // Atomically flip every P2P peer's team, slotId, uniform & combat alignment across the mesh!
+          netSync.session.swapAllMemberTeams();
+        }
         killcam.stopPlayback();
         fps.viewmodelCamera.fov = (56 * Math.PI) / 180;
         restoreLiveViewmodelWeapon();
@@ -1005,8 +1250,26 @@ async function bootstrapSuperstrike(): Promise<void> {
       range.setKillcamVictimVisual(null, false);
       range.killhouse.setPlantedDefuserVisual(null);
       intel.setDefuserPlantedPing('A', null);
+      netSync?.resetRoundPeers();
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
+      syncInputLock();
+    },
+    onLocalRespawn: (localTeam) => {
+      const spList = localTeam === 'attacker' ? range.attackerSpawns : range.defenderSpawns;
+      const sp = spList[Math.floor(Math.random() * Math.max(1, spList.length))];
+      if (sp) fps.teleportFoot(sp.position, sp.yawRad, 0);
+      weapon.resetForNewRound();
+      syncInputLock();
+    },
+    onRemoteSlotRespawned: (slotId) => {
+      netSync?.respawnRemotePeerBySlotId(slotId);
+    },
+    onClientRequestDefuserPlant: (siteId, pos) => {
+      netSync?.sendObjectiveAction('defuser_plant', pos, siteId);
+    },
+    onClientRequestDefuserDisarm: (pos) => {
+      netSync?.sendObjectiveAction('defuser_disarm', pos);
     },
     onStartKillcam: (meta) => {
       killcam.startPlayback(meta, 3.2);
@@ -1015,9 +1278,11 @@ async function bootstrapSuperstrike(): Promise<void> {
       if (meta.victimTargetId) {
         range.setKillcamVictimVisual(meta.victimTargetId, true);
       }
+      syncInputLock();
     },
     onDefuserPlantAudio: (pos) => {
       portalAudio.emitTacticalCue('defuser_plant', pos, 28);
+      botManager?.notifySoundEvent('attacker', pos, 'defuser');
     },
     onDefuserTickAudio: (pos) => {
       portalAudio.emitTacticalCue('defuser_tick', pos, 32);
@@ -1025,17 +1290,523 @@ async function bootstrapSuperstrike(): Promise<void> {
   });
   roundManager.setBombSites(range.killhouse.bombSites);
 
-  // Wire spatial audio & combat hooks cleanly
+  // Milestone 6 — Full 5v5 Tactical AI Bots (Thin-Instanced 3P Rifles, Recast Pathing, Prep & Action Logic)
+  botManager = new TacticalBotManager(scene, range, navMesh, portalAudio, assets, {
+    getLocalPlayerState: () => {
+      const st = fps.getState();
+      const localSlot = roundManager.getLocalSlot();
+      const op = OPERATORS[operatorSelection.operatorId];
+      return {
+        footPos: st.footPosition,
+        eyePos: st.eyePosition,
+        team: roundManager.getMode() === 'sandbox' ? op.team : roundManager.getLocalTeam(),
+        callsign: op.callsign,
+        alive: roundManager.isLocalPlayerAlive(),
+        slotId: localSlot?.slotId ?? 'local_0',
+      };
+    },
+    getRemotePeerTargets: () => (netSync ? netSync.getRemotePeerBotTargets() : []),
+    onBotDamagedLocalPlayer: (ev) => {
+      roundManager.applyDamageToLocalPlayer(ev.damage, {
+        killerCallsign: ev.killerCallsign,
+        killerTeam: ev.killerTeam,
+        weaponName: ev.weaponName,
+        headshot: ev.headshot,
+      });
+      triggerDamageFeedback(ev.fromPos);
+      syncInputLock();
+    },
+    onBotDamagedRemotePeer: (ev) => netSync.applyHostBotDamageToRemotePeer(ev),
+    onBotEliminatedTarget: (ev) => {
+      roundManager.recordElimination({
+        killerCallsign: ev.killerCallsign,
+        killerTeam: ev.killerTeam,
+        victimSlotId: ev.victimSlotId,
+        victimTargetId: ev.victimSlotId,
+        victimCallsign: ev.victimCallsign,
+        victimTeam: ev.victimTeam,
+        weaponName: ev.weaponName,
+        headshot: ev.headshot,
+        wallbang: ev.wallbang,
+        distanceM: ev.distanceM,
+      });
+    },
+    onBotCompletedPlant: (siteId, pos) => {
+      if (roundManager.getPhase() === 'action_phase') {
+        roundManager.completeDefuserPlant(siteId, pos);
+      }
+    },
+    onBotCompletedDisarm: () => {
+      if (roundManager.getPhase() === 'post_plant') {
+        roundManager.forceDisarmDefuser();
+      }
+    },
+    onBotDiscoveredSite: (siteId) => {
+      intel.markSiteDiscovered(siteId);
+    },
+    onBotDestructionChanged: () => {
+      range.killhouse.syncAcousticPortals(range.acousticGraph);
+      navMeshSyncPending = true;
+      visualListsDirty = true;
+    },
+    onBotDestructionEvent: (ev) => {
+      if (netSync.session.isConnected() && netSync.session.getIsHost()) {
+        netSync.broadcastDestruction(ev.kind, ev.targetId, {
+          pos: ev.pos,
+          radiusM: ev.radiusM,
+          dir: ev.dir,
+        });
+      }
+    },
+  });
+
+  // Milestone 6 — Serverless WebRTC P2P + Host-Authoritative Lag Compensation + Entity Interpolation
+  netSync = new P2pNetSync(scene, range, assets, {
+    getLocalPlayerState: () => {
+      const st = fps.getState();
+      const op = OPERATORS[operatorSelection.operatorId];
+      const slot = roundManager.getLocalSlot();
+      const wSnap = weapon.getHudSnapshot();
+      const animState: OperatorAnimState =
+        st.leanDir < 0
+          ? 'lean_left'
+          : st.leanDir > 0
+            ? 'lean_right'
+            : wSnap.adsAlpha > 0.35
+              ? 'ads'
+              : st.stance === 'crouched' || st.stance === 'prone'
+                ? 'crouch'
+                : st.isSprinting
+                  ? 'sprint'
+                  : st.isMoving
+                    ? 'walk'
+                    : 'idle';
+      return {
+        footPos: st.footPosition,
+        eyePos: st.eyePosition,
+        yawRad: st.yawRad,
+        pitchRad: st.pitchRad,
+        crouched: st.stance === 'crouched',
+        prone: st.stance === 'prone',
+        leanDir: st.leanDir,
+        alive: roundManager.isLocalPlayerAlive(),
+        hp: slot?.hp ?? op.maxHp,
+        team: roundManager.getMode() === 'sandbox' ? op.team : roundManager.getLocalTeam(),
+        operatorId: operatorSelection.operatorId,
+        callsign: op.callsign,
+        weaponId: wSnap.weaponId,
+        animState,
+      };
+    },
+    getMatchHostSnapshot: () => {
+      const s = roundManager.getSnapshot();
+      const lastMeta = roundManager.getLastKillMeta();
+      let killcamMeta = null;
+      if (s.phase === 'round_end_killcam' && lastMeta) {
+        const localFoot = fps.getState().footPosition;
+        const localCallsign = OPERATORS[operatorSelection.operatorId].callsign;
+        const remoteList = netSync.getTelemetry().remotePeers;
+        const botList = botManager.getAllBots();
+        const resolvePos = (
+          callsign: string,
+          slotIdHint: string | undefined,
+          fallback: [number, number, number],
+        ): [number, number, number] => {
+          if (callsign === localCallsign) {
+            return [Number(localFoot.x.toFixed(2)), Number(localFoot.y.toFixed(2)), Number(localFoot.z.toFixed(2))];
+          }
+          const rem = remoteList.find((r) => r.callsign === callsign);
+          if (rem) return rem.pos;
+          const bot =
+            (slotIdHint ? botList.find((b) => b.slotId === slotIdHint) : undefined) ??
+            botList.find((b) => b.callsign === callsign);
+          if (bot) {
+            return [
+              Number(bot.footPos.x.toFixed(2)),
+              Number(bot.footPos.y.toFixed(2)),
+              Number(bot.footPos.z.toFixed(2)),
+            ];
+          }
+          return remoteList[0]?.pos ?? fallback;
+        };
+        const killerPos = resolvePos(lastMeta.killerCallsign, undefined, [
+          Number(localFoot.x.toFixed(2)),
+          Number(localFoot.y.toFixed(2)),
+          Number(localFoot.z.toFixed(2)),
+        ]);
+        const victimPos = resolvePos(lastMeta.victimCallsign, lastMeta.victimTargetId, [
+          Number((localFoot.x + 2).toFixed(2)),
+          Number(localFoot.y.toFixed(2)),
+          Number(localFoot.z.toFixed(2)),
+        ]);
+        const killerSlot = s.roster.find((r) => r.callsign === lastMeta.killerCallsign);
+        killcamMeta = {
+          killerCallsign: lastMeta.killerCallsign,
+          killerTeam: killerSlot?.team ?? s.killfeed[0]?.killerTeam ?? 'attacker',
+          victimCallsign: lastMeta.victimCallsign,
+          weaponName: lastMeta.weaponName,
+          headshot: lastMeta.hitZone === 'head',
+          wallbang: lastMeta.wallbang,
+          distanceM: lastMeta.distanceM,
+          killerPos,
+          victimPos,
+        };
+      }
+      return {
+        phase: s.phase,
+        roundNumber: s.roundNumber,
+        attackerScore: s.attackerScore,
+        defenderScore: s.defenderScore,
+        phaseTimeRemainingSec: s.phaseTimeRemainingSec,
+        defuserPlanted: s.defuser.planted,
+        defuserSite: s.defuser.plantedSite,
+        defuserPos: s.defuser.plantedPosition,
+        roundWinner: s.roundWinner,
+        roundWinReason: s.roundWinReason,
+        matchWinner: s.matchWinner,
+        sidesSwapped: s.sidesSwapped,
+        killcamMeta,
+        roster: s.roster.map((r) => ({
+          slotId: r.slotId,
+          team: r.team,
+          callsign: r.callsign,
+          hp: Math.round(r.hp),
+          alive: r.alive,
+          kills: r.kills,
+          deaths: r.deaths,
+          assists: r.assists,
+        })),
+        killfeed: s.killfeed.map((k) => ({
+          id: k.id,
+          killer: k.killer,
+          killerTeam: k.killerTeam,
+          victim: k.victim,
+          victimTeam: k.victimTeam,
+          weaponName: k.weaponName,
+          headshot: k.headshot,
+          wallbang: k.wallbang,
+        })),
+      };
+    },
+    getBotSnapshotsForNet: () =>
+      botManager.getAllBots().map((b) => ({
+        slotId: b.slotId,
+        team: b.team,
+        pos: [
+          Number(b.footPos.x.toFixed(2)),
+          Number(b.footPos.y.toFixed(2)),
+          Number(b.footPos.z.toFixed(2)),
+        ] as [number, number, number],
+        yawRad: Number(b.yawRad.toFixed(3)),
+        hp: Math.round(b.hp),
+        alive: b.alive,
+        animState: b.animState,
+      })),
+    applyBotSnapshotsFromHost: (bots) => {
+      botManager.applyNetworkBotSnapshots(bots);
+    },
+    applyMatchSnapshotFromHost: (pkt) => {
+      if (roundManager.getMode() !== 'sandbox') {
+        roundManager.syncAuthoritativeNetworkState({
+          phase: pkt.phase,
+          roundNumber: pkt.roundNumber,
+          attackerScore: pkt.attackerScore,
+          defenderScore: pkt.defenderScore,
+          phaseTimeRemainingSec: pkt.phaseTimeRemainingSec,
+          defuserPlanted: pkt.defuserPlanted,
+          defuserSite: pkt.defuserSite,
+          defuserPos: pkt.defuserPos,
+          roundWinner: pkt.roundWinner,
+          roundWinReason: pkt.roundWinReason,
+          matchWinner: pkt.matchWinner,
+          sidesSwapped: pkt.sidesSwapped,
+          roster: pkt.roster,
+          killfeed: pkt.killfeed,
+        });
+        // Start synchronized Killcam playback on P2P Client using Host-authoritative killer POV once per round!
+        if (pkt.phase === 'round_end_killcam') {
+          const kcKey = pkt.killcamMeta
+            ? `${pkt.roundNumber}:${pkt.killcamMeta.killerCallsign}:${pkt.killcamMeta.victimCallsign}`
+            : `${pkt.roundNumber}:fallback`;
+          if (lastRemoteKillcamKey !== kcKey) {
+            lastRemoteKillcamKey = kcKey;
+            const roundReason = pkt.roundWinReason ?? 'ROUND COMPLETE';
+            if (pkt.killcamMeta) {
+              const killerWeaponId =
+                WEAPON_IDS.find((id) => WEAPONS[id].name === pkt.killcamMeta!.weaponName) ??
+                weapon.getHudSnapshot().weaponId;
+              killcam.startRemotePlayback(
+                {
+                  killerCallsign: pkt.killcamMeta.killerCallsign,
+                  victimCallsign: pkt.killcamMeta.victimCallsign,
+                  weaponName: pkt.killcamMeta.weaponName,
+                  hitZone: pkt.killcamMeta.headshot ? 'head' : 'torso',
+                  wallbang: pkt.killcamMeta.wallbang,
+                  distanceM: pkt.killcamMeta.distanceM,
+                  roundReason,
+                },
+                pkt.killcamMeta.killerPos,
+                pkt.killcamMeta.victimPos,
+                killerWeaponId,
+              );
+              syncKillcamViewmodelWeapon(killerWeaponId);
+            } else if (!killcam.isPlaying()) {
+              const st = fps.getState();
+              const firstRem = netSync.getTelemetry().remotePeers[0];
+              killcam.startRemotePlayback(
+                {
+                  killerCallsign: OPERATORS[operatorSelection.operatorId].callsign,
+                  victimCallsign: firstRem?.callsign ?? 'HOSTILE',
+                  weaponName: weapon.getHudSnapshot().weaponName,
+                  hitZone: 'torso',
+                  wallbang: false,
+                  distanceM: 5.0,
+                  roundReason,
+                },
+                [st.footPosition.x, st.footPosition.y, st.footPosition.z],
+                firstRem ? firstRem.pos : [st.footPosition.x, st.footPosition.y, st.footPosition.z - 4],
+                weapon.getHudSnapshot().weaponId,
+              );
+            }
+          }
+        } else if (lastRemoteKillcamKey !== '') {
+          lastRemoteKillcamKey = '';
+        }
+        syncInputLock();
+      }
+    },
+    onApplyPredictionCorrection: (rec) => {
+      fps.applyNetworkCorrection(rec.correction[0], rec.correction[1], rec.correction[2], rec.snap);
+    },
+    onBotHitByPeer: (params) =>
+      botManager.damageBotBySlotId({
+        slotId: params.slotId,
+        damage: params.damage,
+        zone: params.zone,
+        impulseDir: params.impulseDir,
+        distanceM: params.distanceM,
+        killerSlotId: params.killerPeerId,
+        killerCallsign: params.killerCallsign,
+        killerTeam: params.killerTeam,
+        weaponName: params.weaponName,
+        killerPos: params.killerPos,
+      }),
+    onBotHitConfirmOnClient: (hit) => {
+      const eye = fps.getState().eyePosition;
+      const hitPt = new Vector3(hit.hitPoint[0], hit.hitPoint[1], hit.hitPoint[2]);
+      const dir = hitPt.subtract(eye);
+      if (dir.lengthSquared() > 1e-4) dir.normalize();
+      else dir.set(0, 0, -1);
+      botManager.applyAuthoritativeBotHitOnClient({
+        slotId: hit.victimId,
+        damage: hit.damage,
+        killed: hit.killed,
+        zone: hit.zone,
+        impulseDir: dir,
+      });
+    },
+    onRemotePeerEliminatedOnHost: (ev) => {
+      roundManager.recordElimination({
+        killerCallsign: ev.killerCallsign,
+        killerTeam: ev.killerTeam,
+        victimSlotId: ev.victimSlotId,
+        victimTargetId: ev.victimPeerId,
+        victimCallsign: ev.victimCallsign,
+        victimTeam: ev.victimTeam,
+        weaponName: ev.weaponName,
+        headshot: ev.headshot,
+        wallbang: Boolean(ev.wallbang),
+        distanceM: ev.distanceM,
+      });
+      syncInputLock();
+    },
+    onSpawnPeerRagdoll: (ev) => {
+      botManager.spawnExternalRagdoll({
+        id: `p2p_rag_${ev.peerId}_${Math.round(performance.now())}`,
+        footPosition: ev.footPosition,
+        yawRad: ev.yawRad,
+        team: ev.team,
+        hitZone: ev.hitZone,
+        impulseDir: ev.impulseDir,
+      });
+    },
+    onRemotePeerHealthChanged: (slotId, hp, alive) => {
+      roundManager.setSlotHealth(slotId, hp, alive);
+    },
+    onRemoteObjectiveAction: ({ team, alive, peerPos, packet }) => {
+      const snap = roundManager.getSnapshot();
+      if (!alive || snap.mode !== 'bomb_5v5') return;
+      if (packet.action === 'defuser_plant') {
+        if (team !== 'attacker' || snap.phase !== 'action_phase' || snap.defuser.planted) return;
+        const validSite = range.killhouse.bombSites.find((s) => {
+          const dx = peerPos.x - s.center.x;
+          const dy = Math.abs(peerPos.y - s.center.y);
+          const dz = peerPos.z - s.center.z;
+          return dy < 2.6 && dx * dx + dz * dz <= (s.radiusM + 1.2) * (s.radiusM + 1.2);
+        });
+        if (!validSite) return;
+        roundManager.completeDefuserPlant(validSite.id, peerPos);
+        portalAudio.emitTacticalCue('defuser_plant', peerPos, 28);
+      } else if (packet.action === 'defuser_disarm') {
+        if (team !== 'defender' || snap.phase !== 'post_plant' || !snap.defuser.plantedPosition) return;
+        const dp = snap.defuser.plantedPosition;
+        const dist = Math.hypot(peerPos.x - dp[0], peerPos.y - dp[1], peerPos.z - dp[2]);
+        if (dist > 3.6) return;
+        roundManager.forceDisarmDefuser();
+      }
+    },
+    onRemoteCctvDestroyed: (cctvId) => {
+      intel.markCameraDestroyed(cctvId);
+    },
+    onMatchLaunchReceived: (pkt) => {
+      void (async () => {
+        const isNetClient = netSync.session.isConnected() && !netSync.session.getIsHost();
+        roundManager.setNetworkClientAuthority(isNetClient);
+        weapon.isNetworkClientAuthority = isNetClient;
+        hud?.setP2pLobbyOpen(false);
+        if (range.mapId !== pkt.config.mapId || range.activeSitePairIndex !== pkt.config.sitePairIndex) {
+          await loadMap(pkt.config.mapId, pkt.config.sitePairIndex);
+        }
+        const myMember = pkt.members.find((m) => m.peerId === netSync.session.getLocalPeerId());
+        const myTeam: TeamSide =
+          pkt.config.mode === 'training_grounds' ? 'attacker' : (myMember?.team ?? 'attacker');
+        const desiredOpId: OperatorId | undefined =
+          pkt.config.mode === 'training_grounds'
+            ? myMember && OPERATORS[myMember.operatorId].team === 'attacker'
+              ? myMember.operatorId
+              : 'vulcan'
+            : myMember?.operatorId;
+        if (desiredOpId && operatorSelection.operatorId !== desiredOpId) {
+          applyOperatorSelection(desiredOpId, undefined, undefined, true);
+        }
+        const customTeamCounts =
+          pkt.config.mode === 'training_grounds'
+            ? { attackers: Math.max(1, pkt.members.length), defenders: 8 }
+            : !pkt.config.fillWithBots
+              ? {
+                  attackers: Math.max(1, pkt.members.filter((m) => m.team === 'attacker').length),
+                  defenders: Math.max(1, pkt.members.filter((m) => m.team === 'defender').length),
+                }
+              : null;
+        roundManager.startMatch(pkt.config.mode, {
+          localTeam: myTeam,
+          localSlotId: myMember?.slotId,
+          customTeamCounts,
+        });
+      })();
+    },
+    onLocalPlayerHitByPeer: (hit) => {
+      const shooterMember = netSync.session.getMembers().find((m) => m.peerId === hit.shooterPeerId);
+      const shooterBot = botManager.getBotBySlotId(hit.shooterPeerId);
+      const hitPt = new Vector3(hit.hitPoint[0], hit.hitPoint[1], hit.hitPoint[2]);
+      roundManager.applyDamageToLocalPlayer(hit.damage, {
+        killerCallsign: shooterMember?.callsign ?? shooterBot?.callsign ?? 'REMOTE PEER',
+        killerTeam:
+          shooterMember?.team ??
+          shooterBot?.team ??
+          (roundManager.getLocalTeam() === 'attacker' ? 'defender' : 'attacker'),
+        weaponName: hit.weaponName,
+        headshot: hit.zone === 'head',
+        wallbang: Boolean(hit.wallbang),
+        distanceM: Number(Vector3.Distance(fps.getState().eyePosition, hitPt).toFixed(1)),
+      });
+      triggerDamageFeedback(hitPt);
+      syncInputLock();
+    },
+    onHitConfirmReceived: (hit) => {
+      if (hit.shooterPeerId === netSync.session.getLocalPeerId()) {
+        const hitPt = new Vector3(hit.hitPoint[0], hit.hitPoint[1], hit.hitPoint[2]);
+        const realDist = Number(Vector3.Distance(fps.getState().eyePosition, hitPt).toFixed(1));
+        hud?.flashHit({
+          targetId: hit.victimId,
+          zone: hit.zone,
+          damage: hit.damage,
+          distance: realDist,
+          killed: hit.killed,
+          point: hitPt,
+        });
+      }
+    },
+    onRemoteDestructionApplied: () => {
+      range.killhouse.syncAcousticPortals(range.acousticGraph);
+      navMeshSyncPending = true;
+      visualListsDirty = true;
+    },
+    onLobbyStateChanged: (snap) => {
+      const isNetClient = snap.connected && !snap.isHost;
+      roundManager.setNetworkClientAuthority(isNetClient);
+      weapon.isNetworkClientAuthority = isNetClient;
+      hud?.syncP2pSnapshot(snap);
+      // Keep local operator & weapon HUD synchronized whenever Host auto-balances Client's team/operator in lobby!
+      const me = snap.members.find((m) => m.peerId === snap.localPeerId);
+      if (me && !snap.matchStarted && operatorSelection.operatorId !== me.operatorId) {
+        applyOperatorSelection(me.operatorId, undefined, undefined, true);
+      }
+    },
+    onVisualChanged: () => {
+      visualListsDirty = true;
+    },
+  });
+
+  // Composite bullet hit handler dispatching cleanly across Tactical AI Bots -> P2P Remote Peers -> Range Dummies
+  const compositeHitHandler: TargetHitHandler = {
+    onBulletHit: (mesh, zone, damage, distance, point, direction, wallbang = false, impulseStrength = 16) => {
+      if (mesh.metadata?.isAiBot) {
+        const res = botManager.handlePlayerBulletHit({
+          mesh,
+          zone,
+          damage,
+          rayDir: direction,
+          distanceM: distance,
+          wallbang,
+          weaponName: weapon.getHudSnapshot().weaponName,
+        });
+        return res ? { targetId: res.targetId, killed: res.killed } : null;
+      }
+      if (mesh.metadata?.isRemotePeer) {
+        return netSync.handleLocalBulletOnRemotePeer(mesh, zone, damage);
+      }
+      return range.hitHandler.onBulletHit(
+        mesh,
+        zone,
+        damage,
+        distance,
+        point,
+        direction,
+        wallbang,
+        impulseStrength,
+      );
+    },
+  };
+  weapon.setTargetHitHandler(compositeHitHandler);
+
+  // Wire spatial audio, AI acoustic perception, and P2P shot/destruction replication hooks cleanly
   let shotFiredSinceLastKillcamSample = false;
   fps.onFootstep = (vol, footPos) => {
     const effVol = gadgets.isSilentStepActive() ? vol * 0.15 : vol;
     audio.playFootstep(effVol);
     const room = range.acousticGraph.findRoomAt([footPos.x, footPos.y, footPos.z]);
     portalAudio.emitFootstep(footPos, room?.surface ?? 'concrete', effVol);
+    if (!gadgets.isSilentStepActive() && effVol >= 0.45) {
+      botManager.notifySoundEvent(OPERATORS[operatorSelection.operatorId].team, footPos, 'footstep');
+    }
   };
   weapon.onGunshotFired = (muzzlePos, spec, suppressed) => {
     shotFiredSinceLastKillcamSample = true;
     portalAudio.emitSpatialGunshot(muzzlePos, spec, suppressed);
+    if (!suppressed) {
+      botManager.notifySoundEvent(OPERATORS[operatorSelection.operatorId].team, muzzlePos, 'gunshot');
+    }
+  };
+  weapon.onBallisticRayFired = (origin, dir, weaponId, maxWorldDistM, barrel, isMelee) => {
+    if (netSync.session.isConnected()) {
+      netSync.sendLocalShotForLagComp({ origin, dir, weaponId, barrel, maxWorldDistM, isMelee });
+    }
+  };
+  weapon.onDestructionImpact = (kind, targetId, point, radiusM, dir) => {
+    if (netSync.session.isConnected()) {
+      netSync.broadcastDestruction(kind, targetId, { pos: point, radiusM, dir });
+    }
   };
   weapon.onCctvDestroyed = (cctvId) => {
     intel.markCameraDestroyed(cctvId);
@@ -1143,6 +1914,9 @@ async function bootstrapSuperstrike(): Promise<void> {
     onStartBombMatch: () => {
       roundManager.startMatch('bomb_5v5', { localTeam: 'attacker' });
     },
+    onStartGameMode: (mode) => {
+      roundManager.startMatch(mode, { localTeam: 'attacker' });
+    },
     onReturnToSandbox: () => {
       roundManager.returnToSandbox();
     },
@@ -1159,8 +1933,41 @@ async function bootstrapSuperstrike(): Promise<void> {
       }
       void loadMap(mapId, sitePairIndex);
     },
+    onP2pCreateRoom: (transport) => {
+      netSync.createRoom({
+        transport,
+        config: {
+          mapId: range.mapId === 'firing_range' ? 'suburban_compound' : range.mapId,
+          sitePairIndex: range.activeSitePairIndex,
+        },
+      });
+    },
+    onP2pJoinRoom: (roomCode, transport) => {
+      netSync.joinRoom(roomCode, { transport });
+    },
+    onP2pLeaveRoom: () => {
+      netSync.leaveRoom();
+    },
+    onP2pToggleTeam: () => {
+      const me = netSync.session.getMembers().find((m) => m.peerId === netSync.session.getLocalPeerId());
+      const nextTeam: TeamSide = me?.team === 'attacker' ? 'defender' : 'attacker';
+      const nextOp: OperatorId = nextTeam === 'attacker' ? 'vulcan' : 'volt';
+      applyOperatorSelection(nextOp, undefined, undefined, true);
+      netSync.session.updateLocalMember({
+        team: nextTeam,
+        operatorId: nextOp,
+        callsign: OPERATORS[nextOp].callsign,
+      });
+    },
+    onP2pUpdateConfig: (patch) => {
+      netSync.session.updateLobbyConfig(patch);
+    },
+    onP2pLaunchMatch: () => {
+      netSync.launchMatchFromHost();
+    },
   });
   hud.syncOperatorSelection(operatorSelection);
+  hud.syncP2pSnapshot(netSync.session.getSnapshot());
 
   const recordTargetElimination = (
     targetId: string,
@@ -1194,8 +2001,19 @@ async function bootstrapSuperstrike(): Promise<void> {
   };
 
   weapon.onHitReport = (report) => {
-    hud.flashHit(report);
-    if (report.killed) {
+    // AI bot & P2P peer eliminations are already recorded authoritatively via botManager/netSync!
+    const isAiBotTarget = Boolean(botManager.getBotBySlotId(report.targetId));
+    const isRemotePeerTarget = netSync
+      .getTelemetry()
+      .remotePeers.some((p) => p.peerId === report.targetId);
+    const suppressOptimisticClientFlash =
+      netSync.session.isConnected() &&
+      !netSync.session.getIsHost() &&
+      (isAiBotTarget || isRemotePeerTarget);
+    if (!suppressOptimisticClientFlash) {
+      hud.flashHit(report);
+    }
+    if (report.killed && !isAiBotTarget && !isRemotePeerTarget) {
       recordTargetElimination(
         report.targetId,
         weapon.getHudSnapshot().weaponName,
@@ -1216,15 +2034,17 @@ async function bootstrapSuperstrike(): Promise<void> {
   const buildNavMeshForActiveMap = async (): Promise<boolean> => {
     navMesh.dispose();
     navMesh = new TacticalNavMeshManager();
-    return navMesh.buildFromMeshes(range.navSourceMeshes, {
+    const ok = await navMesh.buildFromMeshes(range.navSourceMeshes, {
       softWalls: range.killhouse.softWalls,
       barricades: range.killhouse.barricades,
       hatches: range.killhouse.ceilingHatches,
-      cs: 0.28,
+      cs: 0.22,
       ch: 0.16,
       tileSize: 32,
       maxObstacles: 64,
     });
+    botManager.setWorldContext(range, navMesh);
+    return ok;
   };
 
   const loadMap = async (
@@ -1242,6 +2062,7 @@ async function bootstrapSuperstrike(): Promise<void> {
     restoreLiveViewmodelWeapon();
     applyCameraFeedMode('fps');
 
+    botManager.clearAllBots();
     empLightTimers.clear();
     weapon.clearAllBulletImpacts();
     gadgets.clearAllDeployed();
@@ -1262,6 +2083,7 @@ async function bootstrapSuperstrike(): Promise<void> {
     telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
 
     portalAudio.setGraph(range.acousticGraph);
+    refreshCombinedBlastTargets();
     const nextDestructionWorld = {
       softWalls: range.killhouse.softWalls,
       verticalFloors: range.killhouse.verticalFloors,
@@ -1271,11 +2093,12 @@ async function bootstrapSuperstrike(): Promise<void> {
       clutterProps: range.killhouse.clutterProps,
       shootableLights: range.killhouse.shootableLights,
       ragdolls: range.ragdolls,
-      blastTargets: range.blastTargets,
+      blastTargets: combinedBlastTargets,
     };
     explosives.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
     gadgets.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
-    weapon.setTargetHitHandler(range.hitHandler);
+    weapon.setTargetHitHandler(compositeHitHandler);
+    netSync.setMapWorld(range);
     bindBlastHandler();
 
     range.killhouse.onVaultZonesChanged = () => {
@@ -1789,7 +2612,7 @@ async function bootstrapSuperstrike(): Promise<void> {
   };
 
   window.__SUPERSTRIKE__ = {
-    milestone: 'M5',
+    milestone: 'M6',
     ready: true,
     havokActive: scene.getPhysicsEngine() !== null,
     getTelemetry: () => telemetry.getSnapshot(),
@@ -2014,6 +2837,131 @@ async function bootstrapSuperstrike(): Promise<void> {
       };
     },
     checkSpawnPeekLineOfSight,
+
+    // Milestone 6 APIs — Tactical 5v5 AI + Serverless WebRTC P2P & Lag Compensation
+    getBotTelemetry: () => botManager.getTelemetry(),
+    setP2pLobbyOpen: (open) => hud.setP2pLobbyOpen(open),
+    createP2pRoom: (options) => netSync.createRoom(options),
+    joinP2pRoom: (roomCode, options) => netSync.joinRoom(roomCode, options),
+    leaveP2pRoom: () => netSync.leaveRoom(),
+    launchP2pMatch: () => netSync.launchMatchFromHost(),
+    getP2pTelemetry: () => netSync.getTelemetry(),
+    simulateP2pShotAtPeer: (targetPeerId, simulatedLatencyMs = 120) => {
+      const peer = netSync.getTelemetry().remotePeers.find((p) => p.peerId === targetPeerId);
+      if (!peer) return null;
+      const eye = fps.getState().eyePosition;
+      const targetHead = new Vector3(peer.pos[0], peer.pos[1] + 1.62, peer.pos[2]);
+      const dir = targetHead.subtract(eye).normalize();
+      return netSync.sendLocalShotForLagComp({
+        origin: eye,
+        dir,
+        weaponId: weapon.getHudSnapshot().weaponId,
+        maxWorldDistM: Vector3.Distance(eye, targetHead) + 2.0,
+        simulatedLatencyMs,
+      });
+    },
+    simulateP2pShotAtBot: (slotId, simulatedLatencyMs = 100) => {
+      const bot = botManager.getBotBySlotId(slotId);
+      if (!bot || !bot.alive) return null;
+      const eye = fps.getState().eyePosition;
+      const targetHead = new Vector3(bot.footPos.x, bot.footPos.y + 1.62, bot.footPos.z);
+      const dir = targetHead.subtract(eye).normalize();
+      return netSync.sendLocalShotForLagComp({
+        origin: eye,
+        dir,
+        weaponId: weapon.getHudSnapshot().weaponId,
+        maxWorldDistM: Vector3.Distance(eye, targetHead) + 2.0,
+        simulatedLatencyMs,
+      });
+    },
+    triggerP2pSoftWallBreach: (wallId) => {
+      const sw = wallId
+        ? range.killhouse.softWalls.find((w) => w.id === wallId)
+        : range.killhouse.softWalls.find((w) => !w.isWallReinforced());
+      if (!sw) return false;
+      const center = sw.localToWorld(0, 1.15, 0);
+      sw.applyBlast(center, 1.45, 240, true);
+      range.killhouse.syncAcousticPortals(range.acousticGraph);
+      navMesh.syncDestructibles();
+      netSync.broadcastDestruction('soft_wall_breach', sw.id, { pos: center, radiusM: 1.45 });
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+      return true;
+    },
+    setTdmScoreLimit: (kills) => roundManager.setTdmTargetKills(kills),
+    getViewmodelVisible: () => viewmodel.isVisible(),
+    damageLocalPlayerForTest: (damage, killerCallsign = 'VOLT') => {
+      const killerTeam: TeamSide = roundManager.getLocalTeam() === 'attacker' ? 'defender' : 'attacker';
+      const res = roundManager.applyDamageToLocalPlayer(damage, {
+        killerCallsign,
+        killerTeam,
+        weaponName: killerTeam === 'attacker' ? 'M4-CQB' : 'MP7A2',
+      });
+      syncInputLock();
+      return !res.alive;
+    },
+    advanceSimSeconds: async (seconds: number) => {
+      const totalSteps = Math.max(1, Math.round(seconds * 60));
+      let remaining = totalSteps;
+      while (remaining > 0) {
+        const batch = Math.min(20, remaining);
+        for (let s = 0; s < batch; s++) {
+          stepFixedSimulation(FIXED_DT);
+        }
+        if (navMeshSyncPending) {
+          navMeshSyncPending = false;
+          navMesh.syncDestructibles();
+        }
+        remaining -= batch;
+        if (remaining === 0 || totalSteps - remaining >= 60) {
+          await new Promise<void>((resolve) =>
+            document.hidden || renderPaused ? setTimeout(() => resolve(), 0) : requestAnimationFrame(() => resolve()),
+          );
+        }
+      }
+      return totalSteps;
+    },
+    findClearViewpointNear: (tx: number, ty: number, tz: number, distM = 3.2) => {
+      const targetEye = new Vector3(tx, ty + 1.35, tz);
+      const angles = [0, Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75, Math.PI, -Math.PI * 0.75, -Math.PI * 0.5, -Math.PI * 0.25];
+      for (const r of [distM, distM * 0.78, distM * 1.25]) {
+        for (const ang of angles) {
+          const cx = tx + Math.cos(ang) * r;
+          const cz = tz + Math.sin(ang) * r;
+          const rawPos = new Vector3(cx, ty, cz);
+          const footPos = navMesh.isReady() ? navMesh.getClosestPoint(rawPos) : rawPos;
+          if (Math.abs(footPos.y - ty) > 0.75) continue;
+          const horizD = Math.hypot(footPos.x - tx, footPos.z - tz);
+          if (horizD < 1.65) continue;
+          const camEye = new Vector3(footPos.x, footPos.y + 1.56, footPos.z);
+          const delta = targetEye.subtract(camEye);
+          const len = delta.length();
+          if (len < 1.2) continue;
+          const ray = new Ray(camEye, delta.scale(1 / len), Math.max(0.2, len - 0.35));
+          const hit = scene.pickWithRay(
+            ray,
+            (m) =>
+              m.isEnabled() &&
+              m.isPickable &&
+              m.metadata?.isWorldCollider === true &&
+              m.metadata?.isViewmodel !== true &&
+              m.metadata?.surfaceMaterial !== 'glass',
+            true,
+          );
+          if (!hit || !hit.hit) {
+            return [footPos.x, footPos.y, footPos.z];
+          }
+        }
+      }
+      return null;
+    },
+    setRenderPaused: (paused: boolean) => {
+      renderPaused = paused;
+      if (!paused) {
+        accumulator = 0;
+        telemetry.onResumeFromPause();
+      }
+    },
   };
 
   // Pre-allocated scratch vectors for 60Hz hot loop (zero GC!)
@@ -2023,110 +2971,167 @@ async function bootstrapSuperstrike(): Promise<void> {
   // Fixed-timestep simulation accumulator (60 Hz) + CPU simulation timer
   const FIXED_DT = 1 / 60;
   let accumulator = 0;
+  let renderPaused = false;
+  let renderFrameTick = 0;
   let hudTelemetryAccum = 0;
+  const defuserStateScratch: { planted: boolean; plantedPosition: [number, number, number] | null } = {
+    planted: false,
+    plantedPosition: null,
+  };
+
+  const stepFixedSimulation = (dt: number): void => {
+    const playingKillcam = killcam.isPlaying() || intel.getMode() === 'killcam';
+    fps.setExternalSpeedMultiplier(gadgets.getMovementSpeedMultiplier());
+    if (!playingKillcam) {
+      fps.fixedUpdate(dt);
+      weapon.update(dt);
+    }
+    casings.update(dt);
+    const stepCamPos = intel.getMode() === 'fps' ? fps.camera.position : intel.intelCamera.position;
+    range.update(dt, stepCamPos);
+
+    const fpsSt = fps.getState();
+    fps.getAimRayToRef(scratchAimOrigin, scratchAimDir);
+    const wSnapStep = weapon.getHudSnapshot();
+
+    explosives.update(dt, fpsSt.eyePosition);
+    gadgets.update(dt, fpsSt.footPosition, fpsSt.eyePosition, scratchAimDir, fps.camera, wSnapStep.adsAlpha);
+    intel.update(dt, fps.camera);
+    roundManager.update(dt, fpsSt.footPosition, holdingInteractKey);
+
+    roundManager.copyDefuserStateToRef(defuserStateScratch);
+    botManager.update(dt, defuserStateScratch);
+    netSync.update(dt);
+
+    // Update EMP-disabled room light restore timers
+    for (const [lightId, rem] of empLightTimers.entries()) {
+      const nextRem = rem - dt;
+      if (nextRem <= 0) {
+        empLightTimers.delete(lightId);
+        const fixture = range.killhouse.shootableLights.find((l) => l.lightId === lightId);
+        if (!fixture || fixture.isIntact()) {
+          lightingRig.interiorLights.get(lightId)?.setEnabled(true);
+        }
+      } else {
+        empLightTimers.set(lightId, nextRem);
+      }
+    }
+
+    // 15 Hz Killcam recorder / smooth 1P viewmodel ADS playback driver (holds clean freeze-frame for entire phase!)
+    if (playingKillcam) {
+      killcam.updatePlayback(dt, intel.intelCamera);
+      fps.viewmodelCamera.position.copyFrom(intel.intelCamera.position);
+      if (intel.intelCamera.rotationQuaternion && fps.viewmodelCamera.rotationQuaternion) {
+        fps.viewmodelCamera.rotationQuaternion.copyFrom(intel.intelCamera.rotationQuaternion);
+      }
+      const kcSnap = killcam.getSnapshot();
+      syncKillcamViewmodelWeapon(kcSnap.currentWeaponId);
+      // Match authentic 1P ADS viewmodel FOV (56 deg hip -> 42 deg ADS) so Holo/ACOG sight picture renders at true scale!
+      const vmHipFov = (56 * Math.PI) / 180;
+      const vmAdsFov = (42 * Math.PI) / 180;
+      fps.viewmodelCamera.fov = vmHipFov + (vmAdsFov - vmHipFov) * kcSnap.currentAdsAlpha;
+      const victimId = kcSnap.metadata?.victimTargetId ?? null;
+      if (victimId) {
+        range.setKillcamVictimVisual(victimId, kcSnap.progress < 0.84);
+      }
+      viewmodel.update({
+        dt,
+        adsAlpha: kcSnap.currentAdsAlpha,
+        isSprinting: false,
+        isMoving: false,
+        speedHoriz: 0,
+        swayX: 0,
+        swayY: 0,
+        recoilKickPitch: kcSnap.currentFiring ? 0.015 : 0,
+        recoilKickZ: kcSnap.currentFiring ? 0.012 : 0,
+        reloadProgress: 0,
+        isDryReload: false,
+        inspectProgress: 0,
+        meleeProgress: 0,
+      });
+    } else {
+      const committed = killcam.recordTick(
+        dt,
+        fpsSt.eyePosition,
+        fpsSt.yawRad,
+        fpsSt.pitchRad,
+        wSnapStep.adsAlpha,
+        shotFiredSinceLastKillcamSample,
+        wSnapStep.weaponId,
+      );
+      if (committed) {
+        shotFiredSinceLastKillcamSample = false;
+      }
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      accumulator = 0;
+      telemetry.onResumeFromPause();
+    }
+  });
+
+  // Pre-warm full fixed simulation JIT path & initial FrameGraph shader pass before starting live telemetry
+  for (let w = 0; w < 10; w++) {
+    stepFixedSimulation(FIXED_DT);
+  }
+  scene.render();
+  accumulator = 0;
+  telemetry.resetSimStats();
 
   engine.runRenderLoop(() => {
+    // MacBook Air thermal & multi-tab discipline: skip GPU scene rendering when tab is hidden/paused
+    if (document.hidden || renderPaused) {
+      return;
+    }
     const frameMs = telemetry.tick();
     const dtSec = Math.min(0.066, frameMs * 0.001);
     accumulator += dtSec;
+    renderFrameTick += 1;
 
     const simStart = performance.now();
-    let steps = 0;
-    while (accumulator >= FIXED_DT && steps < 4) {
-      const playingKillcam = killcam.isPlaying() || intel.getMode() === 'killcam';
-      fps.setExternalSpeedMultiplier(gadgets.getMovementSpeedMultiplier());
-      if (!playingKillcam) {
-        fps.fixedUpdate(FIXED_DT);
-        weapon.update(FIXED_DT);
-      }
-      casings.update(FIXED_DT);
-      const stepCamPos = intel.getMode() === 'fps' ? fps.camera.position : intel.intelCamera.position;
-      range.update(FIXED_DT, stepCamPos);
+    let maxSteps = 3;
+    if (
+      botManager.getAllBots().length > 0 &&
+      (navMeshSyncPending || ((renderFrameTick & 7) === 0 && navMesh.hasPendingDestructibleSync()))
+    ) {
+      navMeshSyncPending = false;
       navMesh.syncDestructibles();
-
-      const fpsSt = fps.getState();
-      fps.getAimRayToRef(scratchAimOrigin, scratchAimDir);
-      const wSnapStep = weapon.getHudSnapshot();
-
-      explosives.update(FIXED_DT, fpsSt.eyePosition);
-      gadgets.update(FIXED_DT, fpsSt.footPosition, fpsSt.eyePosition, scratchAimDir, fps.camera, wSnapStep.adsAlpha);
-      intel.update(FIXED_DT, fps.camera);
-      roundManager.update(FIXED_DT, fpsSt.footPosition, holdingInteractKey);
-
-      // Update EMP-disabled room light restore timers
-      for (const [lightId, rem] of empLightTimers.entries()) {
-        const nextRem = rem - FIXED_DT;
-        if (nextRem <= 0) {
-          empLightTimers.delete(lightId);
-          const fixture = range.killhouse.shootableLights.find((l) => l.lightId === lightId);
-          if (!fixture || fixture.isIntact()) {
-            lightingRig.interiorLights.get(lightId)?.setEnabled(true);
-          }
-        } else {
-          empLightTimers.set(lightId, nextRem);
-        }
-      }
-
-      // 15 Hz Killcam recorder / smooth 1P viewmodel ADS playback driver (holds clean freeze-frame for entire phase!)
-      if (playingKillcam) {
-        killcam.updatePlayback(FIXED_DT, intel.intelCamera);
-        fps.viewmodelCamera.position.copyFrom(intel.intelCamera.position);
-        if (intel.intelCamera.rotationQuaternion && fps.viewmodelCamera.rotationQuaternion) {
-          fps.viewmodelCamera.rotationQuaternion.copyFrom(intel.intelCamera.rotationQuaternion);
-        }
-        const kcSnap = killcam.getSnapshot();
-        syncKillcamViewmodelWeapon(kcSnap.currentWeaponId);
-        // Match authentic 1P ADS viewmodel FOV (56 deg hip -> 42 deg ADS) so Holo/ACOG sight picture renders at true scale!
-        const vmHipFov = (56 * Math.PI) / 180;
-        const vmAdsFov = (42 * Math.PI) / 180;
-        fps.viewmodelCamera.fov = vmHipFov + (vmAdsFov - vmHipFov) * kcSnap.currentAdsAlpha;
-        const victimId = kcSnap.metadata?.victimTargetId ?? null;
-        if (victimId) {
-          range.setKillcamVictimVisual(victimId, kcSnap.progress < 0.84);
-        }
-        viewmodel.update({
-          dt: FIXED_DT,
-          adsAlpha: kcSnap.currentAdsAlpha,
-          isSprinting: false,
-          isMoving: false,
-          speedHoriz: 0,
-          swayX: 0,
-          swayY: 0,
-          recoilKickPitch: kcSnap.currentFiring ? 0.015 : 0,
-          recoilKickZ: kcSnap.currentFiring ? 0.012 : 0,
-          reloadProgress: 0,
-          isDryReload: false,
-          inspectProgress: 0,
-          meleeProgress: 0,
-        });
-      } else {
-        const committed = killcam.recordTick(
-          FIXED_DT,
-          fpsSt.eyePosition,
-          fpsSt.yawRad,
-          fpsSt.pitchRad,
-          wSnapStep.adsAlpha,
-          shotFiredSinceLastKillcamSample,
-          wSnapStep.weaponId,
-        );
-        if (committed) {
-          shotFiredSinceLastKillcamSample = false;
-        }
-      }
-
+      maxSteps = performance.now() - simStart >= 3.5 ? 0 : 1;
+    }
+    let steps = 0;
+    while (accumulator >= FIXED_DT && steps < maxSteps) {
+      const stepStart = performance.now();
+      stepFixedSimulation(FIXED_DT);
       accumulator -= FIXED_DT;
       steps += 1;
-      // Spiral-of-death guard: if a heavy destruction event step already consumed budget, defer catch-up steps to next frame
-      if (accumulator >= FIXED_DT && performance.now() - simStart >= 6.5) {
+      const now = performance.now();
+      const elapsed = now - simStart;
+      const stepMs = now - stepStart;
+      // Predictive spiral-of-death guard: 3 substeps on light frames (<2.6ms/step), auto-caps at 1 substep on heavy combat/P2P frames (<12ms p99)
+      if (accumulator >= FIXED_DT && (elapsed >= 2.8 || elapsed + stepMs >= 5.2)) {
         accumulator = Math.min(accumulator, FIXED_DT * 2);
         break;
       }
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);
 
-    // Sync spatial audio listener once per rendered frame to active world camera
+    // Sync spatial audio listener & conservative bot rig occlusion culling ONCE per rendered frame
     const activeCam = intel.getMode() === 'fps' ? fps.camera : intel.intelCamera;
-    portalAudio.updateListener(activeCam.position, activeCam.getForwardRay().direction);
+    const camFwd = activeCam.getForwardRay().direction;
+    if (botManager.getAllBots().length > 0 || netSync.session.isConnected()) {
+      botManager.updateCameraVisibility(activeCam.position, camFwd);
+      botManager.flushThinInstanceBatches(netSync.getExtraThinWeaponTransforms());
+    }
+    flushRagdollThinInstances(scene);
+    portalAudio.updateListener(activeCam.position, camFwd);
+
+    if (visualListsDirty) {
+      visualListsDirty = false;
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+    }
 
     scene.render();
 
