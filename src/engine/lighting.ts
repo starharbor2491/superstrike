@@ -76,6 +76,7 @@ export function createTacticalLightingRig(
 
   const interiorLights = new Map<string, PointLight | SpotLight>();
   const initialIntensities = new Map<string, number>();
+  const initialRanges = new Map<string, number>();
   const shadowCasters: AbstractMesh[] = [];
 
   const buildClustered = (specs: InteriorLightSpec[]): ClusteredLightContainer => {
@@ -98,9 +99,11 @@ export function createTacticalLightingRig(
       light.diffuse = spec.color.clone();
       light.specular = spec.color.clone();
       light.intensity = spec.intensity;
-      light.range = Math.max(2.0, Math.min(24.0, spec.range));
+      const clampedRange = Math.max(2.0, Math.min(24.0, spec.range));
+      light.range = clampedRange;
       interiorLights.set(spec.id, light);
       initialIntensities.set(spec.id, spec.intensity);
+      initialRanges.set(spec.id, clampedRange);
       clusteredList.push(light);
     }
 
@@ -122,6 +125,10 @@ export function createTacticalLightingRig(
     for (const mat of scene.materials) {
       if (mat instanceof PBRMaterial) {
         mat.usePhysicalLightFalloff = false;
+        // Guard against Babylon 9.x ClusteredLightContainer + PBR Sheen WGSL/GLSL compile error
+        if (mat.sheen.isEnabled) {
+          mat.sheen.isEnabled = false;
+        }
       }
     }
   };
@@ -145,6 +152,7 @@ export function createTacticalLightingRig(
       const light = interiorLights.get(id);
       if (!light || !light.isEnabled()) return false;
       light.intensity = 0;
+      light.range = 0.001; // Babylon 9 ClusteredLightContainer workaround (#19217)
       light.setEnabled(false);
       return true;
     },
@@ -152,6 +160,7 @@ export function createTacticalLightingRig(
       for (const [id, light] of interiorLights) {
         light.setEnabled(true);
         light.intensity = initialIntensities.get(id) ?? 1.0;
+        light.range = initialRanges.get(id) ?? 12.0;
       }
     },
     enforceClusteredMaterialCompatibility,
@@ -162,6 +171,7 @@ export function createTacticalLightingRig(
       }
       interiorLights.clear();
       initialIntensities.clear();
+      initialRanges.clear();
       shadowCasters.length = 0;
 
       if (nextOpts?.sunDirection) {

@@ -44,8 +44,8 @@ interface StudSegment {
 
 const STUD_COUNT = 6;
 const STUD_SEGMENTS = 3;
-const COLLIDER_COLS = 10;
-const COLLIDER_ROWS = 12;
+const COLLIDER_COLS = 8;
+const COLLIDER_ROWS = 10;
 const SCRATCH_BOX_CENTER = new Vector3();
 const SCRATCH_BOX_EXTENTS = new Vector3();
 const IDENTITY_QUAT = Quaternion.Identity();
@@ -101,6 +101,7 @@ export class SoftWallPanel {
   private pendingBack = false;
   private pendingStuds = false;
   private pendingCollider = false;
+  private deferredHavokColliderDirty = false;
   private smallBulletHitsSinceCollider = 0;
 
   constructor(scene: Scene, debris: DestructionDebrisPool, opts: SoftWallOptions) {
@@ -500,7 +501,8 @@ export class SoftWallPanel {
       this.rebuildDrywallMesh('front');
       this.rebuildDrywallMesh('back');
       this.rebuildStudsMesh();
-      this.rebuildHavokCollider();
+      this.recomputeWalkGrid();
+      this.deferredHavokColliderDirty = true;
       this.updateOpennessAndNotify();
 
       const normal = this.getWorldFrontNormal();
@@ -526,7 +528,8 @@ export class SoftWallPanel {
     if (this.pendingBack) this.rebuildDrywallMesh('back');
     if (this.pendingStuds) this.rebuildStudsMesh();
     if (this.pendingCollider) {
-      this.rebuildHavokCollider();
+      this.recomputeWalkGrid();
+      this.deferredHavokColliderDirty = true;
     }
     if (anyDirty) {
       this.updateOpennessAndNotify();
@@ -535,6 +538,13 @@ export class SoftWallPanel {
     this.pendingBack = false;
     this.pendingStuds = false;
     this.pendingCollider = false;
+  }
+
+  /** Flushes any deferred Havok PhysicsShapeContainer rebuild on the next 60Hz tick to avoid single-frame p99 spikes. */
+  public flushPendingCollider(): void {
+    if (!this.deferredHavokColliderDirty) return;
+    this.deferredHavokColliderDirty = false;
+    this.rebuildHavokCollider(true);
   }
 
   /**
@@ -598,7 +608,10 @@ export class SoftWallPanel {
       if (dirtyFront) this.rebuildDrywallMesh('front');
       if (dirtyBack) this.rebuildDrywallMesh('back');
       if (dirtyStuds) this.rebuildStudsMesh();
-      if (needsCollider) this.rebuildHavokCollider();
+      if (needsCollider) {
+        this.recomputeWalkGrid();
+        this.deferredHavokColliderDirty = true;
+      }
       if (anyDirty) this.updateOpennessAndNotify();
     }
 
@@ -629,7 +642,8 @@ export class SoftWallPanel {
     if (cBack > 0) this.rebuildDrywallMesh('back');
 
     if (cFront > 0 || cBack > 0) {
-      this.rebuildHavokCollider();
+      this.recomputeWalkGrid();
+      this.deferredHavokColliderDirty = true;
       this.updateOpennessAndNotify();
       this.debris.spawnBurst('drywall', worldPoint, hitNormal, 14, 3.8, this.root.position.y + 0.02, 1.15);
       this.debris.spawnBurst('drywall', worldPoint, hitNormal.scale(-1), 10, 3.2, this.root.position.y + 0.02, 1.0);
@@ -686,7 +700,8 @@ export class SoftWallPanel {
     if (cReinf > 0) this.rebuildReinforceMesh();
 
     if (cFront > 0 || cBack > 0 || cStuds > 0 || cReinf > 0) {
-      this.rebuildHavokCollider();
+      this.recomputeWalkGrid();
+      this.deferredHavokColliderDirty = true;
       this.updateOpennessAndNotify();
 
       const normal = this.getWorldFrontNormal();
@@ -912,14 +927,7 @@ export class SoftWallPanel {
     this.syncStudsVisibility();
   }
 
-  /**
-   * Rebuilds the wall's Havok PhysicsShapeContainer compound box collider strictly
-   * from greedy-merged remaining solid regions (drywall, studs, or reinforcement),
-   * disposing all old Havok shapes so players & bots walk cleanly through breach holes!
-   */
-  private rebuildHavokCollider(): void {
-    if (!this.colliderBody) return;
-
+  private recomputeWalkGrid(): void {
     const cCellW = this.width / COLLIDER_COLS;
     const cCellH = this.height / COLLIDER_ROWS;
     const halfW = this.width * 0.5;
@@ -981,6 +989,22 @@ export class SoftWallPanel {
 
         this.walkGrid[cr * COLLIDER_COLS + cc] = blocked ? 1 : 0;
       }
+    }
+  }
+
+  /**
+   * Rebuilds the wall's Havok PhysicsShapeContainer compound box collider strictly
+   * from greedy-merged remaining solid regions (drywall, studs, or reinforcement),
+   * disposing all old Havok shapes so players & bots walk cleanly through breach holes!
+   */
+  private rebuildHavokCollider(skipWalkGridRecompute = false): void {
+    if (!this.colliderBody) return;
+
+    const cCellW = this.width / COLLIDER_COLS;
+    const cCellH = this.height / COLLIDER_ROWS;
+    const halfW = this.width * 0.5;
+    if (!skipWalkGridRecompute) {
+      this.recomputeWalkGrid();
     }
 
     const solidRects = greedyMergeGrid(this.walkGrid, COLLIDER_COLS, COLLIDER_ROWS, this.mergeVisited);
@@ -1114,6 +1138,7 @@ export class SoftWallPanel {
     this.pendingBack = false;
     this.pendingStuds = false;
     this.pendingCollider = false;
+    this.deferredHavokColliderDirty = false;
     this.smallBulletHitsSinceCollider = 0;
 
     this.frontGrid.fill(1);

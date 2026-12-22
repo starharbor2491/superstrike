@@ -489,7 +489,7 @@ def process_weapon(asset):
     body_obj.name = f"SM_{aid}_Receiver"
     clean_mesh_geometry(body_obj, max_polys=4800)
 
-    optic_y = 0.02 if wclass == "sidearm" else 0.045
+    optic_y = 0.02 if wclass == "sidearm" else (0.012 if aid == "m4_cqb" else 0.045)
 
     # Surgically strip tall flip-up iron-sight assemblies AND flush-align the ACTUAL Picatinny top rail to Z = 0.036m
     # for optic-capable weapons (skip p226_tac iron-sight pistol; skip flip_up island deletion on sasg_auto which has a flat rail!)
@@ -605,75 +605,144 @@ def process_weapon(asset):
             assert len(bad_m4) == 0, f"m4_cqb still has {len(bad_m4)} floating upper handguard side-bar verts!"
 
             # 2) Author clean watertight Mil-Spec M4A1 flat-top upper receiver housing (Y=[-0.078, +0.120])
-            #    with chamfered octagonal upper shoulders and flat continuous Picatinny rail at Z=0.036m!
+            #    with smooth 16-sided upper shoulders, machined Picatinny cross-slots, castle nut & charging latch!
+            fde_slot_idx = 0
+            for si, slot in enumerate(body_obj.material_slots):
+                if slot.material and slot.material.name == "Material.005":
+                    fde_slot_idx = si
+                    break
+
+            def tag_new_faces(prev_set, smooth=True, mat_idx=0):
+                for f in bm4.faces:
+                    if f not in prev_set:
+                        f.smooth = smooth
+                        f.material_index = mat_idx
+
+            prev = set(bm4.faces)
             res_upper = bmesh.ops.create_cone(
                 bm4,
                 cap_ends=True,
                 cap_tris=False,
-                segments=8,
-                radius1=0.0165,
-                radius2=0.0165,
+                segments=16,
+                radius1=0.0160,
+                radius2=0.0160,
                 depth=0.198,
             )
             xf_upper = (
-                Matrix.Translation(Vector((0.0, 0.021, 0.0185)))
-                @ Matrix.Diagonal((0.96, 1.0, 0.92, 1.0))
+                Matrix.Translation(Vector((0.0, 0.021, 0.0178)))
+                @ Matrix.Diagonal((0.94, 1.0, 0.88, 1.0))
                 @ Matrix.Rotation(math.pi * 0.5, 4, "X")
-                @ Matrix.Rotation(math.pi * 0.125, 4, "Z")
             )
             bmesh.ops.transform(bm4, matrix=xf_upper, verts=res_upper["verts"])
+            tag_new_faces(prev, smooth=True, mat_idx=0)
 
-            # Machined flat-top Picatinny rail spine flush at Z = [0.0315, 0.0362] across Y = [-0.072, +0.120]
+            # Low-profile flat-top Picatinny rail spine flush at Z = [0.0305, 0.0358] with machined cross-slot teeth
+            prev = set(bm4.faces)
             res_rail = bmesh.ops.create_cube(bm4, size=1.0)
             xf_rail = (
-                Matrix.Translation(Vector((0.0, 0.024, 0.0338)))
-                @ Matrix.Diagonal((0.0205, 0.192, 0.0046, 1.0))
+                Matrix.Translation(Vector((0.0, 0.024, 0.0324)))
+                @ Matrix.Diagonal((0.0185, 0.190, 0.0038, 1.0))
             )
             bmesh.ops.transform(bm4, matrix=xf_rail, verts=res_rail["verts"])
+            for ti in range(18):
+                ty = -0.068 + ti * 0.0105
+                res_tooth = bmesh.ops.create_cube(bm4, size=1.0)
+                xf_tooth = (
+                    Matrix.Translation(Vector((0.0, ty, 0.0350)))
+                    @ Matrix.Diagonal((0.0205, 0.0052, 0.0018, 1.0))
+                )
+                bmesh.ops.transform(bm4, matrix=xf_tooth, verts=res_tooth["verts"])
+            tag_new_faces(prev, smooth=False, mat_idx=0)
 
-            # 3) Clean 16-sided Mil-Spec cylindrical buffer tube (Y=[-0.255, -0.072], Z=0.012, R=0.0125)
-            #    sitting cleanly below optic line so ADS sight picture has ZERO serrated edges or near-plane tears!
-            res_buf = bmesh.ops.create_cone(
+            # Machined receiver endplate & notched buffer castle-nut collar at Y = -0.078
+            prev = set(bm4.faces)
+            res_nut = bmesh.ops.create_cone(
                 bm4,
                 cap_ends=True,
                 cap_tris=False,
                 segments=16,
-                radius1=0.0125,
-                radius2=0.0125,
+                radius1=0.0148,
+                radius2=0.0144,
+                depth=0.014,
+            )
+            xf_nut = (
+                Matrix.Translation(Vector((0.0, -0.080, 0.0110)))
+                @ Matrix.Rotation(math.pi * 0.5, 4, "X")
+            )
+            bmesh.ops.transform(bm4, matrix=xf_nut, verts=res_nut["verts"])
+            tag_new_faces(prev, smooth=True, mat_idx=0)
+
+            # 3) Smooth 24-sided Mil-Spec cylindrical buffer tube (Y=[-0.255, -0.072], Z=0.0105, R=0.0122)
+            #    sitting cleanly below optic line so ADS sight picture has ZERO faceted glare strips!
+            prev = set(bm4.faces)
+            res_buf = bmesh.ops.create_cone(
+                bm4,
+                cap_ends=True,
+                cap_tris=False,
+                segments=24,
+                radius1=0.0122,
+                radius2=0.0122,
                 depth=0.184,
             )
             xf_buf = (
-                Matrix.Translation(Vector((0.0, -0.164, 0.0115)))
+                Matrix.Translation(Vector((0.0, -0.164, 0.0105)))
                 @ Matrix.Rotation(math.pi * 0.5, 4, "X")
             )
             bmesh.ops.transform(bm4, matrix=xf_buf, verts=res_buf["verts"])
+            tag_new_faces(prev, smooth=True, mat_idx=0)
 
-            # Clean low-profile SOPMOD collapsible buttstock shell seated cleanly around buffer tube (Z <= 0.022)
+            # Sculpted matte-FDE SOPMOD collapsible cheekweld stock (chamfered cheek tube + sloped buttpad)
+            prev = set(bm4.faces)
+            res_cheek = bmesh.ops.create_cone(
+                bm4,
+                cap_ends=True,
+                cap_tris=False,
+                segments=16,
+                radius1=0.0165,
+                radius2=0.0148,
+                depth=0.128,
+            )
+            xf_cheek = (
+                Matrix.Translation(Vector((0.0, -0.228, 0.008)))
+                @ Matrix.Diagonal((1.08, 1.0, 0.82, 1.0))
+                @ Matrix.Rotation(math.pi * 0.5, 4, "X")
+            )
+            bmesh.ops.transform(bm4, matrix=xf_cheek, verts=res_cheek["verts"])
             res_stock = bmesh.ops.create_cube(bm4, size=1.0)
             xf_stock = (
-                Matrix.Translation(Vector((0.0, -0.232, -0.012)))
-                @ Matrix.Diagonal((0.028, 0.126, 0.066, 1.0))
+                Matrix.Translation(Vector((0.0, -0.236, -0.020)))
+                @ Matrix.Diagonal((0.025, 0.118, 0.056, 1.0))
             )
             bmesh.ops.transform(bm4, matrix=xf_stock, verts=res_stock["verts"])
+            tag_new_faces(prev, smooth=True, mat_idx=fde_slot_idx)
 
-            # 4) Sleek octagonal solid dark anodized RIS handguard shroud bridging top rail (Z=0.034),
-            #    side rails (X=+-0.0205, Z=0.016..0.024), and lower rail (Z=0.008) with ZERO see-through gaps!
+            # 4) Smooth 16-sided beveled M-LOK / RIS anodized handguard shroud + barrel-nut collar (ZERO harsh flat facets!)
+            prev = set(bm4.faces)
             res_core = bmesh.ops.create_cone(
                 bm4,
                 cap_ends=True,
                 cap_tris=False,
-                segments=8,
-                radius1=0.0215,
-                radius2=0.0215,
-                depth=0.184,
+                segments=16,
+                radius1=0.0208,
+                radius2=0.0202,
+                depth=0.186,
             )
             xf_core = (
-                Matrix.Translation(Vector((0.0, 0.210, 0.021)))
-                @ Matrix.Diagonal((1.0, 1.0, 0.65, 1.0))
+                Matrix.Translation(Vector((0.0, 0.212, 0.0195)))
+                @ Matrix.Diagonal((0.98, 1.0, 0.72, 1.0))
                 @ Matrix.Rotation(math.pi * 0.5, 4, "X")
-                @ Matrix.Rotation(math.pi * 0.125, 4, "Z")
             )
             bmesh.ops.transform(bm4, matrix=xf_core, verts=res_core["verts"])
+            # Forward top Picatinny rail teeth along the handguard
+            for ti in range(15):
+                ty = 0.132 + ti * 0.0112
+                res_ht = bmesh.ops.create_cube(bm4, size=1.0)
+                xf_ht = (
+                    Matrix.Translation(Vector((0.0, ty, 0.0342)))
+                    @ Matrix.Diagonal((0.0195, 0.0052, 0.0022, 1.0))
+                )
+                bmesh.ops.transform(bm4, matrix=xf_ht, verts=res_ht["verts"])
+            tag_new_faces(prev, smooth=True, mat_idx=0)
             bmesh.ops.recalc_face_normals(bm4, faces=bm4.faces)
             bm4.to_mesh(body_obj.data)
             bm4.free()
@@ -874,10 +943,19 @@ def process_weapon(asset):
             assert math.isfinite(c) and abs(c) < 0.75, f"{aid} socket {s_name}[{axis_i}] out of bounds: {c}"
     assert -0.065 <= ub_sock.location.z <= 0.01, f"{aid} underbarrel_socket.z invalid: {ub_sock.location.z}"
 
-    # 7. Calibrate PBR materials & consolidate untextured firearms into 1 readable matte parkerized PBR material!
+    # 7. Calibrate PBR materials & author rich multi-zone PBR maps (steel vs FDE/walnut polymer vs brushed bolt + Normal/ORM!)
     final_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    for o in final_meshes:
+        m = o.data
+        if hasattr(m, "use_auto_smooth"):
+            m.use_auto_smooth = True
+            m.auto_smooth_angle = math.radians(38.0)
+        m.update()
     calibrate_pbr_materials(final_meshes, aid=aid)
-    consolidate_untextured_materials(final_meshes, f"MAT_{aid}_Tactical")
+    if aid == "m870_breach":
+        enhance_m870_multimaterial(final_meshes)
+    else:
+        consolidate_untextured_materials(final_meshes, f"MAT_{aid}_Tactical", aid=aid)
     final_polys = sum(len(o.data.polygons) for o in final_meshes)
 
     bpy.context.view_layer.update()
@@ -914,155 +992,403 @@ def process_weapon(asset):
         "modifications": (
             f"Removed junk ({','.join(removed_parts) or 'none'}), normalized to {round(ymax-ymin,2)}m right-handed -Z forward, "
             f"aligned optic rail Z=0.036m, authored 8 flush weapon sockets + calibrated L/R hand grip sockets ({', '.join(split_notes)}), "
-            f"cleaned {raw_polys}->{final_polys} tris, matte parkerized micro-grain PBR & Meshopt+WebP"
+            f"cleaned {raw_polys}->{final_polys} tris, authored multi-material BaseColor+ORM+Normal PBR maps & Meshopt+WebP"
         ),
     }
 
 
-def build_parkerized_micrograin_image(name):
-    """Generates a subtle 128x128 brushed matte parkerized steel & polymer micro-grain texture."""
-    w, h = 128, 128
-    img = bpy.data.images.new(name, width=w, height=h, alpha=False)
-    pixels = [0.0] * (w * h * 4)
-    for y in range(h):
-        streak = ((y * 37) % 19) / 19.0
-        for x in range(w):
-            # Subtle brushed horizontal machining lines + fine phosphate grain
-            hval = ((x * 73856093) ^ (y * 19349663)) & 0xFF
-            grain = (hval / 255.0 - 0.5) * 0.10 + (streak - 0.5) * 0.06
-            v = max(0.76, min(1.0, 0.90 + grain))
-            idx = (y * w + x) * 4
-            pixels[idx] = v
-            pixels[idx + 1] = v
-            pixels[idx + 2] = min(1.0, v * 1.02)
-            pixels[idx + 3] = 1.0
-    img.pixels.foreach_set(pixels)
-    img.pack()
-    return img
-
-
-def consolidate_untextured_materials(meshes, mat_name):
+def build_three_zone_tactical_atlas(prefix):
     """
-    For untextured firearms (0 or multi-material flat PBR slots), bakes each polygon's
-    calibrated gunmetal color into COLOR_0 vertex colors multiplied by a fine matte parkerized
-    micro-grain texture on ONE unified PBR tactical material (readable charcoal steel, zero black crush!).
+    Fast numpy-authored 1024x512 3-Zone Tactical PBR Texture Atlas (1 single draw call!):
+      - Zone 0 (u: 0.00..0.333): MIL-SPEC Type-III Hardcoat Matte Anodized Aluminum / Parkerized Steel (roughness 0.58, metallic 0.44)
+      - Zone 1 (u: 0.333..0.666): SOPMOD/Mk18 Flat Dark Earth (FDE) Stippled Polymer (matte roughness 0.82, metallic 0.04)
+      - Zone 2 (u: 0.666..1.000): Machined Stainless/Titanium Bolt & Controls (metallic 0.84, roughness 0.30)
+    Returns (base_img, orm_img, norm_img) packed into the .blend for glTF export.
+    """
+    import numpy as np
+
+    w, h = 1024, 512
+    xs = np.arange(w, dtype=np.float32)
+    ys = np.arange(h, dtype=np.float32)
+    xx, yy = np.meshgrid(xs, ys)
+
+    rng = np.random.default_rng(1337)
+    fine_noise = rng.uniform(-1.0, 1.0, (h, w)).astype(np.float32)
+    row_brush = rng.uniform(-1.0, 1.0, (h, 1)).astype(np.float32)
+    col_noise = rng.uniform(-1.0, 1.0, (1, w)).astype(np.float32)
+
+    z0 = xx < (w / 3.0)
+    z1 = (xx >= (w / 3.0)) & (xx < (2.0 * w / 3.0))
+    z2 = xx >= (2.0 * w / 3.0)
+
+    # --- 1. BaseColor (linear-calibrated sRGB values for Babylon PBR) ---
+    base = np.ones((h, w, 4), dtype=np.float32)
+
+    # Zone 0: Matte MIL-SPEC Type-III Anodized Graphite-Steel (#2b3038 with fine micro-blast texture)
+    cnc_streak = row_brush * 0.011 + np.sin(yy * 0.45) * 0.004 + fine_noise * 0.009
+    machined_groove = ((yy % 32) < 2).astype(np.float32) * -0.018
+    edge_glint = ((yy % 32) == 2).astype(np.float32) * 0.006
+    g0 = np.clip(0.105 + cnc_streak + machined_groove + edge_glint, 0.04, 0.22)
+    base[z0, 0] = g0[z0] * 0.93
+    base[z0, 1] = g0[z0] * 0.98
+    base[z0, 2] = g0[z0] * 1.06
+
+    # Zone 1: Authentic Mk18 / SOPMOD Flat Dark Earth (FDE) Coyote-Tan Stippled Polymer (#867154)
+    diamond = np.sin((xx + yy) * 0.85) * np.sin((xx - yy) * 0.85)
+    rib_band = ((yy % 24) < 5).astype(np.float32) * -0.032 + ((yy % 24) == 5).astype(np.float32) * 0.018
+    stipple = diamond * 0.022 + fine_noise * 0.015 + rib_band
+    base[z1, 0] = np.clip(0.305 + stipple[z1], 0.14, 0.46)
+    base[z1, 1] = np.clip(0.228 + stipple[z1] * 0.82, 0.10, 0.36)
+    base[z1, 2] = np.clip(0.142 + stipple[z1] * 0.56, 0.06, 0.24)
+
+    # Zone 2: Brushed Stainless / Titanium Nitride Bolt & Controls
+    ti_streak = row_brush * 0.026 + fine_noise * 0.012 + col_noise * 0.008
+    g2 = np.clip(0.36 + ti_streak, 0.22, 0.52)
+    base[z2, 0] = g2[z2] * 0.98
+    base[z2, 1] = g2[z2] * 1.00
+    base[z2, 2] = g2[z2] * 1.04
+
+    # --- 2. ORM MetallicRoughness (glTF: R=AO, G=Roughness, B=Metallic) ---
+    orm = np.ones((h, w, 4), dtype=np.float32)
+    # Zone 0: Matte MIL-SPEC Anodized Steel -> Roughness 0.54..0.64, Metallic 0.44 (zero mirror stripes!)
+    orm[z0, 0] = np.clip(0.95 + machined_groove[z0] * 3.5, 0.75, 1.0)
+    orm[z0, 1] = np.clip(0.58 + fine_noise[z0] * 0.04 - edge_glint[z0] * 1.5, 0.50, 0.68)
+    orm[z0, 2] = 0.44
+    # Zone 1: FDE Polymer -> Roughness 0.80..0.90, Metallic 0.04
+    orm[z1, 0] = np.clip(0.92 + diamond[z1] * 0.06, 0.75, 1.0)
+    orm[z1, 1] = np.clip(0.84 + fine_noise[z1] * 0.04 - diamond[z1] * 0.03, 0.74, 0.92)
+    orm[z1, 2] = 0.04
+    # Zone 2: Titanium/Steel Hardware -> Roughness 0.32, Metallic 0.82
+    orm[z2, 0] = 0.98
+    orm[z2, 1] = np.clip(0.32 + fine_noise[z2] * 0.03, 0.24, 0.40)
+    orm[z2, 2] = 0.82
+
+    # --- 3. Tangent-Space Normal Map (Height -> Sobel gradient -> RGB) ---
+    height = np.zeros((h, w), dtype=np.float32)
+    height[z0] = (cnc_streak[z0] * 1.6 + machined_groove[z0] * 5.0)
+    height[z1] = (diamond[z1] * 0.38 + rib_band[z1] * 6.5 + fine_noise[z1] * 0.08)
+    height[z2] = (ti_streak[z2] * 1.4)
+
+    dx = np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)
+    dy = np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)
+    strength = 1.65
+    nx = -dx * strength
+    ny = -dy * strength
+    nz = np.ones_like(height)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+    norm = np.ones((h, w, 4), dtype=np.float32)
+    norm[:, :, 0] = np.clip(nx * inv_len * 0.5 + 0.5, 0.0, 1.0)
+    norm[:, :, 1] = np.clip(ny * inv_len * 0.5 + 0.5, 0.0, 1.0)
+    norm[:, :, 2] = np.clip(nz * inv_len * 0.5 + 0.5, 0.5, 1.0)
+
+    def pack_np_image(name, arr, colorspace):
+        img = bpy.data.images.new(name, width=w, height=h, alpha=False)
+        img.colorspace_settings.name = colorspace
+        img.pixels.foreach_set(arr.ravel())
+        img.pack()
+        return img
+
+    base_img = pack_np_image(f"TEX_{prefix}_BaseColor", base, "sRGB")
+    orm_img = pack_np_image(f"TEX_{prefix}_ORM", orm, "Non-Color")
+    norm_img = pack_np_image(f"TEX_{prefix}_Normal", norm, "Non-Color")
+    return base_img, orm_img, norm_img
+
+
+def enhance_m870_multimaterial(meshes):
+    """
+    Re-authors M870 Breach with authentic Remington 870 Police Magnum / R6S multi-material contrast
+    while preserving its original 1024px sculpted Normal Map (Image_2!):
+      - Slot 0: Oiled Blued Ordnance Steel (barrel, receiver, magazine tube, sights, trigger guard)
+      - Slot 1: Rich Oiled Tactical Walnut / Ribbed Forend & Buttstock (pump forend, pistol grip, stock)
+      - Slot 2: Brushed Chrome / Nickel Bolt Carrier & Shell Lifter
+    """
+    import numpy as np
+
+    orig_norm_img = next((img for img in bpy.data.images if img.name == "Image_2"), None)
+    if orig_norm_img is None and len(bpy.data.images) >= 3:
+        orig_norm_img = bpy.data.images[2]
+    if orig_norm_img is not None:
+        orig_norm_img.colorspace_settings.name = "Non-Color"
+
+    w, h = 512, 512
+    xs = np.arange(w, dtype=np.float32)
+    ys = np.arange(h, dtype=np.float32)
+    xx, yy = np.meshgrid(xs, ys)
+    rng = np.random.default_rng(870)
+    noise = rng.uniform(-1.0, 1.0, (h, w)).astype(np.float32)
+    row_brush = rng.uniform(-1.0, 1.0, (h, 1)).astype(np.float32)
+
+    # 1. Oiled Blued Steel texture (#27313d brushed dark blued ordnance steel)
+    steel_px = np.ones((h, w, 4), dtype=np.float32)
+    s_var = row_brush * 0.018 + noise * 0.010 + np.sin(yy * 0.35) * 0.008
+    steel_px[:, :, 0] = np.clip(0.088 + s_var * 0.85, 0.03, 0.22)
+    steel_px[:, :, 1] = np.clip(0.104 + s_var * 0.95, 0.04, 0.25)
+    steel_px[:, :, 2] = np.clip(0.128 + s_var * 1.10, 0.05, 0.29)
+
+    steel_img = bpy.data.images.new("TEX_M870_BluedSteel", width=w, height=h, alpha=False)
+    steel_img.colorspace_settings.name = "sRGB"
+    steel_img.pixels.foreach_set(steel_px.ravel())
+    steel_img.pack()
+
+    # 2. Rich Oiled Tactical Walnut & Checkered Ribbed Forend texture (#724b2c)
+    walnut_px = np.ones((h, w, 4), dtype=np.float32)
+    grain_wave = np.sin(yy * 0.14 + np.sin(xx * 0.045) * 2.8) * 0.042 + np.sin(yy * 0.42) * 0.016
+    checkering = np.sin((xx + yy) * 0.72) * np.sin((xx - yy) * 0.72) * 0.014
+    w_var = grain_wave + checkering + noise * 0.014
+    walnut_px[:, :, 0] = np.clip(0.265 + w_var * 1.05, 0.10, 0.44)
+    walnut_px[:, :, 1] = np.clip(0.152 + w_var * 0.68, 0.05, 0.28)
+    walnut_px[:, :, 2] = np.clip(0.082 + w_var * 0.38, 0.025, 0.16)
+
+    walnut_img = bpy.data.images.new("TEX_M870_WalnutWood", width=w, height=h, alpha=False)
+    walnut_img.colorspace_settings.name = "sRGB"
+    walnut_img.pixels.foreach_set(walnut_px.ravel())
+    walnut_img.pack()
+
+    def build_m870_mat(name, base_img, metallic, roughness, base_rgb=None, use_orig_norm=True):
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf:
+            if base_img is not None:
+                t = nt.nodes.new("ShaderNodeTexImage")
+                t.image = base_img
+                nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+            elif base_rgb is not None:
+                bsdf.inputs["Base Color"].default_value = (*base_rgb, 1.0)
+            bsdf.inputs["Metallic"].default_value = metallic
+            bsdf.inputs["Roughness"].default_value = roughness
+            if use_orig_norm and orig_norm_img is not None:
+                ntex = nt.nodes.new("ShaderNodeTexImage")
+                ntex.image = orig_norm_img
+                nmap = nt.nodes.new("ShaderNodeNormalMap")
+                nmap.inputs["Strength"].default_value = 0.95
+                nt.links.new(ntex.outputs["Color"], nmap.inputs["Color"])
+                nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+        return mat
+
+    mat_steel = build_m870_mat("MAT_M870_BluedSteel", steel_img, 0.78, 0.32, use_orig_norm=True)
+    mat_walnut = build_m870_mat("MAT_M870_WalnutStock", walnut_img, 0.04, 0.74, use_orig_norm=True)
+    mat_chrome = build_m870_mat("MAT_M870_ChromeBolt", None, 0.92, 0.22, base_rgb=(0.56, 0.60, 0.65), use_orig_norm=False)
+
+    for obj in meshes:
+        mesh = obj.data
+        if not mesh.polygons:
+            continue
+        nm = obj.name.lower()
+        if "bolt" in nm or "shell" in nm:
+            mesh.materials.clear()
+            mesh.materials.append(mat_chrome)
+            for poly in mesh.polygons:
+                poly.material_index = 0
+            mesh.update()
+            continue
+        if "trigger" in nm or "charging" in nm:
+            mesh.materials.clear()
+            mesh.materials.append(mat_steel)
+            for poly in mesh.polygons:
+                poly.material_index = 0
+            mesh.update()
+            continue
+
+        # Receiver + barrel + pump + stock mesh: assign exact spatial PBR zones while preserving existing UVs for Image_2 Normal Map!
+        if not mesh.uv_layers:
+            mesh.uv_layers.new(name="UVMap")
+        mesh.materials.clear()
+        mesh.materials.append(mat_steel)   # 0: Blued steel receiver/barrel/mag tube
+        mesh.materials.append(mat_walnut)  # 1: Oiled walnut buttstock, pistol grip & ribbed pump forend
+        mesh.materials.append(mat_chrome)  # 2: Bright recessed bolt face in right receiver ejection port
+
+        for poly in mesh.polygons:
+            c = obj.matrix_world @ poly.center
+            cy, cz, cx = c.y, c.z, c.x
+            is_stock = cy < -0.028 or (cy < 0.008 and cz < -0.036)
+            is_pump = (0.148 <= cy <= 0.342) and (cz < 0.006)
+            is_ejection_bolt = (0.015 <= cy <= 0.088) and (0.002 <= cz <= 0.026) and (cx > 0.011)
+            if is_ejection_bolt:
+                poly.material_index = 2
+            elif is_stock or is_pump:
+                poly.material_index = 1
+            else:
+                poly.material_index = 0
+        mesh.update()
+
+
+def consolidate_untextured_materials(meshes, mat_name, aid=""):
+    """
+    For untextured firearms (including M4-CQB, SCAR-H, MP7, Vector, MP5, HK417, P226, SMG-11),
+    authors a real 1024x512 3-Zone Tactical PBR Atlas (BaseColor + ORM Metallic/Roughness +
+    Tangent-Space Normal Map) on ONE unified draw call, separating Parkerized Brushed Steel,
+    SOPMOD/Mk18 Flat Dark Earth (FDE) Stippled Polymer furniture, and Brushed Titanium hardware!
     """
     if len(bpy.data.images) > 0:
         return
     total_mats = len({slot.material.name for o in meshes for slot in o.material_slots if slot.material})
-    if total_mats == 1:
+    if total_mats == 0:
         return
 
-    grain_img = build_parkerized_micrograin_image(f"TEX_{mat_name}_Grain")
+    base_img, orm_img, norm_img = build_three_zone_tactical_atlas(mat_name)
 
     unified = bpy.data.materials.new(mat_name)
     unified.use_nodes = True
     nt = unified.node_tree
     bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
     if bsdf:
-        vcol_node = nt.nodes.new("ShaderNodeVertexColor")
-        vcol_node.layer_name = "Col"
-        tex_node = nt.nodes.new("ShaderNodeTexImage")
-        tex_node.image = grain_img
-        mix_node = nt.nodes.new("ShaderNodeMix")
-        mix_node.data_type = "RGBA"
-        mix_node.blend_type = "MULTIPLY"
-        mix_node.inputs["Factor"].default_value = 1.0
-        nt.links.new(tex_node.outputs["Color"], mix_node.inputs["A"])
-        nt.links.new(vcol_node.outputs["Color"], mix_node.inputs["B"])
-        nt.links.new(mix_node.outputs["Result"], bsdf.inputs["Base Color"])
-        # Readable matte parkerized steel & polymer (zero pitch-black crush, zero glossy plastic!)
-        bsdf.inputs["Metallic"].default_value = 0.28
-        bsdf.inputs["Roughness"].default_value = 0.56
+        base_tex = nt.nodes.new("ShaderNodeTexImage")
+        base_tex.image = base_img
+        nt.links.new(base_tex.outputs["Color"], bsdf.inputs["Base Color"])
+
+        orm_tex = nt.nodes.new("ShaderNodeTexImage")
+        orm_tex.image = orm_img
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(orm_tex.outputs["Color"], sep.inputs["Color"])
+        nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+        nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+
+        norm_tex = nt.nodes.new("ShaderNodeTexImage")
+        norm_tex.image = norm_img
+        nmap = nt.nodes.new("ShaderNodeNormalMap")
+        nmap.inputs["Strength"].default_value = 0.85
+        nt.links.new(norm_tex.outputs["Color"], nmap.inputs["Color"])
+        nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+    # Exact material-slot zone classification for M4-CQB (authentic Mk18 / SOPMOD Block II two-tone!)
+    m4_fde_slots = {"Material.005", "Material.006", "Material.009", "Material.010"}
+    m4_chrome_slots = {"Material.011", "Material.007", "material_0"}
 
     for obj in meshes:
         mesh = obj.data
         if not mesh.polygons:
             continue
-        slot_colors = []
-        for slot in obj.material_slots:
-            col = (0.18, 0.19, 0.21, 1.0)
-            mat = slot.material
-            if mat and mat.use_nodes:
-                b = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
-                if b:
-                    c = b.inputs["Base Color"].default_value
-                    r, g, bl = float(c[0]), float(c[1]), float(c[2])
-                    lum = 0.299 * r + 0.587 * g + 0.114 * bl
-                    if "m4_cqb" in mat_name:
-                        # Linear 0.048 -> ~0.25 sRGB (#40444b) dark matte parkerized charcoal matching SCAR-H & Holo!
-                        target_lum = 0.046 + min(0.018, max(0.0, lum - 0.10) * 0.025)
-                        scale = target_lum / max(lum, 1e-4)
-                        r = min(0.075, r * scale * 0.94)
-                        g = min(0.080, g * scale * 1.00)
-                        bl = min(0.090, bl * scale * 1.08)
-                    elif lum < 0.20:
-                        lift = 0.205 + lum * 0.52
-                        r, g, bl = max(r, lift * 0.96), max(g, lift), max(bl, lift * 1.06)
-                    col = (r, g, bl, 1.0)
-            slot_colors.append(col)
+        obj_lower = obj.name.lower()
 
-        # Create ALL custom data layers FIRST before caching references (prevents CustomData reallocation segfault!)
+        slot_zones = []
+        for slot in obj.material_slots:
+            mat = slot.material
+            mname = mat.name if mat else ""
+            zone = 0  # Default: Parkerized Brushed Gunmetal Steel
+            if aid == "m4_cqb":
+                if mname in m4_fde_slots:
+                    zone = 1  # FDE Coyote-Tan Stippled Polymer (stock, rail covers, PMAG, pistol grip)
+                elif mname in m4_chrome_slots:
+                    zone = 2  # Brushed Titanium/Stainless (bolt carrier, gas tube, controls)
+            else:
+                if mat and mat.use_nodes:
+                    b = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                    if b:
+                        c = b.inputs["Base Color"].default_value
+                        r, g, bl = float(c[0]), float(c[1]), float(c[2])
+                        lum = 0.299 * r + 0.587 * g + 0.114 * bl
+                        if lum > 0.42:
+                            zone = 2  # Bright steel hardware
+                        elif r > bl * 1.15 and lum > 0.10:
+                            zone = 1  # Tan/FDE/polymer accent
+            slot_zones.append(zone)
+
         if not mesh.uv_layers:
             mesh.uv_layers.new(name="UVMap")
-        if mesh.color_attributes.get("Col") is None:
-            mesh.color_attributes.new(name="Col", type="BYTE_COLOR", domain="CORNER")
         uv_data = mesh.uv_layers.active.data
-        col_attr = mesh.color_attributes["Col"]
+
         for poly in mesh.polygons:
-            c = slot_colors[poly.material_index] if poly.material_index < len(slot_colors) else (0.18, 0.19, 0.21, 1.0)
-            # Crisp directional bevel shading across receiver planes so rails & controls read clearly
-            nz = poly.normal.z
-            nx = abs(poly.normal.x)
-            shade = 0.92 + 0.22 * max(-0.35, nz) + 0.12 * nx
-            shaded = (min(1.0, c[0] * shade), min(1.0, c[1] * shade), min(1.0, c[2] * shade), 1.0)
+            if "bolt" in obj_lower or "charging" in obj_lower:
+                zone = 2
+            elif "magazine" in obj_lower:
+                zone = 1
+            elif poly.material_index < len(slot_zones):
+                zone = slot_zones[poly.material_index]
+            else:
+                zone = 0
+
+            # For non-M4 untextured weapons, also separate buttstock/pistol-grip into Zone 1 matte FDE polymer
+            if aid != "m4_cqb" and zone == 0:
+                pc = obj.matrix_world @ poly.center
+                if pc.y < -0.095 or (pc.y < 0.015 and pc.z < -0.036):
+                    zone = 1
+
+            # Pack triplanar box-projected UV cleanly inside the polygon's atlas zone [u_min..u_max] (no bleeding!)
+            u_base = zone / 3.0 + 0.015
+            u_span = (1.0 / 3.0) - 0.030
+            nx, ny, nz = abs(poly.normal.x), abs(poly.normal.y), abs(poly.normal.z)
             for li in poly.loop_indices:
-                col_attr.data[li].color = shaded
-                co = mesh.vertices[mesh.loops[li].vertex_index].co
-                uv_data[li].uv = ((co.y * 6.0 + co.x * 4.0) % 1.0, (co.z * 6.0 + co.x * 4.0) % 1.0)
+                co = obj.matrix_world @ mesh.vertices[mesh.loops[li].vertex_index].co
+                if nx >= ny and nx >= nz:
+                    pu, pv = (co.y * 5.2) % 1.0, (co.z * 5.2) % 1.0
+                elif ny >= nx and ny >= nz:
+                    pu, pv = (co.x * 5.2) % 1.0, (co.z * 5.2) % 1.0
+                else:
+                    pu, pv = (co.y * 5.2) % 1.0, (co.x * 5.2) % 1.0
+                uv_data[li].uv = (u_base + pu * u_span, pv)
 
         mesh.materials.clear()
         mesh.materials.append(unified)
         mesh.update()
 
 
-def build_ripstop_sleeve_image(name):
-    """Generates a real 256x256 woven dark-navy tactical ripstop combat sleeve BaseColor texture."""
+def build_ripstop_sleeve_textures(name):
+    """Generates matched 256x256 Crye G3 Ranger-Olive MultiCam ripstop BaseColor & Normal maps."""
+    import numpy as np
+
     w, h = 256, 256
-    img = bpy.data.images.new(name, width=w, height=h, alpha=False)
-    pixels = [0.0] * (w * h * 4)
-    for y in range(h):
-        for x in range(w):
-            # Crisp 8px ripstop grid + fabric folds + dark cordura Velcro wrist cuff near y < 38
-            grid = 0.015 if ((x % 8) == 0 or (y % 8) == 0) else 0.0
-            weave = 0.006 if ((x + y) % 2 == 0) else -0.005
-            fold = 0.020 * math.sin((x * 0.055) + (y * 0.08)) + 0.012 * math.cos(y * 0.11 - x * 0.03)
-            if y < 38:
-                r, g, b = 0.075 + weave, 0.082 + weave, 0.090 + weave
-                if y in (34, 35, 36):
-                    r, g, b = 0.035, 0.038, 0.044
-            else:
-                # Readable CTU navy-slate ripstop combat uniform fabric
-                base_r, base_g, base_b = 0.068, 0.094, 0.138
-                delta = grid + weave + fold
-                r = max(0.03, min(0.28, base_r + delta))
-                g = max(0.04, min(0.34, base_g + delta * 1.1))
-                b = max(0.06, min(0.44, base_b + delta * 1.25))
-            idx = (y * w + x) * 4
-            pixels[idx] = r
-            pixels[idx + 1] = g
-            pixels[idx + 2] = b
-            pixels[idx + 3] = 1.0
-    img.pixels.foreach_set(pixels)
-    img.pack()
-    return img
+    xs = np.arange(w, dtype=np.float32)
+    ys = np.arange(h, dtype=np.float32)
+    xx, yy = np.meshgrid(xs, ys)
+
+    # Ripstop micro-grid + organic cloth folds running circumferentially (along X) with subtle axial ripple (Y)
+    grid = (((xx.astype(np.int32) % 8) == 0) | ((yy.astype(np.int32) % 8) == 0)).astype(np.float32) * 0.022
+    weave = (((xx.astype(np.int32) + yy.astype(np.int32)) % 2) == 0).astype(np.float32) * 0.008 - 0.004
+    fold = (
+        np.sin(yy * 0.14 + np.sin(xx * 0.05) * 1.4) * 0.032
+        + np.cos(yy * 0.28 - xx * 0.04) * 0.016
+    )
+    camo_a = (np.sin(xx * 0.045 + 0.6) * np.cos(yy * 0.052 - 0.4) > 0.24).astype(np.float32)
+    camo_b = (np.cos(xx * 0.062 - 1.1) * np.sin(yy * 0.048 + 0.8) > 0.28).astype(np.float32)
+
+    base = np.ones((h, w, 4), dtype=np.float32)
+    # Ranger-Olive / Dark MultiCam combat shirt fabric matching Mechanix tactical gloves
+    r = 0.095 + camo_a * 0.048 - camo_b * 0.032 + grid + weave + fold
+    g = 0.108 + camo_a * 0.045 - camo_b * 0.034 + grid + weave + fold * 1.05
+    b = 0.088 + camo_a * 0.028 - camo_b * 0.024 + grid + weave + fold * 0.90
+
+    # Dark Cordura Velcro wrist cuff band near y < 28
+    cuff = yy < 28
+    r[cuff] = 0.058 + weave[cuff]
+    g[cuff] = 0.062 + weave[cuff]
+    b[cuff] = 0.056 + weave[cuff]
+    seam = (yy >= 26) & (yy <= 29)
+    r[seam], g[seam], b[seam] = 0.028, 0.030, 0.028
+
+    base[:, :, 0] = np.clip(r, 0.02, 0.36)
+    base[:, :, 1] = np.clip(g, 0.02, 0.38)
+    base[:, :, 2] = np.clip(b, 0.02, 0.34)
+
+    # Normal map from cloth folds + ripstop grid
+    h_field = fold * 3.8 + grid * 1.8 + weave * 0.8
+    dx = np.roll(h_field, -1, axis=1) - np.roll(h_field, 1, axis=1)
+    dy = np.roll(h_field, -1, axis=0) - np.roll(h_field, 1, axis=0)
+    nx, ny, nz = -dx * 2.2, -dy * 2.2, np.ones_like(h_field)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+    norm = np.ones((h, w, 4), dtype=np.float32)
+    norm[:, :, 0] = np.clip(nx * inv_len * 0.5 + 0.5, 0.0, 1.0)
+    norm[:, :, 1] = np.clip(ny * inv_len * 0.5 + 0.5, 0.0, 1.0)
+    norm[:, :, 2] = np.clip(nz * inv_len * 0.5 + 0.5, 0.5, 1.0)
+
+    base_img = bpy.data.images.new(name, width=w, height=h, alpha=False)
+    base_img.colorspace_settings.name = "sRGB"
+    base_img.pixels.foreach_set(base.ravel())
+    base_img.pack()
+
+    norm_img = bpy.data.images.new(f"{name}_Normal", width=w, height=h, alpha=False)
+    norm_img.colorspace_settings.name = "Non-Color"
+    norm_img.pixels.foreach_set(norm.ravel())
+    norm_img.pack()
+    return base_img, norm_img
 
 
-def build_ergonomic_tactical_glove_arm(name, mirror_x, glove_mat, sleeve_mat):
+def build_ergonomic_tactical_glove_arm(name, is_left, glove_mat, sleeve_mat):
     """
-    Authors a seamless, sculpted closed-grip 1P tactical glove with a SINGLE CONTINUOUS
-    WATERTIGHT 10-ring lofted wrist-cuff & woven ripstop combat forearm sleeve starting
-    directly INSIDE the palm center (zero detached cylinders, zero gaps, zero protruding end-caps!).
+    Authors an anatomical, COD/R6S-proportioned closed-grip 1P tactical glove with a muscular
+    10-ring lofted Crye G3 combat sleeve sweeping diagonally toward the operator's true left/right
+    shoulder (NEVER a pencil-thin vertical cylinder!).
     """
     mesh = bpy.data.meshes.new(name)
     obj = bpy.data.objects.new(name, mesh)
@@ -1072,7 +1398,7 @@ def build_ergonomic_tactical_glove_arm(name, mirror_x, glove_mat, sleeve_mat):
 
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.new("UVMap")
-    sx = -1.0 if mirror_x else 1.0
+    sx = -1.0 if is_left else 1.0
 
     def add_shaped_part(mat_idx, prim_fn, loc, rot_xyz, scale_xyz):
         prev_faces = set(bm.faces)
@@ -1092,61 +1418,72 @@ def build_ergonomic_tactical_glove_arm(name, mirror_x, glove_mat, sleeve_mat):
                 f.smooth = True
                 for loop in f.loops:
                     co = loop.vert.co
-                    u = 0.25 + ((co.x * 3.0 + co.z * 2.2) % 0.45)
-                    v = 0.22 + ((co.y * 2.0) % 0.52)
+                    u = 0.22 + ((co.x * 3.0 + co.z * 2.2) % 0.50)
+                    v = 0.22 + ((co.y * 2.2) % 0.52)
                     loop[uv_layer].uv = (max(0.05, min(0.95, u)), max(0.05, min(0.95, v)))
 
-    # 1. Sculpted palm wrapping tightly around weapon grip/forend right at origin (0, 0, 0)
+    # 1. Fuller anatomical palm wrapping tightly around weapon pistol grip / handguard at (0, 0, 0)
     add_shaped_part(
         0,
         lambda b: bmesh.ops.create_uvsphere(b, u_segments=16, v_segments=10, radius=1.0),
-        (0.008, -0.004, -0.002),
-        (0.06, 0.0, 0.0),
-        (0.021, 0.032, 0.022),
+        (0.011, -0.005, -0.003),
+        (0.05, 0.0, 0.0),
+        (0.025, 0.038, 0.027),
     )
-    # 2. Low-profile tactical knuckle pad flush on back of hand
+    # 2. Molded tactical carbon-knuckle armor pad on back of glove
     add_shaped_part(
         0,
-        lambda b: bmesh.ops.create_uvsphere(b, u_segments=12, v_segments=8, radius=1.0),
-        (0.012, 0.006, 0.006),
-        (0.0, 0.10, 0.0),
-        (0.012, 0.019, 0.014),
+        lambda b: bmesh.ops.create_uvsphere(b, u_segments=14, v_segments=8, radius=1.0),
+        (0.017, 0.008, 0.009),
+        (0.0, 0.12, 0.0),
+        (0.015, 0.024, 0.016),
     )
-    # 3. Four smooth curled grip fingers wrapping tightly across front of grip/handguard
-    for fi, dz in enumerate([-0.015, -0.005, 0.005, 0.014]):
+    # 3. Four smooth curled articulated grip fingers wrapping cleanly over forend / pistol grip
+    for fi, dz in enumerate([-0.017, -0.006, 0.005, 0.016]):
         add_shaped_part(
             0,
-            lambda b: bmesh.ops.create_cone(b, cap_ends=True, segments=12, radius1=0.0066, radius2=0.0056, depth=0.038),
-            (-0.005, 0.014 - fi * 0.0020, dz - 0.003),
-            (0.0, math.pi * 0.5, 0.16),
+            lambda b: bmesh.ops.create_cone(b, cap_ends=True, segments=12, radius1=0.0076, radius2=0.0064, depth=0.044),
+            (-0.004, 0.016 - fi * 0.0022, dz - 0.003),
+            (0.0, math.pi * 0.5, 0.18),
             (1.0, 1.0, 1.0),
         )
-    # 4. Contoured thumb wrapping cleanly over upper side of grip/handguard
+    # 4. Contoured C-clamp / pistol-grip thumb wrapping along upper receiver/handguard
     add_shaped_part(
         0,
-        lambda b: bmesh.ops.create_cone(b, cap_ends=True, segments=12, radius1=0.0074, radius2=0.0062, depth=0.042),
-        (-0.012, 0.010, 0.010),
-        (math.pi * 0.46, 0.0, 0.26),
+        lambda b: bmesh.ops.create_cone(b, cap_ends=True, segments=12, radius1=0.0086, radius2=0.0072, depth=0.048),
+        (-0.011, 0.013, 0.013),
+        (math.pi * 0.44, 0.0, 0.28),
         (1.0, 1.0, 1.0),
     )
 
-    # 5. SINGLE CONTINUOUS WATERTIGHT LOFTED WRIST-CUFF + RIPSTOP FOREARM SLEEVE!
-    #    Starts directly INSIDE the palm center (y=-0.008) and sweeps smoothly outward (+X*sx),
-    #    rearward (-Y), and downward (-Z) toward the player's shoulder. Sharing exact ring vertices
-    #    between glove wrist cuff (segments 0..2) and combat ripstop sleeve (segments 2..8) makes
-    #    detachment or mid-air gaps geometrically impossible!
-    #    Format: (center_x_right, center_y, center_z, rx_width, rz_height, v_uv)
-    loft_stations = [
-        (0.008, -0.008, -0.004, 0.018, 0.019, 0.00),  # Inside palm core (glove mat)
-        (0.011, -0.032, -0.008, 0.020, 0.021, 0.05),  # Glove back-of-wrist
-        (0.015, -0.056, -0.014, 0.022, 0.023, 0.10),  # Velcro wrist cuff rim (glove -> sleeve seam)
-        (0.021, -0.082, -0.022, 0.025, 0.027, 0.16),  # Sleeve cuff lip (slight natural fabric step)
-        (0.032, -0.125, -0.036, 0.027, 0.030, 0.34),  # Lower forearm (organic oval cross-section)
-        (0.048, -0.180, -0.055, 0.029, 0.033, 0.56),  # Mid forearm with fabric crease bulge
-        (0.066, -0.245, -0.078, 0.031, 0.035, 0.78),  # Upper forearm
-        (0.086, -0.320, -0.105, 0.033, 0.037, 0.98),  # Elbow end (off bottom of camera)
-    ]
-    n_seg = 20
+    # 5. MUSCULAR ANATOMICAL DIAGONAL LOFTED WRIST-CUFF + CRYE G3 COMBAT SLEEVE!
+    #    Tailored separately for Left support arm (sweeps strongly outward-left toward left elbow at ~38 deg!)
+    #    and Right firing arm (sweeps cleanly outward-right toward right shoulder).
+    #    Format: (center_x_outward, center_y_rearward, center_z_down, rx_width, rz_height, v_uv)
+    if is_left:
+        loft_stations = [
+            (0.011, -0.010, -0.005, 0.023, 0.024, 0.00),  # Inside palm core (glove)
+            (0.022, -0.036, -0.011, 0.026, 0.027, 0.06),  # Wrist joint (glove)
+            (0.038, -0.064, -0.019, 0.030, 0.031, 0.12),  # Velcro wrist cuff rim (glove -> sleeve)
+            (0.062, -0.098, -0.031, 0.037, 0.039, 0.22),  # Rolled sleeve cuff lip (natural step)
+            (0.098, -0.145, -0.048, 0.043, 0.046, 0.40),  # Lower forearm (muscular oval)
+            (0.145, -0.205, -0.068, 0.048, 0.052, 0.62),  # Mid forearm with fabric crease bulge
+            (0.198, -0.275, -0.088, 0.051, 0.055, 0.82),  # Upper forearm
+            (0.258, -0.355, -0.110, 0.054, 0.058, 1.00),  # Elbow end (exits lower-left viewport naturally!)
+        ]
+    else:
+        loft_stations = [
+            (0.011, -0.010, -0.005, 0.023, 0.024, 0.00),  # Inside palm core (glove)
+            (0.018, -0.036, -0.010, 0.026, 0.027, 0.06),  # Wrist joint (glove)
+            (0.030, -0.064, -0.017, 0.030, 0.031, 0.12),  # Velcro wrist cuff rim
+            (0.048, -0.096, -0.026, 0.037, 0.039, 0.22),  # Rolled sleeve cuff lip
+            (0.078, -0.142, -0.040, 0.043, 0.046, 0.40),  # Lower forearm
+            (0.116, -0.198, -0.058, 0.048, 0.052, 0.62),  # Mid forearm
+            (0.160, -0.264, -0.076, 0.051, 0.055, 0.82),  # Upper forearm
+            (0.208, -0.340, -0.096, 0.054, 0.058, 1.00),  # Shoulder/elbow end (exits lower-right cleanly!)
+        ]
+
+    n_seg = 24
     rings = []
     centers = [Vector((s[0] * sx, s[1], s[2])) for s in loft_stations]
 
@@ -1166,7 +1503,7 @@ def build_ergonomic_tactical_glove_arm(name, mirror_x, glove_mat, sleeve_mat):
         for k in range(n_seg):
             ang = (2.0 * math.pi * k) / n_seg
             # Subtle organic fabric fold modulation on sleeve rings (si >= 3)
-            fold = 1.0 + (0.04 * math.sin(ang * 3.0 + si * 1.1) if si >= 3 else 0.0)
+            fold = 1.0 + (0.048 * math.sin(ang * 3.0 + si * 1.25) + 0.022 * math.cos(ang * 5.0 - si * 0.9) if si >= 3 else 0.0)
             pt = c + side * (math.cos(ang) * rx * fold) + up_ortho * (math.sin(ang) * rz * fold)
             ring.append(bm.verts.new(pt))
         rings.append((ring, v_uv))
@@ -1184,9 +1521,9 @@ def build_ergonomic_tactical_glove_arm(name, mirror_x, glove_mat, sleeve_mat):
             u0 = k / float(n_seg)
             u1 = (k + 1) / float(n_seg)
             if mat_i == 1:
-                uvs = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+                uvs = [(u0 * 1.5, v0 * 1.4), (u1 * 1.5, v0 * 1.4), (u1 * 1.5, v1 * 1.4), (u0 * 1.5, v1 * 1.4)]
             else:
-                uvs = [(0.25 + u0 * 0.45, 0.25), (0.25 + u1 * 0.45, 0.25), (0.25 + u1 * 0.45, 0.55), (0.25 + u0 * 0.45, 0.55)]
+                uvs = [(0.22 + u0 * 0.48, 0.22), (0.22 + u1 * 0.48, 0.22), (0.22 + u1 * 0.48, 0.56), (0.22 + u0 * 0.48, 0.56)]
             for loop, uv in zip(f.loops, uvs):
                 loop[uv_layer].uv = uv
 
@@ -1200,10 +1537,9 @@ def build_ergonomic_tactical_glove_arm(name, mirror_x, glove_mat, sleeve_mat):
     bm.free()
     mesh.update()
 
-    # Hard geometric continuity assertion: wrist cuff and forearm sleeve MUST extend outward (+X*sx) & rearward (-Y)!
     sleeve_end = centers[-1]
-    assert sleeve_end.x * sx > 0.06, f"{name} forearm angled INWARD instead of outward! end.x={sleeve_end.x}"
-    assert sleeve_end.y < -0.25, f"{name} forearm NOT extending rearward! end.y={sleeve_end.y}"
+    assert sleeve_end.x * sx > 0.18, f"{name} forearm angled too vertically! end.x={sleeve_end.x}"
+    assert sleeve_end.y < -0.30, f"{name} forearm NOT extending rearward! end.y={sleeve_end.y}"
     return obj
 
 
@@ -1223,13 +1559,13 @@ def process_fp_gloves(asset):
     # Extract the real high-res Sketchfab woven olive tactical glove PBR material (1024px BaseColor + Normal)
     glove_mat = bpy.data.materials[0] if bpy.data.materials else make_tactical_steel_material("MAT_FP_Glove")
     glove_mat.name = "MAT_FP_TacticalGlove"
-    calibrate_pbr_materials(raw_meshes, target_tint=(0.18, 0.21, 0.17))
+    calibrate_pbr_materials(raw_meshes, target_tint=(0.20, 0.22, 0.18))
 
     # Remove the flat open-palm sculpt geometry and replace with ergonomically curled closed-grip L/R arms
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o, do_unlink=True)
 
-    sleeve_img = build_ripstop_sleeve_image("TEX_FP_RipstopSleeve")
+    sleeve_img, sleeve_norm_img = build_ripstop_sleeve_textures("TEX_FP_RipstopSleeve")
     sleeve_mat = bpy.data.materials.new("MAT_FP_CombatSleeve")
     sleeve_mat.use_nodes = True
     nt = sleeve_mat.node_tree
@@ -1238,7 +1574,13 @@ def process_fp_gloves(asset):
         tex_node = nt.nodes.new("ShaderNodeTexImage")
         tex_node.image = sleeve_img
         nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
-        bsdf.inputs["Roughness"].default_value = 0.90
+        norm_tex = nt.nodes.new("ShaderNodeTexImage")
+        norm_tex.image = sleeve_norm_img
+        nmap = nt.nodes.new("ShaderNodeNormalMap")
+        nmap.inputs["Strength"].default_value = 0.78
+        nt.links.new(norm_tex.outputs["Color"], nmap.inputs["Color"])
+        nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+        bsdf.inputs["Roughness"].default_value = 0.88
         bsdf.inputs["Metallic"].default_value = 0.02
 
     # Wrap each arm mesh under an explicit (0,0,0) empty pivot (`right_arm_pivot`, `left_arm_pivot`)
@@ -1257,7 +1599,7 @@ def process_fp_gloves(asset):
     left_arm.parent = left_pivot
     final_polys = len(right_arm.data.polygons) + len(left_arm.data.polygons)
 
-    print(f"[GLOVES SURGERY] {aid:13s} raw={raw_polys:5d} -> closed-grip L+R edited={final_polys:5d} tris (quantize-safe pivots + real woven glove & ripstop sleeve PBR)")
+    print(f"[GLOVES SURGERY] {aid:13s} raw={raw_polys:5d} -> anatomical diagonal L+R edited={final_polys:5d} tris (quantize-safe pivots + real woven glove & ripstop sleeve BaseColor+Normal PBR)")
 
     bpy.ops.export_scene.gltf(
         filepath=out_glb,
@@ -1271,9 +1613,9 @@ def process_fp_gloves(asset):
         "rawPolys": raw_polys,
         "editedPolys": final_polys,
         "modifications": (
-            f"Retopologized open-palm sculpt ({raw_polys}->{final_polys} tris) into ergonomic closed-grip L/R tactical "
-            f"gloves & textured dark-navy ripstop sleeves under quantize-safe grip pivots preserving real Sketchfab 1024px "
-            f"woven glove BaseColor+Normal PBR maps, Meshopt+WebP compressed"
+            f"Retopologized open-palm sculpt ({raw_polys}->{final_polys} tris) into anatomical closed-grip L/R tactical "
+            f"gloves & muscular diagonal-swept Crye G3 MultiCam ripstop sleeves under quantize-safe grip pivots with "
+            f"real woven glove + ripstop sleeve BaseColor+Normal PBR maps, Meshopt+WebP compressed"
         ),
     }
 

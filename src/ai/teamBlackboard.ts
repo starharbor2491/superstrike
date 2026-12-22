@@ -253,8 +253,25 @@ export class TeamBlackboard {
   public tryClaimReinforceWall(wallId: string, slotId: string): boolean {
     const existing = this.claimedReinforceWalls.get(wallId);
     if (existing && existing !== slotId) return false;
+    // Enforce strict 1-wall-per-bot claim invariant so one Defender can never hoard multiple site walls!
+    for (const [wid, owner] of this.claimedReinforceWalls) {
+      if (owner === slotId && wid !== wallId) {
+        this.claimedReinforceWalls.delete(wid);
+      }
+    }
     this.claimedReinforceWalls.set(wallId, slotId);
     return true;
+  }
+
+  public getClaimedReinforceWall(slotId: string): string | null {
+    for (const [wid, owner] of this.claimedReinforceWalls) {
+      if (owner === slotId) return wid;
+    }
+    return null;
+  }
+
+  public releaseReinforceClaim(wallId: string): void {
+    this.claimedReinforceWalls.delete(wallId);
   }
 
   public isReinforceWallClaimedByOther(wallId: string, slotId: string): boolean {

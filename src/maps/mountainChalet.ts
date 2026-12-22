@@ -104,13 +104,40 @@ export function buildMountainChaletMap(
     b.addAlpinePineTree(`mc_${pn}`, px, 0.0, pz, ph, logMat, pineNeedleMat, snowMat);
   }
 
-  // Anti-spawn-peek cover at Lakeside Pier Spawn (0, 0, +20.8): Timber Boathouse Screen + Snow Boulders
-  b.addSolid('boathouse_screen', -7.8, 0.0, 17.0, 7.8, 3.60, 18.4, logMat, 'wood_stud');
+  // Anti-spawn-peek cover at Lakeside Pier Spawn (-7.2, 0, 22.0):
+  // Compact 3.8m Alpine River-Stone & Timber Ski Pavilion with sloped snow-laden pitched gable roof
+  // shielding 100% of 1F Lakeside Door & 2F South Panoramic Glass while opening a panoramic snowy vista
+  // straight onto the real 2-story Mountain Chalet timber lodge, chimney, glowing windows & pine forest!
+  b.addSolid('boathouse_kiosk_base', -5.6, 0.0, 17.5, -1.8, 1.15, 19.3, stoneMat, 'concrete');
+  b.addSolid('boathouse_kiosk_wall', -5.5, 1.15, 17.6, -1.9, 2.98, 19.2, logMat, 'wood_stud');
+  for (const px of [-5.55, -1.85]) {
+    b.addDeco(`boathouse_pier_${px}`, px - 0.24, 0.0, 17.42, px + 0.24, 3.04, 19.38, stoneMat);
+  }
+  // Stepped pitched alpine gable snow-covered roof peaking at Y = 3.92m (authentic Swiss chalet ski kiosk silhouette!)
+  const roofSteps: Array<[number, number, number]> = [
+    [0.0, 2.98, 0.16],
+    [0.34, 3.24, 0.16],
+    [0.68, 3.50, 0.16],
+    [1.02, 3.74, 0.18],
+  ];
+  for (let ri = 0; ri < roofSteps.length; ri++) {
+    const [inset, ry, rh] = roofSteps[ri];
+    b.addDeco(`boathouse_roof_eave_${ri}`, -6.05 + inset, ry, 17.15 + inset * 0.28, -1.35 - inset, ry + rh, 19.65 - inset * 0.28, darkIronMat);
+    b.addDeco(`boathouse_roof_snow_${ri}`, -5.98 + inset, ry + rh, 17.22 + inset * 0.28, -1.42 - inset, ry + rh + 0.12, 19.58 - inset * 0.28, snowMat);
+  }
+  // Low stone courtyard bench & snow-dusted pine framing the left side of the lakeside clearing
+  b.addAlpinePineTree('mc_p13', -12.8, 0.0, 17.4, 7.2, logMat, pineNeedleMat, snowMat);
+  b.addAlpinePineTree('mc_p14', 11.4, 0.0, 17.6, 7.6, logMat, pineNeedleMat, snowMat);
   // Anti-spawn-peek cover at Helipad Landing Spawn (+21.5, 0, 0): Alpine Rock Outcrop + Helipad Pad
   b.addSolid('helipad_rock', 17.8, 0.0, -7.2, 19.2, 3.60, 7.2, stoneMat);
   b.addDeco('helipad_mark', 20.0, 0.01, -2.8, 23.8, 0.05, 2.8, darkIronMat);
-  // Anti-spawn-peek cover at Campfire Ridge Spawn (-21.5, 0, 0): Stacked Timber Firewood Shed
-  b.addSolid('campfire_shed', -19.2, 0.0, -7.2, -17.8, 3.60, 7.2, logMat, 'wood_stud');
+  // Anti-spawn-peek cover at Campfire Ridge Spawn (-21.5, 0, 0): Alpine Stone-Pier Timber Firewood Shed with snowy roof cap
+  b.addSolid('campfire_shed', -19.2, 0.0, -7.2, -17.8, 3.35, 7.2, logMat, 'wood_stud');
+  for (const sz of [-7.2, -2.4, 2.4, 7.2]) {
+    b.addDeco(`campfire_pier_${sz}`, -19.34, 0.0, sz - 0.24, -17.66, 3.42, sz + 0.24, stoneMat);
+  }
+  b.addDeco('campfire_shed_eave', -19.52, 3.35, -7.52, -17.48, 3.55, 7.52, darkIronMat);
+  b.addDeco('campfire_shed_snow', -19.44, 3.55, -7.44, -17.56, 3.72, 7.44, snowMat);
 
   // Approach cover Jersey Barriers (including trench assault cover!)
   b.addEditedJerseyBarrier('mc_jb_trench', new Vector3(-3.5, -3.20, -12.6), 0);
@@ -385,9 +412,7 @@ export function buildMountainChaletMap(
   b.addRecessedStoneFireplace('mc_hearth_1f', 0.0, 0.0, -1.8, stoneMat, logMat, darkIronMat);
   // Warm Alpine Hearth Rug, Leather Lodge Sofa, Pine Coffee Table, Stacked Firewood Rack & Thin-Instanced Props!
   b.addAreaRug('mc_1f_hearth_rug', -5.4, 0.0, -4.2, -1.6, -0.4, '#6b2822', '#cfa963');
-  b.addVaultCover('mc_1f_lodge_sofa', -6.0, 0.0, -1.5, -3.6, 0.82, -0.5, logMat, 'z', 'furniture');
-  b.addDeco('mc_1f_sofa_back', -6.0, 0.44, -0.70, -3.6, 1.04, -0.48, cellarBrickMat);
-  b.addDeco('mc_1f_sofa_cush', -5.88, 0.42, -1.44, -3.72, 0.56, -0.72, cellarBrickMat);
+  b.addTacticalSofa('mc_1f_lodge_sofa', -4.80, 0.0, -1.00, 0.0, 0.94);
   b.addTacticalDeskOrTable('mc_1f_coffee_table', -5.3, 0.0, -3.1, -3.7, 0.54, -2.2, pineFloorMat, darkIronMat, 'z');
   b.addDeco('mc_1f_log_rack', -1.92, 0.0, -2.24, -1.44, 0.66, -1.36, logMat);
   b.addDeco('mc_1f_ottoman', -2.7, 0.0, -4.5, -1.9, 0.44, -3.7, logMat);
@@ -558,6 +583,34 @@ export function buildMountainChaletMap(
     ceilingY: 5.75,
   });
   b.addSolid('f2_s_e', 5.6, 3.20, 10.0, 12.24, 6.20, 10.24, logMat);
+  // Crisp alpine timber-framed South Lodge windows & stone foundation corner quoins framing the open Lakeside vista
+  for (const [wn, wx, wy, ww, wh] of [
+    ['mc_win_2f_s_w1', -8.6, 4.82, 2.15, 1.48],
+    ['mc_win_2f_s_w2', -3.6, 4.82, 2.05, 1.48],
+    ['mc_win_2f_s_e1', 8.8, 4.82, 2.05, 1.48],
+    ['mc_win_1f_s_w1', -8.6, 1.62, 2.05, 1.38],
+    ['mc_win_1f_s_e1', 6.4, 1.62, 2.10, 1.38],
+  ] as const) {
+    b.addFacadeWindow({
+      name: wn,
+      cx: wx,
+      cy: wy,
+      cz: 10.26,
+      width: ww,
+      height: wh,
+      facing: 'z',
+      frameMat: darkIronMat,
+      accentMat: stoneMat,
+      glassMat: extGlassMat,
+    });
+  }
+  // River-stone corner quoins & alpine gable timber balcony posts along South facade
+  for (const sx of [-12.12, -5.8, 12.12]) {
+    b.addDeco(`mc_s_pil_${sx}`, sx - 0.28, 0.0, 10.16, sx + 0.28, 6.22, 10.42, stoneMat);
+  }
+  // Warm overhanging snowy alpine timber balcony ledge along 2F South facade
+  b.addDeco('mc_s_balc_beam', -12.35, 3.00, 10.22, 12.35, 3.24, 10.75, logMat);
+  b.addDeco('mc_s_balc_snow', -12.30, 3.24, 10.26, 12.30, 3.36, 10.72, snowMat);
 
   // West & East 2F Facades with East Office Balcony Rappel Door
   b.addSolid('f2_w_full', -12.24, 3.20, -10.0, -12.0, 6.20, 10.0, logMat);
@@ -672,9 +725,9 @@ export function buildMountainChaletMap(
 
   // Spawns, Bomb Site Pairs (Pair 1 = Iconic B1 Snowmobile Garage & Wine Cellar!), Dummies & 19 Callouts
   b.attackerSpawns.push(
-    { id: 'mc_spawn_lakeside', label: 'LAKESIDE PIER', team: 'attacker', position: new Vector3(0.0, 0.02, 20.8), yawRad: 0 },
-    { id: 'mc_spawn_helipad', label: 'HELIPAD LANDING', team: 'attacker', position: new Vector3(21.5, 0.02, 0.0), yawRad: Math.PI * 0.5 },
-    { id: 'mc_spawn_campfire', label: 'CAMPFIRE RIDGE', team: 'attacker', position: new Vector3(-21.5, 0.02, 0.0), yawRad: -Math.PI * 0.5 },
+    { id: 'mc_spawn_lakeside', label: 'LAKESIDE PIER', team: 'attacker', position: new Vector3(-7.2, 0.02, 22.0), yawRad: 0.08 },
+    { id: 'mc_spawn_helipad', label: 'HELIPAD LANDING', team: 'attacker', position: new Vector3(22.2, 0.02, 0.0), yawRad: Math.PI * 0.5 - 0.72 },
+    { id: 'mc_spawn_campfire', label: 'CAMPFIRE RIDGE', team: 'attacker', position: new Vector3(-22.2, 0.02, 0.0), yawRad: -Math.PI * 0.5 + 0.72 },
   );
   b.droneSpawns.push(
     { pos: new Vector3(-3.5, -3.06, -12.0), yawRad: Math.PI },

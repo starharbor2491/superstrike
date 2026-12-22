@@ -3,6 +3,7 @@ import { Vector3, Matrix } from '@babylonjs/core/Maths/math.vector';
 import { Ray } from '@babylonjs/core/Culling/ray';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Constants } from '@babylonjs/core/Engines/constants';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -115,6 +116,7 @@ export class WeaponController {
   private readonly recoil: RecoilState = createRecoilState();
   private simTime = 0;
   private triggerDown = false;
+  private queuedTriggerPress = false;
   private semiLocked = false;
   private adsWanted = false;
   private adsAlpha = 0;
@@ -208,6 +210,7 @@ export class WeaponController {
   private readonly onMouseUpBound: (e: MouseEvent) => void;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onContextMenuBound: (e: MouseEvent) => void;
+  private readonly onBlurBound: () => void;
   private toggleAds = false;
   private screenShakeStrength = 1.0;
   private inputEnabled = true;
@@ -256,14 +259,17 @@ export class WeaponController {
     impact.thinInstanceSetBuffer('matrix', this.impactMatrices, 16, false);
     this.impactMesh = impact;
 
-    // Small tracer pool
+    // Hairline translucent additive tracer pool (never obscures ADS sightlines)
     const tracerMat = new StandardMaterial('tracer_mat', scene);
-    tracerMat.emissiveColor = new Color3(1.0, 0.88, 0.48);
+    tracerMat.emissiveColor = new Color3(1.0, 0.88, 0.56);
+    tracerMat.diffuseColor = Color3.Black();
+    tracerMat.alpha = 0.48;
+    tracerMat.alphaMode = Constants.ALPHA_ADD;
     tracerMat.disableLighting = true;
     for (let i = 0; i < 8; i++) {
       const m = MeshBuilder.CreateBox(
         `tracer_beam_${i}`,
-        { width: 0.012, height: 0.012, depth: 1.0 },
+        { width: 0.006, height: 0.006, depth: 1.0 },
         scene,
       );
       m.material = tracerMat;
@@ -277,11 +283,18 @@ export class WeaponController {
     this.onMouseUpBound = this.handleMouseUp.bind(this);
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
+    this.onBlurBound = () => {
+      this.triggerDown = false;
+      this.queuedTriggerPress = false;
+      this.semiLocked = false;
+      if (!this.toggleAds) this.adsWanted = false;
+    };
 
     window.addEventListener('mousedown', this.onMouseDownBound);
     window.addEventListener('mouseup', this.onMouseUpBound);
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('contextmenu', this.onContextMenuBound);
+    window.addEventListener('blur', this.onBlurBound);
   }
 
   public setPreferences(toggleAds: boolean, screenShakeStrength: number): void {
@@ -315,6 +328,7 @@ export class WeaponController {
     this.reloadElapsed = 0;
     this.inspectElapsed = 0;
     this.triggerDown = false;
+    this.queuedTriggerPress = false;
     this.semiLocked = false;
     if (isSlotSwap) {
       // Realistic weapon-draw swap delay prevents instant [2]->[1] recoil-reset fire exploits
@@ -336,6 +350,7 @@ export class WeaponController {
     this.fireBlocked = blocked;
     if (blocked) {
       this.triggerDown = false;
+      this.queuedTriggerPress = false;
       this.adsWanted = false;
       this.semiLocked = false;
       this.adsAlpha = 0;
@@ -352,7 +367,9 @@ export class WeaponController {
     this.ammoInMag = spec.magSize + (spec.canChamberPlusOne ? 1 : 0);
     this.reserveAmmo = spec.reserveAmmo;
     this.triggerDown = false;
+    this.queuedTriggerPress = false;
     this.semiLocked = false;
+    this.fireClock.nextShotTime = this.simTime;
     this.adsWanted = false;
     this.adsAlpha = 0;
     this.isReloading = false;
@@ -627,17 +644,77 @@ export class WeaponController {
     this.inputEnabled = enabled;
     if (!enabled) {
       this.triggerDown = false;
+      this.queuedTriggerPress = false;
+      this.semiLocked = false;
       this.adsWanted = false;
     }
   }
 
+  private tryFireImmediate(wasSprinting: boolean): boolean {
+    const spec = WEAPONS[this.loadout.weaponId];
+    const fpsState = this.fps.getState();
+    const canFire =
+      !this.fireBlocked &&
+      !this.isReloading &&
+      !fpsState.isVaulting &&
+      !wasSprinting &&
+      this.meleeElapsed === 0 &&
+      this.sprintOutTimer <= 0 &&
+      !(spec.fireMode === 'semi' && this.semiLocked);
+
+    if (!canFire) return false;
+
+    if (this.ammoInMag === 0) {
+      this.queuedTriggerPress = false;
+      this.audio.playMechanicalClick('dry_fire');
+      this.semiLocked = true;
+      this.startReload();
+      return false;
+    }
+
+    const shots = stepFireClock(
+      this.fireClock,
+      this.simTime,
+      spec.rpm,
+      true,
+      this.ammoInMag,
+      1,
+    );
+    if (shots <= 0) return false;
+
+    this.queuedTriggerPress = false;
+    const easedAds = this.adsAlpha * this.adsAlpha * (3 - 2 * this.adsAlpha);
+    const activeSpreadRad =
+      easedAds >= 0.95 ? 0 : this.hipSpreadRad * (1 - easedAds * 0.96);
+    this.executeShot(spec, activeSpreadRad, fpsState.footPosition.y);
+    this.fps.setRecoilOffsetDeg(this.recoil.offsetPitchDeg, this.recoil.offsetYawDeg);
+    if (spec.fireMode === 'semi') {
+      this.semiLocked = true;
+    }
+    return true;
+  }
+
   private handleMouseDown(e: MouseEvent): void {
-    if (!this.inputEnabled || this.fireBlocked || !this.fps.getState().pointerLocked) return;
+    if (!this.inputEnabled || this.fireBlocked) return;
+    const isLocked = this.fps.getState().pointerLocked;
+    const clickedCanvas = e.target === this.fps.canvas;
+    if (!isLocked && !clickedCanvas) return;
+
     this.audio.unlock();
+    if (!isLocked && clickedCanvas) {
+      // Lock pointer immediately on mousedown AND honor the player's shot/ADS on click #1!
+      this.fps.requestPointerLock();
+    }
+
     if (e.button === 0) {
+      const wasSprinting = this.fps.getState().isSprinting;
       this.triggerDown = true;
+      this.queuedTriggerPress = true;
       this.inspectElapsed = 0;
+      this.fps.suppressSprintForFire(0.28);
+      this.tryFireImmediate(wasSprinting);
     } else if (e.button === 2) {
+      e.preventDefault();
       if (this.toggleAds) {
         this.adsWanted = !this.adsWanted;
       } else {
@@ -763,7 +840,11 @@ export class WeaponController {
     const activeSpreadRad =
       easedAds >= 0.95 ? 0 : this.hipSpreadRad * (1 - easedAds * 0.96);
 
-    // Scheduled frame-independent fire clock
+    // Scheduled frame-independent fire clock (with tap-click input latch so fast clicks NEVER drop!)
+    const wantsFire = this.triggerDown || this.queuedTriggerPress;
+    if (wantsFire && fpsState.isSprinting) {
+      this.fps.suppressSprintForFire(0.28);
+    }
     const canFire =
       !this.fireBlocked &&
       !this.isReloading &&
@@ -772,7 +853,12 @@ export class WeaponController {
       this.sprintOutTimer <= 0 &&
       !(spec.fireMode === 'semi' && this.semiLocked);
 
-    if (this.triggerDown && canFire && this.ammoInMag === 0) {
+    if (wantsFire && (this.fireBlocked || this.isReloading || fpsState.isVaulting || this.meleeElapsed > 0)) {
+      this.queuedTriggerPress = false;
+    }
+
+    if (wantsFire && canFire && this.ammoInMag === 0) {
+      this.queuedTriggerPress = false;
       this.audio.playMechanicalClick('dry_fire');
       this.semiLocked = true;
       this.startReload();
@@ -782,11 +868,12 @@ export class WeaponController {
       this.fireClock,
       this.simTime,
       spec.rpm,
-      this.triggerDown && canFire,
+      wantsFire && canFire,
       this.ammoInMag,
     );
 
     if (shotsThisFrame > 0) {
+      this.queuedTriggerPress = false;
       for (let s = 0; s < shotsThisFrame; s++) {
         this.executeShot(spec, activeSpreadRad, fpsState.footPosition.y);
       }
@@ -814,6 +901,7 @@ export class WeaponController {
     this.recoilKickZ *= kickDecay;
     this.recoilKickPitch *= kickDecay;
 
+    const lookSway = this.fps.consumeLookSway();
     this.viewmodel.update({
       dt,
       adsAlpha: easedAds,
@@ -822,8 +910,8 @@ export class WeaponController {
       speedHoriz: fpsState.speedHoriz,
       recoilKickZ: this.recoilKickZ,
       recoilKickPitch: this.recoilKickPitch,
-      swayX: 0,
-      swayY: 0,
+      swayX: lookSway.x,
+      swayY: lookSway.y,
       reloadProgress: this.isReloading ? this.reloadElapsed / this.reloadDuration : 0,
       isDryReload: this.isDryReload,
       inspectProgress: this.inspectElapsed > 0 ? this.inspectElapsed / this.inspectDuration : 0,
@@ -872,6 +960,7 @@ export class WeaponController {
 
     // 3. Multi-hit penetrating ballistic raycast(s) from exact camera optical center (zero ADS parallax!)
     this.fps.getAimRayToRef(this.scratchAimOrigin, this.scratchAimDir);
+    this.viewmodel.muzzleSocket.computeWorldMatrix(true);
     const muzzleWorld = this.viewmodel.muzzleSocket.getAbsolutePosition();
     this.onGunshotFired?.(muzzleWorld, spec, barrel.suppressor);
     const pelletCount = spec.pellets;
@@ -1333,13 +1422,19 @@ export class WeaponController {
     const slot = this.tracers.find((t) => t.ttl <= 0) ?? this.tracers[0];
     const diff = to.subtract(from);
     const len = Math.min(40, diff.length());
-    if (len < 1.2) return;
-    const mid = from.add(diff.scale(0.5));
-    slot.mesh.position.copyFrom(mid);
-    slot.mesh.scaling.set(1, 1, Math.min(6.0, len * 0.45));
+    if (len < 2.4) return;
+    const invLen = 1 / len;
+    const streakLen = Math.min(2.2, Math.max(0.8, len * 0.18));
+    const centerDist = Math.min(len - streakLen * 0.5, Math.max(2.2 + streakLen * 0.5, len * 0.45));
+    slot.mesh.position.set(
+      from.x + diff.x * invLen * centerDist,
+      from.y + diff.y * invLen * centerDist,
+      from.z + diff.z * invLen * centerDist,
+    );
+    slot.mesh.scaling.set(1, 1, streakLen);
     slot.mesh.lookAt(to);
     slot.mesh.setEnabled(true);
-    slot.ttl = 0.036;
+    slot.ttl = 0.032;
   }
 
   public getLastHit(): HitReport | null {
@@ -1388,6 +1483,7 @@ export class WeaponController {
     window.removeEventListener('mouseup', this.onMouseUpBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('contextmenu', this.onContextMenuBound);
+    window.removeEventListener('blur', this.onBlurBound);
     this.impactMesh.dispose();
     for (const t of this.tracers) {
       t.mesh.dispose();

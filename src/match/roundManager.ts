@@ -647,8 +647,11 @@ export class TacticalRoundManager {
 
     const victimSlot = params.victimSlotId
       ? this.roster.find((r) => r.slotId === params.victimSlotId)
-      : this.roster.find((r) => r.callsign === params.victimCallsign && r.team === params.victimTeam && r.alive) ??
-        this.roster.find((r) => r.team === params.victimTeam && r.alive);
+      : this.mode === 'sandbox'
+        ? undefined
+        : this.roster.find(
+            (r) => !r.isLocalPlayer && r.callsign === params.victimCallsign && r.team === params.victimTeam && r.alive,
+          ) ?? this.roster.find((r) => !r.isLocalPlayer && r.team === params.victimTeam && r.alive);
     if (victimSlot) {
       victimSlot.alive = false;
       victimSlot.hp = 0;

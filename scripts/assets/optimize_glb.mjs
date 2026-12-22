@@ -215,7 +215,11 @@ async function main() {
     if (isAnimOnly) {
       await doc.transform(dedup());
     } else {
-      const maxTex = rel.startsWith('operators/') ? 512 : 512;
+      const isHeroProp =
+        rel.includes('prop_swat_bearcat') ||
+        rel.includes('prop_embassy_fountain') ||
+        rel.includes('prop_tactical_sofa');
+      const maxTex = rel.startsWith('weapons/') || isHeroProp ? 1024 : 512;
       await doc.transform(
         dedup(),
         prune({ keepLeaves: true, keepAttributes: false, keepExtras: true }),

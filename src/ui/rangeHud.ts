@@ -77,6 +77,16 @@ export interface RangeHudCallbacks {
   onP2pLaunchMatch?: () => void;
 }
 
+export interface FriendlyIffMarker {
+  id: string;
+  callsign: string;
+  hp: number;
+  maxHp: number;
+  distanceM: number;
+  screenX: number;
+  screenY: number;
+}
+
 export interface M4HudFrameData {
   match: MatchHudSnapshot;
   gadgets: GadgetHudSnapshot;
@@ -87,6 +97,7 @@ export interface M4HudFrameData {
   operatorSelection: OperatorSelectionState;
   reinforcePrompt?: string | null;
   mapName?: string;
+  friendlyMarkers?: FriendlyIffMarker[];
 }
 
 function formatClock(seconds: number): string {
@@ -105,6 +116,41 @@ function formatCompassHeading(yawRad: number): string {
   return `${cardinal.padEnd(2, ' ')} ${deg.toString().padStart(3, '0')}°`;
 }
 
+function renderStanceSvg(stance: string, leanDir: number, isRappelling: boolean): string {
+  const tilt = leanDir < 0 ? 'transform="rotate(-11 16 26)"' : leanDir > 0 ? 'transform="rotate(11 16 26)"' : '';
+  if (isRappelling) {
+    return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="16" y1="2" x2="16" y2="30" stroke-dasharray="3 3" opacity="0.55"/><circle cx="16" cy="9" r="3.2" fill="currentColor" stroke="none"/><path d="M16 13v7l-5 5M16 20l5 5M11 16l10 0"/></svg>`;
+  }
+  if (stance === 'prone') {
+    return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="25" cy="19" r="2.8" fill="currentColor" stroke="none"/><path d="M5 23h17l3-3M9 23l-4 2M18 22l4 2"/></svg>`;
+  }
+  if (stance === 'crouch') {
+    return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g ${tilt}><circle cx="16" cy="10" r="3" fill="currentColor" stroke="none"/><path d="M16 14l-1 6 5 3-1 5M15 20l-4 4 1 4M12 16h8"/></g></svg>`;
+  }
+  return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g ${tilt}><circle cx="16" cy="6.5" r="3.1" fill="currentColor" stroke="none"/><path d="M16 10.5v9.5l-3.5 9M16 20l3.5 9M11 14l5-1 5 1"/></g></svg>`;
+}
+
+function renderSlotIconSvg(kind: 'primary' | 'secondary' | 'gadget' | 'throwable' | 'drone' | 'cam' | 'breach' | 'reinf'): string {
+  switch (kind) {
+    case 'primary':
+      return `<svg viewBox="0 0 24 14" width="20" height="12" fill="currentColor"><path d="M1 6h14l2-1.5h5v2h-4l-1.5 1H14v3h-2V8H8l-1.5 3H4.5L6 8H1z"/></svg>`;
+    case 'secondary':
+      return `<svg viewBox="0 0 20 14" width="16" height="12" fill="currentColor"><path d="M3 4h13v3H9l-1.5 5H5l1.5-5H3z"/></svg>`;
+    case 'throwable':
+      return `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="10" r="4.5"/><path d="M6 5.5V3h4v2.5M10 3l2.5 1.5"/></svg>`;
+    case 'drone':
+      return `<svg viewBox="0 0 20 14" width="16" height="12" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="4.5" cy="8.5" r="3"/><circle cx="15.5" cy="8.5" r="3"/><rect x="7.5" y="5" width="5" height="5" fill="currentColor" stroke="none"/></svg>`;
+    case 'cam':
+      return `<svg viewBox="0 0 18 14" width="15" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="7" r="4.5"/><circle cx="9" cy="7" r="1.6" fill="currentColor" stroke="none"/></svg>`;
+    case 'breach':
+      return `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="2.5" width="10" height="11" rx="1"/><path d="M5.5 6h5M5.5 9.5h5"/></svg>`;
+    case 'reinf':
+      return `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 2.5h10v11H3zM6.5 2.5v11M9.5 2.5v11"/></svg>`;
+    default:
+      return `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="8,1.8 14,5.5 14,10.5 8,14.2 2,10.5 2,5.5"/><circle cx="8" cy="8" r="1.8" fill="currentColor" stroke="none"/></svg>`;
+  }
+}
+
 export class RangeHud {
   private readonly hudRoot: HTMLElement;
   private readonly uiRoot: HTMLElement;
@@ -117,6 +163,7 @@ export class RangeHud {
   private opSelectOpen = false;
   private p2pLobbyOpen = false;
   private mainMenuOpen = false;
+  private pauseMenuOpen = false;
   private mainMenuMapId: MapId = 'suburban_compound';
   private mainMenuSide: TeamSide = 'attacker';
   private settingsOpen = false;
@@ -125,6 +172,7 @@ export class RangeHud {
   private scoreboardOpen = false;
   private creditsOpen = false;
   private suppressEngageHint = false;
+  private lastCamMode: 'fps' | 'drone' | 'cctv' | 'killcam' = 'fps';
   private p2pTransport: P2pTransportMode =
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
@@ -153,6 +201,7 @@ export class RangeHud {
   private hitReadoutEl!: HTMLElement;
   private promptEl!: HTMLElement;
   private stanceBoxEl!: HTMLElement;
+  private stanceSvgEl!: HTMLElement;
   private stanceLabelEl!: HTMLElement;
   private stanceSubEl!: HTMLElement;
   private hpTextEl!: HTMLElement;
@@ -172,6 +221,7 @@ export class RangeHud {
 
   // M4/M6 HUD elements
   private matchBarEl!: HTMLElement;
+  private objectivePillEl!: HTMLElement;
   private compassEl!: HTMLElement;
   private compassHeadingEl!: HTMLElement;
   private compassFloorEl!: HTMLElement;
@@ -188,6 +238,7 @@ export class RangeHud {
   private fxBioPingsEl!: HTMLElement;
   private fxDamageRingEl!: HTMLElement;
   private fxLowHpEl!: HTMLElement;
+  private iffLayerEl!: HTMLElement;
   private pingsLayerEl!: HTMLElement;
   private intelOverlayEl!: HTMLElement;
   private intelHeaderEl!: HTMLElement;
@@ -208,6 +259,8 @@ export class RangeHud {
   // M4/M6/M7 Modal elements
   private mainMenuBackdropEl!: HTMLElement;
   private mainMenuPanelEl!: HTMLElement;
+  private pauseBackdropEl!: HTMLElement;
+  private pausePanelEl!: HTMLElement;
   private settingsBackdropEl!: HTMLElement;
   private settingsPanelEl!: HTMLElement;
   private scoreboardBackdropEl!: HTMLElement;
@@ -225,10 +278,12 @@ export class RangeHud {
   private lastGadgetsMarkup = '';
   private lastMatchBarMarkup = '';
   private lastKillfeedMarkup = '';
+  private lastIffMarkup = '';
   private lastPingsMarkup = '';
   private lastBioPingsMarkup = '';
   private lastIntelTabsMarkup = '';
   private lastOpChipMarkup = '';
+  private lastStanceSvgKey = '';
   private lastMatchEventKey = '';
   private lastScoreboardKey = '';
   private lastAutoOpSelectRound = -1;
@@ -303,6 +358,7 @@ export class RangeHud {
         if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') {
           return;
         }
+        if (this.pauseMenuOpen) this.setPauseMenuOpen(false);
         if (this.opSelectOpen) this.setOperatorSelectOpen(false);
         if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         if (this.scoreboardOpen) this.setScoreboardOpen(false);
@@ -314,6 +370,7 @@ export class RangeHud {
           this.latestMatchSnap.mode !== 'sandbox' &&
           this.latestMatchSnap.phase !== 'operator_select';
         if (inActiveMatchRound) return;
+        if (this.pauseMenuOpen) this.setPauseMenuOpen(false);
         if (this.drawerOpen) this.setDrawerOpen(false);
         if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         if (this.scoreboardOpen) this.setScoreboardOpen(false);
@@ -321,6 +378,7 @@ export class RangeHud {
       } else if (e.code === kb.p2pLobby && !e.repeat) {
         if (this.settingsOpen || this.creditsOpen) return;
         if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') return;
+        if (this.pauseMenuOpen) this.setPauseMenuOpen(false);
         if (this.drawerOpen) this.setDrawerOpen(false);
         if (this.opSelectOpen) this.setOperatorSelectOpen(false);
         if (this.scoreboardOpen) this.setScoreboardOpen(false);
@@ -332,6 +390,7 @@ export class RangeHud {
       ) {
         if (this.mainMenuOpen || this.settingsOpen || this.creditsOpen) return;
         if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') return;
+        if (this.pauseMenuOpen) this.setPauseMenuOpen(false);
         if (this.drawerOpen) this.setDrawerOpen(false);
         if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         this.setScoreboardOpen(!this.scoreboardOpen);
@@ -343,8 +402,12 @@ export class RangeHud {
         else if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         else if (this.opSelectOpen && this.latestMatchSnap?.phase !== 'operator_select') {
           this.setOperatorSelectOpen(false);
+        } else if (this.pauseMenuOpen) {
+          this.setPauseMenuOpen(false);
         } else if (this.mainMenuOpen) {
           this.setMainMenuOpen(false);
+        } else if (this.lastCamMode === 'fps' && !this.matchEventBackdropEl.classList.contains('open')) {
+          this.setPauseMenuOpen(true);
         }
       }
     };
@@ -354,13 +417,14 @@ export class RangeHud {
   private mountHud(): void {
     this.hudRoot.innerHTML = `
       <div class="hud-top-left">
-        <div class="title" id="hud-top-title">SUPERSTRIKE // FIRING RANGE &amp; KILLHOUSE</div>
-        <div class="sub" id="hud-top-sub">WASD · Q/E Lean · C/Z Stance · [3] Gadget · [7] Drone · [8] Cams · [O] Ops · [TAB] Loadout</div>
+        <div class="title" id="hud-top-title">FIRING RANGE</div>
+        <div class="sub" id="hud-top-sub"></div>
         <div class="op-chip-row" id="hud-op-chip-row"></div>
       </div>
 
       <div class="hud-match-bar" id="hud-match-bar"></div>
-      <div class="hud-telemetry" id="hud-telemetry-box">BOOTING...</div>
+      <div class="hud-objective-pill" id="hud-objective-pill"></div>
+      <div class="hud-telemetry" id="hud-telemetry-box"></div>
       <div class="hud-killfeed" id="hud-killfeed"></div>
 
       <div class="crosshair" id="hud-crosshair">
@@ -385,17 +449,21 @@ export class RangeHud {
       <div class="breach-banner" id="hud-breach-banner"></div>
 
       <div class="hud-compass" id="hud-compass">
-        <span class="compass-heading" id="hud-compass-heading">N  000°</span>
+        <span class="compass-heading" id="hud-compass-heading">N 000°</span>
+        <span class="compass-sep">·</span>
         <span class="compass-floor" id="hud-compass-floor">1F</span>
         <span class="compass-callout" id="hud-compass-callout">FIRING RANGE HALL</span>
       </div>
 
       <div class="hud-stance" id="hud-stance-box">
-        <div class="stance-label" id="hud-stance-label">STANDING</div>
-        <div class="stance-sub" id="hud-stance-sub">CENTER · 0.0 m/s</div>
-        <div class="hud-hp-row">
-          <span id="hud-hp-text">110 HP</span>
+        <div class="stance-svg" id="hud-stance-svg"></div>
+        <div class="stance-vital">
+          <div class="stance-hp-top">
+            <span class="hud-hp-num" id="hud-hp-text">110</span>
+            <span class="stance-label" id="hud-stance-label">STANDING</span>
+          </div>
           <div class="hud-hp-bar"><div class="hud-hp-fill" id="hud-hp-fill"></div></div>
+          <div class="stance-sub" id="hud-stance-sub">CENTER</div>
         </div>
       </div>
 
@@ -411,6 +479,7 @@ export class RangeHud {
         <div class="reload-bar" id="hud-reload-bar"><div class="fill" id="hud-reload-fill"></div></div>
       </div>
 
+      <div class="hud-iff-layer" id="hud-iff-layer"></div>
       <div class="hud-pings-layer" id="hud-pings-layer"></div>
       <div class="fx-low-hp-vignette" id="hud-fx-low-hp"></div>
       <div class="fx-damage-ring" id="hud-fx-damage-ring"><div class="fx-damage-arc"></div></div>
@@ -442,7 +511,7 @@ export class RangeHud {
       </div>
 
       <div class="killcam-overlay" id="hud-killcam-overlay">
-        <div class="killcam-top-tag">KILLCAM // FINAL ELIMINATION REPLAY (15 Hz)</div>
+        <div class="killcam-top-tag">FINAL ELIMINATION REPLAY</div>
         <div class="killcam-reticle" id="hud-killcam-reticle"></div>
         <div class="killcam-card">
           <div class="kc-main" id="hud-killcam-main">VULCAN -> M4-CQB -> DEFENDER</div>
@@ -461,11 +530,13 @@ export class RangeHud {
     this.topLeftSubEl = document.getElementById('hud-top-sub')!;
     this.opChipRowEl = document.getElementById('hud-op-chip-row')!;
     this.matchBarEl = document.getElementById('hud-match-bar')!;
+    this.objectivePillEl = document.getElementById('hud-objective-pill')!;
     this.crosshairEl = document.getElementById('hud-crosshair')!;
     this.hitmarkerEl = document.getElementById('hud-hitmarker')!;
     this.hitReadoutEl = document.getElementById('hud-hit-readout')!;
     this.promptEl = document.getElementById('hud-action-prompt')!;
     this.stanceBoxEl = document.getElementById('hud-stance-box')!;
+    this.stanceSvgEl = document.getElementById('hud-stance-svg')!;
     this.stanceLabelEl = document.getElementById('hud-stance-label')!;
     this.stanceSubEl = document.getElementById('hud-stance-sub')!;
     this.hpTextEl = document.getElementById('hud-hp-text')!;
@@ -497,6 +568,7 @@ export class RangeHud {
     this.fxBioPingsEl = document.getElementById('hud-fx-bio-pings')!;
     this.fxDamageRingEl = document.getElementById('hud-fx-damage-ring')!;
     this.fxLowHpEl = document.getElementById('hud-fx-low-hp')!;
+    this.iffLayerEl = document.getElementById('hud-iff-layer')!;
     this.pingsLayerEl = document.getElementById('hud-pings-layer')!;
     this.intelOverlayEl = document.getElementById('hud-intel-overlay')!;
     this.intelHeaderEl = document.getElementById('hud-intel-header')!;
@@ -524,9 +596,12 @@ export class RangeHud {
 
   private mountModals(): void {
     this.uiRoot.innerHTML = `
-      <div class="lock-hint" id="ui-lock-hint">CLICK VIEWPORT TO ENGAGE · [O] OPERATORS · [L] P2P LOBBY · [TAB] LOADOUT &amp; MODES</div>
+      <div class="lock-hint" id="ui-lock-hint">CLICK TO PLAY &nbsp;·&nbsp; <span class="lh-key">ESC</span> MENU</div>
       <div class="main-menu-backdrop" id="ui-main-menu-backdrop">
         <div class="main-menu-shell" id="ui-main-menu-panel"></div>
+      </div>
+      <div class="pause-backdrop" id="ui-pause-backdrop">
+        <div class="pause-panel" id="ui-pause-panel"></div>
       </div>
       <div class="drawer-backdrop" id="ui-drawer-backdrop">
         <div class="drawer-panel" id="ui-drawer-panel"></div>
@@ -554,6 +629,8 @@ export class RangeHud {
     this.lockHintEl = document.getElementById('ui-lock-hint')!;
     this.mainMenuBackdropEl = document.getElementById('ui-main-menu-backdrop')!;
     this.mainMenuPanelEl = document.getElementById('ui-main-menu-panel')!;
+    this.pauseBackdropEl = document.getElementById('ui-pause-backdrop')!;
+    this.pausePanelEl = document.getElementById('ui-pause-panel')!;
     this.drawerBackdropEl = document.getElementById('ui-drawer-backdrop')!;
     this.opSelectBackdropEl = document.getElementById('ui-opselect-backdrop')!;
     this.opSelectPanelEl = document.getElementById('ui-opselect-panel')!;
@@ -575,15 +652,28 @@ export class RangeHud {
     });
 
     this.renderMainMenuContents();
+    this.renderPauseMenuContents();
     this.renderDrawerContents();
     this.renderOperatorSelectContents();
     this.renderP2pLobbyContents();
     this.renderSettingsContents();
     this.renderCreditsContents();
+    this.syncTelemetryVisibility();
+  }
+
+  private syncTelemetryVisibility(): void {
+    if (this.telemetryEl) {
+      this.telemetryEl.style.display = this.settings.showPerformanceOverlay ? 'block' : 'none';
+    }
   }
 
   public syncLoadout(loadout: WeaponLoadout): void {
+    const weaponChanged = this.loadout.weaponId !== loadout.weaponId;
     this.loadout = { ...loadout };
+    if (weaponChanged && this.hitReadoutEl) {
+      this.hitReadoutTimer = 0;
+      this.hitReadoutEl.classList.remove('visible', 'headshot');
+    }
     if (this.drawerOpen) {
       this.renderDrawerContents();
     }
@@ -595,6 +685,8 @@ export class RangeHud {
       keybinds: { ...DEFAULT_KEYBINDS, ...next.keybinds },
     };
     this.updateLockHintText();
+    this.syncTelemetryVisibility();
+    this.renderPauseMenuContents();
     if (this.settingsOpen) {
       this.renderSettingsContents();
     }
@@ -604,10 +696,8 @@ export class RangeHud {
   }
 
   private updateLockHintText(): void {
-    const kb = this.settings.keybinds;
-    this.lockHintEl.textContent =
-      `CLICK VIEWPORT TO ENGAGE · [${formatKeyCodeLabel(kb.operators)}] OPERATORS · ` +
-      `[${formatKeyCodeLabel(kb.p2pLobby)}] P2P LOBBY · [${formatKeyCodeLabel(kb.scoreboard)}] SCOREBOARD · [TAB] LOADOUT & SETTINGS`;
+    this.lockHintEl.innerHTML =
+      `CLICK TO PLAY &nbsp;·&nbsp; <span class="lh-key">ESC</span> PAUSE &nbsp;·&nbsp; <span class="lh-key">TAB</span> LOADOUT`;
   }
 
   public syncOperatorSelection(sel: OperatorSelectionState): void {
@@ -618,7 +708,7 @@ export class RangeHud {
     const op = OPERATORS[sel.operatorId];
     const chipMarkup =
       `<span class="op-badge ${op.team}">${op.callsign}</span>` +
-      `<span>${op.armor}A/${op.speed}S · ${op.roleTitle.toUpperCase()}</span>`;
+      `<span class="op-role-meta">${op.armor}A/${op.speed}S · ${op.roleTitle.toUpperCase()}</span>`;
     if (this.opChipRowEl && chipMarkup !== this.lastOpChipMarkup) {
       this.lastOpChipMarkup = chipMarkup;
       this.opChipRowEl.innerHTML = chipMarkup;
@@ -640,23 +730,42 @@ export class RangeHud {
     }
   }
 
+  private syncHudModalVisibility(): void {
+    const anyModal = this.isAnyModalOpen();
+    this.hudRoot.style.visibility = anyModal ? 'hidden' : 'visible';
+    this.hudRoot.style.opacity = anyModal ? '0' : '1';
+  }
+
   public setMainMenuOpen(open: boolean): void {
     this.mainMenuOpen = open;
     this.mainMenuBackdropEl.classList.toggle('open', open);
-    this.hudRoot.style.opacity = open ? '0' : '1';
     if (open) {
       if (document.pointerLockElement) document.exitPointerLock();
+      this.pauseMenuOpen = false;
+      this.pauseBackdropEl.classList.remove('open');
       this.drawerOpen = false;
       this.drawerBackdropEl.classList.remove('open');
       this.scoreboardOpen = false;
       this.scoreboardBackdropEl.classList.remove('open');
       this.renderMainMenuContents();
     }
+    this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
   public isMainMenuOpen(): boolean {
     return this.mainMenuOpen;
+  }
+
+  public setPauseMenuOpen(open: boolean): void {
+    this.pauseMenuOpen = open;
+    this.pauseBackdropEl.classList.toggle('open', open);
+    if (open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.renderPauseMenuContents();
+    }
+    this.syncHudModalVisibility();
+    this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
   public setSettingsOpen(open: boolean, tab?: SettingsTabId): void {
@@ -668,6 +777,7 @@ export class RangeHud {
       if (document.pointerLockElement) document.exitPointerLock();
       this.renderSettingsContents();
     }
+    this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
@@ -679,6 +789,7 @@ export class RangeHud {
       this.lastScoreboardKey = '';
       this.renderScoreboardContents();
     }
+    this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
@@ -689,6 +800,7 @@ export class RangeHud {
       if (document.pointerLockElement) document.exitPointerLock();
       this.renderCreditsContents();
     }
+    this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
@@ -699,6 +811,7 @@ export class RangeHud {
       if (document.pointerLockElement) document.exitPointerLock();
       this.renderDrawerContents();
     }
+    this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
@@ -709,6 +822,7 @@ export class RangeHud {
       if (document.pointerLockElement) document.exitPointerLock();
       this.renderOperatorSelectContents();
     }
+    this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
@@ -719,12 +833,14 @@ export class RangeHud {
       if (document.pointerLockElement) document.exitPointerLock();
       this.renderP2pLobbyContents();
     }
+    this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 
   public isDrawerOpen(): boolean {
     return (
       this.mainMenuOpen ||
+      this.pauseMenuOpen ||
       this.drawerOpen ||
       this.opSelectOpen ||
       this.p2pLobbyOpen ||
@@ -737,6 +853,7 @@ export class RangeHud {
   public isAnyModalOpen(): boolean {
     return (
       this.mainMenuOpen ||
+      this.pauseMenuOpen ||
       this.drawerOpen ||
       this.opSelectOpen ||
       this.p2pLobbyOpen ||
@@ -749,6 +866,81 @@ export class RangeHud {
 
   public setSuppressEngageHint(suppress: boolean): void {
     this.suppressEngageHint = suppress;
+  }
+
+  private renderPauseMenuContents(): void {
+    const mapMeta = MAP_CATALOG[this.currentMapId];
+    const inMatch = Boolean(this.latestMatchSnap && this.latestMatchSnap.mode !== 'sandbox');
+    const modeTitle = !this.latestMatchSnap || this.latestMatchSnap.mode === 'sandbox'
+      ? 'SANDBOX'
+      : this.latestMatchSnap.mode === 'tdm'
+        ? 'TEAM DEATHMATCH'
+        : this.latestMatchSnap.mode === 'training_grounds'
+          ? 'TRAINING GROUNDS'
+          : `5V5 BOMB · ROUND ${this.latestMatchSnap.roundNumber}`;
+
+    const kb = this.settings.keybinds;
+    const mvKeys = `${formatKeyCodeLabel(kb.moveForward)}${formatKeyCodeLabel(kb.moveLeft)}${formatKeyCodeLabel(kb.moveBack)}${formatKeyCodeLabel(kb.moveRight)}`;
+    const leanKeys = `${formatKeyCodeLabel(kb.leanLeft)} / ${formatKeyCodeLabel(kb.leanRight)}`;
+    const stanceKeys = `${formatKeyCodeLabel(kb.crouch)} / ${formatKeyCodeLabel(kb.prone)}`;
+    const actKeys = `${formatKeyCodeLabel(kb.reload)} / ${formatKeyCodeLabel(kb.melee)} / ${formatKeyCodeLabel(kb.interact)}`;
+    const intelKeys = `${formatKeyCodeLabel(kb.drone)} / ${formatKeyCodeLabel(kb.cameras)}`;
+    const opKey = formatKeyCodeLabel(kb.operators);
+    const sbKey = formatKeyCodeLabel(kb.scoreboard);
+    const p2pKey = formatKeyCodeLabel(kb.p2pLobby);
+
+    this.pausePanelEl.innerHTML = `
+      <div class="pause-kicker">${modeTitle} · ${mapMeta.name}</div>
+      <h2 class="pause-title">PAUSED</h2>
+      <div class="pause-actions">
+        <button class="pause-btn primary" id="ui-pause-resume"><span>RESUME OPERATION</span><span class="pause-key">[ESC]</span></button>
+        <button class="pause-btn" id="ui-pause-loadout"><span>${inMatch ? 'MATCH STATUS &amp; QUICK SETTINGS' : 'LOADOUT &amp; MAP SELECT'}</span><span class="pause-key">[TAB]</span></button>
+        ${!inMatch ? `<button class="pause-btn" id="ui-pause-operators"><span>OPERATORS</span><span class="pause-key">[${opKey}]</span></button>` : ''}
+        <button class="pause-btn" id="ui-pause-scoreboard"><span>SCOREBOARD</span><span class="pause-key">[${sbKey}]</span></button>
+        <button class="pause-btn" id="ui-pause-settings"><span>SETTINGS &amp; CONTROLS</span></button>
+        <button class="pause-btn" id="ui-pause-p2p"><span>CUSTOM P2P LOBBY</span><span class="pause-key">[${p2pKey}]</span></button>
+        <button class="pause-btn danger" id="ui-pause-mainmenu"><span>RETURN TO MAIN MENU</span></button>
+      </div>
+      <div class="pause-controls-mini">
+        <span><strong>${mvKeys}</strong> Move</span>
+        <span><strong>LMB / RMB</strong> Fire / ADS</span>
+        <span><strong>${leanKeys}</strong> Lean</span>
+        <span><strong>${stanceKeys}</strong> Crouch / Prone</span>
+        <span><strong>SPACE</strong> Vault / Rappel</span>
+        <span><strong>${actKeys}</strong> Reload / Melee / Use</span>
+        <span><strong>1–3 / 5 / G</strong> Gear &amp; Breach</span>
+        <span><strong>${intelKeys}</strong> Drone / Cams</span>
+      </div>
+    `;
+
+    this.pausePanelEl.querySelector('#ui-pause-resume')?.addEventListener('click', () => {
+      this.setPauseMenuOpen(false);
+      this.callbacks.onRequestLock();
+    });
+    this.pausePanelEl.querySelector('#ui-pause-loadout')?.addEventListener('click', () => {
+      this.setPauseMenuOpen(false);
+      this.setDrawerOpen(true);
+    });
+    this.pausePanelEl.querySelector('#ui-pause-operators')?.addEventListener('click', () => {
+      this.setPauseMenuOpen(false);
+      this.setOperatorSelectOpen(true);
+    });
+    this.pausePanelEl.querySelector('#ui-pause-scoreboard')?.addEventListener('click', () => {
+      this.setPauseMenuOpen(false);
+      this.setScoreboardOpen(true);
+    });
+    this.pausePanelEl.querySelector('#ui-pause-settings')?.addEventListener('click', () => {
+      this.setPauseMenuOpen(false);
+      this.setSettingsOpen(true, 'controls');
+    });
+    this.pausePanelEl.querySelector('#ui-pause-p2p')?.addEventListener('click', () => {
+      this.setPauseMenuOpen(false);
+      this.setP2pLobbyOpen(true);
+    });
+    this.pausePanelEl.querySelector('#ui-pause-mainmenu')?.addEventListener('click', () => {
+      this.setPauseMenuOpen(false);
+      this.setMainMenuOpen(true);
+    });
   }
 
   private renderMainMenuContents(): void {
@@ -764,91 +956,90 @@ export class RangeHud {
     }).join('');
 
     const selMap = MAP_CATALOG[this.mainMenuMapId];
-    const isRangeSelected = this.mainMenuMapId === 'firing_range';
+    const selOp = OPERATORS[this.selectedOperatorId];
 
     this.mainMenuPanelEl.innerHTML = `
-      <div class="mm-header">
-        <div>
-          <div class="mm-kicker">5V5 TACTICAL CQB BREACHING SHOOTER // RELEASE v1.0.0</div>
-          <h1 class="mm-title">SUPERSTRIKE</h1>
-          <div class="mm-stack">BABYLON.JS 9 FRAME GRAPH · CLUSTERED PBR · HAVOK WASM · RECAST NAVMESH · SERVERLESS WEBRTC P2P</div>
+      <header class="mm-topbar">
+        <div class="mm-brand-nav">
+          <div class="mm-brand-mark">SUPERSTRIKE</div>
+          <nav class="mm-nav" aria-label="Main Navigation">
+            <button class="mm-nav-tab active" type="button">PLAY</button>
+            <button class="mm-nav-tab" id="ui-mm-open-operators" type="button">OPERATORS</button>
+            <button class="mm-nav-tab" id="ui-mm-open-p2p" type="button">CUSTOM P2P</button>
+            <button class="mm-nav-tab" id="ui-mm-open-settings" type="button">SETTINGS</button>
+            <button class="mm-nav-tab" id="ui-mm-open-credits" type="button">CREDITS</button>
+          </nav>
         </div>
-        <div class="mm-badge-col">
-          <div class="mm-stat-pill">12 OPERATORS · 12 FIREARMS</div>
-          <div class="mm-stat-pill">3 MULTI-STORY CQB MAPS + RANGE</div>
+        <div class="mm-topbar-right">
+          <span class="mm-active-op">${selOp.callsign} · ${this.mainMenuSide === 'attacker' ? 'ATTACK' : 'DEFEND'}</span>
+          <button class="mm-resume-link" id="ui-mm-resume-live" type="button">RESUME <span class="mm-keycap">ESC</span></button>
         </div>
-      </div>
+      </header>
 
-      <div class="mm-grid">
-        <div class="mm-col-modes">
-          <div class="section-label" style="margin-top:0;">1. SELECT DEPLOYMENT MODE</div>
-          <div class="mm-mode-stack">
-            <button class="mm-mode-card primary" id="ui-mm-play-bomb">
-              <div class="mm-mode-top">
-                <span class="mm-mode-title">5V5 BOMB (STANDARD)</span>
-                <span class="mm-mode-tag">TACTICAL AI / 45s PREP · 3:00 ACTION</span>
-              </div>
-              <div class="mm-mode-desc">Full Siege round loop: Recon Drones, Wall Reinforcements, Rotations, Breaches, 7s Defuser Plant/Disarm, Halftime Side Swap &amp; Killcam.</div>
-            </button>
+      <div class="mm-stage">
+        <section class="mm-blade">
+          <div class="mm-hero">
+            <div class="mm-kicker">CLOSE-QUARTERS TACTICAL OPERATIONS</div>
+            <h1 class="mm-title">SUPERSTRIKE</h1>
+          </div>
 
-            <button class="mm-mode-card" id="ui-mm-play-tdm">
-              <div class="mm-mode-top">
-                <span class="mm-mode-title">TEAM DEATHMATCH (WARMUP)</span>
-                <span class="mm-mode-tag">5V5 RESPAWN · FIRST TO 35</span>
-              </div>
-              <div class="mm-mode-desc">Continuous CQB gunfight warmup across active bomb sites with rapid 4-second respawn and full destruction enabled.</div>
-            </button>
+          <div class="mm-block">
+            <div class="mm-label">1 · OPERATION MAP</div>
+            <div class="mm-map-grid">${mapCards}</div>
+          </div>
 
-            <button class="mm-mode-card" id="ui-mm-play-training">
-              <div class="mm-mode-top">
-                <span class="mm-mode-title">TRAINING GROUNDS (SOLO / CO-OP)</span>
-                <span class="mm-mode-tag">1V8 HOSTILE ELIMINATION</span>
-              </div>
-              <div class="mm-mode-desc">Clear 8 roaming and anchoring tactical defenders across multi-floor rooms, hatches, and soft walls.</div>
-            </button>
+          <div class="mm-block mm-side-block">
+            <div class="mm-label">2 · STARTING SIDE</div>
+            <div class="mm-side-toggle">
+              <button class="mm-side-btn atk ${this.mainMenuSide === 'attacker' ? 'active' : ''}" id="ui-mm-side-atk" type="button">ATTACKERS</button>
+              <button class="mm-side-btn def ${this.mainMenuSide === 'defender' ? 'active' : ''}" id="ui-mm-side-def" type="button">DEFENDERS</button>
+            </div>
+          </div>
 
-            <div class="mm-dual-row">
-              <button class="mm-mode-card compact" id="ui-mm-play-range">
-                <div class="mm-mode-title">FIRING RANGE &amp; SANDBOX</div>
-                <div class="mm-mode-desc">Free-roam ballistics, recoil diamonds, wallbangs &amp; gadget testing.</div>
+          <div class="mm-block">
+            <div class="mm-label">3 · DEPLOY PLAYLIST</div>
+            <div class="mm-mode-stack">
+              <button class="mm-mode-card primary" id="ui-mm-play-bomb" type="button">
+                <div class="mm-mode-top">
+                  <span class="mm-mode-title">5V5 BOMB</span>
+                  <span class="mm-cta-pill primary">DEPLOY ▸</span>
+                </div>
+                <div class="mm-mode-desc">Tactical Standard · Prep drones, breaching, 7s defuser plant &amp; halftime swap.</div>
               </button>
-              <button class="mm-mode-card compact p2p" id="ui-mm-open-p2p">
-                <div class="mm-mode-title">SERVERLESS P2P LOBBY</div>
-                <div class="mm-mode-desc">1v1–5v5 WebRTC room codes with host hit-rewind &amp; bot backfill.</div>
+
+              <button class="mm-mode-card" id="ui-mm-play-tdm" type="button">
+                <div class="mm-mode-top">
+                  <span class="mm-mode-title">TEAM DEATHMATCH</span>
+                  <span class="mm-cta-pill">5V5 · LAUNCH ▸</span>
+                </div>
+                <div class="mm-mode-desc">Fast respawn CQB gunfights across all active corridors and breachable rooms.</div>
+              </button>
+
+              <button class="mm-mode-card" id="ui-mm-play-training" type="button">
+                <div class="mm-mode-top">
+                  <span class="mm-mode-title">TRAINING GROUNDS</span>
+                  <span class="mm-cta-pill">1V8 · LAUNCH ▸</span>
+                </div>
+                <div class="mm-mode-desc">Clear 8 patrolling roamers and site anchors solo or co-op.</div>
+              </button>
+
+              <button class="mm-mode-card" id="ui-mm-play-range" type="button">
+                <div class="mm-mode-top">
+                  <span class="mm-mode-title">FIRING RANGE</span>
+                  <span class="mm-cta-pill">SANDBOX ▸</span>
+                </div>
+                <div class="mm-mode-desc">Test recoil patterns, optics, moving targets, wallbangs and gadgets.</div>
               </button>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="mm-col-config">
-          <div class="section-label" style="margin-top:0;">2. SELECT OPERATION MAP (${selMap.name})</div>
-          <div class="mm-map-grid">${mapCards}</div>
-
-          <div class="section-label">3. STARTING SIDE (${isRangeSelected ? 'SANDBOX FREE CHOICE' : 'MATCH DEPLOYMENT'})</div>
-          <div class="chip-row">
-            <button class="tac-btn ${this.mainMenuSide === 'attacker' ? 'active' : ''}" id="ui-mm-side-atk">ATTACKERS (BREACH &amp; PLANT)</button>
-            <button class="tac-btn ${this.mainMenuSide === 'defender' ? 'active' : ''}" id="ui-mm-side-def">DEFENDERS (FORTIFY &amp; DENY)</button>
-          </div>
-
-          <div class="mm-map-brief">
-            <div class="mm-brief-title">${selMap.name}</div>
-            <div class="mm-brief-sub">${selMap.subtitle}</div>
-            <div class="mm-brief-sites">
-              BOMB SITE PAIRS: ${selMap.sitePairs.map((p) => p.label).join(' · ')}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="mm-footer">
-        <div class="mm-footer-left">
-          <button class="tac-btn" id="ui-mm-open-operators">OPERATOR ROSTER (12)</button>
-          <button class="tac-btn" id="ui-mm-open-settings">SETTINGS &amp; KEYBINDS</button>
-          <button class="tac-btn" id="ui-mm-open-credits">ASSET CREDITS (${ASSET_CREDITS.length})</button>
-        </div>
-        <div class="mm-footer-right">
-          <button class="tac-btn compact" id="ui-mm-resume-live">RESUME LIVE VIEWPORT [ESC]</button>
-        </div>
+        <aside class="mm-scene-intel">
+          <div class="mm-intel-eyebrow">SELECTED OPERATION</div>
+          <div class="mm-intel-name">${selMap.name}</div>
+          <div class="mm-intel-sub">${selMap.subtitle}</div>
+          <div class="mm-intel-sites">${selMap.sitePairs.map((p) => `<div class="mm-intel-site-row">${p.label}</div>`).join('')}</div>
+        </aside>
       </div>
     `;
 
@@ -902,6 +1093,7 @@ export class RangeHud {
     });
     this.mainMenuPanelEl.querySelector('#ui-mm-resume-live')?.addEventListener('click', () => {
       this.setMainMenuOpen(false);
+      this.callbacks.onRequestLock();
     });
   }
 
@@ -960,7 +1152,7 @@ export class RangeHud {
               <input type="checkbox" id="sp-tlean" ${s.toggleLean ? 'checked' : ''} />
             </div>
             <div class="settings-hint">
-              Raw unaccelerated mouse deltas via Pointer Lock API. Per-optic multipliers apply monitor-distance scaling independently for 1.0x, 1.5x, and 2.5x optics.
+              Raw unaccelerated mouse input via Pointer Lock. Per-optic multipliers scale independently for 1.0x, 1.5x, and 2.5x optics.
             </div>
           </div>
         </div>
@@ -969,11 +1161,11 @@ export class RangeHud {
       bodyHtml = `
         <div class="settings-two-col">
           <div class="settings-card">
-            <div class="section-label" style="margin-top:0;">DISPLAY &amp; MACBOOK AIR M4/M5 PROFILE</div>
+            <div class="section-label" style="margin-top:0;">VIDEO &amp; PERFORMANCE</div>
             <div class="setting-row">
               <span>Graphics Preset</span>
               <div class="chip-row">
-                <button class="tac-btn compact ${s.graphicsPreset === 'macbook_air_balanced' ? 'active' : ''}" id="sp-preset-air" data-preset="macbook_air_balanced">MACBOOK AIR BALANCED</button>
+                <button class="tac-btn compact ${s.graphicsPreset === 'macbook_air_balanced' ? 'active' : ''}" id="sp-preset-air" data-preset="macbook_air_balanced">BALANCED (60 FPS)</button>
                 <button class="tac-btn compact ${s.graphicsPreset === 'high_fidelity' ? 'active' : ''}" id="sp-preset-high" data-preset="high_fidelity">HIGH FIDELITY</button>
               </div>
             </div>
@@ -990,13 +1182,17 @@ export class RangeHud {
               <input type="checkbox" id="sp-dynres" ${s.dynamicResolution ? 'checked' : ''} />
             </div>
             <div class="setting-row">
-              <span>Camera Trauma / Explosion Shake (<strong id="sv-shake">${Math.round(s.screenShakeStrength * 100)}%</strong>)</span>
+              <span>Show FPS / Performance Overlay</span>
+              <input type="checkbox" id="sp-perf" ${s.showPerformanceOverlay ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>Camera Shake Intensity (<strong id="sv-shake">${Math.round(s.screenShakeStrength * 100)}%</strong>)</span>
               <input type="range" id="sp-shake" min="0" max="1" step="0.05" value="${s.screenShakeStrength}" />
             </div>
           </div>
 
           <div class="settings-card">
-            <div class="section-label" style="margin-top:0;">PORTAL-BASED SPATIAL AUDIO</div>
+            <div class="section-label" style="margin-top:0;">SPATIAL AUDIO</div>
             <div class="setting-row">
               <span>Master Volume (<strong id="sv-mvol">${Math.round(s.masterVolume * 100)}%</strong>)</span>
               <input type="range" id="sp-mvol" min="0" max="1" step="0.05" value="${s.masterVolume}" />
@@ -1006,7 +1202,7 @@ export class RangeHud {
               <input type="range" id="sp-svol" min="0" max="1" step="0.05" value="${s.sfxVolume}" />
             </div>
             <div class="settings-hint">
-              MacBook Air Balanced clamps Retina DPR at ≤1.25x for locked 60+ FPS with zero thermal throttling on Safari 26+ WebGPU and Chrome. Spatial Audio routes gunfire, footsteps &amp; defuser ticks through live breach portals.
+              Balanced preset caps Retina DPR at 1.25x for steady 60+ FPS on integrated GPUs. Spatial audio propagates gunfire, footsteps, and defuser cues through open doors and breach holes.
             </div>
           </div>
         </div>
@@ -1031,7 +1227,7 @@ export class RangeHud {
           ${
             this.capturingKeybindAction
               ? `LISTENING FOR NEW KEY FOR <strong>${KEYBIND_LABELS[this.capturingKeybindAction].toUpperCase()}</strong> — PRESS ANY KEY (OR ESC TO CANCEL)`
-              : 'CLICK ANY ACTION BUTTON TO REBIND · CONFLICTS AUTOMATICALLY SWAP · SAVED TO LOCAL STORAGE'
+              : 'CLICK ANY ACTION TO REBIND · CONFLICTS SWAP AUTOMATICALLY · SAVED LOCALLY'
           }
         </div>
         <div class="kb-grid">${rows}</div>
@@ -1040,7 +1236,7 @@ export class RangeHud {
 
     this.settingsPanelEl.innerHTML = `
       <div class="settings-header">
-        <h2>TACTICAL SETTINGS &amp; PERSISTENT KEYBINDS</h2>
+        <h2>SETTINGS</h2>
         <div style="display:flex;gap:8px;align-items:center;">
           <button class="tac-btn compact" id="ui-settings-reset">RESET DEFAULTS</button>
           <button class="tac-btn compact active" id="ui-settings-close">CLOSE [ESC]</button>
@@ -1049,7 +1245,7 @@ export class RangeHud {
       <div class="settings-tabs">
         <button class="tac-btn ${this.settingsTab === 'controls' ? 'active' : ''}" id="ui-tab-controls" data-settings-tab="controls">CONTROLS &amp; OPTICS</button>
         <button class="tac-btn ${this.settingsTab === 'display' ? 'active' : ''}" id="ui-tab-display" data-settings-tab="display">DISPLAY &amp; AUDIO</button>
-        <button class="tac-btn ${this.settingsTab === 'keybinds' ? 'active' : ''}" id="ui-tab-keybinds" data-settings-tab="keybinds">KEYBINDS (18)</button>
+        <button class="tac-btn ${this.settingsTab === 'keybinds' ? 'active' : ''}" id="ui-tab-keybinds" data-settings-tab="keybinds">KEYBINDS</button>
       </div>
       <div class="settings-body">${bodyHtml}</div>
     `;
@@ -1151,6 +1347,11 @@ export class RangeHud {
     });
     this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-dynres')?.addEventListener('change', (e) => {
       this.settings.dynamicResolution = (e.target as HTMLInputElement).checked;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-perf')?.addEventListener('change', (e) => {
+      this.settings.showPerformanceOverlay = (e.target as HTMLInputElement).checked;
+      this.syncTelemetryVisibility();
       emit();
     });
     this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-shake')?.addEventListener('input', (e) => {
@@ -1277,7 +1478,7 @@ export class RangeHud {
 
     this.creditsPanelEl.innerHTML = `
       <div class="settings-header">
-        <h2>ASSET ATTRIBUTION &amp; SURGERY LEDGER (${ASSET_CREDITS.length} ASSETS · SELF-HOSTED)</h2>
+        <h2>ASSET ATTRIBUTION &amp; SURGERY LEDGER (${ASSET_CREDITS.length} SELF&#8209;HOSTED)</h2>
         <button class="tac-btn compact active" id="ui-credits-close">CLOSE [ESC]</button>
       </div>
       <div class="credits-sub">
@@ -1696,6 +1897,7 @@ export class RangeHud {
         }
       }
       this.setOperatorSelectOpen(false);
+      this.callbacks.onRequestLock();
     });
   }
 
@@ -1816,7 +2018,7 @@ export class RangeHud {
       <div class="drawer-grid">
         ${leftColumnHtml}
         <div>
-          <div class="section-label">CAMERA, INPUT &amp; MAC RENDER SCALE</div>
+          <div class="section-label">CAMERA, INPUT &amp; RENDER SCALE</div>
           <div class="setting-row">
             <span>Horizontal FOV (<strong id="val-fov">${this.settings.fovHorizontalDeg}°</strong>)</span>
             <input type="range" id="set-fov" min="70" max="105" step="1" value="${this.settings.fovHorizontalDeg}" />
@@ -1873,6 +2075,7 @@ export class RangeHud {
 
     panel.querySelector('#ui-close-drawer')?.addEventListener('click', () => {
       this.setDrawerOpen(false);
+      this.callbacks.onRequestLock();
     });
     panel.querySelector('#ui-drawer-mainmenu')?.addEventListener('click', () => {
       this.setDrawerOpen(false);
@@ -2060,7 +2263,9 @@ export class RangeHud {
     explosives?: ExplosivesHudState,
     m4?: M4HudFrameData,
   ): void {
+    this.syncHudModalVisibility();
     const camMode = m4?.intel.mode ?? 'fps';
+    this.lastCamMode = camMode;
     const isFpsView = camMode === 'fps';
     const localDeadInMatch = Boolean(
       m4 &&
@@ -2070,7 +2275,9 @@ export class RangeHud {
     const liveFpsHud = isFpsView && !localDeadInMatch;
 
     // Hide crosshair & FPS corner panels while piloting Drone, viewing CCTV, watching Killcam, eliminated, or extending AEGIS shield
-    const gapPx = Math.round(7 + weaponSnap.spreadRad * 340);
+    const isShotgun = weaponSnap.weaponId === 'm870_breach' || weaponSnap.weaponId === 'super_shorty';
+    this.crosshairEl.classList.toggle('shotgun', isShotgun);
+    const gapPx = Math.round((isShotgun ? 15 : 7) + weaponSnap.spreadRad * (isShotgun ? 220 : 340));
     this.crosshairEl.style.setProperty('--gap', `${gapPx}px`);
     const hideCrosshair = !liveFpsHud || Boolean(m4?.gadgets.shieldExtended);
     this.crosshairEl.style.opacity = hideCrosshair
@@ -2133,24 +2340,30 @@ export class RangeHud {
       }
     }
 
-    // Stance & HP
+    // Stance SVG Silhouette & HP
+    const svgKey = `${fpsState.stance}:${fpsState.leanDir}:${fpsState.isRappelling ? 1 : 0}`;
+    if (svgKey !== this.lastStanceSvgKey) {
+      this.lastStanceSvgKey = svgKey;
+      this.stanceSvgEl.innerHTML = renderStanceSvg(fpsState.stance, fpsState.leanDir, fpsState.isRappelling);
+    }
     const stanceTitle = fpsState.isRappelling
       ? fpsState.rappelInverted
-        ? 'RAPPEL // INVERTED'
-        : 'RAPPEL // ACTIVE'
+        ? 'RAPPEL INVERTED'
+        : 'RAPPEL'
       : fpsState.isVaulting
-        ? 'VAULTING'
+        ? 'VAULT'
         : fpsState.stance.toUpperCase();
     this.stanceLabelEl.textContent = stanceTitle;
 
     const leanTxt =
-      fpsState.leanDir < 0 ? 'LEAN LEFT' : fpsState.leanDir > 0 ? 'LEAN RIGHT' : 'CENTER';
+      fpsState.leanDir < 0 ? 'LEAN L' : fpsState.leanDir > 0 ? 'LEAN R' : '';
     const paceTxt = fpsState.isSprinting
       ? 'SPRINT'
       : fpsState.isWalking
         ? 'WALK'
-        : `${fpsState.speedHoriz.toFixed(1)} m/s`;
-    this.stanceSubEl.textContent = `${leanTxt} · ${paceTxt}`;
+        : '';
+    const stanceMeta = [leanTxt, paceTxt].filter(Boolean).join(' · ');
+    this.stanceSubEl.textContent = stanceMeta;
 
     // Local operator HP & badge
     if (m4) {
@@ -2162,7 +2375,7 @@ export class RangeHud {
       const localSlot = m4.match.roster.find((r) => r.isLocalPlayer);
       const hp = Math.round(localSlot?.hp ?? op.maxHp);
       const maxHp = localSlot?.maxHp ?? op.maxHp;
-      this.hpTextEl.textContent = `${hp} HP`;
+      this.hpTextEl.textContent = String(hp);
       const pct = Math.min(100, Math.round((hp / maxHp) * 100));
       this.hpFillEl.style.width = `${pct}%`;
       this.hpFillEl.classList.toggle('overheal', hp > maxHp);
@@ -2173,41 +2386,20 @@ export class RangeHud {
 
       const chipMarkup =
         `<span class="op-badge ${op.team}">${op.callsign}</span>` +
-        `<span>${op.armor}A/${op.speed}S · ${op.roleTitle.toUpperCase()}</span>`;
+        `<span class="op-role-meta">${op.armor}A/${op.speed}S</span>`;
       if (chipMarkup !== this.lastOpChipMarkup) {
         this.lastOpChipMarkup = chipMarkup;
         this.opChipRowEl.innerHTML = chipMarkup;
       }
 
       const mapTitle = m4.mapName ?? MAP_CATALOG[this.currentMapId].name;
-      const modeTag =
-        m4.match.mode === 'tdm'
-          ? 'TDM'
-          : m4.match.mode === 'training_grounds'
-            ? 'TRAINING GROUNDS'
-            : `R${m4.match.roundNumber}`;
-      this.topLeftTitleEl.textContent =
-        m4.match.mode === 'sandbox'
-          ? `SUPERSTRIKE // ${mapTitle}`
-          : `SUPERSTRIKE // ${mapTitle} · ${modeTag}`;
+      this.topLeftTitleEl.textContent = mapTitle;
 
       const kb = this.settings.keybinds;
       const moveLbl = `${formatKeyCodeLabel(kb.moveForward)}${formatKeyCodeLabel(kb.moveLeft)}${formatKeyCodeLabel(kb.moveBack)}${formatKeyCodeLabel(kb.moveRight)}`;
-      const leanLbl = `${formatKeyCodeLabel(kb.leanLeft)}/${formatKeyCodeLabel(kb.leanRight)}`;
-      const stanceLbl = `${formatKeyCodeLabel(kb.crouch)}/${formatKeyCodeLabel(kb.prone)}`;
       const droneLbl = formatKeyCodeLabel(kb.drone);
       const camsLbl = formatKeyCodeLabel(kb.cameras);
-      const p2pLbl = formatKeyCodeLabel(kb.p2pLobby);
-      const pingLbl = formatKeyCodeLabel(kb.ping);
-      const sbLbl = formatKeyCodeLabel(kb.scoreboard);
-      const intLbl = formatKeyCodeLabel(kb.interact);
-
-      this.topLeftSubEl.textContent =
-        m4.match.mode === 'sandbox'
-          ? `${moveLbl} · ${leanLbl} Lean · ${stanceLbl} Stance · [3] Gadget · [${droneLbl}] Drone · [${camsLbl}] Cams · [${p2pLbl}] P2P · [TAB] Loadout`
-          : op.team === 'attacker'
-            ? `${moveLbl} · ${leanLbl} Lean · [3] Gadget · [G] Secondary · [${droneLbl}] Drone · [${pingLbl}] Ping · [${sbLbl}] Scoreboard`
-            : `${moveLbl} · ${leanLbl} Lean · [3] Gadget · [${intLbl}] Reinforce · [${camsLbl}] Cams · [${sbLbl}] Scoreboard · [TAB] Settings`;
+      this.topLeftSubEl.textContent = '';
 
       if (this.scoreboardOpen) {
         const sbKey = `${m4.match.roundNumber}:${m4.match.attackerScore}:${m4.match.defenderScore}:${m4.match.roster.map((r) => `${r.alive ? 1 : 0}${r.kills}${r.deaths}`).join('')}`;
@@ -2266,6 +2458,37 @@ export class RangeHud {
           this.lastMatchBarMarkup = barMarkup;
           this.matchBarEl.innerHTML = barMarkup;
         }
+      }
+
+      // Compact Bomb Objective Strip right beneath the match bar during live Bomb FPS play
+      let objText = '';
+      if (liveFpsHud && m4.match.mode === 'bomb_5v5') {
+        if (m4.match.phase === 'action_phase') {
+          if (m4.match.localPlayerTeam === 'attacker') {
+            const hasDefuser =
+              localSlot !== undefined && m4.match.defuser.carrierSlotId === localSlot.slotId;
+            const prefix = hasDefuser ? 'DEFUSER CARRIED · ' : '';
+            objText =
+              m4.intel.discoveredSites.length > 0
+                ? `${prefix}BREACH & PLANT AT SITE ${m4.intel.discoveredSites.join(' / ')}`
+                : `${prefix}LOCATE & PLANT AT SITE [A] / [B]`;
+          } else {
+            objText = 'DEFEND BOMB SITES [A] & [B] · PREVENT PLANT';
+          }
+        } else if (m4.match.phase === 'post_plant') {
+          const siteLbl = m4.match.defuser.plantedSite ?? 'A';
+          objText =
+            m4.match.localPlayerTeam === 'attacker'
+              ? `DEFUSER ACTIVE AT SITE ${siteLbl} · PROTECT BRIEFCASE`
+              : `DEFUSER PLANTED AT SITE ${siteLbl} · RETAKE & DISARM`;
+        } else if (m4.match.phase === 'prep_phase' && m4.match.localPlayerTeam === 'defender') {
+          objText = 'FORTIFY SITES [A] & [B] · REINFORCE WALLS & OPEN ROTATIONS';
+        }
+      }
+      this.objectivePillEl.classList.toggle('visible', objText.length > 0);
+      this.objectivePillEl.classList.toggle('urgent', m4.match.phase === 'post_plant');
+      if (objText && this.objectivePillEl.textContent !== objText) {
+        this.objectivePillEl.textContent = objText;
       }
 
       // Auto-open Operator Select modal cleanly when entering operator_select phase
@@ -2386,6 +2609,40 @@ export class RangeHud {
         this.pingsLayerEl.innerHTML = pingMarkup;
       }
 
+      // Friendly Squad IFF Overhead Markers (R6S / Battlefield Blue Chevron + Callsign + Compact HP, zero overlap!)
+      let iffMarkup = '';
+      if (liveFpsHud && !hideWorldPings && m4.friendlyMarkers && m4.friendlyMarkers.length > 0) {
+        const sorted = [...m4.friendlyMarkers].sort((a, b) => a.distanceM - b.distanceM);
+        const placedIff: Array<{ x: number; y: number }> = [];
+        iffMarkup = sorted
+          .map((m) => {
+            let py = m.screenY;
+            for (let attempt = 0; attempt < 6; attempt++) {
+              const clash = placedIff.find(
+                (o) => Math.abs(o.x - m.screenX) < 0.15 && Math.abs(o.y - py) < 0.058,
+              );
+              if (!clash) break;
+              py = py - 0.060 >= 0.12 ? py - 0.060 : Math.min(0.84, clash.y + 0.060);
+            }
+            const clampedY = Math.max(0.12, Math.min(0.84, py));
+            placedIff.push({ x: m.screenX, y: clampedY });
+            const hpPct = Math.max(0, Math.min(100, Math.round((m.hp / Math.max(1, m.maxHp)) * 100)));
+            const showHp = m.distanceM <= 20;
+            return (
+              `<div class="iff-marker" style="left:${(m.screenX * 100).toFixed(1)}%;top:${(clampedY * 100).toFixed(1)}%">` +
+              `<span class="iff-callsign">${m.callsign} · ${m.distanceM}m</span>` +
+              (showHp ? `<span class="iff-hp-track"><span class="iff-hp-fill" style="width:${hpPct}%"></span></span>` : '') +
+              `<span class="iff-chevron"></span>` +
+              `</div>`
+            );
+          })
+          .join('');
+      }
+      if (iffMarkup !== this.lastIffMarkup) {
+        this.lastIffMarkup = iffMarkup;
+        this.iffLayerEl.innerHTML = iffMarkup;
+      }
+
       // Drone & CCTV / Argus Live Camera Overlay
       const inIntelCam = camMode === 'drone' || camMode === 'cctv';
       this.intelOverlayEl.classList.toggle('active', inIntelCam);
@@ -2411,19 +2668,26 @@ export class RangeHud {
                   ? 'RECON DRONE DESTROYED — AWAIT ACTION PHASE DEPLOYMENT'
                   : 'CAMERA UNIT DESTROYED';
         }
+        const canSkipPrep = !this.p2pSnap?.connected || this.p2pSnap.isHost;
         this.intelControlsEl.textContent =
           camMode === 'drone'
             ? !m4.intel.droneAlive
               ? isPrepLockedDrone
-                ? 'RECON DRONE DESTROYED — AWAIT ACTION PHASE DEPLOYMENT'
+                ? canSkipPrep
+                  ? 'RECON DRONE DESTROYED · [ENTER] DEPLOY TO ACTION PHASE'
+                  : 'RECON DRONE DESTROYED · AWAIT ACTION PHASE DEPLOYMENT'
                 : `[${droneLbl}/ESC] RETURN TO OPERATOR VIEW`
               : m4.intel.droneJammed
                 ? isPrepLockedDrone
-                  ? 'DRONE RF JAMMED — WAIT FOR PREP PHASE END OR TEAMMATE EMP'
-                  : `[${droneLbl}/ESC] EXIT JAMMED DRONE · DESTROY OR EMP CIPHER JAMMER TO RESTORE SIGNAL`
+                  ? canSkipPrep
+                    ? 'DRONE RF JAMMED · [ENTER] DEPLOY TO ACTION PHASE'
+                    : 'DRONE RF JAMMED · AWAIT PREP PHASE END OR TEAMMATE EMP'
+                  : `[${droneLbl}/ESC] EXIT JAMMED DRONE · DESTROY OR EMP CIPHER JAMMER`
                 : isPrepLockedDrone
-                  ? `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN SITE/DEFENDERS · PREP PHASE RECON`
-                  : `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN SITE/DEFENDERS · [${droneLbl}/ESC] EXIT DRONE`
+                  ? canSkipPrep
+                    ? `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · [ENTER] DEPLOY NOW`
+                    : `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · PREP PHASE RECON`
+                  : `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · [${droneLbl}/ESC] EXIT DRONE`
             : `[LEFT/RIGHT] SWITCH CAM · [MOUSE] PAN/TILT · [X] SCAN · [${camsLbl}/ESC] EXIT CAMS`;
         const tabsMarkup =
           camMode === 'cctv'
@@ -2467,6 +2731,7 @@ export class RangeHud {
         if (nextEventOpen && document.pointerLockElement) {
           document.exitPointerLock();
         }
+        this.syncHudModalVisibility();
         this.callbacks.onDrawerToggle(this.isAnyModalOpen());
       }
       if (eventPhase && eventKey !== this.lastMatchEventKey) {
@@ -2600,7 +2865,7 @@ export class RangeHud {
       this.promptEl.classList.remove('visible');
     }
 
-    // Bottom-Center Tactical Gadget & Loadout Strip (strict team/operator isolation in matches!)
+    // Bottom-Center Borderless Tactical Equipment Icon Strip (R6S / COD MW style)
     if (explosives && m4) {
       const sig = m4.gadgets;
       const opSpec = OPERATORS[sig.operatorId];
@@ -2611,10 +2876,31 @@ export class RangeHud {
           : '';
       const sigCountTxt = opSpec.signatureGadget.rechargeable
         ? `${Math.round(sig.signatureEnergyRatio * 100)}%`
-        : `x${sig.signatureCharges}`;
+        : `${sig.signatureCharges}`;
       const secCls = sig.secondaryCharges === 0 ? 'empty' : '';
       const droneKeyTxt = formatKeyCodeLabel(this.settings.keybinds.drone);
       const camsKeyTxt = formatKeyCodeLabel(this.settings.keybinds.cameras);
+
+      const slotHtml = (
+        key: string,
+        icon: Parameters<typeof renderSlotIconSvg>[0],
+        label: string,
+        count: string,
+        cls = '',
+      ) =>
+        `<span class="gadget-pill ${cls}">` +
+        `<span class="gp-top"><span class="gp-icon">${renderSlotIconSvg(icon)}</span>${count ? `<span class="gp-cnt">${count}</span>` : ''}</span>` +
+        `<span class="gp-bot"><span class="gp-key">${key}</span><span class="gp-lbl">${label}</span></span>` +
+        `</span>`;
+
+      const priCls = m4.operatorSelection.activeSlot === 'primary' ? 'armed' : '';
+      const sideCls = m4.operatorSelection.activeSlot === 'secondary' ? 'armed' : '';
+      const priName = opSpec.usesBallisticShieldPrimary
+        ? 'SHIELD'
+        : m4.match.mode === 'sandbox' && m4.operatorSelection.activeSlot === 'primary'
+          ? weaponSnap.weaponName
+          : WEAPONS[m4.operatorSelection.primaryLoadout.weaponId].name;
+      const sideName = WEAPONS[m4.operatorSelection.secondaryLoadout.weaponId].name;
 
       let markup = '';
       if (m4.match.mode === 'sandbox') {
@@ -2631,34 +2917,30 @@ export class RangeHud {
               ? 'empty'
               : '';
         markup =
-          `<span class="gadget-pill ${sigCls}">[3] ${sig.signatureLabel} ${sigCountTxt}</span>` +
-          `<span class="gadget-pill ${brCls}">[5] BREACH x${explosives.breachChargeCount}</span>` +
+          slotHtml('1', 'primary', priName, '', priCls) +
+          slotHtml('2', 'secondary', sideName, '', sideCls) +
+          slotHtml('3', 'gadget', sig.signatureLabel, sigCountTxt, sigCls) +
+          slotHtml('5', 'breach', 'BREACH', String(explosives.breachChargeCount), brCls) +
           (this.currentMapId === 'firing_range' && sig.operatorId !== 'vulcan'
-            ? `<span class="gadget-pill ${thCls}">[6] THERMITE x${explosives.thermiteCount}</span>`
+            ? slotHtml('6', 'breach', 'THERMITE', String(explosives.thermiteCount), thCls)
             : '') +
-          `<span class="gadget-pill">[${droneKeyTxt}] DRONE</span>` +
-          `<span class="gadget-pill">[${camsKeyTxt}] CAMS</span>` +
-          `<span class="gadget-pill ${secCls}">[G] ${sig.secondaryLabel} x${sig.secondaryCharges}</span>`;
+          slotHtml('G', 'throwable', sig.secondaryLabel, String(sig.secondaryCharges), secCls) +
+          slotHtml(droneKeyTxt, 'drone', 'DRONE', '') +
+          slotHtml(camsKeyTxt, 'cam', 'CAMS', '');
       } else {
-        const priCls = m4.operatorSelection.activeSlot === 'primary' ? 'armed' : '';
-        const sideCls = m4.operatorSelection.activeSlot === 'secondary' ? 'armed' : '';
-        const priName = opSpec.usesBallisticShieldPrimary
-          ? 'SHIELD'
-          : WEAPONS[m4.operatorSelection.primaryLoadout.weaponId].name;
-        const sideName = WEAPONS[m4.operatorSelection.secondaryLoadout.weaponId].name;
         const intelPill =
           opSpec.team === 'attacker'
-            ? `<span class="gadget-pill">[${droneKeyTxt}] DRONE</span>`
-            : `<span class="gadget-pill">[${camsKeyTxt}] CAMS</span>`;
+            ? slotHtml(droneKeyTxt, 'drone', 'DRONE', '')
+            : slotHtml(camsKeyTxt, 'cam', 'CAMS', '');
         const reinfPill =
           opSpec.team === 'defender' && sig.reinforcementsRemaining > 0
-            ? `<span class="gadget-pill">[${interactKeyTxt}] REINF x${sig.reinforcementsRemaining}</span>`
+            ? slotHtml(interactKeyTxt, 'reinf', 'REINF', String(sig.reinforcementsRemaining))
             : '';
         markup =
-          `<span class="gadget-pill ${priCls}">[1] ${priName}</span>` +
-          `<span class="gadget-pill ${sideCls}">[2] ${sideName}</span>` +
-          `<span class="gadget-pill ${sigCls}">[3] ${sig.signatureLabel} ${sigCountTxt}</span>` +
-          `<span class="gadget-pill ${secCls}">[G] ${sig.secondaryLabel} x${sig.secondaryCharges}</span>` +
+          slotHtml('1', 'primary', priName, '', priCls) +
+          slotHtml('2', 'secondary', sideName, '', sideCls) +
+          slotHtml('3', 'gadget', sig.signatureLabel, sigCountTxt, sigCls) +
+          slotHtml('G', 'throwable', sig.secondaryLabel, String(sig.secondaryCharges), secCls) +
           reinfPill +
           intelPill;
       }
@@ -2668,9 +2950,12 @@ export class RangeHud {
         this.gadgetsEl.innerHTML = markup;
       }
 
+      const objPillVisible = this.objectivePillEl.classList.contains('visible');
       const bannerText = explosives.isCookingFrag
         ? `COOKING FRAG · ${explosives.cookRemainingSec.toFixed(1)}s`
-        : sig.statusToast ?? explosives.statusBanner ?? (m4.match.phase !== 'sandbox' ? m4.match.phaseBanner : null);
+        : sig.statusToast ??
+          explosives.statusBanner ??
+          (!objPillVisible && m4.match.phase !== 'sandbox' ? m4.match.phaseBanner : null);
       if (bannerText && liveFpsHud && !this.isAnyModalOpen()) {
         this.statusBannerEl.textContent = bannerText;
         this.statusBannerEl.classList.add('visible');
@@ -2679,12 +2964,12 @@ export class RangeHud {
       }
     }
 
-    // Weapon & ammo
+    // Weapon & ammo (COD MW / BF borderless crisp typography)
     this.ammoMagEl.textContent = String(weaponSnap.ammoInMag);
     this.ammoMagEl.classList.toggle('low', weaponSnap.ammoInMag <= Math.ceil(weaponSnap.magCapacity * 0.25));
     this.ammoResEl.textContent = `/ ${weaponSnap.reserveAmmo}`;
     this.weaponNameEl.textContent = weaponSnap.weaponName;
-    this.weaponMetaEl.textContent = `${weaponSnap.caliber} · ${weaponSnap.opticName.toUpperCase()} · ${weaponSnap.barrelName.toUpperCase()}`;
+    this.weaponMetaEl.textContent = `${weaponSnap.opticName.toUpperCase()} · ${weaponSnap.barrelName.toUpperCase()}`;
 
     this.reloadBarEl.classList.toggle('active', weaponSnap.isReloading);
     if (weaponSnap.isReloading) {
@@ -2701,12 +2986,9 @@ export class RangeHud {
         this.suppressEngageHint,
     );
 
-    if (telemetry) {
-      this.telemetryEl.innerHTML = [
-        `BACKEND <span class="muted">${telemetry.backend.toUpperCase()}</span> | FG <span class="muted">${telemetry.frameGraphActive ? 'ON' : 'OFF'}</span>`,
-        `FPS <span class="muted">${telemetry.fps} (1% ${telemetry.onePercentLowFps})</span> | ${telemetry.avgFrameMs}ms`,
-        `DPR <span class="muted">${telemetry.effectiveDpr}x</span> | DRAW <span class="muted">${telemetry.drawCalls}</span> | RH <span class="muted">${telemetry.rightHanded ? 'YES' : 'NO'}</span>`,
-      ].join('<br>');
+    if (telemetry && this.settings.showPerformanceOverlay) {
+      this.telemetryEl.textContent =
+        `${telemetry.fps} FPS (1% ${telemetry.onePercentLowFps}) · ${telemetry.avgFrameMs}ms · ${telemetry.effectiveDpr}x · ${telemetry.backend.toUpperCase()}`;
     }
   }
 

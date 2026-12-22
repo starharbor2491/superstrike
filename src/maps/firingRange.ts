@@ -1,5 +1,5 @@
 import type { Scene } from '@babylonjs/core/scene';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
@@ -27,6 +27,7 @@ import {
 } from '../operators/operatorRig';
 import { createContactAoQuad } from '../engine/contactShadow';
 import { PortalAcousticGraph } from '../audio/portalAudio';
+import { applyWorldBoxUvs } from './mapBuilderKit';
 
 export interface TargetDummy {
   id: string;
@@ -92,6 +93,7 @@ export function buildFiringRange(
 ): FiringRangeWorld {
   const shadowCasters: AbstractMesh[] = [];
   const disposableMeshes: AbstractMesh[] = [];
+  const staticAoQuads: Mesh[] = [];
   const aggregates: PhysicsAggregate[] = [];
   const dummies: TargetDummy[] = [];
   const operatorRigs: TacticalOperatorRig[] = [];
@@ -106,23 +108,41 @@ export function buildFiringRange(
     shadowCasters.push(caster);
   }
 
-  // High-contrast grounded CQB architectural palette
+  // High-craft grounded CQB training-facility PBR palette (architectural formwork concrete, weathered steel, ballistic timber/rubber, masonry)
   const floorTex = createRangeFloorTexture(scene);
+  const concreteBumpTex = createArchitecturalNormalTexture(scene, 'range_concrete_norm', 4, 4);
   const floorMat = new PBRMaterial('range_floor_mat', scene);
   floorMat.albedoTexture = floorTex;
-  floorMat.roughness = 0.68;
-  floorMat.metallic = 0.10;
+  floorMat.bumpTexture = concreteBumpTex;
+  floorMat.bumpTexture.level = 0.45;
+  floorMat.roughness = 0.72;
+  floorMat.metallic = 0.06;
   floorMat.usePhysicalLightFalloff = false;
 
-  const lightConcreteMat = makePbr(scene, 'range_light_concrete', [0.56, 0.59, 0.63], 0.84, 0.04);
-  const backWallMat = makePbr(scene, 'range_back_wall_mat', [0.34, 0.38, 0.43], 0.86, 0.06);
-  const coverCharcoalMat = makePbr(scene, 'range_cover_charcoal', [0.16, 0.19, 0.23], 0.55, 0.42);
-  const steelMat = makePbr(scene, 'range_steel_mat', [0.22, 0.25, 0.29], 0.36, 0.78);
-  const accentAmberMat = makePbr(scene, 'range_amber_mat', [0.92, 0.62, 0.14], 0.46, 0.16);
-  const brickTowerMat = makePbr(scene, 'range_brick_mat', [0.52, 0.34, 0.27], 0.86, 0.03);
-  const warmRoomMat = makePbr(scene, 'range_2f_plaster', [0.76, 0.72, 0.64], 0.82, 0.02);
-  const ceilingMat = makePbr(scene, 'range_ceiling_mat', [0.26, 0.29, 0.34], 0.88, 0.06);
-  const woodCrateMat = makePbr(scene, 'range_crate_wood', [0.58, 0.42, 0.24], 0.78, 0.05);
+  const wallConcreteTex = createTacticalPanelTexture(scene, 'range_wall_tex', '#535861', '#2c3037', 'concrete_panel', 5, 2);
+  const backstopTex = createTacticalPanelTexture(scene, 'range_back_tex', '#48515e', '#313844', 'ballistic_rib', 7, 2);
+  const benchSteelTex = createTacticalPanelTexture(scene, 'range_steel_tex', '#2a303a', '#171b22', 'brushed_metal', 2, 1);
+  const brickTex = createTacticalPanelTexture(scene, 'range_brick_tex', '#744c3d', '#422921', 'brick', 3, 3);
+  const ceilingTex = createTacticalPanelTexture(scene, 'range_ceil_tex', '#252a33', '#161920', 'concrete_panel', 6, 6);
+
+  const lightConcreteMat = makePbr(scene, 'range_light_concrete', [0.92, 0.91, 0.89], 0.84, 0.04);
+  lightConcreteMat.albedoTexture = wallConcreteTex;
+  lightConcreteMat.bumpTexture = concreteBumpTex;
+  lightConcreteMat.bumpTexture.level = 0.35;
+  const backWallMat = makePbr(scene, 'range_back_wall_mat', [0.88, 0.90, 0.94], 0.86, 0.12);
+  backWallMat.albedoTexture = backstopTex;
+  const coverCharcoalMat = makePbr(scene, 'range_cover_charcoal', [0.84, 0.87, 0.91], 0.54, 0.44);
+  coverCharcoalMat.albedoTexture = benchSteelTex;
+  const steelMat = makePbr(scene, 'range_steel_mat', [0.90, 0.93, 0.97], 0.38, 0.68);
+  steelMat.albedoTexture = benchSteelTex;
+  const accentAmberMat = makePbr(scene, 'range_amber_mat', [0.56, 0.42, 0.18], 0.72, 0.14);
+  const brickTowerMat = makePbr(scene, 'range_brick_mat', [0.94, 0.90, 0.86], 0.88, 0.03);
+  brickTowerMat.albedoTexture = brickTex;
+  const warmRoomMat = makePbr(scene, 'range_2f_plaster', [0.84, 0.80, 0.74], 0.84, 0.02);
+  warmRoomMat.albedoTexture = wallConcreteTex;
+  const ceilingMat = makePbr(scene, 'range_ceiling_mat', [0.82, 0.84, 0.88], 0.90, 0.08);
+  ceilingMat.albedoTexture = ceilingTex;
+  const woodCrateMat = makePbr(scene, 'range_crate_wood', [0.46, 0.33, 0.20], 0.80, 0.04);
 
   const fixtureGlowMat = new StandardMaterial('range_led_fixture_mat', scene);
   fixtureGlowMat.emissiveColor = new Color3(0.96, 0.94, 0.88);
@@ -143,6 +163,9 @@ export function buildFiringRange(
     if (keepUnmergedVisual) {
       const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
       m.position.set(x, y, z);
+      if (name !== 'range_floor') {
+        applyWorldBoxUvs(m, x, y, z, 2.8);
+      }
       m.material = mat;
       m.receiveShadows = true;
       m.checkCollisions = true;
@@ -154,9 +177,10 @@ export function buildFiringRange(
       return m;
     }
 
-    // Batch visual box into material merge bucket (1 draw call per architectural material!)
+    // Batch visual box into material merge bucket with seamless world-space UVs!
     const vis = MeshBuilder.CreateBox(`${name}_vis`, { width: w, height: h, depth: d }, scene);
     vis.position.set(x, y, z);
+    applyWorldBoxUvs(vis, x, y, z, 2.8);
     vis.material = mat;
     let bucket = decoBuckets.get(mat);
     if (!bucket) {
@@ -190,6 +214,7 @@ export function buildFiringRange(
   ): void => {
     const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
     m.position.set(x, y, z);
+    applyWorldBoxUvs(m, x, y, z, 2.8);
     m.material = mat;
     let bucket = decoBuckets.get(mat);
     if (!bucket) {
@@ -209,24 +234,44 @@ export function buildFiringRange(
   // Subtle sunlit courtyard ceiling soffit strip on east perimeter so no dark unlit seam appears
   addDecoBox('range_east_soffit', 7.2, 0.3, 58, 10.8, 6.25, -17, lightConcreteMat);
 
-  // Perimeter Walls
+  // Perimeter Walls + dark ballistic rubber wainscoting strip & steel expansion pilasters along west wall
   addStaticBox('range_backstop_wall', 28, 6.4, 0.6, 0, 3.0, -46.3, backWallMat, false);
   addStaticBox('range_rear_wall', 28, 6.4, 0.6, 0, 3.0, 12.3, lightConcreteMat, false);
   addStaticBox('range_west_wall', 0.6, 6.4, 58, -14.3, 3.0, -17, lightConcreteMat, false);
   addStaticBox('range_east_wall', 0.6, 6.4, 58, 14.3, 3.0, -17, lightConcreteMat, false);
+  addDecoBox('range_west_wainscot', 0.12, 1.25, 57.6, -13.95, 0.62, -17, coverCharcoalMat);
+  addDecoBox('range_west_rail_cap', 0.16, 0.07, 57.6, -13.94, 1.27, -17, steelMat);
+  for (let pz = 6; pz >= -42; pz -= 8) {
+    addDecoBox(`range_west_pilaster_${pz}`, 0.24, 6.0, 0.34, -13.88, 3.0, pz, steelMat);
+  }
 
-  // Firing Line Benches with crisp yellow tactical edge trim (high floor-to-cover contrast!)
+  // Tactical Dark-Steel Shooting Bay Benches with recessed ballistic mat top & muted gunmetal edge rail
   addStaticBox('firing_bench_left', 4.6, 0.92, 0.8, -3.8, 0.46, 1.4, coverCharcoalMat, true);
-  addDecoBox('firing_bench_left_trim', 4.62, 0.06, 0.84, -3.8, 0.90, 1.4, accentAmberMat);
+  addDecoBox('firing_bench_left_top', 4.66, 0.05, 0.86, -3.8, 0.925, 1.4, steelMat);
+  addDecoBox('firing_bench_left_lip', 4.66, 0.03, 0.03, -3.8, 0.895, 1.83, accentAmberMat);
   addStaticBox('firing_bench_right', 4.6, 0.92, 0.8, 3.8, 0.46, 1.4, coverCharcoalMat, true);
-  addDecoBox('firing_bench_right_trim', 4.62, 0.06, 0.84, 3.8, 0.90, 1.4, accentAmberMat);
+  addDecoBox('firing_bench_right_top', 4.66, 0.05, 0.86, 3.8, 0.925, 1.4, steelMat);
+  addDecoBox('firing_bench_right_lip', 4.66, 0.03, 0.03, 3.8, 0.895, 1.83, accentAmberMat);
 
-  // Overhead structural trusses + physical glowing LED light bars under each bay (matte finish, zero specular streaks!)
+  // Ground contact AO strips along bench bases & cover structures (merged into 1 single draw call!)
+  for (const [aoName, aw, ad, ax, az] of [
+    ['ao_bench_l', 5.1, 1.35, -3.8, 1.4],
+    ['ao_bench_r', 5.1, 1.35, 3.8, 1.4],
+    ['ao_calib', 3.2, 1.35, 4.6, -11.0],
+    ['ao_lean_wall', 3.8, 1.35, -9.2, -6.0],
+    ['ao_tunnel', 4.0, 5.8, -8.5, -13.5],
+  ] as const) {
+    staticAoQuads.push(createContactAoQuad(scene, aoName, { width: aw, depth: ad, x: ax, y: 0.010, z: az }));
+  }
+
+  // Overhead structural steel I-beams + physical glowing LED light bars under each bay
   for (let z = 4; z >= -36; z -= 8) {
-    addDecoBox(`ceiling_beam_${z}`, 21.4, 0.28, 0.32, -3.5, 5.88, z, ceilingMat);
+    addDecoBox(`ceiling_beam_${z}`, 21.4, 0.28, 0.32, -3.5, 5.88, z, steelMat);
+    addDecoBox(`ceiling_flange_${z}`, 21.4, 0.05, 0.46, -3.5, 5.73, z, coverCharcoalMat);
   }
   for (let z = -2; z >= -36; z -= 8) {
-    addDecoBox(`led_bar_${z}`, 4.8, 0.08, 0.24, 0, 5.70, z, fixtureGlowMat);
+    addDecoBox(`led_housing_${z}`, 5.0, 0.07, 0.34, 0, 5.76, z, coverCharcoalMat);
+    addDecoBox(`led_bar_${z}`, 4.8, 0.05, 0.22, 0, 5.70, z, fixtureGlowMat);
   }
 
   // --- Grounded Steel-Mounted Recoil Calibration Target Board at 15m (X = 4.6, Z = -11.0) ---
@@ -236,7 +281,7 @@ export function buildFiringRange(
   addDecoBox('calib_leg_r', 0.14, 0.42, 0.18, 5.65, 0.25, -11.0, steelMat);
   addDecoBox('calib_frame_l', 0.08, 2.72, 0.20, 3.38, 1.72, -11.0, coverCharcoalMat);
   addDecoBox('calib_frame_r', 0.08, 2.72, 0.20, 5.82, 1.72, -11.0, coverCharcoalMat);
-  addDecoBox('calib_frame_top', 2.52, 0.08, 0.20, 4.6, 3.08, -11.0, accentAmberMat);
+  addDecoBox('calib_frame_top', 2.52, 0.08, 0.20, 4.6, 3.08, -11.0, steelMat);
 
   const calibBoard = addStaticBox(
     'recoil_calib_board',
@@ -267,11 +312,12 @@ export function buildFiringRange(
     dist: number;
     x: number;
     z: number;
+    yaw?: number;
     team: OperatorTeam;
     anim: OperatorAnimState;
   }> = [
-    { id: 'dummy_5m', dist: 5, x: -2.2, z: -1.0, team: 'attacker', anim: 'ads' },
-    { id: 'dummy_10m', dist: 10, x: -0.9, z: -6.0, team: 'defender', anim: 'idle' },
+    { id: 'dummy_5m', dist: 5, x: -2.15, z: -1.0, yaw: 0.24, team: 'attacker', anim: 'ads' },
+    { id: 'dummy_10m', dist: 10, x: -2.8, z: -6.0, yaw: 0.14, team: 'defender', anim: 'ads' },
     { id: 'dummy_15m', dist: 15, x: 0.0, z: -11.0, team: 'attacker', anim: 'lean_right' },
     { id: 'dummy_25m', dist: 25, x: 1.4, z: -21.0, team: 'defender', anim: 'lean_left' },
     { id: 'dummy_40m', dist: 40, x: -1.4, z: -36.0, team: 'attacker', anim: 'idle' },
@@ -292,9 +338,61 @@ export function buildFiringRange(
       dp.team,
       dp.anim,
     );
+    if (dp.yaw !== undefined) {
+      dummy.root.rotation.y = dp.yaw;
+    }
     dummies.push(dummy);
     if (dummy.operatorRig) operatorRigs.push(dummy.operatorRig);
     registerDummyMeshes(dummy, dummyByMeshId);
+  }
+
+  // Visibly showcase edited Sketchfab tactical range props right on & beside the Firing Range benches
+  if (assetRegistry) {
+    const rangeShowcaseProps: Array<{
+      assetId: 'prop_crate' | 'prop_monitor' | 'prop_extinguisher' | 'prop_office_chair';
+      name: string;
+      pos: Vector3;
+      yOffset: number;
+      yaw: number;
+      aoW: number;
+      aoD: number;
+      floorAo: boolean;
+    }> = [
+      { assetId: 'prop_monitor', name: 'range_bench_mon_l', pos: new Vector3(-2.12, 0.95, 1.38), yOffset: 0.21, yaw: Math.PI + 0.36, aoW: 0.52, aoD: 0.36, floorAo: false },
+      { assetId: 'prop_crate', name: 'range_bench_crate_r', pos: new Vector3(2.22, 0.95, 1.40), yOffset: 0.15, yaw: -0.22, aoW: 0.58, aoD: 1.42, floorAo: false },
+      { assetId: 'prop_extinguisher', name: 'range_wall_ext_l', pos: new Vector3(-5.15, 0.0, -3.4), yOffset: 0.31, yaw: 0.4, aoW: 0.48, aoD: 0.48, floorAo: true },
+      { assetId: 'prop_crate', name: 'range_floor_crate_calib', pos: new Vector3(6.65, 0.0, -10.8), yOffset: 0.15, yaw: 0.25, aoW: 0.65, aoD: 1.50, floorAo: true },
+      { assetId: 'prop_office_chair', name: 'range_bay_chair_r', pos: new Vector3(5.65, 0.0, -1.2), yOffset: 0.47, yaw: -0.75, aoW: 0.85, aoD: 0.85, floorAo: true },
+    ];
+    for (const sp of rangeShowcaseProps) {
+      if (!assetRegistry.hasContainer(`props/${sp.assetId}.glb`)) continue;
+      const anchor = new TransformNode(`${sp.name}_anchor`, scene);
+      anchor.position.copyFrom(sp.pos);
+      anchor.rotation.y = sp.yaw;
+      const vis = mountEditedPropVisual(scene, assetRegistry, {
+        assetId: sp.assetId,
+        instanceName: sp.name,
+        parent: anchor,
+        yOffset: sp.yOffset,
+        destructible: false,
+        lod1Distance: 42,
+        lod2Distance: 72,
+      });
+      if (vis) {
+        editedStaticProps.push(vis);
+      }
+      if (sp.floorAo) {
+        staticAoQuads.push(
+          createContactAoQuad(scene, `${sp.name}_ao`, {
+            width: sp.aoW,
+            depth: sp.aoD,
+            x: sp.pos.x,
+            y: 0.010,
+            z: sp.pos.z,
+          }),
+        );
+      }
+    }
   }
 
   // --- Movement & Cover Course (West Bay: X = -12 to -6) ---
@@ -322,12 +420,12 @@ export function buildFiringRange(
           shadowCasters.push(vm);
         }
       }
-      disposableMeshes.push(
+      staticAoQuads.push(
         createContactAoQuad(scene, `jersey_ao_${idx}`, {
           width: 2.05,
           depth: 1.02,
           x: -8.5 + ox,
-          y: 0.008,
+          y: 0.010,
           z: -1.5,
         }),
       );
@@ -348,16 +446,17 @@ export function buildFiringRange(
     },
   ];
 
-  // 2. High-Contrast CQB Lean Peek Pillar (Z = -6.0, X = -8.5) — zero coplanar overlap with edge trim or wing
+  // 2. High-Contrast CQB Lean Peek Pillar (Z = -6.0, X = -8.5) — dark armored steel corner (no bright yellow greybox!)
   addStaticBox('lean_peek_pillar', 0.82, 3.1, 0.66, -8.5, 1.55, -6.0, coverCharcoalMat, true);
-  addDecoBox('lean_peek_edge_trim', 0.06, 3.104, 0.68, -8.06, 1.552, -6.0, accentAmberMat);
+  addDecoBox('lean_peek_edge_trim', 0.06, 3.104, 0.68, -8.06, 1.552, -6.0, steelMat);
   addStaticBox('lean_cover_wing', 2.18, 3.08, 0.30, -10.01, 1.54, -6.0, lightConcreteMat, true);
 
-  // 3. Crouch & Prone Clearance Tunnel (X = -8.5, Z = -12 to -16) — lintels fit strictly inside inner wall faces (X [-10.03..-6.97]) and inset from Z ends
+  // 3. Crouch & Prone Clearance Tunnel (X = -8.5, Z = -12 to -16) — ballistic steel header with subtle caution lip
   addStaticBox('tunnel_wall_left', 0.34, 2.7, 5.2, -10.2, 1.35, -13.5, coverCharcoalMat, true);
   addStaticBox('tunnel_wall_right', 0.34, 2.7, 5.2, -6.8, 1.35, -13.5, coverCharcoalMat, true);
   addStaticBox('tunnel_crouch_lintel', 3.04, 1.24, 2.12, -8.5, 2.04, -12.02, lightConcreteMat, true);
-  addStaticBox('tunnel_prone_lintel', 3.04, 1.88, 2.12, -8.5, 1.72, -14.98, accentAmberMat, true);
+  addStaticBox('tunnel_prone_lintel', 3.04, 1.88, 2.12, -8.5, 1.72, -14.98, coverCharcoalMat, true);
+  addDecoBox('tunnel_prone_lip', 3.04, 0.07, 2.14, -8.5, 0.80, -14.98, accentAmberMat);
 
   // --- 2-Story Exterior Rappel Tower (East Bay: X = +9.8, facing -X) ---
   // Tall architectural 2F breach window: Y [3.15, 5.05] (1.90m high), Z [-3.45, -1.55] (1.90m wide)
@@ -402,12 +501,33 @@ export function buildFiringRange(
   if (towerDummy.operatorRig) operatorRigs.push(towerDummy.operatorRig);
   registerDummyMeshes(towerDummy, dummyByMeshId);
 
-  // Yellow tactical rappel facade stripes flanking the open 2F breach window
-  addDecoBox('rappel_facade_marker_l', 0.08, 5.8, 0.16, 9.6, 2.9, -1.25, accentAmberMat);
-  addDecoBox('rappel_facade_marker_r', 0.08, 5.8, 0.16, 9.6, 2.9, -3.75, accentAmberMat);
+  // Architectural steel rappel guide rails flanking the open 2F breach window
+  addDecoBox('rappel_facade_marker_l', 0.08, 5.8, 0.14, 9.6, 2.9, -1.25, steelMat);
+  addDecoBox('rappel_facade_marker_r', 0.08, 5.8, 0.14, 9.6, 2.9, -3.75, steelMat);
   addDecoBox('rappel_roof_parapet', 0.5, 0.4, 8.2, 9.8, 6.1, -2.5, steelMat);
 
-  // Merge all static decorative buckets into 1 draw call per material
+  // Merge all static Contact AO quads into ONE single draw call (-6 draw calls!)
+  if (staticAoQuads.length > 0) {
+    const aoMat = staticAoQuads[0].material;
+    const mergedAo = Mesh.MergeMeshes(staticAoQuads, true, true, undefined, false, false);
+    if (mergedAo) {
+      mergedAo.name = 'range_static_ao_batch';
+      mergedAo.material = aoMat;
+      mergedAo.isPickable = false;
+      mergedAo.checkCollisions = false;
+      mergedAo.receiveShadows = false;
+      mergedAo.metadata = { isWorldCollider: false, isContactAo: true };
+      mergedAo.freezeWorldMatrix();
+      disposableMeshes.push(mergedAo);
+    }
+    staticAoQuads.length = 0;
+  }
+
+  // Merge all static decorative buckets into 1 draw call per material & register primary architectural shadow casters
+  const shadowCastingMats = new Set<PBRMaterial | StandardMaterial>([
+    coverCharcoalMat,
+    brickTowerMat,
+  ]);
   let bucketIdx = 0;
   for (const [mat, list] of decoBuckets.entries()) {
     if (list.length === 1) {
@@ -415,6 +535,7 @@ export function buildFiringRange(
       list[0].isPickable = false;
       list[0].metadata = { isWorldCollider: false };
       disposableMeshes.push(list[0]);
+      if (shadowCastingMats.has(mat)) shadowCasters.push(list[0]);
     } else if (list.length > 1) {
       const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
       if (merged) {
@@ -424,6 +545,7 @@ export function buildFiringRange(
         merged.isPickable = false;
         merged.metadata = { isWorldCollider: false };
         disposableMeshes.push(merged);
+        if (shadowCastingMats.has(mat)) shadowCasters.push(merged);
       }
     }
   }
@@ -445,27 +567,34 @@ export function buildFiringRange(
     },
   ];
 
-  // --- High-Contrast Clustered Interior Lighting (real light pools + bright target illumination) ---
+  // --- High-Contrast Clustered Interior Lighting (crisp hero key/rim separation for Main Menu + bright target illumination) ---
   const lightSpecs: InteriorLightSpec[] = [
     {
       id: 'bay_spawn_light',
       position: new Vector3(0, 5.3, 4.2),
       color: new Color3(1.0, 0.96, 0.88),
-      intensity: 1.35,
+      intensity: 1.45,
       range: 14,
     },
     {
+      id: 'bay_hero_key_light',
+      position: new Vector3(-1.4, 3.2, 0.8),
+      color: new Color3(0.92, 0.96, 1.0),
+      intensity: 1.95,
+      range: 9,
+    },
+    {
       id: 'bay_5m_10m_light',
-      position: new Vector3(-0.8, 5.2, -4.5),
-      color: new Color3(0.88, 0.94, 1.0),
-      intensity: 1.45,
+      position: new Vector3(-1.6, 4.8, -4.5),
+      color: new Color3(1.0, 0.92, 0.82),
+      intensity: 1.75,
       range: 14,
     },
     {
       id: 'bay_15m_calib_light',
       position: new Vector3(3.4, 4.6, -9.8),
       color: new Color3(1.0, 0.94, 0.82),
-      intensity: 1.65,
+      intensity: 1.75,
       range: 13,
     },
     {
@@ -593,7 +722,7 @@ export function buildFiringRange(
     dummy.alive = false;
     dummy.hp = 0;
     const isKillhouseDummy = dummy.id === 'dummy_wallbang' || dummy.id === 'dummy_vertical_1f';
-    dummy.respawnTimer = isKillhouseDummy ? 8.5 : 3.2;
+    dummy.respawnTimer = isKillhouseDummy ? 8.5 : 5.5;
     setDummyVisualState(dummy, false);
 
     // Replace previous ragdoll on this dummy & recycle from the pre-allocated pool (zero PhysicsAggregate churn!)
@@ -615,6 +744,7 @@ export function buildFiringRange(
       footPosition: dummy.root.position.clone(),
       yawRad: dummy.root.rotation.y,
       team: dummy.operatorRig?.team ?? 'defender',
+      visualRig: dummy.operatorRig,
       hitZone: zone,
       impulseDir: impulseDir.lengthSquared() > 1e-5 ? impulseDir.normalize() : new Vector3(0, 0, -1),
       impulseStrength,
@@ -734,6 +864,10 @@ export function buildFiringRange(
 
     const target = dummies.find((d) => d.id === targetId);
     if (!target) return;
+    if (target.activeRagdoll?.hasBoundVisualRig()) {
+      target.activeRagdoll.setMeshesVisible(!showAlivePose);
+      return;
+    }
     if (showAlivePose) {
       // Restore standing combat-ready 3P operator rig in killer's ADS sightline & hide post-death ragdoll
       target.operatorRig?.setVisible(true);
@@ -771,7 +905,46 @@ export function buildFiringRange(
     killhouse.syncAcousticPortals(acousticGraph);
   };
 
+  // Living strafe rail state for long-range moving tactical targets (25m & 40m); 5m/10m/15m remain fixed calibration dummies!
+  let rangeTimeSec = 0;
+  const movingTracks = new Map<string, { baseX: number; amp: number; freq: number; phase: number }>([
+    ['dummy_25m', { baseX: 1.4, amp: 2.35, freq: 0.72, phase: 0.0 }],
+    ['dummy_40m', { baseX: -1.4, amp: 2.85, freq: 0.56, phase: 1.7 }],
+  ]);
+
+  // Single Thin-Instanced Contact AO disc shared by ALL 8 Firing Range dummies (1 draw call instead of 8!)
+  const dummyAoMaster = createContactAoQuad(scene, 'range_dummies_thin_ao', {
+    width: 1.12,
+    depth: 1.02,
+    x: 0,
+    y: 0,
+    z: 0,
+  });
+  dummyAoMaster.alwaysSelectAsActiveMesh = true;
+  const dummyAoBuf = new Float32Array(Math.max(1, dummies.length) * 16);
+  const dummyAoScratchMat = Matrix.Identity();
+  dummyAoMaster.thinInstanceSetBuffer('matrix', dummyAoBuf, 16, false);
+  disposableMeshes.push(dummyAoMaster);
+
+  const syncDummyAoThinInstances = () => {
+    let count = 0;
+    for (let i = 0; i < dummies.length; i++) {
+      const d = dummies[i];
+      if (!d.alive) continue;
+      Matrix.TranslationToRef(d.root.position.x, d.root.position.y + 0.012, d.root.position.z, dummyAoScratchMat);
+      dummyAoScratchMat.copyToArray(dummyAoBuf, count * 16);
+      count += 1;
+    }
+    dummyAoMaster.thinInstanceCount = count;
+    dummyAoMaster.isVisible = count > 0;
+    if (count > 0) {
+      dummyAoMaster.thinInstanceBufferUpdated('matrix');
+    }
+  };
+  syncDummyAoThinInstances();
+
   const update = (dt: number, cameraPos?: Vector3) => {
+    rangeTimeSec += dt;
     killhouse.update(dt, cameraPos);
     killhouse.syncAcousticPortals(acousticGraph);
     for (let i = ragdolls.length - 1; i >= 0; i--) {
@@ -791,7 +964,20 @@ export function buildFiringRange(
           d.statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
         }
       }
+      if (d.alive && d.id !== killcamVictimTargetId) {
+        const track = movingTracks.get(d.id);
+        if (track) {
+          const nextX = track.baseX + Math.sin(rangeTimeSec * track.freq + track.phase) * track.amp;
+          d.root.position.x = nextX;
+          d.headWorldCenter.x = nextX;
+          d.torsoWorldCenter.x = nextX;
+          if (d.operatorRig) {
+            d.operatorRig.playState('walk');
+          }
+        }
+      }
     }
+    syncDummyAoThinInstances();
   };
 
   return {
@@ -1090,18 +1276,7 @@ function createTargetDummy(
     shadowCasters.push(mergedLimbs, torso, head);
   }
 
-  // Grounded soft radial contact-AO shadow disc directly beneath operator's boots!
-  disposables.push(
-    createContactAoQuad(scene, `${id}_contact_ao`, {
-      width: 0.88,
-      depth: 0.78,
-      x: 0,
-      y: 0.008,
-      z: 0,
-      parent: root,
-    }),
-  );
-
+  // Grounded Contact AO beneath every Firing Range dummy is rendered via the shared Thin-Instanced `range_dummies_thin_ao` batch!
   const statusBarMat = new StandardMaterial(`${id}_status_mat`, scene);
   statusBarMat.emissiveColor = new Color3(0.24, 0.88, 0.5);
   statusBarMat.disableLighting = true;
@@ -1160,39 +1335,222 @@ function createTargetDummy(
   };
 }
 
+function createArchitecturalNormalTexture(
+  scene: Scene,
+  name: string,
+  uScale: number,
+  vScale: number,
+): DynamicTexture {
+  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  // Flat tangent-space normal neutral (128, 128, 255)
+  ctx.fillStyle = 'rgb(128, 128, 255)';
+  ctx.fillRect(0, 0, 256, 256);
+
+  let seed = 9187;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 3200; i++) {
+    const x = Math.floor(rand() * 256);
+    const y = Math.floor(rand() * 256);
+    const nx = 112 + Math.floor(rand() * 32);
+    const ny = 112 + Math.floor(rand() * 32);
+    ctx.fillStyle = `rgb(${nx},${ny},248)`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  // Beveled slab expansion seams in tangent space
+  for (let i = 0; i <= 256; i += 128) {
+    ctx.fillStyle = 'rgb(88, 128, 240)';
+    ctx.fillRect(i, 0, 2, 256);
+    ctx.fillStyle = 'rgb(168, 128, 240)';
+    ctx.fillRect(i + 2, 0, 2, 256);
+    ctx.fillStyle = 'rgb(128, 88, 240)';
+    ctx.fillRect(0, i, 256, 2);
+    ctx.fillStyle = 'rgb(128, 168, 240)';
+    ctx.fillRect(0, i + 2, 256, 2);
+  }
+  tex.uScale = uScale;
+  tex.vScale = vScale;
+  tex.update(true);
+  return tex;
+}
+
 function createRangeFloorTexture(scene: Scene): DynamicTexture {
   const tex = new DynamicTexture('range_floor_tex', { width: 1024, height: 1024 }, scene, true);
   const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = '#222730';
+  ctx.fillStyle = '#2d323a';
   ctx.fillRect(0, 0, 1024, 1024);
 
-  // Darker recessed concrete tile grid for clear floor depth cues
-  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 1024; i += 64) {
+  // Realistic troweled concrete aggregate mottling, oil/rubber scuff variation & firing-line wear
+  let seed = 4242;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 6500; i++) {
+    const x = Math.floor(rand() * 1024);
+    const y = Math.floor(rand() * 1024);
+    const sz = 2 + Math.floor(rand() * 8);
+    const v = 32 + Math.floor(rand() * 42);
+    ctx.fillStyle = `rgba(${v},${v + 3},${v + 7},0.26)`;
+    ctx.fillRect(x, y, sz, sz);
+  }
+  // Subtle darker rubber treadwear tracks down firing bays
+  for (const laneX of [192, 448, 704]) {
+    const g = ctx.createLinearGradient(laneX - 70, 0, laneX + 70, 0);
+    g.addColorStop(0.0, 'rgba(12, 14, 18, 0.0)');
+    g.addColorStop(0.5, 'rgba(12, 14, 18, 0.24)');
+    g.addColorStop(1.0, 'rgba(12, 14, 18, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(laneX - 70, 0, 140, 1024);
+  }
+
+  // Expansion concrete slab joints with crisp chamfer shadow & sunlit micro-bevel
+  for (let i = 0; i <= 1024; i += 128) {
+    ctx.strokeStyle = 'rgba(8, 10, 14, 0.58)';
+    ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i, 1024);
-    ctx.stroke();
-    ctx.beginPath();
     ctx.moveTo(0, i);
     ctx.lineTo(1024, i);
     ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(i + 3, 0);
+    ctx.lineTo(i + 3, 1024);
+    ctx.moveTo(0, i + 3);
+    ctx.lineTo(1024, i + 3);
+    ctx.stroke();
   }
 
-  // Painted yellow range distance lines
-  ctx.strokeStyle = 'rgba(235, 168, 52, 0.50)';
+  // Crisp stenciled tactical firing-lane dividers & worn distance calibration lines
+  ctx.strokeStyle = 'rgba(220, 224, 232, 0.22)';
   ctx.lineWidth = 5;
-  for (let y = 128; y < 1024; y += 192) {
+  ctx.setLineDash([32, 20]);
+  for (const lx of [256, 512, 768]) {
+    ctx.beginPath();
+    ctx.moveTo(lx, 0);
+    ctx.lineTo(lx, 1024);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  ctx.strokeStyle = 'rgba(196, 152, 68, 0.42)';
+  ctx.lineWidth = 5;
+  for (let y = 128; y < 1024; y += 256) {
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(1024, y);
     ctx.stroke();
   }
 
-  tex.update();
+  // Subtle floor range-bay stencils painted onto the slab
+  ctx.fillStyle = 'rgba(215, 220, 228, 0.20)';
+  ctx.font = 'bold 34px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('LANE 01 // CQB', 128, 108);
+  ctx.fillText('LANE 02 // BALLISTICS', 384, 108);
+  ctx.fillText('LANE 03 // OPTICS', 640, 108);
+  ctx.fillText('KILLHOUSE ACCESS', 896, 108);
+
+  tex.update(true);
   tex.uScale = 2;
   tex.vScale = 4;
+  return tex;
+}
+
+function createTacticalPanelTexture(
+  scene: Scene,
+  name: string,
+  baseHex: string,
+  darkHex: string,
+  style: 'concrete_panel' | 'ballistic_rib' | 'brushed_metal' | 'brick',
+  uScale: number,
+  vScale: number,
+): DynamicTexture {
+  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  let seed = name.length * 7919 + 101;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  if (style === 'concrete_panel') {
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.07)';
+      ctx.fillRect(Math.floor(rand() * 256), Math.floor(rand() * 256), 4, 3);
+    }
+    ctx.strokeStyle = darkHex;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, 124, 124);
+    ctx.strokeRect(130, 2, 124, 124);
+    ctx.strokeRect(2, 130, 124, 124);
+    ctx.strokeRect(130, 130, 124, 124);
+    // Recessed architectural formwork tie-rod dimples
+    ctx.fillStyle = darkHex;
+    for (const cx of [28, 100, 156, 228]) {
+      for (const cy of [28, 100, 156, 228]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (style === 'ballistic_rib') {
+    for (let x = 0; x < 256; x += 16) {
+      ctx.fillStyle = darkHex;
+      ctx.fillRect(x, 0, 6, 256);
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.fillRect(x + 6, 0, 2, 256);
+    }
+    ctx.fillStyle = darkHex;
+    ctx.fillRect(0, 124, 256, 6);
+  } else if (style === 'brushed_metal') {
+    for (let y = 0; y < 256; y += 2) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.08)';
+      ctx.fillRect(0, y, 256, 2);
+    }
+    ctx.strokeStyle = darkHex;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(3, 3, 250, 250);
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(6, 6, 244, 244);
+  } else if (style === 'brick') {
+    const rowH = 32;
+    const colW = 64;
+    for (let row = 0; row < 8; row++) {
+      const offset = (row % 2) * (colW * 0.5);
+      for (let col = -1; col < 5; col++) {
+        const bx = col * colW + offset;
+        const by = row * rowH;
+        const shade = Math.floor((rand() - 0.5) * 24);
+        ctx.fillStyle = shade >= 0 ? `rgba(255,245,230,${shade / 255})` : `rgba(10,8,6,${-shade / 220})`;
+        ctx.fillRect(bx + 2, by + 2, colW - 4, rowH - 4);
+      }
+      ctx.fillStyle = darkHex;
+      ctx.fillRect(0, row * rowH, 256, 3);
+    }
+    for (let row = 0; row < 8; row++) {
+      const offset = (row % 2) * (colW * 0.5);
+      for (let col = 0; col <= 4; col++) {
+        ctx.fillStyle = darkHex;
+        ctx.fillRect(col * colW + offset, row * rowH, 3, rowH);
+      }
+    }
+  }
+
+  tex.uScale = uScale;
+  tex.vScale = vScale;
+  tex.update(true);
   return tex;
 }
 

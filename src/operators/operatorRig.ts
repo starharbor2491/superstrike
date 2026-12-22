@@ -66,11 +66,18 @@ export class TacticalOperatorRig {
   private readonly leftHandNode: TransformNode | null = null;
   private readonly weaponSyncObserver: Observer<Scene> | null = null;
   private readonly retargetedGroups = new Map<OperatorAnimState, AnimationGroup>();
+  private downedGroup: AnimationGroup | null = null;
   private activeState: OperatorAnimState = 'idle';
   private activeGroup: AnimationGroup | null = null;
   private visible = true;
+  private ragdollMode = false;
+  private ragdollSuspendedForKillcam = false;
+  private ragdollUnbindCallback: (() => void) | null = null;
+  private preRagdollParent: TransformNode | null = null;
+  private readonly preRagdollPos = new Vector3();
+  private preRagdollRotY = 0;
 
-  // Pre-allocated scratch vectors/matrices for zero-GC 3P weapon-to-hand sync
+  // Pre-allocated scratch vectors/matrices for zero-GC 3P weapon-to-hand & ragdoll pelvis sync
   private readonly scratchR = new Vector3();
   private readonly scratchL = new Vector3();
   private readonly scratchDir = new Vector3();
@@ -79,6 +86,17 @@ export class TacticalOperatorRig {
   private readonly scratchOrthoUp = new Vector3();
   private readonly scratchMat = new Matrix();
   private readonly scratchQuat = new Quaternion();
+  private readonly scratchRagHipLocal = new Vector3(0, 0.90, 0);
+  private readonly scratchRagHipRotated = new Vector3();
+  private readonly scratchRagMat = new Matrix();
+
+  // Verified right-handed metric 3P carbine socket constants:
+  // m4_cqb right_hand_grip sits at local (0, -0.046, +0.033); at 1.18x scale, offsetting by
+  // (0, +0.052, -0.046) seats the pistol grip dead-center inside RightHand palm, keeps magazine
+  // 9.3cm clear forward of the wrist, and rests the buttstock cleanly at the right shoulder pocket.
+  private static readonly WEAPON_3P_SCALE = 1.18;
+  private static readonly WEAPON_3P_OFFSET_Y = 0.052;
+  private static readonly WEAPON_3P_OFFSET_Z = -0.046;
 
   constructor(
     scene: Scene,
@@ -200,9 +218,13 @@ export class TacticalOperatorRig {
           this.weaponHolder.rotationQuaternion = Quaternion.Identity();
           const wRoot = wInst.rootNodes[0] as TransformNode;
           wRoot.parent = this.weaponHolder;
-          // Slight offset so pistol grip sits squarely inside RightHand palm and barrel passes cleanly through LeftHand
-          wRoot.position.set(0.0, 0.042, -0.04);
-          wRoot.scaling.set(1.12, 1.12, 1.12);
+          // Seat pistol grip squarely inside RightHand palm and tuck stock cleanly into right shoulder pocket
+          wRoot.position.set(0.0, TacticalOperatorRig.WEAPON_3P_OFFSET_Y, TacticalOperatorRig.WEAPON_3P_OFFSET_Z);
+          wRoot.scaling.set(
+            TacticalOperatorRig.WEAPON_3P_SCALE,
+            TacticalOperatorRig.WEAPON_3P_SCALE,
+            TacticalOperatorRig.WEAPON_3P_SCALE,
+          );
           for (const wm of wRoot.getChildMeshes(false)) {
             if (wm.getTotalVertices() > 0) {
               // Keep Receiver & Magazine for full 3P silhouette while hiding tiny 4mm internal FP sub-parts (saves 24+ draw calls!)
@@ -234,7 +256,9 @@ export class TacticalOperatorRig {
   }
 
   private computeHandWeaponPose(outPos: Vector3, outQuat: Quaternion): boolean {
-    if (!this.visible || !this.rightHandNode || !this.leftHandNode) return false;
+    if (!this.visible || (this.ragdollMode && !this.ragdollSuspendedForKillcam) || !this.rightHandNode || !this.leftHandNode) {
+      return false;
+    }
     this.root.computeWorldMatrix(true);
     this.rightHandNode.computeWorldMatrix(true);
     this.leftHandNode.computeWorldMatrix(true);
@@ -247,8 +271,8 @@ export class TacticalOperatorRig {
     if (len < 0.04) return false;
     this.scratchDir.scaleInPlace(1 / len);
 
-    // Enforce realistic tactical weapon discipline: keep 3P rifle barrel aligned closely with operator body forward (-Z local)
-    // so hands in idle/sprint animations never swing the muzzle 60 deg sideways across the torso!
+    // Strict tactical shouldered weapon discipline: aim cleanly downrange along operator forward (-Z local)
+    // with <= 2 deg natural carry cant so 3P rifles align crisply parallel to the bladed shoulders!
     const rootWorld = this.root.getWorldMatrix();
     const bodyFwdX = -rootWorld.m[8];
     const bodyFwdZ = -rootWorld.m[10];
@@ -257,16 +281,15 @@ export class TacticalOperatorRig {
       const bfX = bodyFwdX / bodyHorizLen;
       const bfZ = bodyFwdZ / bodyHorizLen;
       const dotFwd = this.scratchDir.x * bfX + this.scratchDir.z * bfZ;
-      if (dotFwd < 0.965) {
-        // Blend smoothly toward body forward, capping lateral deflection to ~14 degrees max
+      if (dotFwd < 0.999) {
         const handLatX = this.scratchDir.x - bfX * dotFwd;
         const handLatZ = this.scratchDir.z - bfZ * dotFwd;
         const latLen = Math.hypot(handLatX, handLatZ);
         if (latLen > 1e-4) {
-          const maxLat = 0.22; // ~12.5 deg max natural carry cant
+          const maxLat = 0.035;
           const latScale = Math.min(latLen, maxLat) / latLen;
-          this.scratchDir.x = bfX * 0.975 + handLatX * latScale;
-          this.scratchDir.z = bfZ * 0.975 + handLatZ * latScale;
+          this.scratchDir.x = bfX * 0.999 + handLatX * latScale;
+          this.scratchDir.z = bfZ * 0.999 + handLatZ * latScale;
         } else {
           this.scratchDir.x = bfX;
           this.scratchDir.z = bfZ;
@@ -274,8 +297,8 @@ export class TacticalOperatorRig {
       }
     }
 
-    // Level tactical pitch clamp (-4.5 deg to +3 deg) so 3P rifles always aim cleanly downrange
-    this.scratchDir.y = Math.max(-0.08, Math.min(0.05, this.scratchDir.y));
+    // Level tactical pitch clamp (-1.5 deg to +1.5 deg) so 3P rifles aim crisply downrange
+    this.scratchDir.y = Math.max(-0.025, Math.min(0.025, this.scratchDir.y));
     this.scratchDir.normalize();
 
     const negFwdX = -this.scratchDir.x;
@@ -303,24 +326,34 @@ export class TacticalOperatorRig {
       this.scratchMat,
     );
     Quaternion.FromRotationMatrixToRef(this.scratchMat, outQuat);
+    // Anchor at RightHand palm nudged slightly forward/outboard so stock clears plate carrier cleanly
     outPos.set(
-      this.scratchR.x + this.scratchDir.x * 0.025,
+      this.scratchR.x + this.scratchDir.x * 0.025 + this.scratchRight.x * 0.018,
       this.scratchR.y + this.scratchDir.y * 0.025,
-      this.scratchR.z + this.scratchDir.z * 0.025,
+      this.scratchR.z + this.scratchDir.z * 0.025 + this.scratchRight.z * 0.018,
     );
     return true;
   }
 
   private readonly scratchExtPos = new Vector3();
-  private readonly scratchExtScale = new Vector3(1.12, 1.12, 1.12);
-  private readonly scratchExtOffset = Matrix.Translation(0.0, 0.042, -0.04);
+  private readonly scratchExtOne = new Vector3(1, 1, 1);
+  // Exact match to managed wRoot: scale by 1.18 FIRST, THEN translate by (0, +0.052, -0.046) in holder space!
+  private readonly scratchExtLocalMat = Matrix.Compose(
+    new Vector3(
+      TacticalOperatorRig.WEAPON_3P_SCALE,
+      TacticalOperatorRig.WEAPON_3P_SCALE,
+      TacticalOperatorRig.WEAPON_3P_SCALE,
+    ),
+    Quaternion.Identity(),
+    new Vector3(0.0, TacticalOperatorRig.WEAPON_3P_OFFSET_Y, TacticalOperatorRig.WEAPON_3P_OFFSET_Z),
+  );
   private readonly scratchExtHolder = Matrix.Identity();
 
   /** Writes this operator's held 3P firearm world transform for Thin-Instanced 5v5 weapon batching (zero GC). */
   public computeWeaponWorldMatrixToRef(outMat: Matrix): boolean {
     if (!this.computeHandWeaponPose(this.scratchExtPos, this.scratchQuat)) return false;
-    Matrix.ComposeToRef(this.scratchExtScale, this.scratchQuat, this.scratchExtPos, this.scratchExtHolder);
-    this.scratchExtOffset.multiplyToRef(this.scratchExtHolder, outMat);
+    Matrix.ComposeToRef(this.scratchExtOne, this.scratchQuat, this.scratchExtPos, this.scratchExtHolder);
+    this.scratchExtLocalMat.multiplyToRef(this.scratchExtHolder, outMat);
     return true;
   }
 
@@ -395,22 +428,7 @@ export class TacticalOperatorRig {
       }
     }
 
-    const entries = Object.entries(STATE_TO_CLIP) as Array<[OperatorAnimState, string]>;
-    for (const [stateKey, clipName] of entries) {
-      const srcGroup = animContainer.animationGroups.find(
-        (ag) => ag.name === clipName || ag.name.endsWith(clipName),
-      );
-      if (!srcGroup) continue;
-      const retargeted = this.avatar.retargetAnimationGroup(srcGroup, {
-        animationGroupName: `${this.id}_${clipName}`,
-        fixAnimations: true,
-        checkHierarchy: false,
-        retargetAnimationKeys: true,
-        fixRootPosition: false,
-        fixGroundReference: false,
-        rootNodeName: 'Hips',
-        mapNodeNames,
-      });
+    const pruneRetargetedGroup = (retargeted: AnimationGroup): void => {
       const toRemove: Array<{ target: unknown; anim: unknown }> = [];
       for (const ta of retargeted.targetedAnimations) {
         const keys = ta.animation.getKeys();
@@ -457,11 +475,181 @@ export class TacticalOperatorRig {
         retargeted.removeTargetedAnimation(item.anim as Parameters<AnimationGroup['removeTargetedAnimation']>[0]);
       }
       retargeted.stop();
+    };
+
+    const entries = Object.entries(STATE_TO_CLIP) as Array<[OperatorAnimState, string]>;
+    for (const [stateKey, clipName] of entries) {
+      const srcGroup = animContainer.animationGroups.find(
+        (ag) => ag.name === clipName || ag.name.endsWith(clipName),
+      );
+      if (!srcGroup) continue;
+      const retargeted = this.avatar.retargetAnimationGroup(srcGroup, {
+        animationGroupName: `${this.id}_${clipName}`,
+        fixAnimations: true,
+        checkHierarchy: false,
+        retargetAnimationKeys: true,
+        fixRootPosition: false,
+        fixGroundReference: false,
+        rootNodeName: 'Hips',
+        mapNodeNames,
+      });
+      pruneRetargetedGroup(retargeted);
       this.retargetedGroups.set(stateKey, retargeted);
+    }
+
+    // Retarget optional relaxed ragdoll-downed clip (stored separately so combat locomotion clip count stays 7)
+    const downedSrc = animContainer.animationGroups.find(
+      (ag) => ag.name === 'Tactical_Downed' || ag.name.endsWith('Tactical_Downed'),
+    );
+    if (downedSrc) {
+      const retargetedDowned = this.avatar.retargetAnimationGroup(downedSrc, {
+        animationGroupName: `${this.id}_Tactical_Downed`,
+        fixAnimations: true,
+        checkHierarchy: false,
+        retargetAnimationKeys: true,
+        fixRootPosition: false,
+        fixGroundReference: false,
+        rootNodeName: 'Hips',
+        mapNodeNames,
+      });
+      pruneRetargetedGroup(retargetedDowned);
+      this.downedGroup = retargetedDowned;
+    }
+  }
+
+  public isInRagdollMode(): boolean {
+    return this.ragdollMode;
+  }
+
+  /**
+   * Transitions this real textured Sketchfab operator rig into Havok ragdoll visual mode:
+   * detaches `root` into world space so dead parent nodes cannot hide it, hides only the held 3P
+   * firearm, relaxes limbs into `Tactical_Downed`, and awaits pelvis transforms via `syncFromRagdollPelvis`.
+   */
+  public enterRagdollVisualMode(onExternalExit?: () => void): void {
+    if (this.ragdollMode && this.ragdollUnbindCallback && this.ragdollUnbindCallback !== onExternalExit) {
+      const prevCb = this.ragdollUnbindCallback;
+      this.ragdollUnbindCallback = null;
+      prevCb();
+    }
+    if (!this.ragdollMode) {
+      this.preRagdollParent = (this.root.parent as TransformNode | null) ?? null;
+      this.preRagdollPos.copyFrom(this.root.position);
+      this.preRagdollRotY = this.root.rotation.y;
+    }
+    this.ragdollUnbindCallback = onExternalExit ?? null;
+    this.ragdollMode = true;
+    this.ragdollSuspendedForKillcam = false;
+    this.visible = true;
+
+    this.root.parent = null;
+    this.root.setEnabled(true);
+    for (const m of this.meshes) {
+      m.setEnabled(true);
+    }
+    for (const wm of this.weaponMeshes) {
+      wm.setEnabled(false);
+    }
+    if (this.activeGroup) {
+      this.activeGroup.stop();
+    }
+    const poseGroup = this.downedGroup ?? this.retargetedGroups.get('idle') ?? null;
+    this.activeGroup = poseGroup;
+    if (poseGroup) {
+      poseGroup.start(false, 1.0, poseGroup.from, poseGroup.to, false);
+      poseGroup.goToFrame(poseGroup.from);
+      poseGroup.pause();
+    }
+  }
+
+  /** Drives this textured operator rig directly from the live Havok ragdoll pelvis rigid body (zero-GC). */
+  public syncFromRagdollPelvis(pelvisPos: Vector3, pelvisQuat: Quaternion): void {
+    if (!this.ragdollMode || this.ragdollSuspendedForKillcam || this.root.isDisposed()) return;
+    Matrix.FromQuaternionToRef(pelvisQuat, this.scratchRagMat);
+    Vector3.TransformNormalToRef(this.scratchRagHipLocal, this.scratchRagMat, this.scratchRagHipRotated);
+    this.root.position.set(
+      pelvisPos.x - this.scratchRagHipRotated.x,
+      pelvisPos.y - this.scratchRagHipRotated.y,
+      pelvisPos.z - this.scratchRagHipRotated.z,
+    );
+    if (this.root.rotationQuaternion) {
+      this.root.rotationQuaternion.copyFrom(pelvisQuat);
+    } else {
+      this.root.rotationQuaternion = pelvisQuat.clone();
+    }
+    this.root.computeWorldMatrix(true);
+  }
+
+  /** Toggles between standing ADS pose (pre-impact killcam) and collapsed ragdoll pose (post-impact). */
+  public setRagdollKillcamPose(showAliveStandingPose: boolean): void {
+    if (!this.ragdollMode || this.root.isDisposed()) return;
+    if (showAliveStandingPose) {
+      this.ragdollSuspendedForKillcam = true;
+      if (this.preRagdollParent && !this.preRagdollParent.isDisposed()) {
+        this.root.parent = this.preRagdollParent;
+      }
+      this.root.rotationQuaternion = null;
+      this.root.position.copyFrom(this.preRagdollPos);
+      this.root.rotation.set(0, this.preRagdollRotY, 0);
+      this.root.computeWorldMatrix(true);
+      for (const m of this.meshes) m.setEnabled(true);
+      for (const wm of this.weaponMeshes) wm.setEnabled(true);
+      this.playState('ads', true);
+      this.syncWeaponToHands();
+    } else {
+      this.ragdollSuspendedForKillcam = false;
+      this.root.parent = null;
+      for (const m of this.meshes) m.setEnabled(true);
+      for (const wm of this.weaponMeshes) wm.setEnabled(false);
+      if (this.activeGroup) this.activeGroup.stop();
+      const poseGroup = this.downedGroup ?? this.retargetedGroups.get('idle') ?? null;
+      this.activeGroup = poseGroup;
+      if (poseGroup) {
+        poseGroup.start(false, 1.0, poseGroup.from, poseGroup.to, false);
+        poseGroup.goToFrame(poseGroup.from);
+        poseGroup.pause();
+      }
+    }
+  }
+
+  /** Restores this operator rig cleanly back onto its owning bot/dummy/peer TransformNode. */
+  public exitRagdollVisualMode(restoreVisible = false): void {
+    if (!this.ragdollMode) return;
+    const cb = this.ragdollUnbindCallback;
+    this.ragdollUnbindCallback = null;
+    this.ragdollMode = false;
+    this.ragdollSuspendedForKillcam = false;
+
+    if (!this.root.isDisposed()) {
+      if (this.preRagdollParent && !this.preRagdollParent.isDisposed()) {
+        this.root.parent = this.preRagdollParent;
+      } else {
+        this.root.parent = null;
+      }
+      this.root.rotationQuaternion = null;
+      this.root.position.copyFrom(this.preRagdollPos);
+      this.root.rotation.set(0, this.preRagdollRotY, 0);
+      this.root.computeWorldMatrix(true);
+    }
+
+    if (this.downedGroup && this.activeGroup === this.downedGroup) {
+      this.downedGroup.stop();
+      this.activeGroup = this.retargetedGroups.get(this.activeState) ?? this.retargetedGroups.get('idle') ?? null;
+    }
+
+    // Notify owning HumanoidRagdoll so it drops its reference immediately
+    cb?.();
+
+    // Sync mesh enabled state to requested post-exit visibility
+    this.visible = !restoreVisible;
+    this.setVisible(restoreVisible);
+    if (restoreVisible) {
+      this.syncWeaponToHands();
     }
   }
 
   public playState(state: OperatorAnimState, loop = true): void {
+    if (this.ragdollMode && !this.ragdollSuspendedForKillcam) return;
     const next = this.retargetedGroups.get(state) ?? this.retargetedGroups.get('idle') ?? null;
     if (next === this.activeGroup && this.activeState === state) return;
     if (this.activeGroup) {
@@ -480,6 +668,12 @@ export class TacticalOperatorRig {
   }
 
   public setVisible(visible: boolean): void {
+    if (this.ragdollMode) {
+      // Keep the fallen textured corpse visible while dead; respawn (`setVisible(true)`) cleanly exits ragdoll mode!
+      if (!visible) return;
+      this.exitRagdollVisualMode(true);
+      return;
+    }
     if (this.visible === visible) return;
     this.visible = visible;
     for (const m of this.meshes) {
@@ -519,8 +713,14 @@ export class TacticalOperatorRig {
   }
 
   public dispose(): void {
+    this.exitRagdollVisualMode(false);
     if (this.weaponSyncObserver) {
       this.scene.onBeforeRenderObservable.remove(this.weaponSyncObserver);
+    }
+    if (this.downedGroup) {
+      this.downedGroup.stop();
+      this.downedGroup.dispose();
+      this.downedGroup = null;
     }
     for (const ag of this.retargetedGroups.values()) {
       ag.stop();

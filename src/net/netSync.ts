@@ -151,6 +151,7 @@ export interface NetSyncCallbacks {
     footPosition: Vector3;
     yawRad: number;
     team: TeamSide;
+    visualRig?: TacticalOperatorRig | null;
     hitZone: HitZone;
     impulseDir: Vector3;
   }) => void;
@@ -380,6 +381,7 @@ export class P2pNetSync {
         footPosition: rem.footPos.clone(),
         yawRad: rem.yawRad,
         team: rem.team,
+        visualRig: rem.rig,
         hitZone: params.zone,
         impulseDir: params.impulseDir.clone(),
       });
@@ -947,6 +949,7 @@ export class P2pNetSync {
               footPosition: rem.footPos.clone(),
               yawRad: rem.yawRad,
               team: rem.team,
+              visualRig: rem.rig,
               hitZone: packet.zone,
               impulseDir: impDir,
             });
@@ -1219,6 +1222,7 @@ export class P2pNetSync {
               footPosition: rem.footPos.clone(),
               yawRad: rem.yawRad,
               team: rem.team,
+              visualRig: rem.rig,
               hitZone: bestRes.zone,
               impulseDir: new Vector3(packet.dir[0], packet.dir[1], packet.dir[2]),
             });
@@ -1358,6 +1362,7 @@ export class P2pNetSync {
           footPosition: rem.footPos.clone(),
           yawRad: rem.yawRad,
           team: rem.team,
+          visualRig: rem.rig,
           hitZone: 'torso',
           impulseDir: splash.dir,
         });

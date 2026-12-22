@@ -101,11 +101,12 @@ export class FpsController {
   public readonly viewmodelCamera: FreeCamera;
   public readonly characterController: PhysicsCharacterController;
 
-  private readonly scene: Scene;
-  private readonly canvas: HTMLCanvasElement;
+  public readonly scene: Scene;
+  public readonly canvas: HTMLCanvasElement;
   private settings: PlayerSettings;
   private speedRating: 1 | 2 | 3 = 2;
   private externalSpeedMultiplier = 1.0;
+  private sprintSuppressedSec = 0;
 
   private yawRad = 0;
   private pitchRad = 0;
@@ -134,6 +135,9 @@ export class FpsController {
   private landingDip = 0;
   private wasGrounded = true;
   private walkPhase = 0;
+  private swayAccumX = 0;
+  private swayAccumY = 0;
+  private readonly swayOut = { x: 0, y: 0 };
 
   // Vault state
   private vaultZones: VaultZone[] = [];
@@ -187,6 +191,7 @@ export class FpsController {
   public onFootstep?: (volume: number, position: Vector3) => void;
   public onVaultStart?: () => void;
   public onRappelStateChange?: (rappelling: boolean, inverted: boolean) => void;
+  public onPointerLockChanged?: (locked: boolean) => void;
 
   constructor(
     scene: Scene,
@@ -374,6 +379,18 @@ export class FpsController {
     this.updateCameraTransform(0.016);
   }
 
+  public suppressSprintForFire(durationSec = 0.28): void {
+    this.sprintSuppressedSec = Math.max(this.sprintSuppressedSec, durationSec);
+  }
+
+  public consumeLookSway(): { x: number; y: number } {
+    this.swayOut.x = this.swayAccumX;
+    this.swayOut.y = this.swayAccumY;
+    this.swayAccumX = 0;
+    this.swayAccumY = 0;
+    return this.swayOut;
+  }
+
   /** Programmatic look delta (raw pixels) for testing and mouse input parity. */
   public applyRawLookDelta(dx: number, dy: number): void {
     const aspect = this.getViewportAspect();
@@ -398,6 +415,8 @@ export class FpsController {
     this.yawRad += dYaw;
     this.pitchRad = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitchRad + dPitch));
     this.lastPlayerPitchDeltaDeg += (dPitch * 180) / Math.PI;
+    this.swayAccumX = Math.max(-0.022, Math.min(0.022, this.swayAccumX - dx * 0.00018));
+    this.swayAccumY = Math.max(-0.016, Math.min(0.016, this.swayAccumY + dy * 0.00014));
   }
 
   public setLookAngles(yawRad: number, pitchRad: number): void {
@@ -506,6 +525,7 @@ export class FpsController {
     if (!this.pointerLocked) {
       this.keys.clear();
     }
+    this.onPointerLockChanged?.(this.pointerLocked);
   }
 
   private handleMouseMove(e: MouseEvent): void {
@@ -836,8 +856,12 @@ export class FpsController {
       this.tmpMove.scaleInPlace(1 / Math.sqrt(lenSq));
     }
 
+    if (this.sprintSuppressedSec > 0) {
+      this.sprintSuppressedSec = Math.max(0, this.sprintSuppressedSec - dt);
+    }
     const speeds = SPEED_TABLE[this.speedRating];
     const wantsSprint =
+      this.sprintSuppressedSec <= 0 &&
       this.keys.has(kb.sprint) &&
       moveFwd > 0 &&
       !this.adsActive &&

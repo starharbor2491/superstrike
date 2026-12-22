@@ -70,6 +70,7 @@ export class TacticalNavMeshManager {
   private softWalls: SoftWallPanel[] = [];
   private barricades: DoorBarricade[] = [];
   private hatches: CeilingHatch[] = [];
+  private tileCacheDirty = false;
   private disposed = false;
 
   /**
@@ -169,30 +170,33 @@ export class TacticalNavMeshManager {
 
   private registerInitialDestructibleObstacles(): void {
     this.bindings.clear();
+    this.tileCacheDirty = false;
     if (!this.plugin) return;
+
+    const toAdd: Array<{
+      id: string;
+      kind: 'soft_wall' | 'barricade';
+      center: Vector3;
+      halfExtents: Vector3;
+      yawRad: number;
+      shouldBlock: boolean;
+    }> = [];
 
     for (const sw of this.softWalls) {
       const pos = sw.root.position.clone();
-      // Center obstacle vertically along the soft wall height (root is at base of wall)
       const center = new Vector3(pos.x, pos.y + sw.height * 0.5, pos.z);
       const halfExtents = new Vector3(
         sw.width * 0.5 + 0.08,
         sw.height * 0.5,
         sw.thickness * 0.5 + 0.22,
       );
-      const yawRad = sw.yawRad;
-      const shouldBlock = !sw.hasWalkableBreach();
-      const obstacle = shouldBlock
-        ? this.plugin.addBoxObstacle(center, halfExtents, yawRad, false)
-        : null;
-      this.bindings.set(sw.id, {
+      toAdd.push({
         id: sw.id,
         kind: 'soft_wall',
-        position: center,
+        center,
         halfExtents,
-        yawRad,
-        blocked: shouldBlock && obstacle !== null,
-        obstacle,
+        yawRad: sw.yawRad,
+        shouldBlock: !sw.hasWalkableBreach(),
       });
     }
 
@@ -204,26 +208,40 @@ export class TacticalNavMeshManager {
         bar.height * 0.5,
         0.24,
       );
-      const yawRad = bar.yawRad;
-      const shouldBlock = !bar.isVaultable() && !bar.isCollapsed();
-      const obstacle = shouldBlock
-        ? this.plugin.addBoxObstacle(center, halfExtents, yawRad, false)
-        : null;
-      this.bindings.set(bar.id, {
+      toAdd.push({
         id: bar.id,
         kind: 'barricade',
-        position: center,
+        center,
         halfExtents,
-        yawRad,
-        blocked: shouldBlock && obstacle !== null,
+        yawRad: bar.yawRad,
+        shouldBlock: !bar.isVaultable() && !bar.isCollapsed(),
+      });
+    }
+
+    // Batch all initial obstacles into ONE single TileCache flush (instead of 26 blocking flushes!)
+    const lastBlockingIdx = toAdd.reduce((acc, item, idx) => (item.shouldBlock ? idx : acc), -1);
+    for (let i = 0; i < toAdd.length; i++) {
+      const item = toAdd[i];
+      const doNotWait = i < lastBlockingIdx;
+      const obstacle = item.shouldBlock
+        ? this.plugin.addBoxObstacle(item.center, item.halfExtents, item.yawRad, doNotWait)
+        : null;
+      this.bindings.set(item.id, {
+        id: item.id,
+        kind: item.kind,
+        position: item.center,
+        halfExtents: item.halfExtents,
+        yawRad: item.yawRad,
+        blocked: item.shouldBlock && obstacle !== null,
         obstacle,
       });
     }
   }
 
-  /** Zero-cost O(N) check for whether any soft wall or barricade transitioned since last sync. */
+  /** Zero-cost O(N) check for whether any soft wall/barricade transitioned or incremental TileCache tiles remain. */
   public hasPendingDestructibleSync(): boolean {
     if (!this.plugin || !this.ready) return false;
+    if (this.tileCacheDirty) return true;
     for (const sw of this.softWalls) {
       const b = this.bindings.get(sw.id);
       if (b && !sw.hasWalkableBreach() !== b.blocked) return true;
@@ -236,9 +254,64 @@ export class TacticalNavMeshManager {
   }
 
   /**
-   * Synchronizes dynamic TileCache box obstacles with live soft-wall breaches & barricade breaks.
-   * Zero-cost O(N) check when no wall/barricade state changed; batches all obstacle edits into a
-   * single TileCache rebuild (`WaitForFullTileCacheUpdate` runs at most once per call!).
+   * Non-blocking per-frame TileCache synchronization: queues any changed destructible obstacles
+   * without stalling (`doNotWaitForCacheUpdate = true`), then steps at most ONE dirty Detour tile
+   * (~1.5 ms) per frame until `upToDate === true` — eliminating 10–18 ms breach frame spikes!
+   */
+  public syncDestructiblesIncremental(): number {
+    if (!this.plugin || !this.ready) return 0;
+
+    let changed = 0;
+    for (const sw of this.softWalls) {
+      const b = this.bindings.get(sw.id);
+      if (!b) continue;
+      const shouldBlock = !sw.hasWalkableBreach();
+      if (shouldBlock !== b.blocked) {
+        if (!shouldBlock && b.obstacle) {
+          this.plugin.removeObstacle(b.obstacle, true);
+          b.obstacle = null;
+          b.blocked = false;
+          changed += 1;
+        } else if (shouldBlock && !b.obstacle) {
+          const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, true);
+          b.obstacle = obs;
+          b.blocked = obs !== null;
+          changed += 1;
+        }
+      }
+    }
+    for (const bar of this.barricades) {
+      const b = this.bindings.get(bar.id);
+      if (!b) continue;
+      const shouldBlock = !bar.isVaultable() && !bar.isCollapsed();
+      if (shouldBlock !== b.blocked) {
+        if (!shouldBlock && b.obstacle) {
+          this.plugin.removeObstacle(b.obstacle, true);
+          b.obstacle = null;
+          b.blocked = false;
+          changed += 1;
+        } else if (shouldBlock && !b.obstacle) {
+          const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, true);
+          b.obstacle = obs;
+          b.blocked = obs !== null;
+          changed += 1;
+        }
+      }
+    }
+
+    if (changed > 0) {
+      this.tileCacheDirty = true;
+    }
+    if (this.tileCacheDirty && this.plugin.tileCache && this.plugin.navMesh) {
+      const res = this.plugin.tileCache.update(this.plugin.navMesh);
+      this.tileCacheDirty = !res.upToDate;
+    }
+    return changed;
+  }
+
+  /**
+   * Synchronizes dynamic TileCache box obstacles with live soft-wall breaches & barricade breaks
+   * and flushes the TileCache completely (for round resets, deterministic path queries, and tests).
    */
   public syncDestructibles(): number {
     if (!this.plugin || !this.ready) return 0;
@@ -261,8 +334,6 @@ export class TacticalNavMeshManager {
       }
     }
 
-    if (ops.length === 0) return 0;
-
     let changed = 0;
     for (let i = 0; i < ops.length; i++) {
       const { binding: b, shouldBlock } = ops[i];
@@ -278,6 +349,17 @@ export class TacticalNavMeshManager {
         b.blocked = obs !== null;
         changed += 1;
       }
+    }
+
+    if (this.tileCacheDirty && this.plugin.tileCache && this.plugin.navMesh) {
+      let upToDate = false;
+      while (!upToDate) {
+        const res = this.plugin.tileCache.update(this.plugin.navMesh);
+        upToDate = res.upToDate;
+      }
+      this.tileCacheDirty = false;
+    } else if (changed > 0) {
+      this.tileCacheDirty = false;
     }
 
     return changed;

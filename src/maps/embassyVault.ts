@@ -27,7 +27,7 @@ export function buildEmbassyVaultMap(
   const walnutMat = b.makeMaterial('walnut', 'wood_plank', '#5e3d28', '#3c2516', 0.64, 0.05, 3);
   const carpetMat = b.makeMaterial('carpet', 'carpet', '#2b3e52', '#1d2b3a', 0.92, 0.0, 5);
   const vaultSteelMat = b.makeMaterial('vault_steel', 'cinderblock', '#4d545e', '#2f343c', 0.74, 0.34, 3);
-  const darkMetalMat = b.makeMaterial('dark_metal', 'metal_trim', '#222730', '#14181e', 0.64, 0.42, 2);
+  const darkMetalMat = b.makeMaterial('dark_metal', 'metal_trim', '#222730', '#14181e', 0.64, 0.42, 2, true);
   const goldTrimMat = b.makeFlatMaterial('gold_trim', [0.76, 0.61, 0.26], 0.54, 0.52);
   const waterMat = b.makeFlatMaterial('fountain_water', [0.18, 0.46, 0.62], 0.24, 0.14);
   const hedgeMat = b.makeMaterial('hedge', 'grass', '#2d4b2a', '#1b3119', 0.90, 0.0, 4, true);
@@ -44,25 +44,34 @@ export function buildEmbassyVaultMap(
   b.addSolid('plaza_w', -27, -0.30, -10.0, -13.0, 0.0, 10.0, plazaMat, 'concrete');
   b.addSolid('plaza_e', 13.0, -0.30, -10.0, 27, 0.0, 10.0, plazaMat, 'concrete');
 
-  // Granite perimeter boundary walls
+  // Granite perimeter boundary walls with carved stone coping & diplomatic streetlamp bollards
   b.addSolid('perim_n', -27, 0, -24.3, 27, 2.8, -24.0, limestoneMat);
   b.addSolid('perim_s', -27, 0, 24.0, 27, 2.8, 24.3, limestoneMat);
   b.addSolid('perim_w', -27.3, 0, -24.0, -27.0, 2.8, 24.0, limestoneMat);
   b.addSolid('perim_e', 27.0, 0, -24.0, 27.3, 2.8, 24.0, limestoneMat);
+  b.addDeco('perim_cap_w', -27.42, 2.8, -24.0, -26.88, 2.96, 24.0, goldTrimMat);
+  b.addDeco('perim_cap_e', 26.88, 2.8, -24.0, 27.42, 2.96, 24.0, goldTrimMat);
 
-  // Anti-spawn-peek cover at South Fountain Spawn (0, 0, +20.8): Sculpted Neoclassical Monument Fountain with caustic water & tiered pedestals!
-  b.addNeoclassicalFountainMonument('ev_fountain_monument', 0.0, 0.0, 17.5, limestoneMat, goldTrimMat, waterMat);
+  // Anti-spawn-peek cover at South Fountain Spawn (0, 0, 22.8): Open Blender-sculpted European Octagonal Marble & Bronze Fountain
+  // centered at Z = 16.4 so its carved central pedestal & bowls block 100% of 1F South atrium doors while exposing the ENTIRE grand 2-story Embassy portico!
+  b.addNeoclassicalFountainMonument('ev_fountain_monument', 0.0, 0.0, 16.4, limestoneMat, goldTrimMat, waterMat);
   // Anti-spawn-peek cover at East Security Gate Spawn (+22.5, 0, 0): Armored Security Checkpoint
   b.addSolid('east_sec_booth', 18.6, 0.0, -7.2, 20.0, 3.60, 7.2, limestoneMat);
   b.addDeco('east_sec_roof', 18.2, 3.60, -7.5, 20.4, 3.86, 7.5, darkMetalMat);
   // Anti-spawn-peek cover at West Courtyard Plaza Spawn (-22.5, 0, 0): Marble Colonnade Screen
   b.addSolid('west_colon_screen', -20.0, 0.0, -7.2, -18.6, 3.60, 7.2, limestoneMat);
 
-  // Sculpted Limestone & Brass Diplomatic Boxwood Planters + Ceremonial Flagpoles + Approach Jersey Barriers
-  b.addBoxwoodPlanter('ev_plaza_planter_w', -6.8, 0.0, 12.6, -4.6, 13.5, limestoneMat, goldTrimMat, hedgeMat);
-  b.addBoxwoodPlanter('ev_plaza_planter_e', 4.6, 0.0, 12.6, 6.8, 13.5, limestoneMat, goldTrimMat, hedgeMat);
+  // Sculpted Limestone & Brass Diplomatic Boxwood Planters + Ceremonial Flagpoles + Security Bollards
+  b.addBoxwoodPlanter('ev_plaza_planter_w', -6.8, 0.0, 11.4, -4.6, 12.3, limestoneMat, goldTrimMat, hedgeMat);
+  b.addBoxwoodPlanter('ev_plaza_planter_e', 4.6, 0.0, 11.4, 6.8, 12.3, limestoneMat, goldTrimMat, hedgeMat);
   b.addBoxwoodPlanter('ev_plaza_planter_fw', -12.2, 0.0, 11.4, -10.2, 12.3, limestoneMat, goldTrimMat, hedgeMat);
   b.addBoxwoodPlanter('ev_plaza_planter_fe', 10.2, 0.0, 11.4, 12.2, 12.3, limestoneMat, goldTrimMat, hedgeMat);
+  b.addBoxwoodPlanter('ev_plaza_approach_sw', -14.2, 0.0, 15.4, -10.4, 16.8, limestoneMat, goldTrimMat, hedgeMat);
+  b.addBoxwoodPlanter('ev_plaza_approach_se', 10.4, 0.0, 15.4, 14.2, 16.8, limestoneMat, goldTrimMat, hedgeMat);
+  for (const bx of [-9.4, -8.4, 8.4, 9.4]) {
+    b.addDeco(`ev_bollard_${bx}`, bx - 0.14, 0.0, 16.26, bx + 0.14, 0.92, 16.54, darkMetalMat);
+    b.addDeco(`ev_bollard_cap_${bx}`, bx - 0.16, 0.92, 16.24, bx + 0.16, 0.98, 16.56, goldTrimMat);
+  }
   for (const fx of [-11.6, 11.6]) {
     b.addDeco(`ev_flag_base_${fx}`, fx - 0.35, 0.0, 13.05, fx + 0.35, 0.42, 13.75, limestoneMat);
     b.addDeco(`ev_flag_pole_${fx}`, fx - 0.04, 0.42, 13.36, fx + 0.04, 5.8, 13.44, darkMetalMat);
@@ -475,28 +484,36 @@ export function buildEmbassyVaultMap(
   addBalustradeRun('atrium_rail_en', 4.64, -6.20, 4.80, -4.29, false);
   addBalustradeRun('atrium_rail_es', 4.64, -0.71, 4.80, 7.60, false);
 
+  // Matching limestone, gold-trim & walnut executive knee-walls (Y = 3.20..3.90) beneath both 2F glass overlooks
+  b.addSolid('ev_2f_consul_knee', -4.80, 3.20, -4.29, -4.64, 3.78, -0.71, limestoneMat, 'concrete');
+  b.addDeco('ev_2f_consul_knee_trim', -4.81, 3.78, -4.30, -4.63, 3.83, -0.70, goldTrimMat);
+  b.addDeco('ev_2f_consul_knee_sill', -4.83, 3.83, -4.30, -4.61, 3.90, -0.70, walnutMat);
   b.addGlassPartition({
     id: 'ev_glass_2f_consul_atrium',
-    position: new Vector3(-4.72, 4.68, -2.5),
+    position: new Vector3(-4.72, 5.04, -2.5),
     yawRad: Math.PI * 0.5,
     width: 3.4,
-    height: 2.86,
+    height: 2.24,
     roomA: 'ev_2f_consul',
     roomB: 'ev_2f_atrium_balc',
     frameMat: darkMetalMat,
-    floorY: 3.20,
+    floorY: 3.90,
     ceilingY: 6.20,
   });
+
+  b.addSolid('ev_2f_meeting_knee', 4.64, 3.20, -4.29, 4.80, 3.78, -0.71, limestoneMat, 'concrete');
+  b.addDeco('ev_2f_meeting_knee_trim', 4.63, 3.78, -4.30, 4.81, 3.83, -0.70, goldTrimMat);
+  b.addDeco('ev_2f_meeting_knee_sill', 4.61, 3.83, -4.30, 4.83, 3.90, -0.70, walnutMat);
   b.addGlassPartition({
     id: 'ev_glass_2f_meeting_atrium',
-    position: new Vector3(4.72, 4.68, -2.5),
+    position: new Vector3(4.72, 5.04, -2.5),
     yawRad: Math.PI * 0.5,
     width: 3.4,
-    height: 2.86,
+    height: 2.24,
     roomA: 'ev_2f_meeting',
     roomB: 'ev_2f_atrium_balc',
     frameMat: darkMetalMat,
-    floorY: 3.20,
+    floorY: 3.90,
     ceilingY: 6.20,
   });
 
@@ -717,9 +734,9 @@ export function buildEmbassyVaultMap(
 
   // Spawns, Bomb Site Pairs, Dummies & 20 Named Compass Callouts
   b.attackerSpawns.push(
-    { id: 'ev_spawn_south', label: 'SOUTH FOUNTAIN', team: 'attacker', position: new Vector3(0.0, 0.02, 20.8), yawRad: 0 },
-    { id: 'ev_spawn_east', label: 'EAST SECURITY GATE', team: 'attacker', position: new Vector3(22.5, 0.02, 0.0), yawRad: Math.PI * 0.5 },
-    { id: 'ev_spawn_west', label: 'WEST PLAZA', team: 'attacker', position: new Vector3(-22.5, 0.02, 0.0), yawRad: -Math.PI * 0.5 },
+    { id: 'ev_spawn_south', label: 'SOUTH FOUNTAIN', team: 'attacker', position: new Vector3(0.0, 0.02, 22.8), yawRad: -0.06 },
+    { id: 'ev_spawn_east', label: 'EAST SECURITY GATE', team: 'attacker', position: new Vector3(22.8, 0.02, 0.0), yawRad: Math.PI * 0.5 - 0.62 },
+    { id: 'ev_spawn_west', label: 'WEST PLAZA', team: 'attacker', position: new Vector3(-22.8, 0.02, 0.0), yawRad: -Math.PI * 0.5 + 0.62 },
   );
   b.droneSpawns.push(
     { pos: new Vector3(-8.8, 0.14, 11.6), yawRad: 0 },

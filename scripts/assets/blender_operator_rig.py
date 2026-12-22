@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import sys
 from mathutils import Euler, Matrix, Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -452,26 +453,27 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
             set_pose_rot(a, f"{side}HandThumb2", 42, 0, 0, f)
 
     def apply_rifle_guard_arms(a, f, ready_lift=0.0):
-        # Straight-forward right-shoulder CQB carbine hold:
-        # RightHand tucked cleanly at right shoulder-chest pocket (x~+0.12, y~0.24, z~1.27),
-        # LeftHand extended straight FORWARD along the shooting axis (x~+0.06, y~0.44, z~1.27)
-        # so the 3P rifle aims forward downrange with ZERO sideways chest-clipping!
-        lift = min(6.0, ready_lift * 0.40)
-        set_pose_rot(a, "RightShoulder", 0, 0, -4, f)
-        set_pose_rot(a, "LeftShoulder", 4, 8, 12, f)
-        set_pose_rot(a, "RightArm", 22 + lift * 0.6, -14, -24 - lift * 0.3, f)
-        set_pose_rot(a, "RightForeArm", 10, 6, -86, f)
-        set_pose_rot(a, "LeftArm", 8 + lift * 0.4, 14, 72 + lift * 0.2, f)
-        set_pose_rot(a, "LeftForeArm", 6, -12, 18, f)
+        # Blender-solved authentic right-handed bladed CQB carbine hold:
+        # With left shoulder bladed forward (Spine -6, Spine1 -6, Spine2 -16),
+        # RightHand seats cleanly at right chest/shoulder pocket (x=+0.084, y=+0.252, z=+1.314)
+        # and LeftHand extends 20.7cm straight ahead on the handguard (x=+0.038, y=+0.453, z=+1.331, 97% forward)
+        # with zero crossed arms and clear plate-carrier clearance!
+        lift = max(-4.0, min(5.0, ready_lift * 0.35))
+        set_pose_rot(a, "RightShoulder", 0.5, 0.0, -0.5, f)
+        set_pose_rot(a, "LeftShoulder", 0.5, -0.5, 4.0, f)
+        set_pose_rot(a, "RightArm", 45.0 + lift * 0.4, 30.0, -45.5 - lift * 0.2, f)
+        set_pose_rot(a, "RightForeArm", 40.0, -3.0, -16.5, f)
+        set_pose_rot(a, "LeftArm", 30.0 + lift * 0.35, -70.5, 55.0, f)
+        set_pose_rot(a, "LeftForeArm", -5.5, -41.0, -5.0, f)
         curl_gripping_fingers(a, f)
 
     def clip_idle(a):
         for f, breath in [(1, 0.0), (16, 1.0), (31, 0.0)]:
             set_pose_loc(a, "Hips", 0, -1.0, 0, f)
-            set_pose_rot(a, "Spine", 4 + breath * 1.2, 0, 0, f)
-            set_pose_rot(a, "Spine1", 3 + breath * 1.0, 0, 0, f)
-            set_pose_rot(a, "Spine2", 2 + breath * 0.8, 6, 0, f)
-            set_pose_rot(a, "Head", -6 - breath * 1.0, -6, 0, f)
+            set_pose_rot(a, "Spine", 4 + breath * 0.8, -6, 0, f)
+            set_pose_rot(a, "Spine1", 2 + breath * 0.6, -6, 0, f)
+            set_pose_rot(a, "Spine2", 2 + breath * 0.5, -16, 0, f)
+            set_pose_rot(a, "Head", -6 - breath * 0.6, 28, 0, f)
             apply_rifle_guard_arms(a, f, ready_lift=0.0)
             set_pose_rot(a, "LeftUpLeg", 10, 0, -3, f)
             set_pose_rot(a, "LeftLeg", -12, 0, 0, f)
@@ -490,10 +492,11 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
         ]
         for f, lu, ll, ru, rl, bob in phases:
             set_pose_loc(a, "Hips", 0, bob, 0, f)
-            set_pose_rot(a, "Spine", 6, 0, 0, f)
-            set_pose_rot(a, "Spine2", 4, 6 - (lu * 0.14), 0, f)
-            set_pose_rot(a, "Head", -7, -6, 0, f)
-            apply_rifle_guard_arms(a, f, ready_lift=2.0)
+            set_pose_rot(a, "Spine", 5, -6, 0, f)
+            set_pose_rot(a, "Spine1", 2, -6, 0, f)
+            set_pose_rot(a, "Spine2", 3, -16 - (lu * 0.08), 0, f)
+            set_pose_rot(a, "Head", -6, 28 + (lu * 0.08), 0, f)
+            apply_rifle_guard_arms(a, f, ready_lift=1.5)
             set_pose_rot(a, "LeftUpLeg", lu, 0, -2, f)
             set_pose_rot(a, "LeftLeg", ll, 0, 0, f)
             set_pose_rot(a, "RightUpLeg", ru, 0, 2, f)
@@ -509,9 +512,10 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
         ]
         for f, lu, ll, ru, rl, bob in phases:
             set_pose_loc(a, "Hips", 0, bob, 0, f)
-            set_pose_rot(a, "Spine", 14, 0, 0, f)
-            set_pose_rot(a, "Spine2", 8, -(lu * 0.18), 0, f)
-            set_pose_rot(a, "Head", -16, 0, 0, f)
+            set_pose_rot(a, "Spine", 12, -5, 0, f)
+            set_pose_rot(a, "Spine1", 3, -5, 0, f)
+            set_pose_rot(a, "Spine2", 5, -14 - (lu * 0.12), 0, f)
+            set_pose_rot(a, "Head", -14, 24 + (lu * 0.12), 0, f)
             apply_rifle_guard_arms(a, f, ready_lift=-2.0)
             set_pose_rot(a, "LeftUpLeg", lu, 0, -2, f)
             set_pose_rot(a, "LeftLeg", ll, 0, 0, f)
@@ -521,11 +525,11 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
     def clip_crouch(a):
         for f, br in [(1, 0.0), (16, 1.0), (31, 0.0)]:
             set_pose_loc(a, "Hips", 0, -20.0, 0, f)
-            set_pose_rot(a, "Spine", 18 + br, 0, 0, f)
-            set_pose_rot(a, "Spine1", 8, 0, 0, f)
-            set_pose_rot(a, "Spine2", 4, 6, 0, f)
-            set_pose_rot(a, "Head", -24, -6, 0, f)
-            apply_rifle_guard_arms(a, f, ready_lift=4.0)
+            set_pose_rot(a, "Spine", 16 + br * 0.6, -6, 0, f)
+            set_pose_rot(a, "Spine1", 6, -6, 0, f)
+            set_pose_rot(a, "Spine2", 4, -16, 0, f)
+            set_pose_rot(a, "Head", -20, 28, 0, f)
+            apply_rifle_guard_arms(a, f, ready_lift=2.5)
             set_pose_rot(a, "LeftUpLeg", 62, 0, -5, f)
             set_pose_rot(a, "LeftLeg", -84, 0, 0, f)
             set_pose_rot(a, "LeftFoot", 22, 0, 0, f)
@@ -534,12 +538,13 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
             set_pose_rot(a, "RightFoot", 22, 0, 0, f)
 
     def clip_ads(a):
-        for f, br in [(1, 0.0), (16, 0.6), (31, 0.0)]:
-            set_pose_loc(a, "Hips", 0, -1.8, 0, f)
-            set_pose_rot(a, "Spine", 7, 0, 0, f)
-            set_pose_rot(a, "Spine2", 4 + br * 0.5, 10, 0, f)
-            set_pose_rot(a, "Head", -9, -10, -2, f)
-            apply_rifle_guard_arms(a, f, ready_lift=10.0)
+        for f, br in [(1, 0.0), (16, 0.5), (31, 0.0)]:
+            set_pose_loc(a, "Hips", 0, -1.5, 0, f)
+            set_pose_rot(a, "Spine", 4, -6, 0, f)
+            set_pose_rot(a, "Spine1", 2, -6, 0, f)
+            set_pose_rot(a, "Spine2", 2 + br * 0.4, -16, 0, f)
+            set_pose_rot(a, "Head", -6, 28, -2, f)
+            apply_rifle_guard_arms(a, f, ready_lift=2.0)
             set_pose_rot(a, "LeftUpLeg", 14, 0, -4, f)
             set_pose_rot(a, "LeftLeg", -18, 0, 0, f)
             set_pose_rot(a, "LeftFoot", 4, 0, 0, f)
@@ -548,20 +553,38 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
             set_pose_rot(a, "RightFoot", 16, 0, 0, f)
 
     def clip_lean_left(a):
+        # Clean athletic 10-degree upper-body peek (never a grotesque broken-spine hunch!)
         for f in [1, 16]:
-            set_pose_rot(a, "Spine", 6, 0, -10, f)
-            set_pose_rot(a, "Spine1", 4, 0, -10, f)
-            set_pose_rot(a, "Spine2", 4, 10, -8, f)
-            set_pose_rot(a, "Head", -8, -10, 10, f)
-            apply_rifle_guard_arms(a, f, ready_lift=8.0)
+            set_pose_rot(a, "Spine", 4, -6, -3, f)
+            set_pose_rot(a, "Spine1", 2, -6, -4, f)
+            set_pose_rot(a, "Spine2", 2, -16, -3, f)
+            set_pose_rot(a, "Head", -6, 28, 4, f)
+            apply_rifle_guard_arms(a, f, ready_lift=2.0)
 
     def clip_lean_right(a):
         for f in [1, 16]:
-            set_pose_rot(a, "Spine", 6, 0, 10, f)
-            set_pose_rot(a, "Spine1", 4, 0, 10, f)
-            set_pose_rot(a, "Spine2", 4, 10, 8, f)
-            set_pose_rot(a, "Head", -8, -10, -10, f)
-            apply_rifle_guard_arms(a, f, ready_lift=8.0)
+            set_pose_rot(a, "Spine", 4, -6, 3, f)
+            set_pose_rot(a, "Spine1", 2, -6, 4, f)
+            set_pose_rot(a, "Spine2", 2, -16, 3, f)
+            set_pose_rot(a, "Head", -6, 28, -4, f)
+            apply_rifle_guard_arms(a, f, ready_lift=2.0)
+
+    def clip_downed(a):
+        """Relaxed natural limp-collapse pose driven by the 9-body Havok ragdoll pelvis on elimination."""
+        for f in [1, 16]:
+            set_pose_loc(a, "Hips", 0, 0, 0, f)
+            set_pose_rot(a, "Spine", 0, 0, 0, f)
+            set_pose_rot(a, "Spine1", 2, 0, 0, f)
+            set_pose_rot(a, "Spine2", 2, 0, 0, f)
+            set_pose_rot(a, "Head", -8, 12, 8, f)
+            set_pose_rot(a, "RightArm", 14, -14, -8, f)
+            set_pose_rot(a, "RightForeArm", 16, 0, -14, f)
+            set_pose_rot(a, "LeftArm", 18, 12, 12, f)
+            set_pose_rot(a, "LeftForeArm", 20, 0, 18, f)
+            set_pose_rot(a, "LeftUpLeg", 14, 0, -7, f)
+            set_pose_rot(a, "LeftLeg", -24, 0, 0, f)
+            set_pose_rot(a, "RightUpLeg", 8, 0, 9, f)
+            set_pose_rot(a, "RightLeg", -16, 0, 0, f)
 
     make_clip("Tactical_Idle", 31, clip_idle)
     make_clip("Tactical_Walk", 29, clip_walk)
@@ -570,6 +593,7 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
     ads_act = make_clip("Tactical_ADS", 31, clip_ads)
     make_clip("Tactical_LeanLeft", 16, clip_lean_left)
     make_clip("Tactical_LeanRight", 16, clip_lean_right)
+    make_clip("Tactical_Downed", 16, clip_downed)
 
     # World-space anatomical, level-rifle, & ground-contact assertions in Blender before export!
     arm.animation_data.action = crouch_act
@@ -600,8 +624,8 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
     pitch_deg = math.degrees(math.atan2(dz_hands, max(0.01, dy_hands)))
     print(f"[POSE CHECK ADS]    chest=({a_chest.x:.2f},{a_chest.y:.2f},{a_chest.z:.2f}) rhand=({a_rhand.x:.2f},{a_rhand.y:.2f},{a_rhand.z:.2f}) lhand=({a_lhand.x:.2f},{a_lhand.y:.2f},{a_lhand.z:.2f}) riflePitch={pitch_deg:+.1f}deg")
     assert a_rhand.y > a_chest.y + 0.14, f"ADS RightHand clipping chest! rhand.y={a_rhand.y:.2f} chest.y={a_chest.y:.2f}"
-    assert dy_hands > 0.12, f"ADS LeftHand NOT extended ahead of RightHand! dy={dy_hands:.3f}"
-    assert abs(pitch_deg) <= 16.0, f"ADS rifle pitch tilted too steeply ({pitch_deg:+.1f} deg — chin pointing!) rhandZ={a_rhand.z:.3f} lhandZ={a_lhand.z:.3f}"
+    assert dy_hands > 0.18, f"ADS LeftHand NOT extended ahead of RightHand! dy={dy_hands:.3f}"
+    assert abs(pitch_deg) <= 12.0, f"ADS rifle pitch tilted too steeply ({pitch_deg:+.1f} deg — chin pointing!) rhandZ={a_rhand.z:.3f} lhandZ={a_lhand.z:.3f}"
     assert abs(a_rhand.x) < 0.28 and abs(a_lhand.x) < 0.28, f"Hands too wide! rx={a_rhand.x:.2f} lx={a_lhand.x:.2f}"
     assert a_rhand.z < a_head.z - 0.08 and a_lhand.z < a_head.z - 0.08, f"Hands raised too high! rz={a_rhand.z:.2f} lz={a_lhand.z:.2f} headZ={a_head.z:.2f}"
 
@@ -621,7 +645,28 @@ def build_tactical_animation_library(arm, body, foot_rest_z=0.105):
     print(f"[ANIM LIBRARY] Exported 7 unified tactical clips -> {anim_out}")
 
 
+def export_anims_from_edited():
+    """Re-authors `assets_edited/operators/tactical_anims.glb` from the canonical edited `op_attacker_base.glb`."""
+    clear_scene()
+    edited_src = os.path.join(EDITED_DIR, "operators", "op_attacker_base.glb")
+    if not os.path.exists(edited_src):
+        raise FileNotFoundError(f"Missing canonical edited operator rig: {edited_src}")
+    bpy.ops.import_scene.gltf(filepath=edited_src)
+    bpy.context.view_layer.update()
+
+    arm = next((o for o in bpy.context.scene.objects if o.type == "ARMATURE"), None)
+    body = next((o for o in bpy.context.scene.objects if o.type == "MESH"), None)
+    if not arm or not body:
+        raise RuntimeError(f"Expected armature and mesh in {edited_src}")
+    lfoot_p = arm.matrix_world @ arm.data.bones["LeftFoot"].head_local
+    build_tactical_animation_library(arm, body, foot_rest_z=lfoot_p.z)
+
+
 def main():
+    if "--anims-only" in sys.argv:
+        export_anims_from_edited()
+        return
+
     with open(CATALOG_PATH, "r", encoding="utf-8") as f:
         catalog = json.load(f)
     report = load_surgery_report()

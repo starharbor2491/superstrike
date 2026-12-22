@@ -27,13 +27,14 @@ export function buildSuburbanCompoundMap(
   const plasterMat = b.makeMaterial('plaster', 'plaster', '#c8c2b4', '#9e9788', 0.86, 0.02, 2);
   const creamTrimMat = b.makeFlatMaterial('cream_trim', [0.85, 0.83, 0.78], 0.76, 0.04);
   const woodFloorMat = b.makeMaterial('wood_floor', 'wood_plank', '#7f5b3d', '#543a25', 0.72, 0.05, 4);
-  const b1ConcreteMat = b.makeMaterial('b1_conc', 'cinderblock', '#6c727a', '#4a4f56', 0.88, 0.04, 3);
+  const b1ConcreteMat = b.makeMaterial('b1_conc', 'cinderblock', '#6c727a', '#4a4f56', 0.88, 0.04, 3, true);
   const slabMat = b.makeMaterial('slab', 'concrete', '#555b63', '#3d424a', 0.84, 0.06, 4);
   const shingleMat = b.makeMaterial('shingle', 'shingle', '#2c3139', '#1a1e24', 0.88, 0.04, 4, true);
-  const trimMat = b.makeMaterial('trim', 'metal_trim', '#252a32', '#171a20', 0.68, 0.34, 2);
+  const trimMat = b.makeMaterial('trim', 'metal_trim', '#252a32', '#171a20', 0.64, 0.38, 2, true);
   const hedgeMat = b.makeMaterial('hedge', 'grass', '#30492b', '#1e301b', 0.92, 0.0, 4, true);
-  const extGlassMat = b.makeFlatMaterial('ext_win_glass', [0.16, 0.24, 0.33], 0.34, 0.26);
-  const vanMat = b.makeFlatMaterial('van', [0.22, 0.27, 0.34], 0.42, 0.48, true);
+  const extGlassMat = b.makeFlatMaterial('ext_win_glass', [0.14, 0.22, 0.30], 0.28, 0.34);
+  const vanMat = b.makeMaterial('van', 'metal_trim', '#2f3845', '#1b212a', 0.50, 0.44, 3, true);
+  const roadPaintMat = b.makeFlatMaterial('road_paint', [0.84, 0.72, 0.34], 0.76, 0.04);
 
   b.addSkyBackdrop('#2e4c78', '#8aa9cc', '#c2d0de');
 
@@ -46,26 +47,58 @@ export function buildSuburbanCompoundMap(
   b.addSolid('yard_west', -26, -0.30, -10.0, -12.0, 0.0, 10.0, asphaltMat, 'concrete');
   b.addSolid('yard_east', 12.0, -0.30, -10.0, 26, 0.0, 10.0, grassMat, 'concrete');
 
-  // Perimeter security fence walls
+  // Concrete street sidewalk curb & painted dashed yellow street lane markings along North Street
+  b.addDeco('curb_north_main', -25.8, 0.0, -15.9, 25.8, 0.14, -15.4, slabMat);
+  for (let rx = -22; rx <= 22; rx += 5.5) {
+    b.addDeco(`road_dash_${rx}`, rx, 0.001, -20.6, rx + 2.8, 0.005, -20.42, roadPaintMat);
+  }
+  b.addDeco('road_edge_n', -25.5, 0.001, -23.1, 25.5, 0.005, -22.96, creamTrimMat);
+
+  // Perimeter security fence walls with stone coping cap
   b.addSolid('perim_n', -26, 0, -24.3, 26, 2.8, -24.0, b1ConcreteMat);
   b.addSolid('perim_s', -26, 0, 24.0, 26, 2.8, 24.3, b1ConcreteMat);
   b.addSolid('perim_w', -26.3, 0, -24.0, -26.0, 2.8, 24.0, b1ConcreteMat);
   b.addSolid('perim_e', 26.0, 0, -24.0, 26.3, 2.8, 24.0, b1ConcreteMat);
+  b.addDeco('perim_cap_n', -26.2, 2.8, -24.42, 26.2, 2.94, -23.88, slabMat);
+  b.addDeco('perim_cap_w', -26.42, 2.8, -24.0, -25.88, 2.94, 24.0, slabMat);
 
-  // Anti-spawn-peek cover at North Street Spawn (0, 0, -20.8): Armored Box Truck + Masonry Privacy Walls
-  b.addSolid('van_north_body', -6.8, 0.0, -18.8, 6.8, 3.55, -16.8, vanMat, 'thin_metal');
-  b.addDeco('van_north_cab', -6.2, 3.55, -18.5, 6.2, 3.85, -17.1, trimMat);
-  b.addSolid('planter_n_l', -12.0, 0.0, -19.2, -7.2, 3.15, -18.0, b1ConcreteMat);
-  b.addSolid('planter_n_r', 7.2, 0.0, -19.2, 12.0, 3.15, -18.0, b1ConcreteMat);
+  // Anti-spawn-peek cover at North Street Spawn (+5.8, 0, -22.2):
+  // Sculpted Blender PBR Lenco BearCat G3 Armored SWAT Truck parked diagonally at (+2.6, 0, -18.2),
+  // blocking 100% of 1F Foyer door & 2F Master window spawn-peeks while leaving the ENTIRE West-Center
+  // vista WIDE OPEN onto the 2-story Suburban Compound cedar residence, porch, pitched gable roof & pines!
+  b.addSwatBearCat('swat_bearcat_north', 2.6, 0.0, -18.2, -Math.PI * 0.5 + 0.22, 1.04);
 
-  // Anti-spawn-peek cover at South Yard Spawn (0, 0, +20.8): Tall Garden Hedge Wall + Concrete Gazebo Screen
-  b.addSolid('hedge_s_center', -7.6, 0.0, 17.2, 7.6, 3.55, 18.4, hedgeMat);
+  // Low residential stone curb walls (0.88m tall) topped with sculpted organic boxwood hedges framing the front yard
+  b.addVaultCover('yard_curb_n_w', -11.8, 0.0, -17.3, -3.4, 0.88, -16.6, b1ConcreteMat, 'z', 'concrete');
+  b.addDeco('yard_curb_n_w_cap', -11.92, 0.88, -17.40, -3.28, 0.98, -16.50, slabMat);
+  b.addOrganicHedgeRow('yard_hedge_n_w', -11.4, 0.96, -17.22, -3.8, 1.48, -16.68, hedgeMat, false);
+  for (const px of [-11.8, -7.6, -3.4]) {
+    b.addDeco(`yard_pier_n_w_${px}`, px - 0.28, 0.0, -17.45, px + 0.28, 1.18, -16.45, b1ConcreteMat);
+    b.addDeco(`yard_pcap_n_w_${px}`, px - 0.34, 1.18, -17.50, px + 0.34, 1.28, -16.40, slabMat);
+  }
+  b.addVaultCover('yard_curb_n_e', 7.2, 0.0, -17.3, 12.2, 0.88, -16.6, b1ConcreteMat, 'z', 'concrete');
+  b.addDeco('yard_curb_n_e_cap', 7.08, 0.88, -17.40, 12.32, 0.98, -16.50, slabMat);
+  b.addOrganicHedgeRow('yard_hedge_n_e', 7.6, 0.96, -17.22, 11.8, 1.48, -16.68, hedgeMat, false);
+  for (const px of [7.2, 12.2]) {
+    b.addDeco(`yard_pier_n_e_${px}`, px - 0.28, 0.0, -17.45, px + 0.28, 1.18, -16.45, b1ConcreteMat);
+    b.addDeco(`yard_pcap_n_e_${px}`, px - 0.34, 1.18, -17.50, px + 0.34, 1.28, -16.40, slabMat);
+  }
+  // Tactical evergreen pines seated cleanly in raised sidewalk tree planters (never bare asphalt!)
+  b.addSolid('tree_bed_nw', -20.2, 0.0, -22.4, -17.0, 0.24, -19.2, b1ConcreteMat);
+  b.addDeco('tree_bed_nw_soil', -19.95, 0.24, -22.15, -17.25, 0.28, -19.45, grassMat);
+  b.addAlpinePineTree('sc_tree_street_nw', -18.6, 0.26, -20.8, 6.6, cedarMat, hedgeMat);
+  b.addSolid('tree_bed_ne', 16.6, 0.0, -22.4, 19.8, 0.24, -19.2, b1ConcreteMat);
+  b.addDeco('tree_bed_ne_soil', 16.85, 0.24, -22.15, 19.55, 0.28, -19.45, grassMat);
+  b.addAlpinePineTree('sc_tree_street_ne', 18.2, 0.26, -20.8, 6.4, cedarMat, hedgeMat);
+
+  // Anti-spawn-peek cover at South Yard Spawn (0, 0, +20.8): Tall Organic Garden Hedge Wall + Concrete Gazebo Screen
+  b.addOrganicHedgeRow('hedge_s_center', -7.6, 0.0, 17.2, 7.6, 3.55, 18.4, hedgeMat, true);
   b.addSolid('gazebo_s_w', -12.5, 0.0, 16.0, -8.0, 3.15, 16.8, b1ConcreteMat);
   b.addSolid('gazebo_s_e', 8.0, 0.0, 16.0, 12.5, 3.15, 16.8, b1ConcreteMat);
 
-  // Anti-spawn-peek cover at West Driveway Spawn (-21.5, 0, 0): Garage Screening Wall + Tactical Planter
+  // Anti-spawn-peek cover at West Driveway Spawn (-21.5, 0, 0): Garage Screening Wall + Organic Tactical Hedge
   b.addSolid('screen_w_mid', -19.2, 0.0, -7.2, -18.0, 3.55, 7.2, b1ConcreteMat);
-  b.addSolid('hedge_w_n', -19.8, 0.0, -12.0, -18.6, 3.15, -7.6, hedgeMat);
+  b.addOrganicHedgeRow('hedge_w_n', -19.8, 0.0, -12.0, -18.6, 3.15, -7.6, hedgeMat, true);
 
   // Mid-yard tactical approach cover (Thin-Instanced edited Sketchfab Jersey Barriers with vault zones!)
   b.addEditedJerseyBarrier('jb_n1', new Vector3(-6.2, 0, -13.4), 0.12);
@@ -74,14 +107,14 @@ export function buildSuburbanCompoundMap(
   b.addEditedJerseyBarrier('jb_w1', new Vector3(-14.6, 0, -3.5), Math.PI * 0.5);
   b.addEditedJerseyBarrier('jb_e1', new Vector3(15.2, 0, -2.5), Math.PI * 0.5);
 
-  // Concrete front walkway, residential yard lawn edging, foundation shrubbery & framing evergreen trees
+  // Concrete front walkway, residential yard lawn edging, organic foundation shrubbery & framing evergreen trees
   b.addDeco('walkway_n', -1.45, 0.0, -16.6, 1.45, 0.04, -10.24, slabMat);
   b.addDeco('lawn_strip_nw', -12.6, 0.0, -12.2, -2.2, 0.03, -10.24, grassMat);
   b.addDeco('lawn_strip_ne', 2.2, 0.0, -12.2, 12.6, 0.03, -10.24, grassMat);
   // Keep North Drone Vent at X = -8.04 completely unobstructed!
-  b.addSolid('shrub_n_1', -6.8, 0.0, -11.0, -3.2, 0.72, -10.28, hedgeMat);
-  b.addSolid('shrub_n_2', 3.2, 0.0, -11.0, 9.6, 0.72, -10.28, hedgeMat);
-  b.addSolid('shrub_n_3', -11.8, 0.0, -11.0, -9.2, 0.68, -10.28, hedgeMat);
+  b.addOrganicHedgeRow('shrub_n_1', -6.8, 0.0, -11.0, -3.2, 0.78, -10.28, hedgeMat, true);
+  b.addOrganicHedgeRow('shrub_n_2', 3.2, 0.0, -11.0, 9.6, 0.78, -10.28, hedgeMat, true);
+  b.addOrganicHedgeRow('shrub_n_3', -11.8, 0.0, -11.0, -9.2, 0.74, -10.28, hedgeMat, true);
   b.addAlpinePineTree('sc_tree_nw', -16.8, 0.0, -13.8, 6.2, cedarMat, hedgeMat);
   b.addAlpinePineTree('sc_tree_ne', 16.8, 0.0, -13.8, 6.8, cedarMat, hedgeMat);
   b.addAlpinePineTree('sc_tree_sw', -17.2, 0.0, 14.5, 6.0, cedarMat, hedgeMat);
@@ -417,10 +450,8 @@ export function buildSuburbanCompoundMap(
   // Kitchen Island, Dining Table & Living Room Sofa (sculpted furniture — 0 extra draw calls!)
   b.addTacticalDeskOrTable('f1_kitchen_island', -9.4, 0, -3.0, -6.6, 0.96, -1.8, slabMat, woodFloorMat, 'z');
   b.addTacticalDeskOrTable('f1_dining_table', -8.2, 0, 4.4, -5.6, 0.82, 5.8, woodFloorMat, trimMat, 'z');
-  b.addVaultCover('f1_living_sofa', 6.98, 0, -3.18, 9.42, 0.56, -2.30, trimMat, 'z', 'furniture');
-  b.addDeco('f1_living_sofa_back', 6.98, 0.02, -2.28, 9.42, 1.04, -2.06, plasterMat);
-  b.addDeco('f1_living_sofa_arm_l', 6.74, 0.0, -3.22, 6.96, 0.76, -2.04, trimMat);
-  b.addDeco('f1_living_sofa_arm_r', 9.44, 0.0, -3.22, 9.66, 0.76, -2.04, trimMat);
+  // Sculpted Blender PBR 3-seater woven-fabric & walnut sofa (0 primitive greybox blocks, 1 draw call!)
+  b.addTacticalSofa('f1_living_sofa', 8.20, 0.0, -2.62, 0.0, 1.0);
 
   // Grand Central Staircase rising cleanly 1F (0.00) -> 2F (3.20) along X[-3.2..-1.0], Z[1.2..8.2] (+Z rise!)
   b.addStaircase({
@@ -763,9 +794,9 @@ export function buildSuburbanCompoundMap(
   // 9. BOMB SITE PAIRS, SPAWNS, DUMMIES, WAYPOINTS & 18 COMPASS CALLOUTS
   // =========================================================================
   b.attackerSpawns.push(
-    { id: 'sc_spawn_north', label: 'NORTH STREET', team: 'attacker', position: new Vector3(0.0, 0.02, -20.8), yawRad: Math.PI },
-    { id: 'sc_spawn_south', label: 'SOUTH YARD', team: 'attacker', position: new Vector3(0.0, 0.02, 20.8), yawRad: 0 },
-    { id: 'sc_spawn_west', label: 'WEST DRIVEWAY', team: 'attacker', position: new Vector3(-21.5, 0.02, 0.0), yawRad: -Math.PI * 0.5 },
+    { id: 'sc_spawn_north', label: 'NORTH STREET', team: 'attacker', position: new Vector3(5.8, 0.02, -22.2), yawRad: Math.PI - 0.70 },
+    { id: 'sc_spawn_south', label: 'SOUTH YARD', team: 'attacker', position: new Vector3(0.0, 0.02, 22.0), yawRad: 0.72 },
+    { id: 'sc_spawn_west', label: 'WEST DRIVEWAY', team: 'attacker', position: new Vector3(-22.2, 0.02, 0.0), yawRad: -Math.PI * 0.5 + 0.55 },
   );
   b.droneSpawns.push(
     { pos: new Vector3(-8.0, 0.14, -11.6), yawRad: Math.PI },
@@ -784,7 +815,7 @@ export function buildSuburbanCompoundMap(
       { id: 'sc_def_2f_2', label: '2F KIDS', team: 'defender', position: new Vector3(6.5, 3.22, -2.5), yawRad: Math.PI },
       { id: 'sc_def_2f_3', label: '2F LANDING', team: 'defender', position: new Vector3(2.2, 3.22, 4.8), yawRad: 0 },
       { id: 'sc_def_2f_4', label: '1F FOYER', team: 'defender', position: new Vector3(0.0, 0.02, -3.5), yawRad: 0 },
-      { id: 'sc_def_2f_5', label: '1F KITCHEN', team: 'defender', position: new Vector3(-7.0, 0.02, -2.5), yawRad: 0 },
+      { id: 'sc_def_2f_5', label: '1F KITCHEN', team: 'defender', position: new Vector3(-7.0, 0.02, -5.6), yawRad: 0 },
     ],
   });
   b.addSitePair({
@@ -797,8 +828,8 @@ export function buildSuburbanCompoundMap(
       { id: 'sc_def_b1_1', label: 'B1 LAUNDRY', team: 'defender', position: new Vector3(-6.2, -3.18, -2.4), yawRad: Math.PI },
       { id: 'sc_def_b1_2', label: 'B1 ARMORY', team: 'defender', position: new Vector3(6.2, -3.18, -2.4), yawRad: Math.PI },
       { id: 'sc_def_b1_3', label: 'B1 BOILER', team: 'defender', position: new Vector3(0.0, -3.18, 2.8), yawRad: 0 },
-      { id: 'sc_def_b1_4', label: '1F KITCHEN', team: 'defender', position: new Vector3(-7.0, 0.02, -3.5), yawRad: 0 },
-      { id: 'sc_def_b1_5', label: '1F LIVING', team: 'defender', position: new Vector3(7.0, 0.02, -3.5), yawRad: 0 },
+      { id: 'sc_def_b1_4', label: '1F KITCHEN', team: 'defender', position: new Vector3(-7.0, 0.02, -5.6), yawRad: 0 },
+      { id: 'sc_def_b1_5', label: '1F LIVING', team: 'defender', position: new Vector3(7.0, 0.02, -5.8), yawRad: 0 },
     ],
   });
 

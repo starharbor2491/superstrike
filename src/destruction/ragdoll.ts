@@ -17,6 +17,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 
 import { CollisionLayer } from '../engine/physics';
+import type { TacticalOperatorRig } from '../operators/operatorRig';
 import type { HitZone } from '../weapons/ballisticsMath';
 
 export interface RagdollSpawnOptions {
@@ -26,6 +27,8 @@ export interface RagdollSpawnOptions {
   yawRad: number;
   /** Team uniform palette matching op_attacker_base (SWAT Navy) or op_defender_base (FSB Olive). */
   team?: 'attacker' | 'defender';
+  /** Optional real textured 3P operator rig driven by Havok pelvis physics (suppresses primitive capsule visuals!). */
+  visualRig?: TacticalOperatorRig | null;
   /** Killing hit zone so impulse applies cleanly to the exact struck part (head/torso/limb). */
   hitZone: HitZone;
   /** World-space impulse direction (normalized). */
@@ -432,7 +435,12 @@ export function flushRagdollThinInstances(scene: Scene): void {
   }
 
   for (const rag of shared.instances) {
-    if (!rag.isActive() || !rag.isVisualVisible()) continue;
+    if (!rag.isActive()) continue;
+    if (rag.hasBoundVisualRig()) {
+      rag.syncBoundVisualRig();
+      continue;
+    }
+    if (!rag.isVisualVisible()) continue;
     const teamBatches = rag.team === 'defender' ? shared.batches.defender : shared.batches.attacker;
     for (let i = 0; i < rag.parts.length; i++) {
       const part = rag.parts[i];
@@ -467,7 +475,8 @@ export function prewarmRagdollResources(scene: Scene): void {
  * Poolable 9-body anatomically-constrained Havok physics humanoid ragdoll:
  * `pelvis`, `torso`, `head`, `armL`, `armR`, `thighL`, `shinL`, `thighR`, `shinR`
  * joined via 8 `Physics6DoFConstraint`s with real anatomical angular limits so corpses
- * collapse naturally in a sculpted tactical SWAT/FSB operator silhouette rendered via Thin Instances.
+ * collapse naturally while driving the victim's real textured Sketchfab `TacticalOperatorRig`
+ * (falling back to Thin-Instanced geometry only in rig-free headless/unit contexts).
  */
 export class HumanoidRagdoll {
   public id: string;
@@ -480,6 +489,7 @@ export class HumanoidRagdoll {
   private readonly scratchQuat = new Quaternion();
   private readonly scratchImp = new Vector3();
   private readonly scratchDiff = new Vector3();
+  private boundVisualRig: TacticalOperatorRig | null = null;
   private active = false;
   private visualVisible = true;
   private age = 0;
@@ -495,7 +505,7 @@ export class HumanoidRagdoll {
     shared.instances.add(this);
 
     const makePart = (spec: RagdollPartSpec): RagdollPart => {
-      // Invisible lightweight Havok physics transform proxy — visual rendering is batched via shared Thin Instances!
+      // Invisible lightweight Havok physics transform proxy — visual rendering drives bound TacticalOperatorRig!
       const m = MeshBuilder.CreateBox(`rag_slot${slotIndex}_${spec.name}`, { size: 1.0 }, scene);
       m.setEnabled(true);
       m.isVisible = false;
@@ -610,12 +620,35 @@ export class HumanoidRagdoll {
     return this.visualVisible;
   }
 
+  public hasBoundVisualRig(): boolean {
+    return this.boundVisualRig !== null;
+  }
+
+  private unbindVisualRig(): void {
+    const rig = this.boundVisualRig;
+    if (!rig) return;
+    this.boundVisualRig = null;
+    rig.exitRagdollVisualMode(false);
+  }
+
+  /** Synchronizes the bound textured Sketchfab operator rig to the Havok pelvis rigid body (zero-GC). */
+  public syncBoundVisualRig(): void {
+    if (!this.active || !this.boundVisualRig || !this.visualVisible) return;
+    const pelvis = this.parts[0];
+    if (!pelvis) return;
+    pelvis.mesh.computeWorldMatrix(true);
+    const quat = pelvis.mesh.rotationQuaternion ?? this.scratchQuat;
+    this.boundVisualRig.syncFromRagdollPelvis(pelvis.mesh.position, quat);
+  }
+
   /**
    * Teleports this pooled ragdoll directly into the eliminated operator's exact metric pose,
-   * wakes its 9 Havok bodies, and applies the killing-shot momentum in <0.3ms (zero allocations).
+   * wakes its 9 Havok bodies, binds the real textured operator rig if supplied, and applies
+   * the killing-shot momentum in <0.3ms (zero allocations).
    */
   public activate(opts: RagdollSpawnOptions): void {
     if (this.disposed) return;
+    this.unbindVisualRig();
     this.id = opts.id;
     this.team = opts.team === 'defender' ? 'defender' : 'attacker';
     this.age = 0;
@@ -676,11 +709,27 @@ export class HumanoidRagdoll {
       opts.impulseDir.z * opts.impulseStrength * 0.65,
     );
     torso.agg.body.applyImpulse(this.scratchImp, torso.mesh.position);
+
+    if (opts.visualRig) {
+      const rig = opts.visualRig;
+      this.boundVisualRig = rig;
+      rig.enterRagdollVisualMode(() => {
+        if (this.boundVisualRig === rig) {
+          this.boundVisualRig = null;
+          // Park Havok ragdoll immediately on external respawn/dispose so primitive fallback never flashes!
+          if (this.active && !this.disposed) {
+            this.deactivate();
+          }
+        }
+      });
+      this.syncBoundVisualRig();
+    }
   }
 
   /** Parks this pooled ragdoll inactive underground with zero Havok solver overhead. */
   public deactivate(): void {
     if (this.disposed) return;
+    this.unbindVisualRig();
     this.active = false;
     this.visualVisible = false;
     this.age = 0;
@@ -716,6 +765,13 @@ export class HumanoidRagdoll {
   public setMeshesVisible(visible: boolean): void {
     if (this.disposed || !this.active) return;
     this.visualVisible = visible;
+    if (this.boundVisualRig) {
+      this.boundVisualRig.setRagdollKillcamPose(!visible);
+      if (visible) {
+        this.syncBoundVisualRig();
+      }
+      return;
+    }
     flushRagdollThinInstances(this.scene);
   }
 
@@ -754,6 +810,7 @@ export class HumanoidRagdoll {
   public update(dt: number): void {
     if (!this.active) return;
     this.age += dt;
+    this.syncBoundVisualRig();
   }
 
   public getAge(): number {
@@ -762,6 +819,7 @@ export class HumanoidRagdoll {
 
   public dispose(): void {
     if (this.disposed) return;
+    this.unbindVisualRig();
     this.disposed = true;
     this.active = false;
     this.visualVisible = false;

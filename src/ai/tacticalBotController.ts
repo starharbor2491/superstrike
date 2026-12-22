@@ -129,6 +129,8 @@ export class TacticalBotController {
   public reloadTimerSec = 0;
   public stateHoldSec = 0;
   public strafePhase = 0;
+  public patrolWaypointIndex = 0;
+  public patrolHoldTimerSec = 0;
   public actionChannelSec = 0;
   public actionTargetId: string | null = null;
   public reinforceChargesLeft = 2;
@@ -189,6 +191,8 @@ export class TacticalBotController {
     this.targetYawRad = opts.spawnYawRad;
     this.stuckCheckPos.copyFrom(opts.spawnPos);
     this.strafePhase = Math.random() * Math.PI * 2;
+    this.patrolWaypointIndex = Math.floor(Math.random() * 16);
+    this.patrolHoldTimerSec = 0;
 
     this.root = new TransformNode(`ai_bot_${this.slotId}`, scene);
     this.root.position.copyFrom(this.footPos);
@@ -300,7 +304,15 @@ export class TacticalBotController {
   ): boolean {
     if (!this.alive || !this.hasGoal || this.pathIndex >= this.path.length) {
       this.speedMps = 0;
-      return true; // arrived
+      if (this.alive && this.hasGoal && Vector3.Distance(this.footPos, this.goalPos) > 1.8) {
+        this.stuckTimerSec += dt;
+        if (this.stuckTimerSec >= 1.1) {
+          this.stuckTimerSec = 0;
+          this.consecutiveStuckCount += 1;
+          this.repathCooldownSec = 0;
+        }
+      }
+      return true; // arrived or path truncated
     }
 
     const wp = this.path[this.pathIndex];
@@ -387,6 +399,8 @@ export class TacticalBotController {
       desiredAnim = this.networkAnimOverride;
     } else if (this.crouch || this.isPlanting || this.isDisarming) {
       desiredAnim = 'crouch';
+    } else if (this.state === 'engage_combat' && this.speedMps > 0.35) {
+      desiredAnim = 'walk';
     } else if (this.state === 'engage_combat' || this.state === 'hold_anchor' || this.state === 'hold_post_plant') {
       if (this.leanDir < 0) desiredAnim = 'lean_left';
       else if (this.leanDir > 0) desiredAnim = 'lean_right';
@@ -491,6 +505,8 @@ export class TacticalBotController {
     this.reinforceChargesLeft = this.team === 'defender' ? 2 : 0;
     this.breachChargesLeft = this.team === 'attacker' ? 2 : 0;
     this.dronePulseTimerSec = 1.8 + Math.random() * 1.4;
+    this.patrolHoldTimerSec = 0;
+    this.patrolWaypointIndex = Math.floor(Math.random() * 16);
     this.stuckTimerSec = 0;
     this.consecutiveStuckCount = 0;
     this.stuckCheckPos.copyFrom(pos);

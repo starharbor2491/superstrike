@@ -1,6 +1,7 @@
 import { Scene } from '@babylonjs/core/scene';
 import { Color4 } from '@babylonjs/core/Maths/math.color';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Viewport } from '@babylonjs/core/Maths/math.viewport';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { Ray } from '@babylonjs/core/Culling/ray';
 
@@ -38,7 +39,7 @@ import { buildMapById } from './maps/mapRegistry';
 import type { MapId, TacticalMapWorld } from './maps/mapTypes';
 import { TacticalNavMeshManager, type NavMeshTelemetry } from './ai/navMeshManager';
 import { TacticalBotManager, type BotManagerTelemetry } from './ai/botManager';
-import { RangeHud, type SettingsTabId } from './ui/rangeHud';
+import { RangeHud, type FriendlyIffMarker, type SettingsTabId } from './ui/rangeHud';
 import { ExplosivesSystem, type BlastableTarget, type ExplosivesHudState } from './destruction/explosives';
 import { flushRagdollThinInstances, prewarmRagdollResources } from './destruction/ragdoll';
 import {
@@ -421,6 +422,10 @@ async function bootstrapSuperstrike(): Promise<void> {
   const { engine } = engineCtx;
 
   const scene = new Scene(engine);
+  // Prevent Babylon's unused InputManager from calling preventDefault() on pointerdown (which suppresses native mousedown/mouseup on canvas!)
+  scene.preventDefaultOnPointerDown = false;
+  scene.preventDefaultOnPointerUp = false;
+  scene.detachControl();
   // Day-1 coordinate invariant: right-handed glTF coordinate system globally
   scene.useRightHandedSystem = true;
   const skyColor = new Color4(0.30, 0.39, 0.50, 1.0);
@@ -452,6 +457,12 @@ async function bootstrapSuperstrike(): Promise<void> {
     'props/prop_jersey_barrier.glb',
     'props/prop_ceiling_light.glb',
     'props/prop_ceiling_light_fractured.glb',
+    'props/prop_pine_tree.glb',
+    'props/prop_pine_tree_snow.glb',
+    'props/prop_hedge_bush.glb',
+    'props/prop_swat_bearcat.glb',
+    'props/prop_embassy_fountain.glb',
+    'props/prop_tactical_sofa.glb',
   ];
   await assets.preload(preloadList);
   await TacticalOperatorRig.initSharedAnimationLibrary(scene, assets);
@@ -847,7 +858,10 @@ async function bootstrapSuperstrike(): Promise<void> {
     return p === 'operator_select' || p === 'side_swap' || p === 'match_victory';
   };
 
+  let lastMenuOverlayOpen: boolean | null = null;
+
   const syncInputLock = (): void => {
+    const menuOpen = Boolean(hud?.isMainMenuOpen());
     const modalBlocked = Boolean(hud?.isAnyModalOpen()) || isModalMatchPhase();
     const deadInMatch =
       roundManager !== undefined &&
@@ -858,9 +872,18 @@ async function bootstrapSuperstrike(): Promise<void> {
     fps.setInputEnabled(fpsActive);
     weapon.setInputEnabled(fpsActive);
     fps.setDownedCamera(deadInMatch && !inKillcamNow);
-    const showVm = inKillcamNow || !deadInMatch;
+    const showVm = !menuOpen && (inKillcamNow || !deadInMatch);
     viewmodel.setVisible(showVm);
-    gadgets.setViewmodelVisible(!deadInMatch && !inKillcamNow);
+    gadgets.setViewmodelVisible(!menuOpen && !deadInMatch && !inKillcamNow);
+    const hideRangeOverlays = modalBlocked || (roundManager !== undefined && roundManager.getMode() !== 'sandbox');
+    if (hideRangeOverlays !== lastMenuOverlayOpen) {
+      lastMenuOverlayOpen = hideRangeOverlays;
+      if (hideRangeOverlays) {
+        range.setRangeDebugOverlaysVisible(false);
+      } else if (range.mapId === 'firing_range') {
+        range.setRangeDebugOverlaysVisible(true);
+      }
+    }
     if (modalBlocked && document.pointerLockElement) {
       document.exitPointerLock();
     }
@@ -1661,6 +1684,7 @@ async function bootstrapSuperstrike(): Promise<void> {
         footPosition: ev.footPosition,
         yawRad: ev.yawRad,
         team: ev.team,
+        visualRig: ev.visualRig,
         hitZone: ev.hitZone,
         impulseDir: ev.impulseDir,
       });
@@ -1973,6 +1997,11 @@ async function bootstrapSuperstrike(): Promise<void> {
     onMainMenuPlay: (mode, mapId, side) => {
       if (mainMenuLaunchInFlight) return;
       mainMenuLaunchInFlight = true;
+      audio.unlock();
+      portalAudio.unlock();
+      if (mode === 'sandbox' && range.mapId === mapId) {
+        fps.requestPointerLock();
+      }
       void (async () => {
         try {
           if (range.mapId !== mapId) {
@@ -2342,6 +2371,8 @@ async function bootstrapSuperstrike(): Promise<void> {
       if (e.repeat) return;
       if (e.code === 'Space' && mode === 'drone' && !deadSpectator) {
         intel.triggerDroneJump();
+      } else if (e.code === 'Enter' && roundManager.getPhase() === 'prep_phase' && (!netSync.session.isConnected() || netSync.session.getIsHost())) {
+        roundManager.skipCurrentPhaseTimer();
       } else if (e.code === 'KeyX') {
         intel.performIntelScan();
       } else if (e.code === 'ArrowRight' && mode === 'cctv') {
@@ -2362,6 +2393,15 @@ async function bootstrapSuperstrike(): Promise<void> {
     }
 
     if (mode === 'killcam') return;
+    if (
+      !e.repeat &&
+      e.code === 'Enter' &&
+      roundManager.getPhase() === 'prep_phase' &&
+      (!netSync.session.isConnected() || netSync.session.getIsHost())
+    ) {
+      roundManager.skipCurrentPhaseTimer();
+      return;
+    }
     if (inMatch && !roundManager.isLocalPlayerAlive()) {
       // Eliminated operator in 1-life Bomb round can view team cams/drones only, never shoot/move/plant!
       if (!e.repeat && e.code === kb.drone && curTeam === 'attacker') applyCameraFeedMode('drone');
@@ -2694,6 +2734,7 @@ async function bootstrapSuperstrike(): Promise<void> {
   const dismissMainMenuForApi = (): void => {
     if (hud.isMainMenuOpen()) {
       hud.setMainMenuOpen(false);
+      fps.fixedUpdate(0);
     }
   };
 
@@ -3143,6 +3184,10 @@ async function bootstrapSuperstrike(): Promise<void> {
   // Pre-allocated scratch vectors for 60Hz hot loop (zero GC!)
   const scratchAimOrigin = new Vector3();
   const scratchAimDir = new Vector3();
+  const scratchIffWorld = new Vector3();
+  const scratchIffProj = new Vector3();
+  const unitIffViewport = new Viewport(0, 0, 1, 1);
+  const friendlyIffMarkers: FriendlyIffMarker[] = [];
 
   // Fixed-timestep simulation accumulator (60 Hz) + CPU simulation timer
   const FIXED_DT = 1 / 60;
@@ -3256,6 +3301,9 @@ async function bootstrapSuperstrike(): Promise<void> {
   accumulator = 0;
   telemetry.resetSimStats();
 
+  let menuCameraActive = false;
+  let menuDriftSec = 0;
+
   engine.runRenderLoop(() => {
     // MacBook Air thermal & multi-tab discipline: skip GPU scene rendering when tab is hidden/paused
     if (document.hidden || renderPaused) {
@@ -3263,7 +3311,11 @@ async function bootstrapSuperstrike(): Promise<void> {
     }
     if (resetSimClockPending) {
       resetSimClockPending = false;
+      // Warm up both alternating AI ticks (perception + Recast repath) & Havok broadphase before live telemetry starts
+      stepFixedSimulation(FIXED_DT);
+      stepFixedSimulation(FIXED_DT);
       accumulator = 0;
+      telemetry.tick();
       telemetry.resetSimStats();
     }
     const frameMs = telemetry.tick();
@@ -3272,14 +3324,15 @@ async function bootstrapSuperstrike(): Promise<void> {
     renderFrameTick += 1;
 
     const simStart = performance.now();
-    let maxSteps = 3;
+    const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
+    let maxSteps = heavyCombat && frameMs > 22 ? 1 : 2;
     if (
       botManager.getAllBots().length > 0 &&
-      (navMeshSyncPending || ((renderFrameTick & 7) === 0 && navMesh.hasPendingDestructibleSync()))
+      (navMeshSyncPending || navMesh.hasPendingDestructibleSync())
     ) {
       navMeshSyncPending = false;
-      navMesh.syncDestructibles();
-      maxSteps = performance.now() - simStart >= 3.5 ? 0 : 1;
+      navMesh.syncDestructiblesIncremental();
+      maxSteps = performance.now() - simStart >= 1.0 ? 0 : 1;
     }
     let steps = 0;
     while (accumulator >= FIXED_DT && steps < maxSteps) {
@@ -3290,16 +3343,44 @@ async function bootstrapSuperstrike(): Promise<void> {
       const now = performance.now();
       const elapsed = now - simStart;
       const stepMs = now - stepStart;
-      const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
-      const budgetElapsed = heavyCombat ? 2.8 : 3.6;
-      const budgetProjected = heavyCombat ? 5.2 : 6.2;
-      // Predictive spiral-of-death guard: 2 smooth catch-up steps on light frames, hard <12ms p99 cap on breach/combat frames
-      if (accumulator >= FIXED_DT && (elapsed >= budgetElapsed || elapsed + stepMs >= budgetProjected)) {
+      const budgetElapsed = heavyCombat ? 1.2 : 2.2;
+      const budgetProjected = heavyCombat ? 2.6 : 4.2;
+      // Predictive spiral-of-death guard: never stack a 2nd step onto a heavy breach/combat step (<12ms p99 lock)
+      if (
+        accumulator >= FIXED_DT &&
+        (stepMs >= 1.5 || elapsed >= budgetElapsed || elapsed + stepMs >= budgetProjected)
+      ) {
         accumulator = Math.min(accumulator, FIXED_DT * 2);
         break;
       }
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);
+
+    // Subtle live 3D cinematic camera framing behind the full-bleed Main Menu (frames armed operators cleanly right-of-center!)
+    if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
+      menuCameraActive = true;
+      menuDriftSec += dtSec;
+      const swayX = Math.sin(menuDriftSec * 0.28) * 0.18;
+      const swayY = Math.cos(menuDriftSec * 0.21) * 0.04;
+      const q = fps.camera.rotationQuaternion;
+      if (range.mapId === 'firing_range') {
+        fps.camera.position.set(-3.65 + swayX, 1.48 + swayY, 2.08);
+        const yaw = -0.32 + Math.sin(menuDriftSec * 0.18) * 0.022;
+        if (q) {
+          Quaternion.RotationYawPitchRollToRef(yaw, -0.025, 0, q);
+        }
+      } else {
+        const sp = range.spawnFootPos;
+        fps.camera.position.set(sp.x + swayX, sp.y + 1.88 + swayY, sp.z);
+        const yaw = range.spawnYawRad + Math.sin(menuDriftSec * 0.18) * 0.035;
+        if (q) {
+          Quaternion.RotationYawPitchRollToRef(yaw, -0.04, 0, q);
+        }
+      }
+    } else if (menuCameraActive) {
+      menuCameraActive = false;
+      fps.fixedUpdate(0);
+    }
 
     // Sync spatial audio listener & conservative bot rig occlusion culling ONCE per rendered frame
     const activeCam = intel.getMode() === 'fps' ? fps.camera : intel.intelCamera;
@@ -3341,6 +3422,52 @@ async function bootstrapSuperstrike(): Promise<void> {
         : `[${reinfKey}] REINFORCE HATCH`
       : null;
 
+    const matchSnap = roundManager.getSnapshot(curFpsState.footPosition);
+    friendlyIffMarkers.length = 0;
+    if (
+      matchSnap.mode !== 'sandbox' &&
+      intel.getMode() === 'fps' &&
+      !hud.isAnyModalOpen() &&
+      !killcam.getSnapshot().active
+    ) {
+      const localTeam = matchSnap.localPlayerTeam;
+      const transform = fps.camera.getTransformationMatrix();
+      const camPos = fps.camera.position;
+      const bots = botManager.getAllBots();
+      for (let i = 0; i < bots.length; i++) {
+        const b = bots[i];
+        if (!b.alive || b.team !== localTeam) continue;
+        scratchIffWorld.set(b.footPos.x, b.footPos.y + 1.98, b.footPos.z);
+        const dist = Vector3.Distance(camPos, scratchIffWorld);
+        if (dist < 0.75 || dist > 45) continue;
+        Vector3.ProjectToRef(
+          scratchIffWorld,
+          Matrix.IdentityReadOnly,
+          transform,
+          unitIffViewport,
+          scratchIffProj,
+        );
+        if (
+          scratchIffProj.z >= 0 &&
+          scratchIffProj.z <= 1 &&
+          scratchIffProj.x >= 0.04 &&
+          scratchIffProj.x <= 0.96 &&
+          scratchIffProj.y >= 0.08 &&
+          scratchIffProj.y <= 0.90
+        ) {
+          friendlyIffMarkers.push({
+            id: b.slotId,
+            callsign: b.callsign,
+            hp: Math.round(b.hp),
+            maxHp: Math.round(b.maxHp),
+            distanceM: Math.round(dist),
+            screenX: Math.round(scratchIffProj.x * 1000) / 1000,
+            screenY: Math.round(scratchIffProj.y * 1000) / 1000,
+          });
+        }
+      }
+    }
+
     hud.update(
       dtSec,
       curFpsState,
@@ -3348,7 +3475,7 @@ async function bootstrapSuperstrike(): Promise<void> {
       snap,
       explosives.getHudState(),
       {
-        match: roundManager.getSnapshot(curFpsState.footPosition),
+        match: matchSnap,
         gadgets: gadgets.getHudSnapshot(),
         intel: intel.getHudSnapshot(),
         killcam: killcam.getSnapshot(),
@@ -3357,6 +3484,7 @@ async function bootstrapSuperstrike(): Promise<void> {
         operatorSelection,
         reinforcePrompt,
         mapName: range.mapName,
+        friendlyMarkers: friendlyIffMarkers,
       },
     );
   });

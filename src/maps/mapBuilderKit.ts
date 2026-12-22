@@ -76,7 +76,13 @@ export type StaticSketchfabPropId =
   | 'prop_office_chair'
   | 'prop_crate'
   | 'prop_extinguisher'
-  | 'prop_jersey_barrier';
+  | 'prop_jersey_barrier'
+  | 'prop_pine_tree'
+  | 'prop_pine_tree_snow'
+  | 'prop_hedge_bush'
+  | 'prop_swat_bearcat'
+  | 'prop_embassy_fountain'
+  | 'prop_tactical_sofa';
 
 /**
  * Shared high-performance architectural CQB map builder.
@@ -103,7 +109,7 @@ export class CqbMapBuilder {
   private readonly staticAoQuads: Mesh[] = [];
   private readonly staticPropInstances = new Map<
     StaticSketchfabPropId,
-    Array<{ centerPos: Vector3; yawRad: number; scale: number }>
+    Array<{ centerPos: Vector3; yawRad: number; scale: number; scaleY?: number; scaleZ?: number }>
   >();
   private readonly aggregates: PhysicsAggregate[] = [];
   private readonly disposableMeshes: AbstractMesh[] = [];
@@ -901,12 +907,24 @@ export class CqbMapBuilder {
       prop_office_chair: 0.47,
       prop_monitor: 0.21,
       prop_crate: 0.15,
+      prop_pine_tree: 0.0,
+      prop_pine_tree_snow: 0.0,
+      prop_hedge_bush: 0.0,
+      prop_swat_bearcat: 0.0,
+      prop_embassy_fountain: 0.0,
+      prop_tactical_sofa: 0.0,
     };
     const aoSizeMap: Record<Exclude<StaticSketchfabPropId, 'prop_jersey_barrier'>, [number, number]> = {
       prop_extinguisher: [0.42, 0.42],
       prop_office_chair: [0.80, 0.80],
       prop_monitor: [0.50, 0.34],
       prop_crate: [0.56, 1.42],
+      prop_pine_tree: [3.4, 3.4],
+      prop_pine_tree_snow: [3.4, 3.4],
+      prop_hedge_bush: [1.1, 0.9],
+      prop_swat_bearcat: [2.85, 6.45],
+      prop_embassy_fountain: [7.6, 7.6],
+      prop_tactical_sofa: [2.90, 1.24],
     };
     const centerPos = new Vector3(floorPos.x, floorPos.y + halfHeightMap[assetId] * scale, floorPos.z);
     let bucket = this.staticPropInstances.get(assetId);
@@ -928,6 +946,70 @@ export class CqbMapBuilder {
       ao.rotation.y = yawRad;
       this.staticAoQuads.push(ao);
     }
+  }
+
+  /**
+   * Places the Blender-sculpted beveled PBR 3-seater woven-fabric & walnut sofa (`props/prop_tactical_sofa.glb`)
+   * with a vaultable Havok cover collider, NavMesh footprint, and grounded Contact AO (1 draw call via Thin Instances!).
+   */
+  public addTacticalSofa(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+  ): void {
+    this.addStaticSketchfabProp('prop_tactical_sofa', new Vector3(cx, floorY, cz), yawRad, scale, true);
+    const alongX = Math.abs(Math.sin(yawRad)) > 0.5;
+    const hw = (alongX ? 0.50 : 1.34) * scale;
+    const hd = (alongX ? 1.34 : 0.50) * scale;
+    this.addVaultColliderOnly(
+      name,
+      cx - hw,
+      floorY,
+      cz - hd,
+      cx + hw,
+      floorY + 0.88 * scale,
+      cz + hd,
+      alongX ? 'x' : 'z',
+      'furniture',
+    );
+  }
+
+  /**
+   * Places the Blender-sculpted PBR Lenco BearCat G3 Armored SWAT Vehicle (`props/prop_swat_bearcat.glb`)
+   * with oriented Havok hull collider (blocks bullets, movement & spawn-peeks!) and grounded Contact AO.
+   */
+  public addSwatBearCat(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+  ): void {
+    this.addStaticSketchfabProp('prop_swat_bearcat', new Vector3(cx, floorY, cz), yawRad, scale, true);
+
+    // Oriented Havok ballistic/NavMesh hull collider matching the BearCat's armored body & roof lightbar
+    const colH = 2.94 * scale;
+    const col = MeshBuilder.CreateBox(
+      `${this.mapId}_${name}_col`,
+      { width: 2.26 * scale, height: colH, depth: 5.95 * scale },
+      this.scene,
+    );
+    col.position.set(cx, floorY + colH * 0.5, cz);
+    col.rotation.y = yawRad;
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true, surfaceMaterial: 'thin_metal' as SurfaceMaterialId };
+    col.computeWorldMatrix(true);
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
+    agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    this.aggregates.push(agg);
+    this.disposableMeshes.push(col);
+    this.navSourceMeshes.push(col);
   }
 
   /** Spawns a surgically edited, Thin-Instanced static Jersey Barrier cover prop with Havok collider + Contact AO (1 draw call total for ALL barriers!). */
@@ -1512,7 +1594,7 @@ export class CqbMapBuilder {
     this.staticAoQuads.push(ao);
   }
 
-  /** Sculpted multi-tier neoclassical stone monument fountain with caustic textured water, recessed basin depth, and tiered marble/bronze fountain pedestals! */
+  /** Sculpted neoclassical architectural stone & antique-bronze monument fountain with reflective caustic pool water, carved wall bays, low stone spillway bowls, and feathered falling-water mist (zero spheres or rigid cylinder sticks!). */
   public addNeoclassicalFountainMonument(
     name: string,
     cx: number,
@@ -1522,81 +1604,170 @@ export class CqbMapBuilder {
     goldMat: PBRMaterial,
     _waterMat: PBRMaterial,
   ): void {
-    // Crisp caustic ripple water texture (eliminates flat sky-blue rectangle!)
+    // Primary production path: Blender-sculpted open European octagonal marble & antique-bronze multi-tier plaza fountain!
+    // Exposes the entire grand 2-story neoclassical Embassy portico behind it while its carved central pedestal & bowls
+    // block 100% of 1F South atrium door spawn-peeks (zero flat 3.88m wall!).
+    if (this.assetRegistry?.hasContainer('props/prop_embassy_fountain.glb')) {
+      this.addStaticSketchfabProp('prop_embassy_fountain', new Vector3(cx, floorY, cz), 0, 1.0, true);
+      const addInvisibleStoneCol = (tag: string, w: number, h: number, d: number, yCenter: number) => {
+        const col = MeshBuilder.CreateBox(`${this.mapId}_${name}_${tag}_col`, { width: w, height: h, depth: d }, this.scene);
+        col.position.set(cx, floorY + yCenter, cz);
+        col.isVisible = false;
+        col.isPickable = true;
+        col.checkCollisions = true;
+        col.metadata = { isWorldCollider: true, surfaceMaterial: 'concrete' as SurfaceMaterialId };
+        col.computeWorldMatrix(true);
+        const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
+        agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+        this.aggregates.push(agg);
+        this.disposableMeshes.push(col);
+        this.navSourceMeshes.push(col);
+      };
+      // Stepped octagonal basin coping (vaultable-height rim) + carved central pedestal/lotus bowls
+      addInvisibleStoneCol('basin', 6.8, 0.86, 6.8, 0.43);
+      addInvisibleStoneCol('lower_bowl', 3.12, 0.90, 3.12, 1.31);
+      addInvisibleStoneCol('upper_bowl', 1.76, 0.62, 1.76, 2.07);
+      return;
+    }
+
+    // Fallback path when GLB registry is omitted (unit tests)
+    // Deep reflective architectural slate-teal water with organic Voronoi caustics + subtle ripple normal map
     const waterTex = createFountainWaterTexture(this.scene, `${this.mapId}_${name}_wtex`);
-    this.disposableTextures.push(waterTex);
+    const waterNorm = createFountainWaterNormalTexture(this.scene, `${this.mapId}_${name}_wnorm`);
+    this.disposableTextures.push(waterTex, waterNorm);
     const causticWaterMat = new PBRMaterial(`${this.mapId}_${name}_water_mat`, this.scene);
     causticWaterMat.albedoTexture = waterTex;
-    causticWaterMat.roughness = 0.22;
-    causticWaterMat.metallic = 0.10;
-    causticWaterMat.specularIntensity = 0.35;
+    causticWaterMat.bumpTexture = waterNorm;
+    causticWaterMat.bumpTexture.level = 0.35;
+    causticWaterMat.roughness = 0.14;
+    causticWaterMat.metallic = 0.12;
+    causticWaterMat.specularIntensity = 0.52;
+    causticWaterMat.environmentIntensity = 0.85;
     causticWaterMat.usePhysicalLightFalloff = false;
     this.disposableMats.push(causticWaterMat);
 
-    const waterJetMat = new StandardMaterial(`${this.mapId}_${name}_jet_mat`, this.scene);
-    waterJetMat.diffuseColor = new Color3(0.76, 0.90, 0.98);
-    waterJetMat.emissiveColor = new Color3(0.18, 0.30, 0.38);
-    waterJetMat.alpha = 0.56;
-    this.disposableMats.push(waterJetMat);
+    // Dark oxidized antique-bronze hardware (spouts, rosette medallions, bowl collars — muted, not gaudy yellow!)
+    const bronzeMat = this.makeFlatMaterial(`${name}_bronze`, [0.22, 0.19, 0.15], 0.44, 0.72);
 
-    // Full-width anti-spawn-peek central monument screen wall (3.60m tall, stepped architectural pediment & pilasters!)
+    // Soft feathered falling-water veil texture (double-sided translucent aerated mist, fades cleanly to alpha=0!)
+    const mistTex = createWaterVeilTexture(this.scene, `${this.mapId}_${name}_mist`);
+    this.disposableTextures.push(mistTex);
+    const waterVeilMat = new PBRMaterial(`${this.mapId}_${name}_veil_mat`, this.scene);
+    waterVeilMat.albedoTexture = mistTex;
+    waterVeilMat.albedoTexture.hasAlpha = true;
+    waterVeilMat.useAlphaFromAlbedoTexture = true;
+    waterVeilMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    waterVeilMat.emissiveColor = new Color3(0.28, 0.36, 0.40);
+    waterVeilMat.roughness = 0.25;
+    waterVeilMat.metallic = 0.0;
+    waterVeilMat.backFaceCulling = false;
+    waterVeilMat.needDepthPrePass = false;
+    waterVeilMat.usePhysicalLightFalloff = false;
+    this.disposableMats.push(waterVeilMat);
+
+    // Full-width anti-spawn-peek central monument screen wall (3.60m tall, stepped architectural pediment, carved bays & pilasters!)
     this.addSolid(`${name}_core`, cx - 7.8, floorY, cz - 0.55, cx + 7.8, floorY + 3.60, cz + 0.55, stoneMat);
+    // Stepped stone base plinth & upper dentil cornice molding
+    this.addDeco(`${name}_base_pl`, cx - 8.0, floorY, cz - 0.74, cx + 8.0, floorY + 0.42, cz + 0.74, stoneMat);
     for (const px of [-7.5, -3.8, 0.0, 3.8, 7.5]) {
-      this.addDeco(`${name}_pil_${px}`, cx + px - 0.32, floorY, cz - 0.72, cx + px + 0.32, floorY + 3.68, cz + 0.72, stoneMat);
-      this.addDeco(`${name}_cap_${px}`, cx + px - 0.40, floorY + 3.55, cz - 0.80, cx + px + 0.40, floorY + 3.74, cz + 0.80, goldMat);
+      this.addDeco(`${name}_pil_${px}`, cx + px - 0.34, floorY + 0.42, cz - 0.70, cx + px + 0.34, floorY + 3.62, cz + 0.70, stoneMat);
+      this.addDeco(`${name}_cap_${px}`, cx + px - 0.42, floorY + 3.52, cz - 0.78, cx + px + 0.42, floorY + 3.68, cz + 0.78, goldMat);
+      this.addDeco(`${name}_pbase_${px}`, cx + px - 0.40, floorY + 0.40, cz - 0.78, cx + px + 0.40, floorY + 0.58, cz + 0.78, stoneMat);
     }
-    this.addDeco(`${name}_crown`, cx - 8.0, floorY + 3.60, cz - 0.76, cx + 8.0, floorY + 3.84, cz + 0.76, stoneMat);
-    this.addDeco(`${name}_frieze`, cx - 7.6, floorY + 3.24, cz - 0.62, cx + 7.6, floorY + 3.40, cz + 0.62, goldMat);
+    // Carved textured architectural stone panel moldings on the 4 bays (using real stoneMat, ZERO flat untextured panels or giant discs!)
+    for (const bx of [-5.65, -1.9, 1.9, 5.65]) {
+      // Raised classical architectural picture-frame limestone trim around each masonry bay
+      this.addDeco(`${name}_bframe_t_${bx}`, cx + bx - 1.38, floorY + 2.90, cz - 0.62, cx + bx + 1.38, floorY + 3.04, cz + 0.62, stoneMat);
+      this.addDeco(`${name}_bframe_b_${bx}`, cx + bx - 1.38, floorY + 0.90, cz - 0.62, cx + bx + 1.38, floorY + 1.04, cz + 0.62, stoneMat);
+      this.addDeco(`${name}_bframe_l_${bx}`, cx + bx - 1.38, floorY + 1.04, cz - 0.60, cx + bx - 1.26, floorY + 2.90, cz + 0.60, stoneMat);
+      this.addDeco(`${name}_bframe_r_${bx}`, cx + bx + 1.26, floorY + 1.04, cz - 0.60, cx + bx + 1.38, floorY + 2.90, cz + 0.60, stoneMat);
+      // Slim horizontal bronze architectural accent bar inside upper bay frame
+      this.addDeco(`${name}_bbar_${bx}`, cx + bx - 0.85, floorY + 2.66, cz - 0.59, cx + bx + 0.85, floorY + 2.74, cz + 0.59, goldMat);
+    }
+    this.addDeco(`${name}_crown`, cx - 8.1, floorY + 3.60, cz - 0.82, cx + 8.1, floorY + 3.88, cz + 0.82, stoneMat);
+    this.addDeco(`${name}_ped_top`, cx - 4.4, floorY + 3.88, cz - 0.68, cx + 4.4, floorY + 4.18, cz + 0.68, stoneMat);
+    this.addDeco(`${name}_frieze`, cx - 7.7, floorY + 3.28, cz - 0.64, cx + 7.7, floorY + 3.40, cz + 0.64, bronzeMat);
 
-    // Front & rear tiered marble water basins with stone coping lip + sculpted multi-tier fountain pedestals & bronze spouts!
+    // Front & rear tiered marble reflecting basins with bevel-stepped coping + wide carved stone spillway bowls & soft water veils!
     const buildBasin = (tag: string, signZ: -1 | 1) => {
       const zInner = cz + signZ * 0.55;
-      const zOuter = cz + signZ * 2.25;
+      const zOuter = cz + signZ * 2.30;
       const zMin = Math.min(zInner, zOuter);
       const zMax = Math.max(zInner, zOuter);
-      const zRimA = signZ < 0 ? zOuter : zOuter - 0.24;
-      const zRimB = signZ < 0 ? zOuter + 0.24 : zOuter;
-      const zWMin = Math.min(zInner, signZ < 0 ? zOuter + 0.24 : zOuter - 0.24);
-      const zWMax = Math.max(zInner, signZ < 0 ? zOuter + 0.24 : zOuter - 0.24);
+      const zRimA = signZ < 0 ? zOuter : zOuter - 0.28;
+      const zRimB = signZ < 0 ? zOuter + 0.28 : zOuter;
+      const zWMin = Math.min(zInner, signZ < 0 ? zOuter + 0.28 : zOuter - 0.28);
+      const zWMax = Math.max(zInner, signZ < 0 ? zOuter + 0.28 : zOuter - 0.28);
 
-      this.addSolid(`${name}_${tag}_rim_o`, cx - 5.5, floorY, zRimA, cx + 5.5, floorY + 0.58, zRimB, stoneMat);
-      this.addSolid(`${name}_${tag}_rim_w`, cx - 5.5, floorY, zMin, cx - 5.26, floorY + 0.58, zMax, stoneMat);
-      this.addSolid(`${name}_${tag}_rim_e`, cx + 5.26, floorY, zMin, cx + 5.5, floorY + 0.58, zMax, stoneMat);
-      // Coping overhang cap along basin rim
-      this.addDeco(`${name}_${tag}_cop_o`, cx - 5.58, floorY + 0.54, zRimA - 0.04, cx + 5.58, floorY + 0.64, zRimB + 0.04, goldMat);
-      // Textured caustic water surface recessed below rim
-      this.addDeco(`${name}_${tag}_water`, cx - 5.26, floorY + 0.32, zWMin, cx + 5.26, floorY + 0.42, zWMax, causticWaterMat);
+      this.addSolid(`${name}_${tag}_rim_o`, cx - 5.6, floorY, zRimA, cx + 5.6, floorY + 0.56, zRimB, stoneMat);
+      this.addSolid(`${name}_${tag}_rim_w`, cx - 5.6, floorY, zMin, cx - 5.32, floorY + 0.56, zMax, stoneMat);
+      this.addSolid(`${name}_${tag}_rim_e`, cx + 5.32, floorY, zMin, cx + 5.6, floorY + 0.56, zMax, stoneMat);
+      // Stepped carved stone coping ledge + subtle bronze trim inlay along basin outer rim
+      this.addDeco(`${name}_${tag}_cop_o`, cx - 5.70, floorY + 0.54, zRimA - 0.05, cx + 5.70, floorY + 0.65, zRimB + 0.05, stoneMat);
+      this.addDeco(`${name}_${tag}_cop_w`, cx - 5.70, floorY + 0.54, zMin - 0.02, cx - 5.26, floorY + 0.65, zMax + 0.02, stoneMat);
+      this.addDeco(`${name}_${tag}_cop_e`, cx + 5.26, floorY + 0.54, zMin - 0.02, cx + 5.70, floorY + 0.65, zMax + 0.02, stoneMat);
+      this.addDeco(`${name}_${tag}_inlay`, cx - 5.56, floorY + 0.44, signZ > 0 ? zRimB + 0.005 : zRimA - 0.025, cx + 5.56, floorY + 0.49, signZ > 0 ? zRimB + 0.025 : zRimA - 0.005, bronzeMat);
+      // Deep reflective caustic water surface recessed cleanly inside basin
+      this.addDeco(`${name}_${tag}_water`, cx - 5.32, floorY + 0.34, zWMin, cx + 5.32, floorY + 0.44, zWMax, causticWaterMat);
 
-      // Sculpted multi-tier stone & bronze fountain centerpiece pedestals inside basin (2 symmetric bowls!)
+      // Pair of classic low carved-stone octagonal spillway bowls with shallow upper stone saucer & low brass bubbler ring
       const midZ = (zWMin + zWMax) * 0.5;
       for (const fx of [-2.4, 2.4]) {
-        const plinth = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_pl_${fx}`, { diameter: 1.05, height: 0.44, tessellation: 8 }, this.scene);
-        plinth.position.set(cx + fx, floorY + 0.52, midZ);
+        const plinth = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_pl_${fx}`, { diameterTop: 1.16, diameterBottom: 1.32, height: 0.34, tessellation: 8 }, this.scene);
+        plinth.position.set(cx + fx, floorY + 0.47, midZ);
         this.addBucketMesh(plinth, stoneMat);
 
-        const col = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_col_${fx}`, { diameter: 0.42, height: 0.72, tessellation: 12 }, this.scene);
-        col.position.set(cx + fx, floorY + 1.02, midZ);
+        const col = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_col_${fx}`, { diameterTop: 0.42, diameterBottom: 0.56, height: 0.48, tessellation: 12 }, this.scene);
+        col.position.set(cx + fx, floorY + 0.85, midZ);
         this.addBucketMesh(col, stoneMat);
 
-        const bowl = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_bwl_${fx}`, { diameterTop: 1.18, diameterBottom: 0.48, height: 0.24, tessellation: 14 }, this.scene);
-        bowl.position.set(cx + fx, floorY + 1.44, midZ);
-        this.addBucketMesh(bowl, stoneMat);
+        const lowerBowl = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_bwl_${fx}`, { diameterTop: 1.42, diameterBottom: 0.52, height: 0.24, tessellation: 16 }, this.scene);
+        lowerBowl.position.set(cx + fx, floorY + 1.20, midZ);
+        this.addBucketMesh(lowerBowl, stoneMat);
 
-        const finial = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_fin_${fx}`, { diameterTop: 0.08, diameterBottom: 0.22, height: 0.38, tessellation: 10 }, this.scene);
-        finial.position.set(cx + fx, floorY + 1.72, midZ);
-        this.addBucketMesh(finial, goldMat);
+        const bowlWater = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_bw_${fx}`, { diameter: 1.24, height: 0.04, tessellation: 16 }, this.scene);
+        bowlWater.position.set(cx + fx, floorY + 1.31, midZ);
+        this.addBucketMesh(bowlWater, causticWaterMat);
 
-        // Translucent shimmering water plume rising from bronze spout
-        const plume = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_plm_${fx}`, { diameterTop: 0.34, diameterBottom: 0.10, height: 0.42, tessellation: 10 }, this.scene);
-        plume.position.set(cx + fx, floorY + 2.02, midZ);
-        this.addBucketMesh(plume, waterJetMat);
+        const stoneRim = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_rim_${fx}`, { diameterTop: 1.46, diameterBottom: 1.44, height: 0.05, tessellation: 16 }, this.scene);
+        stoneRim.position.set(cx + fx, floorY + 1.32, midZ);
+        this.addBucketMesh(stoneRim, goldMat);
+
+        // Low sculpted two-step stone bubbler plinth + slim dark bronze spillway collar (0.16m low profile, ZERO metallic cone!)
+        const upperSaucer = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_us_${fx}`, { diameterTop: 0.58, diameterBottom: 0.34, height: 0.14, tessellation: 14 }, this.scene);
+        upperSaucer.position.set(cx + fx, floorY + 1.39, midZ);
+        this.addBucketMesh(upperSaucer, stoneMat);
+
+        const bubblerRing = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_${tag}_br_${fx}`, { diameterTop: 0.20, diameterBottom: 0.26, height: 0.08, tessellation: 12 }, this.scene);
+        bubblerRing.position.set(cx + fx, floorY + 1.49, midZ);
+        this.addBucketMesh(bubblerRing, bronzeMat);
+
+        // Soft feathered translucent falling-water mist veil sheets spilling cleanly from the bowl rim to the pool (batched into 1 draw call!)
+        for (const ang of [0, Math.PI * 0.5]) {
+          const veil = MeshBuilder.CreatePlane(
+            `${this.mapId}_${name}_${tag}_veil_${fx}_${ang.toFixed(1)}`,
+            { width: 1.36, height: 0.90 },
+            this.scene,
+          );
+          veil.position.set(cx + fx, floorY + 0.88, midZ);
+          veil.rotation.y = ang + 0.35;
+          this.addBucketMesh(veil, waterVeilMat);
+        }
       }
+      const basinAo = createContactAoQuad(this.scene, `${this.mapId}_${name}_${tag}_ao`, {
+        width: 12.2,
+        depth: 2.55,
+        x: cx,
+        y: floorY + 0.008,
+        z: (zMin + zMax) * 0.5,
+      });
+      this.staticAoQuads.push(basinAo);
     };
     buildBasin('n', -1);
     buildBasin('s', 1);
   }
 
-  /** Sculpted stone & brass diplomatic planter box topped with lush trimmed boxwood greenery (replaces bare plaza cover blocks!). */
+  /** Sculpted stone & brass diplomatic planter box topped with Thin-Instanced organic leaf-sprig boxwood shrubs (ZERO flat green boxes!). */
   public addBoxwoodPlanter(
     name: string,
     x0: number,
@@ -1609,13 +1780,16 @@ export class CqbMapBuilder {
     hedgeMat: PBRMaterial,
   ): void {
     this.addVaultColliderOnly(name, x0, floorY, z0, x1, floorY + 0.96, z1, 'z', 'concrete');
-    // Stepped stone planter box + base plinth + brass upper coping molding
+    // Stepped stone planter box + base plinth + brass upper coping molding + recessed dark soil bed
     this.addDeco(`${name}_plinth`, x0 - 0.06, floorY, z0 - 0.06, x1 + 0.06, floorY + 0.14, z1 + 0.06, stoneMat);
     this.addDeco(`${name}_box`, x0, floorY + 0.14, z0, x1, floorY + 0.74, z1, stoneMat);
     this.addDeco(`${name}_trim`, x0 - 0.05, floorY + 0.72, z0 - 0.05, x1 + 0.05, floorY + 0.80, z1 + 0.05, goldMat);
-    // Lush sculpted two-tier trimmed boxwood shrubbery inside the planter
-    this.addDeco(`${name}_shrub1`, x0 + 0.10, floorY + 0.78, z0 + 0.10, x1 - 0.10, floorY + 1.06, z1 - 0.10, hedgeMat);
-    this.addDeco(`${name}_shrub2`, x0 + 0.22, floorY + 1.04, z0 + 0.18, x1 - 0.22, floorY + 1.18, z1 - 0.18, hedgeMat);
+    const soilMat = this.makeFlatMaterial(`${name}_soil_mat`, [0.16, 0.12, 0.09], 0.96, 0.0);
+    this.addDeco(`${name}_soil`, x0 + 0.08, floorY + 0.72, z0 + 0.08, x1 - 0.08, floorY + 0.79, z1 - 0.08, soilMat);
+
+    // Populate with overlapping Thin-Instanced Blender-sculpted `prop_hedge_bush` shrubs!
+    this.addOrganicHedgeRow(`${name}_bushes`, x0 + 0.12, floorY + 0.76, z0 + 0.12, x1 - 0.12, floorY + 1.38, z1 - 0.12, hedgeMat, false);
+
     const ao = createContactAoQuad(this.scene, `${this.mapId}_${name}_ao`, {
       width: Math.abs(x1 - x0) + 0.45,
       depth: Math.abs(z1 - z0) + 0.45,
@@ -1624,6 +1798,76 @@ export class CqbMapBuilder {
       z: (z0 + z1) * 0.5,
     });
     this.staticAoQuads.push(ao);
+  }
+
+  /**
+   * Places an organic row of Thin-Instanced Blender-sculpted `prop_hedge_bush` shrubs along a
+   * rectangular footprint (replaces every flat green CreateBox hedge across all maps!).
+   */
+  public addOrganicHedgeRow(
+    name: string,
+    x0: number,
+    floorY: number,
+    z0: number,
+    x1: number,
+    topY: number,
+    z1: number,
+    fallbackMat: PBRMaterial,
+    withCollider = false,
+  ): void {
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minZ = Math.min(z0, z1);
+    const maxZ = Math.max(z0, z1);
+    const w = Math.max(0.4, maxX - minX);
+    const d = Math.max(0.4, maxZ - minZ);
+    const h = Math.max(0.42, topY - floorY);
+
+    if (withCollider) {
+      const col = MeshBuilder.CreateBox(`${this.mapId}_${name}_col`, { width: w, height: h, depth: d }, this.scene);
+      col.position.set((minX + maxX) * 0.5, floorY + h * 0.5, (minZ + maxZ) * 0.5);
+      col.isVisible = false;
+      col.isPickable = true;
+      col.checkCollisions = true;
+      col.metadata = { isWorldCollider: true, surface: 'wood', isNavWalkable: false };
+      this.aggregates.push(
+        new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.7, restitution: 0.05 }, this.scene),
+      );
+      this.disposableMeshes.push(col);
+    }
+
+    if (this.assetRegistry?.hasContainer('props/prop_hedge_bush.glb')) {
+      // Base bush GLB is ~1.0m W x 0.78m H x 0.75m D (origin at bottom center Y=0)
+      const alongX = w >= d;
+      const majorLen = alongX ? w : d;
+      const minorLen = alongX ? d : w;
+      const step = Math.max(0.58, Math.min(1.05, minorLen * 0.95));
+      const count = Math.max(1, Math.ceil(majorLen / step));
+      const list = this.staticPropInstances.get('prop_hedge_bush') ?? [];
+      for (let i = 0; i < count; i++) {
+        const frac = count === 1 ? 0.5 : (i + 0.5) / count;
+        const px = alongX ? minX + frac * w : (minX + maxX) * 0.5;
+        const pz = alongX ? (minZ + maxZ) * 0.5 : minZ + frac * d;
+        const seed = Math.abs(Math.sin(px * 12.9898 + pz * 78.233 + i * 3.17)) * 43758.5453;
+        const rand = seed - Math.floor(seed);
+        const jitter = (rand - 0.5) * 0.14;
+        const baseYaw = alongX ? 0 : Math.PI * 0.5;
+        // Scale bush cleanly to fill footprint with organic overlap + slight height modulation
+        const sx = Math.max(0.65, (majorLen / count) * 1.32);
+        const sy = Math.max(0.58, (h / 0.76) * (0.94 + rand * 0.16));
+        const sz = Math.max(0.65, (minorLen / 0.74) * 1.18);
+        list.push({
+          centerPos: new Vector3(px + (alongX ? 0 : jitter * 0.4), floorY - 0.03, pz + (alongX ? jitter * 0.4 : 0)),
+          yawRad: baseYaw + (rand - 0.5) * 0.45,
+          scale: sx,
+          scaleY: sy,
+          scaleZ: sz,
+        });
+      }
+      this.staticPropInstances.set('prop_hedge_bush', list);
+    } else {
+      this.addDeco(`${name}_fb`, minX, floorY, minZ, maxX, topY, maxZ, fallbackMat);
+    }
   }
 
   /**
@@ -1791,7 +2035,10 @@ export class CqbMapBuilder {
     }
   }
 
-  /** Stylized snow-dusted alpine pine conifer merged cleanly into existing map buckets (0 extra draw calls!). */
+  /**
+   * Thin-Instanced Blender-sculpted organic conifer pine (bark trunk + woody limbs + alpha-cutout drooping
+   * pine bough fronds + ground Contact AO — ZERO primitive stacked geometric cones!).
+   */
   public addAlpinePineTree(
     name: string,
     x: number,
@@ -1802,10 +2049,36 @@ export class CqbMapBuilder {
     foliageMat: PBRMaterial,
     snowCapMat?: PBRMaterial,
   ): void {
+    const assetId: StaticSketchfabPropId = snowCapMat ? 'prop_pine_tree_snow' : 'prop_pine_tree';
+    const rel = `props/${assetId}.glb`;
+    if (this.assetRegistry?.hasContainer(rel)) {
+      const scale = Math.max(0.55, height / 6.0);
+      const seed = Math.abs(Math.sin(x * 19.19 + z * 47.73)) * 43758.5453;
+      const yaw = (seed - Math.floor(seed)) * Math.PI * 2;
+      const list = this.staticPropInstances.get(assetId) ?? [];
+      list.push({
+        centerPos: new Vector3(x, floorY, z),
+        yawRad: yaw,
+        scale,
+        scaleY: scale * (0.96 + (seed - Math.floor(seed)) * 0.08),
+        scaleZ: scale,
+      });
+      this.staticPropInstances.set(assetId, list);
+      const ao = createContactAoQuad(this.scene, `${this.mapId}_${name}_ao`, {
+        width: height * 0.56,
+        depth: height * 0.56,
+        x,
+        y: floorY + 0.01,
+        z,
+      });
+      this.staticAoQuads.push(ao);
+      return;
+    }
+
+    // Headless unit-test fallback only when assetRegistry is not attached
     const trunk = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_tr`, { diameterTop: 0.22, diameterBottom: 0.34, height: height * 0.34, tessellation: 8 }, this.scene);
     trunk.position.set(x, floorY + height * 0.17, z);
     this.addBucketMesh(trunk, trunkMat);
-
     for (let tier = 0; tier < 3; tier++) {
       const frac = tier / 3;
       const tierH = height * (0.42 - tier * 0.07);
@@ -1814,25 +2087,120 @@ export class CqbMapBuilder {
       const cone = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_c_${tier}`, { diameterTop: 0.08, diameterBottom: botR * 2, height: tierH, tessellation: 8 }, this.scene);
       cone.position.set(x, yCenter, z);
       this.addBucketMesh(cone, foliageMat);
-      if (snowCapMat && tier === 2) {
-        const cap = MeshBuilder.CreateCylinder(`${this.mapId}_${name}_sn`, { diameterTop: 0.06, diameterBottom: botR * 1.15, height: tierH * 0.48, tessellation: 8 }, this.scene);
-        cap.position.set(x, yCenter + tierH * 0.28, z);
-        this.addBucketMesh(cap, snowCapMat);
-      }
     }
   }
 
-  /** Smooth zenith-to-horizon vertical gradient sky dome (1 draw call total, zero flat solid-blue sky!). */
+  /**
+   * 1024x512 atmospheric panoramic sky dome with Rayleigh vertical gradient, sunlit cumulus/cirrus cloud decks,
+   * solar horizon scatter, and distant silhouetted ridge/treeline haze (1 draw call total — zero flat sky!).
+   */
   public addSkyBackdrop(zenithHex: string, horizonHex: string, hazeHex?: string): void {
-    const tex = new DynamicTexture(`${this.mapId}_sky_grad_tex`, { width: 32, height: 256 }, this.scene, false);
+    const W = 1024;
+    const H = 512;
+    const tex = new DynamicTexture(`${this.mapId}_sky_grad_tex`, { width: W, height: H }, this.scene, false);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
     const ctx = tex.getContext() as CanvasRenderingContext2D;
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+
+    // 1. Rich Rayleigh atmospheric vertical gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
     grad.addColorStop(0.0, zenithHex);
-    grad.addColorStop(0.46, horizonHex);
-    grad.addColorStop(0.60, hazeHex ?? horizonHex);
+    grad.addColorStop(0.32, zenithHex);
+    grad.addColorStop(0.49, horizonHex);
+    grad.addColorStop(0.56, hazeHex ?? horizonHex);
     grad.addColorStop(1.0, hazeHex ?? horizonHex);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 32, 256);
+    ctx.fillRect(0, 0, W, H);
+
+    // 2. Warm atmospheric solar scattering glow near the sun azimuth
+    const sunX = W * 0.24;
+    const sunY = H * 0.42;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 240);
+    sunGlow.addColorStop(0.0, 'rgba(255, 250, 232, 0.52)');
+    sunGlow.addColorStop(0.28, 'rgba(255, 236, 200, 0.22)');
+    sunGlow.addColorStop(0.65, 'rgba(240, 224, 202, 0.08)');
+    sunGlow.addColorStop(1.0, 'rgba(240, 224, 202, 0.0)');
+    ctx.fillStyle = sunGlow;
+    ctx.fillRect(0, 0, W, H * 0.65);
+
+    // 3. Soft high-altitude wispy cirrus streaks
+    const drawCloudPuff = (cx: number, cy: number, rx: number, ry: number, colorInner: string, colorOuter: string) => {
+      for (const offset of [0, -W, W]) {
+        const px = cx + offset;
+        if (px + rx < 0 || px - rx > W) continue;
+        ctx.save();
+        ctx.translate(px, cy);
+        ctx.scale(1, ry / rx);
+        const cg = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+        cg.addColorStop(0.0, colorInner);
+        cg.addColorStop(0.58, colorOuter);
+        cg.addColorStop(1.0, 'rgba(255,255,255,0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+
+    for (let i = 0; i < 24; i++) {
+      const cx = ((i * 197 + 41) % W);
+      const cy = 54 + ((i * 53) % 92);
+      const rx = 58 + (i % 5) * 24;
+      const ry = 8 + (i % 3) * 5;
+      drawCloudPuff(cx, cy, rx, ry, 'rgba(248, 251, 255, 0.16)', 'rgba(228, 238, 248, 0.06)');
+    }
+
+    // 4. Layered realistic mid-sky sunlit cumulus cloud banks (cool underside shadow + warm bright sunlit crowns)
+    const cloudBanks: Array<[number, number, number, number]> = [
+      [110, 178, 128, 36],
+      [285, 198, 108, 28],
+      [445, 166, 152, 42],
+      [625, 190, 120, 32],
+      [785, 162, 146, 40],
+      [935, 186, 114, 30],
+    ];
+    for (let b = 0; b < cloudBanks.length; b++) {
+      const [bx, by, bw, bh] = cloudBanks[b];
+      // Soft cool slate cloud base
+      for (let p = 0; p < 5; p++) {
+        const ox = (p - 2) * (bw * 0.24);
+        const oy = bh * 0.22 + ((p * 7) % 5);
+        drawCloudPuff(bx + ox, by + oy, bw * 0.34, bh * 0.56, 'rgba(176, 194, 212, 0.32)', 'rgba(182, 198, 216, 0.12)');
+      }
+      // Sunlit ivory/white cumulus domes riding on top
+      for (let p = 0; p < 7; p++) {
+        const frac = (p - 3) / 3.0;
+        const ox = frac * bw * 0.44;
+        const arch = (1.0 - frac * frac * 0.65);
+        const oy = -bh * 0.18 * arch + ((p * 11) % 7) - 3;
+        const rad = bw * (0.24 + 0.14 * arch);
+        drawCloudPuff(bx + ox, by + oy, rad, bh * (0.48 + 0.26 * arch), 'rgba(255, 254, 250, 0.48)', 'rgba(242, 247, 252, 0.18)');
+      }
+    }
+
+    // 5. Distant atmospheric silhouetted treeline / alpine ridge band along the lower horizon seam
+    const ridgeY = Math.round(H * 0.505);
+    ctx.beginPath();
+    ctx.moveTo(0, H * 0.62);
+    for (let x = 0; x <= W; x += 4) {
+      const t = (x / W) * Math.PI * 2;
+      const silhouette =
+        Math.sin(t * 3.0 + 0.4) * 14 +
+        Math.sin(t * 7.0 + 1.8) * 7 +
+        Math.sin(t * 17.0 + 0.7) * 3.5 +
+        Math.cos(t * 31.0) * 1.8;
+      ctx.lineTo(x, ridgeY - Math.max(2, silhouette + 12));
+    }
+    ctx.lineTo(W, H * 0.62);
+    ctx.closePath();
+    const ridgeGrad = ctx.createLinearGradient(0, ridgeY - 28, 0, H * 0.62);
+    ridgeGrad.addColorStop(0.0, 'rgba(128, 148, 168, 0.38)');
+    ridgeGrad.addColorStop(0.5, 'rgba(148, 166, 182, 0.28)');
+    ridgeGrad.addColorStop(1.0, 'rgba(176, 190, 204, 0.0)');
+    ctx.fillStyle = ridgeGrad;
+    ctx.fill();
+
     tex.update(false);
     this.disposableTextures.push(tex);
 
@@ -1844,7 +2212,7 @@ export class CqbMapBuilder {
     skyMat.backFaceCulling = false;
     this.disposableMats.push(skyMat);
 
-    const dome = MeshBuilder.CreateSphere(`${this.mapId}_sky_dome`, { diameter: 240, segments: 16 }, this.scene);
+    const dome = MeshBuilder.CreateSphere(`${this.mapId}_sky_dome`, { diameter: 240, segments: 20 }, this.scene);
     dome.material = skyMat;
     dome.isPickable = false;
     dome.checkCollisions = false;
@@ -1956,10 +2324,10 @@ export class CqbMapBuilder {
   ): void {
     // Full-height Havok + VaultZone collider anchored at floorY
     this.addVaultColliderOnly(name, x0, floorY, z0, x1, topY, z1, vaultAxis, 'furniture');
-    // Tabletop slab + modesty apron panel + 4 inset legs
+    // Tabletop slab + fully grounded recessed modesty pedestal + 4 inset legs (zero floating gap!)
     this.addDeco(`${name}_top`, x0, topY - 0.08, z0, x1, topY, z1, topMat);
-    this.addDeco(`${name}_apron`, x0 + 0.08, floorY + 0.24, z0 + 0.08, x1 - 0.08, topY - 0.08, z1 - 0.08, legMat);
-    const legT = 0.08;
+    this.addDeco(`${name}_apron`, x0 + 0.12, floorY, z0 + 0.12, x1 - 0.12, topY - 0.08, z1 - 0.12, legMat);
+    const legT = 0.09;
     this.addDeco(`${name}_l1`, x0 + 0.04, floorY, z0 + 0.04, x0 + 0.04 + legT, topY - 0.08, z0 + 0.04 + legT, legMat);
     this.addDeco(`${name}_l2`, x1 - 0.04 - legT, floorY, z0 + 0.04, x1 - 0.04, topY - 0.08, z0 + 0.04 + legT, legMat);
     this.addDeco(`${name}_l3`, x0 + 0.04, floorY, z1 - 0.04 - legT, x0 + 0.04 + legT, topY - 0.08, z1 - 0.04, legMat);
@@ -2184,6 +2552,9 @@ export class CqbMapBuilder {
           cm.checkCollisions = false;
           cm.receiveShadows = true;
           cm.metadata = { isWorldCollider: false, isViewmodel: false, propAssetId: assetId };
+          const isTree = assetId === 'prop_pine_tree' || assetId === 'prop_pine_tree_snow';
+          const isHedge = assetId === 'prop_hedge_bush';
+          const isAlphaFoliage = isHedge || (isTree && cm.name.includes('Foliage'));
           if (cm.material instanceof PBRMaterial) {
             cm.material.usePhysicalLightFalloff = false;
             if (assetId === 'prop_jersey_barrier') {
@@ -2191,6 +2562,32 @@ export class CqbMapBuilder {
               cm.material.metallic = Math.min(0.04, cm.material.metallic ?? 0.04);
               cm.material.specularIntensity = 0.14;
               cm.material.environmentIntensity = 0.24;
+            } else if (isAlphaFoliage) {
+              if (cm.material.albedoTexture) {
+                cm.material.albedoTexture.hasAlpha = true;
+              }
+              cm.material.useAlphaFromAlbedoTexture = true;
+              cm.material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+              cm.material.alphaCutOff = 0.42;
+              cm.material.backFaceCulling = false;
+              cm.material.twoSidedLighting = true;
+              cm.material.roughness = 0.84;
+              cm.material.metallic = 0.0;
+              cm.material.specularIntensity = 0.16;
+              cm.material.environmentIntensity = 0.40;
+            } else if (isTree) {
+              cm.material.roughness = 0.92;
+              cm.material.metallic = 0.0;
+              cm.material.environmentIntensity = 0.34;
+            } else if (assetId === 'prop_swat_bearcat') {
+              const isGlass = cm.name.includes('Glass');
+              cm.material.environmentIntensity = isGlass ? 0.90 : 0.48;
+              cm.material.specularIntensity = isGlass ? 0.85 : 0.42;
+            } else if (assetId === 'prop_embassy_fountain') {
+              const isWater = cm.name.includes('Water');
+              const isBronze = cm.name.includes('Bronze');
+              cm.material.environmentIntensity = isWater ? 0.95 : isBronze ? 0.72 : 0.46;
+              cm.material.specularIntensity = isWater ? 0.85 : isBronze ? 0.65 : 0.28;
             } else {
               cm.material.environmentIntensity = 0.68;
             }
@@ -2199,7 +2596,7 @@ export class CqbMapBuilder {
           const buf = new Float32Array(placements.length * 16);
           for (let i = 0; i < placements.length; i++) {
             const p = placements[i];
-            scratchScale.set(p.scale, p.scale, p.scale);
+            scratchScale.set(p.scale, p.scaleY ?? p.scale, p.scaleZ ?? p.scale);
             Quaternion.FromEulerAnglesToRef(0, p.yawRad, 0, scratchQuat);
             Matrix.ComposeToRef(scratchScale, scratchQuat, p.centerPos, scratchPlace);
             const finalMat = localWorldMat.multiply(scratchPlace);
@@ -2209,6 +2606,13 @@ export class CqbMapBuilder {
           cm.thinInstanceRefreshBoundingInfo(true);
           cm.computeWorldMatrix(true);
           cm.freezeWorldMatrix();
+          if (
+            (isTree && !isAlphaFoliage) ||
+            (assetId === 'prop_swat_bearcat' && !cm.name.includes('Glass')) ||
+            (assetId === 'prop_embassy_fountain' && cm.name.includes('Marble'))
+          ) {
+            this.shadowCasters.push(cm);
+          }
           keptMeshes.push(cm);
           this.disposableMeshes.push(cm);
         }
@@ -2433,6 +2837,7 @@ export class CqbMapBuilder {
         footPosition: dummy.root.position.clone(),
         yawRad: dummy.root.rotation.y,
         team: dummy.operatorRig?.team ?? 'defender',
+        visualRig: dummy.operatorRig,
         hitZone: zone,
         impulseDir: impulseDir.lengthSquared() > 1e-5 ? impulseDir.normalize() : new Vector3(0, 0, -1),
         impulseStrength,
@@ -2535,6 +2940,9 @@ export class CqbMapBuilder {
         syncAcousticPortals(acousticGraph);
       },
       update: (dt: number, cameraPos?: Vector3) => {
+        for (let i = 0; i < this.softWalls.length; i++) {
+          this.softWalls[i].flushPendingCollider();
+        }
         this.debris.update(dt, cameraPos);
         if (cameraPos) {
           for (let i = 0; i < this.shootableLights.length; i++) {
@@ -2667,6 +3075,10 @@ export class CqbMapBuilder {
         if (!targetId) return;
         const target = this.dummies.find((d) => d.id === targetId);
         if (!target) return;
+        if (target.activeRagdoll?.hasBoundVisualRig()) {
+          target.activeRagdoll.setMeshesVisible(!showAlivePose);
+          return;
+        }
         if (showAlivePose) {
           target.operatorRig?.setVisible(true);
           target.operatorRig?.playState('ads', true);
@@ -2733,7 +3145,7 @@ export class CqbMapBuilder {
  * (`tileMeters` per full texture repeat) so adjacent wall segments, doorway lintels,
  * piers, floors, and facades align seamlessly with uniform architectural scale and zero stretching!
  */
-function applyWorldBoxUvs(mesh: Mesh, cx: number, cy: number, cz: number, tileMeters = 2.2): void {
+export function applyWorldBoxUvs(mesh: Mesh, cx: number, cy: number, cz: number, tileMeters = 2.2): void {
   const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
   const norm = mesh.getVerticesData(VertexBuffer.NormalKind);
   if (!pos || !norm) return;
@@ -3142,46 +3554,124 @@ function createSnowmobileCowlTexture(scene: Scene, name: string): DynamicTexture
   return tex;
 }
 
-/** Sunlit caustic fountain water surface texture with deep azure pool shading & ripple rings. */
+/** Deep architectural slate-teal reflecting pool water with organic interference caustics & aerated mist foam (zero cartoon ripple circles!). */
 function createFountainWaterTexture(scene: Scene, name: string): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+  const S = 512;
+  const tex = new DynamicTexture(name, { width: S, height: S }, scene, true);
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
   const ctx = tex.getContext() as CanvasRenderingContext2D;
-  const grad = ctx.createRadialGradient(128, 128, 18, 128, 128, 165);
-  grad.addColorStop(0, '#2a799c');
-  grad.addColorStop(0.55, '#1b5d7e');
-  grad.addColorStop(1, '#12405a');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle submerged stone tile grid + bright caustic ripple rings
-  ctx.strokeStyle = 'rgba(190, 235, 255, 0.18)';
+  // Deep realistic architectural dark teal-slate stone basin bed gradient
+  const grad = ctx.createLinearGradient(0, 0, S, S);
+  grad.addColorStop(0.0, '#102d3a');
+  grad.addColorStop(0.5, '#173e4f');
+  grad.addColorStop(1.0, '#0c2430');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, S, S);
+
+  // Subtle submerged dark granite tile joints (muted, deep under water)
+  ctx.strokeStyle = 'rgba(6, 18, 24, 0.36)';
   ctx.lineWidth = 2;
-  for (let i = 0; i <= 256; i += 32) {
+  for (let i = 0; i <= S; i += 48) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
-    ctx.lineTo(i, 256);
+    ctx.lineTo(i, S);
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(0, i);
-    ctx.lineTo(256, i);
+    ctx.lineTo(S, i);
     ctx.stroke();
   }
-  const ripples: Array<[number, number, number]> = [
-    [68, 128, 42],
-    [68, 128, 22],
-    [188, 128, 42],
-    [188, 128, 22],
-    [128, 64, 30],
-    [128, 192, 30],
-  ];
-  ctx.strokeStyle = 'rgba(218, 246, 255, 0.34)';
-  ctx.lineWidth = 3;
-  for (const [rx, ry, rr] of ripples) {
+
+  // Organic Voronoi/wave-interference caustic highlights computed per pixel
+  const img = ctx.getImageData(0, 0, S, S);
+  const d = img.data;
+  for (let y = 0; y < S; y++) {
+    const ny = (y / S) * Math.PI * 2;
+    for (let x = 0; x < S; x++) {
+      const nx = (x / S) * Math.PI * 2;
+      const w1 = Math.sin(nx * 5.0 + Math.cos(ny * 4.0) * 1.4);
+      const w2 = Math.cos(ny * 6.0 - Math.sin(nx * 3.0 + ny * 2.0) * 1.3);
+      const w3 = Math.sin((nx + ny) * 4.0 + Math.sin((nx - ny) * 5.0));
+      const ridge = Math.pow(Math.max(0, 1.0 - Math.abs(w1 + w2 * 0.7 + w3 * 0.5) * 0.65), 3.0);
+      const idx = (y * S + x) * 4;
+      d[idx] = Math.min(255, d[idx] + Math.round(ridge * 38));
+      d[idx + 1] = Math.min(255, d[idx + 1] + Math.round(ridge * 62));
+      d[idx + 2] = Math.min(255, d[idx + 2] + Math.round(ridge * 72));
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Soft aerated mist bloom patches right beneath the two spillway bowls (natural feathered falloff, no hard outlines!)
+  for (const [fx, fy] of [[S * 0.28, S * 0.50], [S * 0.72, S * 0.50]] as const) {
+    const foam = ctx.createRadialGradient(fx, fy, 4, fx, fy, 74);
+    foam.addColorStop(0.0, 'rgba(186, 218, 228, 0.34)');
+    foam.addColorStop(0.45, 'rgba(128, 178, 196, 0.16)');
+    foam.addColorStop(1.0, 'rgba(20, 62, 78, 0.0)');
+    ctx.fillStyle = foam;
     ctx.beginPath();
-    ctx.arc(rx, ry, rr, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(fx, fy, 74, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  tex.update(true);
+  return tex;
+}
+
+/** Subtle wave-interference tangent-space normal map so sunlit sky glints realistically across fountain pools. */
+function createFountainWaterNormalTexture(scene: Scene, name: string): DynamicTexture {
+  const S = 256;
+  const tex = new DynamicTexture(name, { width: S, height: S }, scene, true);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const img = ctx.createImageData(S, S);
+  const d = img.data;
+  for (let y = 0; y < S; y++) {
+    const ny = (y / S) * Math.PI * 2;
+    for (let x = 0; x < S; x++) {
+      const nx = (x / S) * Math.PI * 2;
+      const dx =
+        Math.cos(nx * 6.0 + ny * 2.0) * 0.45 +
+        Math.cos(nx * 11.0 - ny * 7.0) * 0.28 +
+        Math.sin(nx * 4.0 + ny * 9.0) * 0.20;
+      const dy =
+        Math.sin(ny * 7.0 - nx * 3.0) * 0.45 +
+        Math.cos(ny * 13.0 + nx * 5.0) * 0.28;
+      const idx = (y * S + x) * 4;
+      d[idx] = Math.max(0, Math.min(255, Math.round((dx * 0.24 + 0.5) * 255)));
+      d[idx + 1] = Math.max(0, Math.min(255, Math.round((dy * 0.24 + 0.5) * 255)));
+      d[idx + 2] = 248;
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  tex.update(true);
+  return tex;
+}
+
+/** Soft feathered translucent aerated falling-water mist veil for stone fountain spillway bowls. */
+function createWaterVeilTexture(scene: Scene, name: string): DynamicTexture {
+  const W = 128;
+  const H = 128;
+  const tex = new DynamicTexture(name, { width: W, height: H }, scene, true);
+  tex.hasAlpha = true;
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, W, H);
+  // Subtle vertical streaming water threads along outer bowl edges (X near 0.14 & 0.86) fading smoothly to alpha=0!
+  for (const cx of [W * 0.14, W * 0.86]) {
+    for (let s = -3; s <= 3; s++) {
+      const sx = cx + s * 3.2;
+      const g = ctx.createLinearGradient(sx, 0, sx, H);
+      const peakA = 0.22 - Math.abs(s) * 0.028;
+      g.addColorStop(0.0, 'rgba(210, 232, 240, 0.0)');
+      g.addColorStop(0.14, `rgba(218, 238, 246, ${peakA.toFixed(3)})`);
+      g.addColorStop(0.75, `rgba(196, 224, 236, ${(peakA * 0.62).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(180, 214, 228, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(sx - 1.4, 0, 2.8, H);
+    }
   }
   tex.update(true);
   return tex;

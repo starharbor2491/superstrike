@@ -9,7 +9,7 @@ export interface AssetCreditEntry {
 
 /**
  * Synchronized 1:1 with CREDITS.md — all 22 surgically edited Sketchfab CC-BY assets
- * plus our in-house Blender 4.0 animation library, all self-hosted under public/assets/.
+ * plus 6 in-house Blender 4.0 animation & exterior prop assets, all self-hosted under public/assets/.
  */
 export const ASSET_CREDITS: ReadonlyArray<AssetCreditEntry> = [
   {
@@ -195,5 +195,53 @@ export const ASSET_CREDITS: ReadonlyArray<AssetCreditEntry> = [
     author: 'SUPERSTRIKE Engineering',
     license: 'In-House (MIT)',
     notes: '7 ground-locked locomotion, crouch, lean & ADS clips on 66-bone rig',
+  },
+  {
+    id: 'prop_pine_tree',
+    category: 'Foliage',
+    title: 'Douglas Fir Conifer',
+    author: 'SUPERSTRIKE Engineering',
+    license: 'In-House (MIT)',
+    notes: 'Blender 4.0 sculpted pine with bark PBR & alpha-cutout needle bough cards',
+  },
+  {
+    id: 'prop_pine_tree_snow',
+    category: 'Foliage',
+    title: 'Snow-Dusted Alpine Fir',
+    author: 'SUPERSTRIKE Engineering',
+    license: 'In-House (MIT)',
+    notes: 'Blender 4.0 15-whorl alpine conifer with snow-frosted foliage cards',
+  },
+  {
+    id: 'prop_hedge_bush',
+    category: 'Foliage',
+    title: 'Boxwood Ornamental Hedge',
+    author: 'SUPERSTRIKE Engineering',
+    license: 'In-House (MIT)',
+    notes: 'Blender 4.0 multi-lobe organic shrub with alpha-cutout leaf cards',
+  },
+  {
+    id: 'prop_swat_bearcat',
+    category: 'Hero Prop',
+    title: 'Lenco BearCat G3 SWAT Rescue',
+    author: 'SUPERSTRIKE Engineering',
+    license: 'In-House (MIT)',
+    notes: 'Blender 4.0 sculpted 2.6k-poly armored SWAT truck, 1024px PBR, Meshopt+WebP',
+  },
+  {
+    id: 'prop_embassy_fountain',
+    category: 'Hero Prop',
+    title: 'Neoclassical Marble & Bronze Fountain',
+    author: 'SUPERSTRIKE Engineering',
+    license: 'In-House (MIT)',
+    notes: 'Blender 4.0 sculpted 4.3k-poly 3-tier plaza fountain, 1024px PBR, Meshopt+WebP',
+  },
+  {
+    id: 'prop_tactical_sofa',
+    category: 'Hero Prop',
+    title: 'Executive 3-Seater Upholstered Sofa',
+    author: 'SUPERSTRIKE Engineering',
+    license: 'In-House (MIT)',
+    notes: 'Blender 4.0 sculpted 1.3k-poly beveled woven-fabric & walnut sofa, 1024px PBR, Meshopt+WebP',
   },
 ];

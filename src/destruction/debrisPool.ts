@@ -108,6 +108,61 @@ function createSoftSmokeCloudTexture(scene: Scene): DynamicTexture {
 }
 
 /**
+ * Generates a soft-feathered radial Gaussian fiery detonation flash texture (256x256 RGBA)
+ * with bright incandescent core, irregular fiery spark wisps, and smooth decay to alpha=0
+ * well inside the quad bounds — zero solid sphere silhouette or beige flat disc!
+ */
+function createSoftBlastFlashTexture(scene: Scene): DynamicTexture {
+  const tex = new DynamicTexture('blast_flash_soft_tex', { width: 256, height: 256 }, scene, true);
+  tex.hasAlpha = true;
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Outer warm amber shockwave glow (decays smoothly to alpha=0 by r=108)
+  const outer = ctx.createRadialGradient(128, 128, 6, 128, 128, 108);
+  outer.addColorStop(0.0, 'rgba(255, 198, 96, 0.72)');
+  outer.addColorStop(0.32, 'rgba(255, 132, 36, 0.42)');
+  outer.addColorStop(0.68, 'rgba(220, 74, 16, 0.12)');
+  outer.addColorStop(1.0, 'rgba(180, 48, 8, 0.0)');
+  ctx.fillStyle = outer;
+  ctx.beginPath();
+  ctx.arc(128, 128, 108, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Organic off-center fiery fireball wisps to break perfect radial symmetry
+  const wisps: ReadonlyArray<[number, number, number, number]> = [
+    [108, 114, 48, 0.44],
+    [148, 118, 44, 0.40],
+    [122, 146, 46, 0.36],
+    [142, 142, 38, 0.34],
+    [118, 102, 36, 0.32],
+  ];
+  for (const [wx, wy, wr, wa] of wisps) {
+    const wg = ctx.createRadialGradient(wx, wy, 2, wx, wy, wr);
+    wg.addColorStop(0.0, `rgba(255, 224, 132, ${wa})`);
+    wg.addColorStop(0.55, `rgba(255, 128, 30, ${wa * 0.38})`);
+    wg.addColorStop(1.0, 'rgba(200, 60, 12, 0.0)');
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.arc(wx, wy, wr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Tight white-gold incandescent detonation core
+  const core = ctx.createRadialGradient(128, 128, 2, 128, 128, 40);
+  core.addColorStop(0.0, 'rgba(255, 253, 240, 0.96)');
+  core.addColorStop(0.42, 'rgba(255, 232, 164, 0.62)');
+  core.addColorStop(1.0, 'rgba(255, 168, 56, 0.0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(128, 128, 40, 0, Math.PI * 2);
+  ctx.fill();
+
+  tex.update(true);
+  return tex;
+}
+
+/**
  * Pooled Thin-Instance debris, splinter, glass-shard, spark, blast flash, and
  * soft-feathered volumetric billboard CO2/smoke plume renderer — renders up to 640
  * dynamic physical fragments in 4 draw calls total with zero hot-loop allocations.
@@ -116,6 +171,7 @@ export class DestructionDebrisPool {
   private readonly channels: Record<DebrisKind, DebrisChannel>;
   private readonly smokePlumes: SmokePlume[] = [];
   private readonly smokeTex: DynamicTexture;
+  private readonly blastFlashTex: DynamicTexture;
   private readonly blastFlashes: BlastFlash[] = [];
   private smokeCursor = 0;
   private flashCursor = 0;
@@ -239,30 +295,41 @@ export class DestructionDebrisPool {
       });
     }
 
-    // Pre-allocate reusable explosion blast flash slots (zero mid-fight shader/mesh churn!)
+    // Pre-allocate reusable soft-feathered additive billboard explosion flashes (zero solid sphere edges!)
+    this.blastFlashTex = createSoftBlastFlashTexture(scene);
     for (let f = 0; f < MAX_BLAST_FLASHES; f++) {
       const mat = new StandardMaterial(`blast_flash_pool_mat_${f}`, scene);
-      mat.emissiveColor = new Color3(1.0, 0.68, 0.22);
+      mat.diffuseTexture = this.blastFlashTex;
+      mat.emissiveTexture = this.blastFlashTex;
+      mat.useAlphaFromDiffuseTexture = true;
+      mat.diffuseColor = Color3.White();
+      mat.emissiveColor = new Color3(1.0, 0.86, 0.56);
+      mat.specularColor = Color3.Black();
       mat.disableLighting = true;
-      mat.alpha = 0.85;
+      mat.disableDepthWrite = true;
+      mat.backFaceCulling = false;
+      mat.alphaMode = 2; // ALPHA_ADD for authentic fiery glow without opaque beige edge!
+      mat.alpha = 0.88;
 
-      const sphere = MeshBuilder.CreateSphere(
+      const plane = MeshBuilder.CreatePlane(
         `blast_flash_pool_${f}`,
-        { diameter: 1.0, segments: 10 },
+        { size: 1.0 },
         scene,
       );
-      sphere.material = mat;
-      sphere.isPickable = false;
-      sphere.checkCollisions = false;
-      sphere.metadata = { isWorldCollider: false };
-      sphere.setEnabled(false);
+      plane.billboardMode = Mesh.BILLBOARDMODE_ALL;
+      plane.material = mat;
+      plane.isPickable = false;
+      plane.checkCollisions = false;
+      plane.receiveShadows = false;
+      plane.metadata = { isWorldCollider: false };
+      plane.setEnabled(false);
       this.blastFlashes.push({
         active: false,
-        mesh: sphere,
+        mesh: plane,
         mat,
         age: 0,
-        duration: 0.14,
-        maxRadius: 1.6,
+        duration: 0.16,
+        maxRadius: 1.5,
       });
     }
   }
@@ -418,11 +485,11 @@ export class DestructionDebrisPool {
 
     slot.active = true;
     slot.age = 0;
-    slot.duration = 0.14;
-    slot.maxRadius = Math.min(1.85, maxRadius * 0.72);
-    slot.mat.alpha = 0.82;
+    slot.duration = 0.16;
+    slot.maxRadius = Math.min(1.65, maxRadius * 0.68);
+    slot.mat.alpha = 0.90;
     slot.mesh.position.copyFrom(origin);
-    slot.mesh.scaling.setAll(slot.maxRadius * 0.5);
+    slot.mesh.scaling.set(slot.maxRadius * 0.75, slot.maxRadius * 0.75, 1);
     slot.mesh.setEnabled(true);
   }
 
@@ -602,7 +669,7 @@ export class DestructionDebrisPool {
       }
     }
 
-    // 3. Update pooled explosive blast flashes
+    // 3. Update pooled soft additive billboard explosive blast flashes
     for (let i = 0; i < this.blastFlashes.length; i++) {
       const f = this.blastFlashes[i];
       if (!f.active) continue;
@@ -613,9 +680,9 @@ export class DestructionDebrisPool {
         continue;
       }
       const t = f.age / f.duration;
-      const r = f.maxRadius * (0.3 + Math.pow(t, 0.45) * 0.85);
-      f.mesh.scaling.setAll(r * 2);
-      f.mat.alpha = (1 - t) * 0.78;
+      const sz = f.maxRadius * (0.55 + Math.pow(t, 0.42) * 1.45);
+      f.mesh.scaling.set(sz, sz, 1);
+      f.mat.alpha = (1 - t) * (1 - t) * 0.90;
     }
   }
 
@@ -629,6 +696,7 @@ export class DestructionDebrisPool {
     }
     this.smokePlumes.length = 0;
     this.smokeTex.dispose();
+    this.blastFlashTex.dispose();
     for (const f of this.blastFlashes) {
       f.mesh.dispose();
       f.mat.dispose();

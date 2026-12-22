@@ -81,6 +81,7 @@ export interface PlayerSettings {
   masterVolume: number;
   sfxVolume: number;
   screenShakeStrength: number;
+  showPerformanceOverlay: boolean;
   keybinds: KeybindMap;
 }
 
@@ -101,6 +102,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   masterVolume: 0.8,
   sfxVolume: 0.85,
   screenShakeStrength: 1.0,
+  showPerformanceOverlay: false,
   keybinds: { ...DEFAULT_KEYBINDS },
 };
 
@@ -159,6 +161,7 @@ export function loadPlayerSettings(): PlayerSettings {
       masterVolume: clamp(parsed.masterVolume ?? 0.8, 0, 1),
       sfxVolume: clamp(parsed.sfxVolume ?? 0.85, 0, 1),
       screenShakeStrength: clamp(parsed.screenShakeStrength ?? 1.0, 0, 1),
+      showPerformanceOverlay: Boolean(parsed.showPerformanceOverlay ?? false),
       keybinds: mergedKeybinds,
     };
   } catch {

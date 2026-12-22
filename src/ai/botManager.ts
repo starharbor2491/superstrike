@@ -7,6 +7,7 @@ import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Ray } from '@babylonjs/core/Culling/ray';
+import { Constants } from '@babylonjs/core/Engines/constants';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
@@ -16,7 +17,7 @@ import type { TacticalNavMeshManager } from './navMeshManager';
 import type { PortalSpatialAudioEngine } from '../audio/portalAudio';
 import type { GameMode, MatchPhase, RosterSlot } from '../match/roundManager';
 import { DEFENDER_IDS, type OperatorId, type TeamSide } from '../operators/operatorRoster';
-import type { OperatorAnimState } from '../operators/operatorRig';
+import type { OperatorAnimState, TacticalOperatorRig } from '../operators/operatorRig';
 import { computeBallisticDamage, type HitZone } from '../weapons/ballisticsMath';
 import type { BlastableTarget } from '../destruction/explosives';
 import { HumanoidRagdoll } from '../destruction/ragdoll';
@@ -116,6 +117,14 @@ interface TracerBolt {
   mesh: Mesh;
   lifeSec: number;
   maxLifeSec: number;
+  startX: number;
+  startY: number;
+  startZ: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  travelDist: number;
+  streakLen: number;
 }
 
 const MAX_BOTS = 14;
@@ -163,6 +172,7 @@ export class TacticalBotManager {
   private enabled = false;
   private authorityEnabled = true; // Set false on P2P Client (Host owns AI simulation!)
   private perceptionCursor = 0;
+  private aiStepCounter = 0;
 
   // Per-round/per-mode telemetry counters (reset cleanly on every match/round configure!)
   private wallsReinforcedTotal = 0;
@@ -185,6 +195,10 @@ export class TacticalBotManager {
   private readonly scratchQuat = Quaternion.Identity();
   private readonly allTargetsScratch: BotCombatTarget[] = [];
   private readonly roomQueryScratch: [number, number, number] = [0, 0, 0];
+  private readonly scratchHitPoint = new Vector3();
+  private staticAabbBounds = new Float32Array(0);
+  private staticAabbMeshes: AbstractMesh[] = [];
+  private complexOccluders: AbstractMesh[] = [];
 
   constructor(
     scene: Scene,
@@ -209,23 +223,38 @@ export class TacticalBotManager {
     ];
 
     this.tracerMat = new StandardMaterial('ai_bot_tracer_mat', scene);
-    this.tracerMat.emissiveColor = new Color3(1.0, 0.84, 0.42);
+    this.tracerMat.emissiveColor = new Color3(1.0, 0.86, 0.56);
     this.tracerMat.diffuseColor = Color3.Black();
+    this.tracerMat.alpha = 0.42;
+    this.tracerMat.alphaMode = Constants.ALPHA_ADD;
     this.tracerMat.disableLighting = true;
     for (let i = 0; i < 4; i++) {
       const m = MeshBuilder.CreateBox(
         `ai_tracer_${i}`,
-        { width: 0.022, height: 0.022, depth: 1.0 },
+        { width: 0.0055, height: 0.0055, depth: 1.0 },
         scene,
       );
       m.material = this.tracerMat;
       m.isPickable = false;
       m.checkCollisions = false;
       m.setEnabled(false);
-      this.tracerPool.push({ mesh: m, lifeSec: 0, maxLifeSec: 0.08 });
+      this.tracerPool.push({
+        mesh: m,
+        lifeSec: 0,
+        maxLifeSec: 0.055,
+        startX: 0,
+        startY: 0,
+        startZ: 0,
+        dirX: 0,
+        dirY: 0,
+        dirZ: -1,
+        travelDist: 0,
+        streakLen: 1.4,
+      });
     }
 
     this.initThinInstanceBatches();
+    this.refreshOccluderCache();
   }
 
   private initThinInstanceBatches(): void {
@@ -317,10 +346,60 @@ export class TacticalBotManager {
     this.aoMasterMesh.thinInstanceCount = 0;
   }
 
+  private refreshOccluderCache(): void {
+    const aabbMeshes: AbstractMesh[] = [];
+    const complex: AbstractMesh[] = [];
+    const meshes = this.scene.meshes;
+    for (let i = 0; i < meshes.length; i++) {
+      const m = meshes[i];
+      if (
+        m.metadata?.isWorldCollider === true &&
+        m.metadata?.isViewmodel !== true &&
+        m.metadata?.surfaceMaterial !== 'glass'
+      ) {
+        m.computeWorldMatrix(true);
+        const wm = m.getWorldMatrix().m;
+        const isOrtho =
+          Math.abs(wm[1]) < 1e-3 &&
+          Math.abs(wm[4]) < 1e-3 &&
+          Math.abs(wm[6]) < 1e-3 &&
+          Math.abs(wm[9]) < 1e-3 &&
+          (Math.abs(wm[0]) < 1e-3 || Math.abs(wm[2]) < 1e-3);
+        const isPureAxisBox =
+          isOrtho &&
+          m.getTotalVertices() === 24 &&
+          !m.metadata?.softWall &&
+          !m.metadata?.verticalFloor;
+        if (isPureAxisBox) {
+          aabbMeshes.push(m);
+        } else {
+          complex.push(m);
+        }
+      }
+    }
+    const bounds = new Float32Array(aabbMeshes.length * 6);
+    for (let i = 0; i < aabbMeshes.length; i++) {
+      const bb = aabbMeshes[i].getBoundingInfo().boundingBox;
+      const bMin = bb.minimumWorld;
+      const bMax = bb.maximumWorld;
+      const off = i * 6;
+      bounds[off] = bMin.x;
+      bounds[off + 1] = bMin.y;
+      bounds[off + 2] = bMin.z;
+      bounds[off + 3] = bMax.x;
+      bounds[off + 4] = bMax.y;
+      bounds[off + 5] = bMax.z;
+    }
+    this.staticAabbMeshes = aabbMeshes;
+    this.staticAabbBounds = bounds;
+    this.complexOccluders = complex;
+  }
+
   public setWorldContext(mapWorld: TacticalMapWorld, navMesh: TacticalNavMeshManager): void {
     this.clearAllBots();
     this.mapWorld = mapWorld;
     this.navMesh = navMesh;
+    this.refreshOccluderCache();
   }
 
   public setAuthorityEnabled(isAuthoritative: boolean): void {
@@ -379,6 +458,7 @@ export class TacticalBotManager {
     humanSlotIds: ReadonlySet<string>,
   ): void {
     this.clearAllBots();
+    this.refreshOccluderCache();
     this.activeMode = mode;
     // Reset per-round/per-mode counters cleanly so each mode & round reports exact uncontaminated telemetry!
     this.wallsReinforcedTotal = 0;
@@ -506,23 +586,25 @@ export class TacticalBotManager {
       return { pos: fallback, yaw: this.mapWorld.spawnYawRad };
     }
     const sp = list[idx % list.length];
-    // Slight deterministic lateral fan-out so teammates never stack on identical coordinates
+    // Clean lateral + rear flanking fan-out so teammates never stack on the player or jam into forward cover
     const slotOffset = Math.floor(idx / Math.max(1, list.length));
     const fan =
       slotOffset === 0
         ? 0
-        : (slotOffset % 2 === 1 ? 1 : -1) * (1.15 + Math.floor((slotOffset - 1) / 2) * 1.0);
+        : (slotOffset % 2 === 1 ? -1 : 1) * (2.35 + Math.floor((slotOffset - 1) / 2) * 1.45);
     const pos = sp.position.clone();
     if (Math.abs(fan) > 0.01) {
       const rightX = Math.cos(sp.yawRad);
       const rightZ = -Math.sin(sp.yawRad);
-      pos.x += rightX * fan;
-      pos.z += rightZ * fan;
-      if (this.navMesh.isReady()) {
-        const snapped = this.navMesh.getClosestPoint(pos);
-        if (Vector3.Distance(snapped, pos) < 2.2) {
-          pos.copyFrom(snapped);
-        }
+      const fwdX = -Math.sin(sp.yawRad);
+      const fwdZ = -Math.cos(sp.yawRad);
+      pos.x += rightX * fan - fwdX * 1.15;
+      pos.z += rightZ * fan - fwdZ * 1.15;
+    }
+    if (this.navMesh.isReady()) {
+      const snapped = this.navMesh.getClosestPoint(pos);
+      if (Vector3.Distance(snapped, pos) < 2.2 && Math.abs(snapped.y - pos.y) <= 0.45) {
+        pos.copyFrom(snapped);
       }
     }
     return { pos, yaw: sp.yawRad };
@@ -546,8 +628,25 @@ export class TacticalBotManager {
     });
     const room = this.mapWorld.acousticGraph.findRoomAt([pos.x, pos.y + 0.5, pos.z]);
     bot.currentFloor = room?.floor ?? (pos.y < -1.2 ? 'B1' : pos.y > 2.0 ? '2F' : '1F');
-    // Stagger initial Recast path queries across 5 ticks so 9 bots never spike CPU sim p99 on frame 0
-    bot.repathCooldownSec = (this.bots.length % 5) * 0.06;
+    // Assign a spread-out initial patrol waypoint on an immediately reachable floor so 100% of TDM/roam bots mobilize!
+    const wps = this.mapWorld.tacticalWaypoints;
+    if (wps.length > 0) {
+      const preferred: number[] = [];
+      for (let wi = 0; wi < wps.length; wi++) {
+        const w = wps[wi];
+        if (Vector3.Distance(w.position, pos) < 4.5) continue;
+        const isExt = w.floor === 'EXT';
+        if (team === 'defender' && !isExt) preferred.push(wi);
+        else if (team === 'attacker' && (isExt || w.floor === '1F')) preferred.push(wi);
+      }
+      if (preferred.length > 0) {
+        bot.patrolWaypointIndex = preferred[this.bots.length % preferred.length];
+      } else {
+        bot.patrolWaypointIndex = (this.bots.length * 3) % wps.length;
+      }
+    }
+    // Stagger initial Recast path queries so all 9 bots mobilize within ~0.32s with <10ms p99 CPU pacing
+    bot.repathCooldownSec = (this.bots.length % 5) * 0.08;
 
     this.bots.push(bot);
     this.botBySlotId.set(slotId, bot);
@@ -731,6 +830,7 @@ export class TacticalBotManager {
           footPosition: bot.footPos.clone(),
           yawRad: bot.yawRad,
           team: bot.team,
+          visualRig: bot.rig,
           hitZone: params.zone,
           impulseDir: params.impulseDir.clone(),
           impulseStrength: params.zone === 'head' ? 14 : 10,
@@ -762,7 +862,7 @@ export class TacticalBotManager {
     const res = bot.applyDamage(damage);
     if (res.killed) {
       this.botEliminationsTotal += 1;
-      // Trigger authentic Havok ragdoll inheriting exact shot/blast momentum!
+      // Trigger authentic Havok ragdoll inheriting exact shot/blast momentum & driving victim's real Sketchfab rig!
       const rag = this.allocateRagdoll();
       if (rag) {
         rag.activate({
@@ -770,6 +870,7 @@ export class TacticalBotManager {
           footPosition: bot.footPos.clone(),
           yawRad: bot.yawRad,
           team: bot.team,
+          visualRig: bot.rig,
           hitZone: zone,
           impulseDir: impulseDir.clone(),
           impulseStrength: zone === 'head' ? 14 : 10,
@@ -825,6 +926,7 @@ export class TacticalBotManager {
     footPosition: Vector3;
     yawRad: number;
     team: TeamSide;
+    visualRig?: TacticalOperatorRig | null;
     hitZone: HitZone;
     impulseDir: Vector3;
   }): void {
@@ -835,6 +937,7 @@ export class TacticalBotManager {
       footPosition: params.footPosition.clone(),
       yawRad: params.yawRad,
       team: params.team,
+      visualRig: params.visualRig,
       hitZone: params.hitZone,
       impulseDir: params.impulseDir.clone(),
       impulseStrength: params.hitZone === 'head' ? 14 : 10,
@@ -868,10 +971,35 @@ export class TacticalBotManager {
     for (let i = this.activeRagdolls.length - 1; i >= 0; i--) {
       this.activeRagdolls[i].update(dt);
     }
+    const activeCamPos = this.scene.activeCamera?.position;
     for (const t of this.tracerPool) {
       if (t.lifeSec > 0) {
         t.lifeSec -= dt;
-        if (t.lifeSec <= 0) t.mesh.setEnabled(false);
+        if (t.lifeSec <= 0) {
+          t.mesh.setEnabled(false);
+        } else {
+          const progress = 1 - t.lifeSec / t.maxLifeSec;
+          const distAlong = t.streakLen * 0.5 + progress * Math.max(0, t.travelDist - t.streakLen);
+          const cx = t.startX + t.dirX * distAlong;
+          const cy = t.startY + t.dirY * distAlong;
+          const cz = t.startZ + t.dirZ * distAlong;
+          t.mesh.position.set(cx, cy, cz);
+          // Hide streak whenever its body passes within 2.4m of the player camera lens so it never balloons across the screen
+          if (activeCamPos) {
+            const camDistSq =
+              (cx - activeCamPos.x) * (cx - activeCamPos.x) +
+              (cy - activeCamPos.y) * (cy - activeCamPos.y) +
+              (cz - activeCamPos.z) * (cz - activeCamPos.z);
+            const minClear = 2.4 + t.streakLen * 0.5;
+            if (camDistSq < minClear * minClear) {
+              t.mesh.setEnabled(false);
+              continue;
+            }
+          }
+          t.mesh.setEnabled(true);
+          const taper = 0.5 + 0.5 * (t.lifeSec / t.maxLifeSec);
+          t.mesh.scaling.set(taper, taper, t.streakLen);
+        }
       }
     }
 
@@ -926,8 +1054,12 @@ export class TacticalBotManager {
     // Build unified combatant target list (zero extra allocations via reused array)
     this.buildTargetList();
 
-    // Staggered ~7 Hz perception (1 bot per 60 Hz step -> each of 9 bots updates every 150ms with zero CPU spikes!)
-    if (this.activePhase !== 'prep_phase' && this.bots.length > 0) {
+    this.aiStepCounter += 1;
+    const isPrepPhase = this.activePhase === 'prep_phase';
+    const runPerceptionThisTick = !isPrepPhase && (this.aiStepCounter & 1) === 0;
+
+    // Alternating staggered perception vs. Recast repath so Babylon raycasts & WASM A* never stack on one 60 Hz step
+    if (runPerceptionThisTick && this.bots.length > 0) {
       const idx = this.perceptionCursor % this.bots.length;
       this.perceptionCursor += 1;
       const bot = this.bots[idx];
@@ -936,8 +1068,8 @@ export class TacticalBotManager {
       }
     }
 
-    // Decision + Pathing (capped at 1 Recast NavMesh repath per 60 Hz step!) + Locomotion + Combat
-    let repathBudget = 1;
+    // Decision + Pathing (repath on odd ticks in combat, or every tick in Prep Phase when perception is inactive)
+    let repathBudget = isPrepPhase || !runPerceptionThisTick ? 1 : 0;
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
       if (!bot.alive) continue;
@@ -994,9 +1126,10 @@ export class TacticalBotManager {
       }
 
       // Hard NavMesh walkability & elevation containment guard:
-      // 1) Grounds moving boots precisely onto Recast floors, porches & stair treads.
+      // 1) Grounds moving boots precisely onto Recast floors, porches & stair treads at full 60 Hz.
       // 2) Rejects/clamps any off-NavMesh step (e.g., stepping off a 2F balcony into an open atrium void).
       if (this.navMesh.isReady()) {
+        const strictStrafe = bot.state === 'engage_combat';
         const movedSq =
           (bot.footPos.x - prevFootX) * (bot.footPos.x - prevFootX) +
           (bot.footPos.y - prevFootY) * (bot.footPos.y - prevFootY) +
@@ -1005,18 +1138,22 @@ export class TacticalBotManager {
           const surf = this.navMesh.getClosestPoint(bot.footPos);
           const hErr = Math.hypot(surf.x - bot.footPos.x, surf.z - bot.footPos.z);
           const yErr = Math.abs(surf.y - bot.footPos.y);
-          if (hErr <= 0.45 && yErr <= 1.05) {
+          if (hErr <= (strictStrafe ? 0.30 : 0.45) && yErr <= (strictStrafe ? 0.65 : 1.05)) {
             bot.footPos.y = surf.y;
             bot.syncTransform();
-          } else if (hErr <= 1.35 && yErr <= 1.05) {
+          } else if (!strictStrafe && hErr <= 1.35 && yErr <= 1.05) {
             bot.footPos.copyFrom(surf);
             bot.syncTransform();
           } else {
-            // Attempted to step off a ledge/balcony over an open void: revert and force fresh NavMesh path
+            // Attempted to step into cover/off a ledge: revert and flip combat strafe or force fresh NavMesh path
             bot.footPos.set(prevFootX, prevFootY, prevFootZ);
             bot.speedMps = 0;
-            bot.clearPath();
-            bot.repathCooldownSec = Math.min(bot.repathCooldownSec, 0.25);
+            if (strictStrafe) {
+              bot.strafePhase += Math.PI * 0.85;
+            } else {
+              bot.clearPath();
+              bot.repathCooldownSec = Math.min(bot.repathCooldownSec, 0.25);
+            }
             bot.syncTransform();
           }
         }
@@ -1201,26 +1338,200 @@ export class TacticalBotManager {
   }
 
   private hasClearLineOfSight(origin: Vector3, target: Vector3, dist: number): boolean {
-    this.scratchDir.set(
-      (target.x - origin.x) / dist,
-      (target.y - origin.y) / dist,
-      (target.z - origin.z) / dist,
-    );
-    this.scratchRay.origin.copyFrom(origin);
-    this.scratchRay.direction.copyFrom(this.scratchDir);
-    this.scratchRay.length = Math.max(0.1, dist - 0.35);
+    const dx = (target.x - origin.x) / dist;
+    const dy = (target.y - origin.y) / dist;
+    const dz = (target.z - origin.z) / dist;
+    const maxRayLen = Math.max(0.1, dist - 0.35);
 
-    const hit = this.scene.pickWithRay(
-      this.scratchRay,
-      (m) =>
-        m.isEnabled() &&
-        m.isPickable &&
-        m.metadata?.isWorldCollider === true &&
-        m.metadata?.isViewmodel !== true &&
-        m.metadata?.surfaceMaterial !== 'glass',
-      true, // fastCheck: stop on the very first occluding surface!
-    );
-    return !hit || !hit.hit;
+    const ox = origin.x;
+    const oy = origin.y;
+    const oz = origin.z;
+    const invX = Math.abs(dx) > 1e-8 ? 1 / dx : dx >= 0 ? 1e12 : -1e12;
+    const invY = Math.abs(dy) > 1e-8 ? 1 / dy : dy >= 0 ? 1e12 : -1e12;
+    const invZ = Math.abs(dz) > 1e-8 ? 1 / dz : dz >= 0 ? 1e12 : -1e12;
+
+    const segMinX = ox < target.x ? ox : target.x;
+    const segMaxX = ox > target.x ? ox : target.x;
+    const segMinY = oy < target.y ? oy : target.y;
+    const segMaxY = oy > target.y ? oy : target.y;
+    const segMinZ = oz < target.z ? oz : target.z;
+    const segMaxZ = oz > target.z ? oz : target.z;
+
+    // 1. Ultra-fast zero-GC Kay-Kajiya slab test across all packed axis-aligned static/barricade box colliders
+    const bounds = this.staticAabbBounds;
+    const aabbMeshes = this.staticAabbMeshes;
+    for (let i = 0, off = 0; i < aabbMeshes.length; i++, off += 6) {
+      const bMinX = bounds[off];
+      const bMaxX = bounds[off + 3];
+      if (bMaxX < segMinX || bMinX > segMaxX) continue;
+      const bMinY = bounds[off + 1];
+      const bMaxY = bounds[off + 4];
+      if (bMaxY < segMinY || bMinY > segMaxY) continue;
+      const bMinZ = bounds[off + 2];
+      const bMaxZ = bounds[off + 5];
+      if (bMaxZ < segMinZ || bMinZ > segMaxZ) continue;
+
+      const m = aabbMeshes[i];
+      if (!m.isEnabled() || !m.isPickable) continue;
+
+      const tx1 = (bMinX - ox) * invX;
+      const tx2 = (bMaxX - ox) * invX;
+      let tmin = tx1 < tx2 ? tx1 : tx2;
+      let tmax = tx1 > tx2 ? tx1 : tx2;
+
+      const ty1 = (bMinY - oy) * invY;
+      const ty2 = (bMaxY - oy) * invY;
+      const tyMin = ty1 < ty2 ? ty1 : ty2;
+      const tyMax = ty1 > ty2 ? ty1 : ty2;
+      if (tyMin > tmin) tmin = tyMin;
+      if (tyMax < tmax) tmax = tyMax;
+      if (tmin > tmax) continue;
+
+      const tz1 = (bMinZ - oz) * invZ;
+      const tz2 = (bMaxZ - oz) * invZ;
+      const tzMin = tz1 < tz2 ? tz1 : tz2;
+      const tzMax = tz1 > tz2 ? tz1 : tz2;
+      if (tzMin > tmin) tmin = tzMin;
+      if (tzMax < tmax) tmax = tzMax;
+
+      if (tmax >= 0 && tmin <= tmax && tmin >= 0 && tmin <= maxRayLen) {
+        return false;
+      }
+    }
+
+    // 2. Exact triangle-level check ONLY on destructible soft walls (with real breach holes!), vertical floors & rotated colliders
+    const complex = this.complexOccluders;
+    if (complex.length > 0) {
+      this.scratchDir.set(dx, dy, dz);
+      this.scratchRay.origin.copyFrom(origin);
+      this.scratchRay.direction.copyFrom(this.scratchDir);
+      this.scratchRay.length = maxRayLen;
+      for (let i = 0; i < complex.length; i++) {
+        const m = complex[i];
+        if (!m.isEnabled() || !m.isPickable) continue;
+        const bb = m.getBoundingInfo().boundingBox;
+        const bMin = bb.minimumWorld;
+        const bMax = bb.maximumWorld;
+        if (
+          bMax.x < segMinX ||
+          bMin.x > segMaxX ||
+          bMax.y < segMinY ||
+          bMin.y > segMaxY ||
+          bMax.z < segMinZ ||
+          bMin.z > segMaxZ
+        ) {
+          continue;
+        }
+        if (!this.scratchRay.intersectsBox(bb)) continue;
+        const hit = this.scratchRay.intersectsMesh(m, true);
+        if (hit.hit && hit.distance <= maxRayLen) return false;
+      }
+    }
+    return true;
+  }
+
+  private pickClosestOccluder(
+    origin: Vector3,
+    end: Vector3,
+    dir: Vector3,
+    maxLen: number,
+  ): { distance: number; pickedPoint: Vector3 } | null {
+    const ox = origin.x;
+    const oy = origin.y;
+    const oz = origin.z;
+    const dx = dir.x;
+    const dy = dir.y;
+    const dz = dir.z;
+    const invX = Math.abs(dx) > 1e-8 ? 1 / dx : dx >= 0 ? 1e12 : -1e12;
+    const invY = Math.abs(dy) > 1e-8 ? 1 / dy : dy >= 0 ? 1e12 : -1e12;
+    const invZ = Math.abs(dz) > 1e-8 ? 1 / dz : dz >= 0 ? 1e12 : -1e12;
+
+    const segMinX = ox < end.x ? ox : end.x;
+    const segMaxX = ox > end.x ? ox : end.x;
+    const segMinY = oy < end.y ? oy : end.y;
+    const segMaxY = oy > end.y ? oy : end.y;
+    const segMinZ = oz < end.z ? oz : end.z;
+    const segMaxZ = oz > end.z ? oz : end.z;
+
+    let bestDist = maxLen;
+    let found = false;
+
+    const bounds = this.staticAabbBounds;
+    const aabbMeshes = this.staticAabbMeshes;
+    for (let i = 0, off = 0; i < aabbMeshes.length; i++, off += 6) {
+      const bMinX = bounds[off];
+      const bMaxX = bounds[off + 3];
+      if (bMaxX < segMinX || bMinX > segMaxX) continue;
+      const bMinY = bounds[off + 1];
+      const bMaxY = bounds[off + 4];
+      if (bMaxY < segMinY || bMinY > segMaxY) continue;
+      const bMinZ = bounds[off + 2];
+      const bMaxZ = bounds[off + 5];
+      if (bMaxZ < segMinZ || bMinZ > segMaxZ) continue;
+
+      const m = aabbMeshes[i];
+      if (!m.isEnabled() || !m.isPickable) continue;
+
+      const tx1 = (bMinX - ox) * invX;
+      const tx2 = (bMaxX - ox) * invX;
+      let tmin = tx1 < tx2 ? tx1 : tx2;
+      let tmax = tx1 > tx2 ? tx1 : tx2;
+
+      const ty1 = (bMinY - oy) * invY;
+      const ty2 = (bMaxY - oy) * invY;
+      const tyMin = ty1 < ty2 ? ty1 : ty2;
+      const tyMax = ty1 > ty2 ? ty1 : ty2;
+      if (tyMin > tmin) tmin = tyMin;
+      if (tyMax < tmax) tmax = tyMax;
+      if (tmin > tmax) continue;
+
+      const tz1 = (bMinZ - oz) * invZ;
+      const tz2 = (bMaxZ - oz) * invZ;
+      const tzMin = tz1 < tz2 ? tz1 : tz2;
+      const tzMax = tz1 > tz2 ? tz1 : tz2;
+      if (tzMin > tmin) tmin = tzMin;
+      if (tzMax < tmax) tmax = tzMax;
+
+      if (tmax >= 0 && tmin <= tmax && tmin >= 0 && tmin < bestDist) {
+        bestDist = tmin;
+        found = true;
+      }
+    }
+
+    const complex = this.complexOccluders;
+    if (complex.length > 0) {
+      this.scratchRay.origin.copyFrom(origin);
+      this.scratchRay.direction.copyFrom(dir);
+      this.scratchRay.length = bestDist;
+      for (let i = 0; i < complex.length; i++) {
+        const m = complex[i];
+        if (!m.isEnabled() || !m.isPickable) continue;
+        const bb = m.getBoundingInfo().boundingBox;
+        const bMin = bb.minimumWorld;
+        const bMax = bb.maximumWorld;
+        if (
+          bMax.x < segMinX ||
+          bMin.x > segMaxX ||
+          bMax.y < segMinY ||
+          bMin.y > segMaxY ||
+          bMax.z < segMinZ ||
+          bMin.z > segMaxZ
+        ) {
+          continue;
+        }
+        if (!this.scratchRay.intersectsBox(bb)) continue;
+        const hit = this.scratchRay.intersectsMesh(m, false);
+        if (hit.hit && hit.pickedPoint && hit.distance < bestDist) {
+          bestDist = hit.distance;
+          this.scratchRay.length = bestDist;
+          found = true;
+        }
+      }
+    }
+
+    if (!found) return null;
+    this.scratchHitPoint.set(ox + dx * bestDist, oy + dy * bestDist, oz + dz * bestDist);
+    return { distance: bestDist, pickedPoint: this.scratchHitPoint };
   }
 
   // =========================================================================
@@ -1341,6 +1652,7 @@ export class TacticalBotManager {
           bot.actionChannelSec += dt;
           if (bot.actionChannelSec >= 1.15) {
             if (targetWall.deployReinforcement()) {
+              this.defenderBlackboard.releaseReinforceClaim(targetWall.id);
               bot.reinforceChargesLeft -= 1;
               bot.wallsReinforced += 1;
               this.wallsReinforcedTotal += 1;
@@ -1431,6 +1743,16 @@ export class TacticalBotManager {
     reservedRotationWallId?: string,
   ) {
     const ref = siteA ?? bot.footPos;
+    // Sticky commitment: keep the wall this bot already claimed until reinforced or breached (prevents claim thrashing!)
+    const existingClaimId = this.defenderBlackboard.getClaimedReinforceWall(bot.slotId);
+    if (existingClaimId && existingClaimId !== reservedRotationWallId) {
+      const claimed = this.mapWorld.killhouse.softWalls.find((sw) => sw.id === existingClaimId);
+      if (claimed && !claimed.isWallReinforced() && !claimed.hasWalkableBreach()) {
+        return claimed;
+      }
+      this.defenderBlackboard.releaseReinforceClaim(existingClaimId);
+    }
+
     let best = null;
     let bestScore = -1;
     for (const sw of this.mapWorld.killhouse.softWalls) {
@@ -1505,10 +1827,37 @@ export class TacticalBotManager {
         bot.isPlanting = false;
         bot.isDisarming = false;
         bot.aimTowardWorldPoint(target.eyePos);
-        bot.crouch = Vector3.DistanceSquared(bot.footPos, target.footPos) > 100;
+        const toDx = target.footPos.x - bot.footPos.x;
+        const toDz = target.footPos.z - bot.footPos.z;
+        const horizDist = Math.max(0.25, Math.hypot(toDx, toDz));
+        bot.crouch = horizDist > 12.5 && bot.reloadTimerSec <= 0;
         bot.leanDir = Math.sin(bot.strafePhase) > 0.35 ? 1 : Math.sin(bot.strafePhase) < -0.35 ? -1 : 0;
 
-        // Controlled tactical micro-strafe during gunfights (stays near cover, never spins blindly)
+        // Real NavMesh-validated tactical micro-strafe during gunfights (strafes side-to-side, pushes if far, backs up while reloading!)
+        const fwdX = toDx / horizDist;
+        const fwdZ = toDz / horizDist;
+        const rightX = -fwdZ;
+        const rightZ = fwdX;
+        const strafeDir = Math.sin(bot.strafePhase * 0.92);
+        const strafeSpeed = bot.crouch ? 1.05 : 1.78;
+        const radialBias = bot.reloadTimerSec > 0 ? -0.95 : horizDist > 16.5 ? 0.85 : horizDist < 3.5 ? -0.65 : 0;
+        let mvX = rightX * strafeDir * strafeSpeed + fwdX * radialBias + sepX * 0.45;
+        let mvZ = rightZ * strafeDir * strafeSpeed + fwdZ * radialBias + sepZ * 0.45;
+        const mvMag = Math.hypot(mvX, mvZ);
+        if (mvMag > 0.25) {
+          const cap = bot.getWalkSpeed() * 0.72;
+          if (mvMag > cap) {
+            mvX = (mvX / mvMag) * cap;
+            mvZ = (mvZ / mvMag) * cap;
+          }
+          bot.footPos.x += mvX * dt;
+          bot.footPos.z += mvZ * dt;
+          bot.speedMps = Math.min(cap, mvMag);
+          bot.syncTransform();
+        } else {
+          bot.speedMps = 0;
+        }
+
         bot.reactionTimerSec = Math.max(0, bot.reactionTimerSec - dt);
         if (bot.reactionTimerSec <= 0) {
           this.stepBotWeaponFire(bot, target, dt);
@@ -1521,7 +1870,7 @@ export class TacticalBotManager {
 
     bot.leanDir = 0;
 
-    // 2. TEAM DEATHMATCH MODE: Aggressive multi-floor roaming & engagement!
+    // 2. TEAM DEATHMATCH MODE: Aggressive multi-floor roaming, hunting & continuous patrol cycling!
     if (this.activeMode === 'tdm') {
       bot.crouch = false;
       const intel = bb.getNearestEnemyIntel(bot.footPos, 7.5);
@@ -1530,8 +1879,23 @@ export class TacticalBotManager {
       if (!huntGoal) {
         const wps = this.mapWorld.tacticalWaypoints;
         if (wps.length > 0) {
-          const pick = wps[Math.floor((bot.strafePhase * 0.1 + bot.slotId.charCodeAt(bot.slotId.length - 1)) % wps.length)];
-          huntGoal = pick.position;
+          let curWp = wps[bot.patrolWaypointIndex % wps.length];
+          const distToCur = Vector3.Distance(bot.footPos, curWp.position);
+          const exhaustedPartial = bot.hasGoal && bot.pathIndex >= bot.path.length && distToCur >= 2.4;
+          if (distToCur < 2.6 || bot.consecutiveStuckCount >= 1 || exhaustedPartial) {
+            for (let step = 1; step <= wps.length; step++) {
+              const nextIdx = (bot.patrolWaypointIndex + step) % wps.length;
+              if (Vector3.Distance(bot.footPos, wps[nextIdx].position) >= 4.0) {
+                bot.patrolWaypointIndex = nextIdx;
+                break;
+              }
+            }
+            bot.consecutiveStuckCount = 0;
+            bot.repathCooldownSec = 0;
+            bot.clearPath();
+            curWp = wps[bot.patrolWaypointIndex % wps.length];
+          }
+          huntGoal = curWp.position;
         }
       }
       if (huntGoal) {
@@ -1649,25 +2013,44 @@ export class TacticalBotManager {
       return repathBudget;
     }
 
-    // 6. DEFENDER ACTION PHASE (Anchors hold pixel angles & react to breach alerts; Roamers patrol & contest entry!)
+    // 6. DEFENDER ACTION PHASE (Anchors hold & reposition across site cover; Roamers actively patrol & flank!)
     const breachOrGunAlert = bb.getLatestAudioAlert(14.0);
     const enemyIntel = bb.getNearestEnemyIntel(bot.footPos, 9.0);
 
-    if (bot.role.startsWith('roam')) {
-      const flankGoal = enemyIntel?.lastKnownPos ?? breachOrGunAlert?.origin ?? this.getDefenderPostureGoal(bot, sites[0]?.center, sites[1]?.center);
+    if (bot.role.startsWith('roam') || this.activeMode === 'training_grounds') {
+      const roamPool = this.mapWorld.tacticalWaypoints.filter(
+        (w) => w.role === 'roam' || this.activeMode === 'training_grounds',
+      );
+      let flankGoal: Vector3 | null = enemyIntel?.lastKnownPos ?? breachOrGunAlert?.origin ?? null;
+      if (!flankGoal && roamPool.length > 0) {
+        const wp = roamPool[bot.patrolWaypointIndex % roamPool.length];
+        flankGoal = wp.position;
+      } else if (!flankGoal) {
+        flankGoal = this.getDefenderPostureGoal(bot, sites[0]?.center, sites[1]?.center);
+      }
+
       if (flankGoal) {
         const dist = Vector3.Distance(bot.footPos, flankGoal);
-        if (dist > 3.2) {
+        if (dist > 2.4 && bot.consecutiveStuckCount < 1) {
+          bot.patrolHoldTimerSec = 0;
           bot.crouch = false;
-          const urgentContest = Boolean(enemyIntel || breachOrGunAlert) && dist > 5.0;
+          const urgentContest = Boolean(enemyIntel || breachOrGunAlert) && dist > 4.5;
           repathBudget = this.navigateWithBreachSupport(bot, flankGoal, dt, sepX, sepZ, repathBudget, urgentContest, 'roam_flank');
         } else {
+          // Hold angle briefly (2.0s) then advance to the next patrol choke point so roamers actively sweep the map!
           bot.setState('roam_flank');
           bot.clearPath();
-          bot.crouch = true;
+          bot.crouch = false;
           bot.leanDir = Math.sin(bot.strafePhase * 0.5) >= 0 ? 1 : -1;
           if (enemyIntel) bot.aimTowardWorldPoint(enemyIntel.lastKnownPos);
           else if (breachOrGunAlert) bot.aimTowardWorldPoint(breachOrGunAlert.origin);
+          bot.patrolHoldTimerSec += dt;
+          if (!enemyIntel && !breachOrGunAlert && (bot.patrolHoldTimerSec >= 2.0 || bot.consecutiveStuckCount >= 1) && roamPool.length > 1) {
+            bot.patrolWaypointIndex = (bot.patrolWaypointIndex + 1) % roamPool.length;
+            bot.patrolHoldTimerSec = 0;
+            bot.consecutiveStuckCount = 0;
+            bot.repathCooldownSec = 0;
+          }
         }
       } else {
         bot.setState('roam_flank');
@@ -1675,20 +2058,24 @@ export class TacticalBotManager {
       return repathBudget;
     }
 
-    // Defender Anchor: hold Bomb Site angle & turn immediately toward breach/gunfire audio!
+    // Defender Anchor: hold Bomb Site angle, shift between left/right cover angles periodically & turn toward audio!
     const anchorGoal = this.getDefenderPostureGoal(bot, sites[0]?.center, sites[1]?.center);
-    if (anchorGoal && Vector3.Distance(bot.footPos, anchorGoal) > 2.5) {
-      bot.crouch = false;
-      repathBudget = this.navigateWithBreachSupport(bot, anchorGoal, dt, sepX, sepZ, repathBudget, false, 'hold_anchor');
-    } else {
-      bot.setState('hold_anchor');
-      bot.clearPath();
-      bot.crouch = true;
-      bot.leanDir = bot.role === 'anchor_a' ? -1 : 1;
-      if (enemyIntel) {
-        bot.aimTowardWorldPoint(enemyIntel.lastKnownPos);
-      } else if (breachOrGunAlert) {
-        bot.aimTowardWorldPoint(breachOrGunAlert.origin);
+    if (anchorGoal) {
+      const shiftX = Math.sin(bot.strafePhase * 0.14) > 0 ? 1.15 : -1.15;
+      const liveAnchor = new Vector3(anchorGoal.x + shiftX, anchorGoal.y, anchorGoal.z);
+      if (Vector3.Distance(bot.footPos, liveAnchor) > 1.85) {
+        bot.crouch = false;
+        repathBudget = this.navigateWithBreachSupport(bot, liveAnchor, dt, sepX, sepZ, repathBudget, false, 'hold_anchor');
+      } else {
+        bot.setState('hold_anchor');
+        bot.clearPath();
+        bot.crouch = true;
+        bot.leanDir = bot.role === 'anchor_a' ? -1 : 1;
+        if (enemyIntel) {
+          bot.aimTowardWorldPoint(enemyIntel.lastKnownPos);
+        } else if (breachOrGunAlert) {
+          bot.aimTowardWorldPoint(breachOrGunAlert.origin);
+        }
       }
     }
     return repathBudget;
@@ -1781,7 +2168,7 @@ export class TacticalBotManager {
     const readyToRepath = bot.repathCooldownSec <= 0 || (goalShifted && bot.repathCooldownSec <= 0.35);
     if (repathBudget > 0 && readyToRepath) {
       repathBudget -= 1;
-      bot.repathCooldownSec = 1.05 + Math.random() * 0.4;
+      bot.repathCooldownSec = 0.85 + Math.random() * 0.35;
       if (!this.navMesh.isReady()) {
         bot.setPath([bot.footPos.clone(), goal.clone()], goal);
       } else {
@@ -1792,23 +2179,22 @@ export class TacticalBotManager {
         if (directReachesGoal) {
           bot.setPath(directPts, goal);
         } else {
-          // Sealed route (e.g., all exterior doors barricaded): compute at most 1-2 paths to closest walkable doorway!
+          // Sealed route (e.g., all exterior doors barricaded): compute at most 1 path to closest walkable doorway!
           const sealedEntryPath = this.findBestSealedEntryPath(bot, goal);
+          const directProgressM =
+            directPts.length >= 2
+              ? Vector3.Distance(bot.footPos, directPts[directPts.length - 1])
+              : 0;
           if (sealedEntryPath && sealedEntryPath.length >= 2) {
             bot.setPath(sealedEntryPath, goal);
-            bot.repathCooldownSec = 1.65;
-          } else if (directPts.length >= 2) {
+            bot.repathCooldownSec = 1.4;
+          } else if (directPts.length >= 2 && directProgressM > 1.35) {
             bot.setPath(directPts, goal);
           } else {
-            const snappedStart = this.navMesh.getClosestPoint(bot.footPos);
-            const snappedGoal = this.navMesh.getClosestPoint(goal);
-            const retryPts = this.navMesh.computePath(snappedStart, snappedGoal);
-            if (retryPts.length >= 2) {
-              bot.setPath(retryPts, goal);
-            } else {
-              // Never invent a straight-line airborne path across voids/walls when goal is unreachable!
-              bot.clearPath();
-            }
+            // Advance patrol index & retry cleanly on a future tick so one tick never runs >2 computePath queries!
+            bot.patrolWaypointIndex += 1;
+            bot.repathCooldownSec = 0.08;
+            bot.clearPath();
           }
         }
       }
@@ -1858,8 +2244,8 @@ export class TacticalBotManager {
   }
 
   /**
-   * Fast O(N) Euclidean selection of the best same-floor walkable doorway (or exterior soft wall)
-   * when a sealed building blocks the direct path, issuing at most 2 Recast computePath queries total.
+   * Fast O(N) Euclidean selection of the best walkable doorway (or exterior soft wall)
+   * when a sealed building blocks the direct path, issuing at most 1 Recast computePath query.
    */
   private findBestSealedEntryPath(bot: TacticalBotController, goal: Vector3): Vector3[] | null {
     const candidates: Array<{
@@ -1872,10 +2258,11 @@ export class TacticalBotManager {
 
     for (const bar of this.mapWorld.killhouse.barricades) {
       if (bar.isCollapsed() || bar.isVaultable() || bar.isWindow || bar.height < 1.9) continue;
-      if (Math.abs(bar.root.position.y - bot.footPos.y) > 1.65) continue;
+      const floorPenalty = Math.abs(bar.root.position.y - bot.footPos.y) > 1.65 ? 9.0 : 0.0;
       const score =
         Vector3.Distance(bot.footPos, bar.root.position) +
-        Vector3.Distance(bar.root.position, goal) * 0.45;
+        Vector3.Distance(bar.root.position, goal) * 0.45 +
+        floorPenalty;
       candidates.push({ kind: 'barricade', bar, score, entryY: bar.root.position.y });
     }
 
@@ -1894,7 +2281,7 @@ export class TacticalBotManager {
     }
 
     candidates.sort((a, b) => a.score - b.score);
-    const maxChecks = Math.min(2, candidates.length);
+    const maxChecks = Math.min(1, candidates.length);
     for (let i = 0; i < maxChecks; i++) {
       const c = candidates[i];
       const approach =
@@ -1904,6 +2291,7 @@ export class TacticalBotManager {
             ? this.getWallApproachPoint(c.sw, bot.footPos)
             : null;
       if (!approach || Math.abs(approach.y - c.entryY) > 1.15) continue;
+      if (Vector3.Distance(bot.footPos, approach) < 0.75) continue;
       const pts = this.navMesh.computePath(bot.footPos, approach);
       if (pts.length >= 2 && Vector3.Distance(pts[pts.length - 1], approach) <= 2.4) {
         return pts;
@@ -2030,25 +2418,13 @@ export class TacticalBotManager {
     const shotDelta = aimEnd.subtract(muzzleOrigin);
     const shotDist = Math.max(0.25, shotDelta.length());
     const shotDir = shotDelta.scale(1 / shotDist);
-    const tracerRay = new Ray(muzzleOrigin, shotDir, shotDist + 0.15);
-    const wallClip = this.scene.pickWithRay(
-      tracerRay,
-      (m) =>
-        m.isEnabled() &&
-        m.isPickable &&
-        m.metadata?.isWorldCollider === true &&
-        m.metadata?.isViewmodel !== true &&
-        m.metadata?.surfaceMaterial !== 'glass',
-      false,
-    );
+    const wallClip = this.pickClosestOccluder(muzzleOrigin, aimEnd, shotDir, shotDist + 0.15);
     const clippedEnd =
-      wallClip && wallClip.hit && wallClip.pickedPoint && wallClip.distance < shotDist
-        ? wallClip.pickedPoint
-        : aimEnd;
+      wallClip && wallClip.distance < shotDist ? wallClip.pickedPoint : aimEnd;
     this.spawnTracerBolt(muzzleOrigin, clippedEnd);
 
     // If the actual jittered shot struck a solid wall before reaching the target, abort hit damage cleanly!
-    if (!didHit || (wallClip && wallClip.hit && wallClip.distance < shotDist - 0.12)) return;
+    if (!didHit || (wallClip && wallClip.distance < shotDist - 0.12)) return;
 
     const rZone = Math.random();
     const zone: HitZone = rZone < 0.14 ? 'head' : rZone < 0.80 ? 'torso' : 'limb';
@@ -2119,17 +2495,44 @@ export class TacticalBotManager {
     const dy = end.y - start.y;
     const dz = end.z - start.z;
     const rawLen = Math.hypot(dx, dy, dz);
-    if (rawLen < 0.25) return;
-    const len = Math.min(26, rawLen);
-    const frac = len / rawLen;
-    const cx = start.x + dx * frac * 0.5;
-    const cy = start.y + dy * frac * 0.5;
-    const cz = start.z + dz * frac * 0.5;
+    if (rawLen < 2.2) return;
+    const invLen = 1 / rawLen;
+    const ux = dx * invLen;
+    const uy = dy * invLen;
+    const uz = dz * invLen;
+    const muzzleOffset = Math.min(1.25, rawLen * 0.2);
+    const travelDist = Math.min(26, rawLen - muzzleOffset);
+    if (travelDist < 1.0) return;
+
+    const streakLen = Math.min(2.0, Math.max(0.85, travelDist * 0.22));
+    slot.startX = start.x + ux * muzzleOffset;
+    slot.startY = start.y + uy * muzzleOffset;
+    slot.startZ = start.z + uz * muzzleOffset;
+    slot.dirX = ux;
+    slot.dirY = uy;
+    slot.dirZ = uz;
+    slot.travelDist = travelDist;
+    slot.streakLen = streakLen;
+
+    const cx = slot.startX + ux * (streakLen * 0.5);
+    const cy = slot.startY + uy * (streakLen * 0.5);
+    const cz = slot.startZ + uz * (streakLen * 0.5);
     slot.mesh.position.set(cx, cy, cz);
-    slot.mesh.scaling.set(1, 1, len);
+    slot.mesh.scaling.set(1, 1, streakLen);
     slot.mesh.lookAt(end);
-    slot.mesh.setEnabled(true);
     slot.lifeSec = slot.maxLifeSec;
+
+    const activeCamPos = this.scene.activeCamera?.position;
+    if (activeCamPos) {
+      const camDistSq =
+        (cx - activeCamPos.x) * (cx - activeCamPos.x) +
+        (cy - activeCamPos.y) * (cy - activeCamPos.y) +
+        (cz - activeCamPos.z) * (cz - activeCamPos.z);
+      const minClear = 2.4 + streakLen * 0.5;
+      slot.mesh.setEnabled(camDistSq >= minClear * minClear);
+    } else {
+      slot.mesh.setEnabled(true);
+    }
   }
 
   /**

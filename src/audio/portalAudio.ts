@@ -376,6 +376,13 @@ export class PortalSpatialAudioEngine {
   private eventSeq = 0;
   private initializedV2 = false;
   private hearingListeners: Array<(ev: PortalSoundEvent) => void> = [];
+  private readonly portalVoicePool: Array<{
+    filter: BiquadFilterNode;
+    panner: PannerNode;
+    gainNode: GainNode;
+    revSend: GainNode | null;
+  }> = [];
+  private portalVoiceCursor = 0;
 
   constructor(graph?: PortalAcousticGraph) {
     this.graph = graph ?? new PortalAcousticGraph();
@@ -460,6 +467,43 @@ export class PortalSpatialAudioEngine {
     this.reverbNode = ctx.createConvolver();
     this.reverbNode.buffer = ir;
     this.reverbNode.connect(this.sfxGain);
+
+    // Pre-wire a 12-voice HRTF portal chain pool at audio unlock so gunfights NEVER allocate PannerNodes
+    // or contend on Chromium's WebAudio GraphLocker mutex during active 5v5 combat!
+    this.portalVoicePool.length = 0;
+    try {
+      for (let i = 0; i < 12; i++) {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = MAX_LOWPASS_HZ;
+        filter.Q.value = 0.7;
+
+        const panner = ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'linear';
+        panner.refDistance = 1;
+        panner.maxDistance = 60;
+        panner.rolloffFactor = 0;
+
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = 0.0001;
+
+        filter.connect(panner);
+        panner.connect(gainNode);
+        gainNode.connect(this.sfxGain);
+
+        let revSend: GainNode | null = null;
+        if (this.reverbNode) {
+          revSend = ctx.createGain();
+          revSend.gain.value = 0;
+          gainNode.connect(revSend);
+          revSend.connect(this.reverbNode);
+        }
+        this.portalVoicePool.push({ filter, panner, gainNode, revSend });
+      }
+    } catch {
+      // Non-fatal on restricted audio hosts
+    }
   }
 
   public setVolumes(master: number, sfx: number): void {
@@ -520,56 +564,27 @@ export class PortalSpatialAudioEngine {
     return ev;
   }
 
-  /** Connects a WebAudio source through low-pass occlusion + HRTF PannerNode at the entry portal. */
+  /** Reuses a pre-wired low-pass occlusion + HRTF PannerNode voice at the entry portal (zero-GC, zero graph-lock). */
   private createPortalChain(
     prop: PropagationResult,
     baseGain: number,
   ): { input: AudioNode; cleanupMs: number } | null {
     if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return null;
-    if (prop.gain <= 0.002) return null;
+    if (prop.gain <= 0.002 || this.portalVoicePool.length === 0) return null;
 
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = prop.lowpassCutoffHz;
-    filter.Q.value = 0.7;
+    const voice = this.portalVoicePool[this.portalVoiceCursor % this.portalVoicePool.length];
+    this.portalVoiceCursor = (this.portalVoiceCursor + 1) % this.portalVoicePool.length;
 
-    const panner = this.ctx.createPanner();
-    panner.panningModel = 'HRTF';
-    panner.distanceModel = 'linear';
-    panner.refDistance = 1;
-    panner.maxDistance = 60;
-    panner.rolloffFactor = 0; // Attenuation is already computed accurately by the Portal Graph!
-    panner.positionX.value = prop.virtualSourcePos[0];
-    panner.positionY.value = prop.virtualSourcePos[1];
-    panner.positionZ.value = prop.virtualSourcePos[2];
-
-    const gainNode = this.ctx.createGain();
-    gainNode.gain.value = Math.max(0.0001, baseGain * prop.gain);
-
-    filter.connect(panner);
-    panner.connect(gainNode);
-    gainNode.connect(this.sfxGain);
-    let revSend: GainNode | null = null;
-    if (this.reverbNode && prop.occlusion < 0.75) {
-      revSend = this.ctx.createGain();
-      revSend.gain.value = 0.24 * (1 - prop.occlusion * 0.5);
-      gainNode.connect(revSend);
-      revSend.connect(this.reverbNode);
+    voice.filter.frequency.value = prop.lowpassCutoffHz;
+    voice.panner.positionX.value = prop.virtualSourcePos[0];
+    voice.panner.positionY.value = prop.virtualSourcePos[1];
+    voice.panner.positionZ.value = prop.virtualSourcePos[2];
+    voice.gainNode.gain.value = Math.max(0.0001, baseGain * prop.gain);
+    if (voice.revSend) {
+      voice.revSend.gain.value = prop.occlusion < 0.75 ? 0.24 * (1 - prop.occlusion * 0.5) : 0;
     }
-    const cleanupMs = 950;
-    if (typeof window !== 'undefined') {
-      window.setTimeout(() => {
-        try {
-          filter.disconnect();
-          panner.disconnect();
-          gainNode.disconnect();
-          revSend?.disconnect();
-        } catch {
-          // AudioContext may already be closed during teardown
-        }
-      }, cleanupMs);
-    }
-    return { input: filter, cleanupMs };
+
+    return { input: voice.filter, cleanupMs: 420 };
   }
 
   public emitSpatialGunshot(

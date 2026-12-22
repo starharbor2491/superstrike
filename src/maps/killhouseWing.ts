@@ -28,6 +28,7 @@ import {
 import type { SurfaceMaterialId } from '../destruction/materials';
 import type { BombSiteZone } from '../intel/droneAndCameras';
 import type { PortalAcousticGraph } from '../audio/portalAudio';
+import { applyWorldBoxUvs } from './mapBuilderKit';
 
 export interface KillhouseWing {
   debris: DestructionDebrisPool;
@@ -73,12 +74,19 @@ export function buildKillhouseWing(
   const shadowCasters: AbstractMesh[] = [];
   const visualBuckets = new Map<PBRMaterial | StandardMaterial, Mesh[]>();
 
-  const concreteMat = makePbr(scene, 'kh_concrete_mat', [0.54, 0.57, 0.61], 0.85, 0.04);
-  const darkTrimMat = makePbr(scene, 'kh_dark_steel_mat', [0.18, 0.20, 0.24], 0.46, 0.62);
-  const interiorWarmMat = makePbr(scene, 'kh_interior_plaster', [0.68, 0.66, 0.61], 0.84, 0.03);
-  const slabMat = makePbr(scene, 'kh_2f_slab_mat', [0.40, 0.43, 0.48], 0.78, 0.08);
+  const khConcTex = createKillhouseSurfaceTexture(scene, 'kh_conc_tex', '#5a6069', '#383d45', 'concrete');
+  const khPlasterTex = createKillhouseSurfaceTexture(scene, 'kh_plaster_tex', '#7f7a70', '#5a554c', 'plaster');
+  const khSlabTex = createKillhouseSurfaceTexture(scene, 'kh_slab_tex', '#454a52', '#2b2f36', 'concrete');
+
+  const concreteMat = makePbr(scene, 'kh_concrete_mat', [0.92, 0.93, 0.95], 0.85, 0.04);
+  concreteMat.albedoTexture = khConcTex;
+  const darkTrimMat = makePbr(scene, 'kh_dark_steel_mat', [0.19, 0.21, 0.25], 0.46, 0.62);
+  const interiorWarmMat = makePbr(scene, 'kh_interior_plaster', [0.92, 0.90, 0.86], 0.84, 0.03);
+  interiorWarmMat.albedoTexture = khPlasterTex;
+  const slabMat = makePbr(scene, 'kh_2f_slab_mat', [0.90, 0.92, 0.95], 0.78, 0.08);
+  slabMat.albedoTexture = khSlabTex;
   const deskWoodMat = makePbr(scene, 'kh_desk_wood_mat', [0.46, 0.34, 0.22], 0.72, 0.06);
-  const accentAmberMat = makePbr(scene, 'kh_amber_mat', [0.92, 0.64, 0.14], 0.42, 0.22);
+  const accentAmberMat = makePbr(scene, 'kh_amber_mat', [0.64, 0.48, 0.18], 0.66, 0.18);
   disposableMats.push(concreteMat, darkTrimMat, interiorWarmMat, slabMat, deskWoodMat, accentAmberMat);
 
   /**
@@ -104,9 +112,10 @@ export function buildKillhouseWing(
     const cy = (y0 + y1) * 0.5;
     const cz = (z0 + z1) * 0.5;
 
-    // Visual mesh added to material merge bucket (will become 1 draw call per material)
+    // Visual mesh added to material merge bucket with seamless world-space triplanar UVs!
     const vis = MeshBuilder.CreateBox(`${name}_vis`, { width: w, height: h, depth: d }, scene);
     vis.position.set(cx, cy, cz);
+    applyWorldBoxUvs(vis, cx, cy, cz, 2.2);
     vis.material = mat;
     let bucket = visualBuckets.get(mat);
     if (!bucket) {
@@ -142,8 +151,12 @@ export function buildKillhouseWing(
     const h = Math.abs(y1 - y0);
     const d = Math.abs(z1 - z0);
     if (w < 1e-4 || h < 1e-4 || d < 1e-4) return;
+    const cx = (x0 + x1) * 0.5;
+    const cy = (y0 + y1) * 0.5;
+    const cz = (z0 + z1) * 0.5;
     const vis = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
-    vis.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+    vis.position.set(cx, cy, cz);
+    applyWorldBoxUvs(vis, cx, cy, cz, 2.2);
     vis.material = mat;
     let bucket = visualBuckets.get(mat);
     if (!bucket) {
@@ -395,7 +408,7 @@ export function buildKillhouseWing(
   );
   rampMesh.position.set(11.7, rampRise * 0.5 - 0.11, -17.88 + rampRun * 0.5);
   rampMesh.rotationQuaternion = Quaternion.FromEulerAngles(rampAngle, 0, 0);
-  rampMesh.material = slabMat;
+  rampMesh.material = concreteMat;
   rampMesh.receiveShadows = true;
   rampMesh.isPickable = true;
   rampMesh.checkCollisions = true;
@@ -404,6 +417,47 @@ export function buildKillhouseWing(
   aggregates.push(new PhysicsAggregate(rampMesh, PhysicsShapeType.BOX, { mass: 0, friction: 0.9 }, scene));
   disposableMeshes.push(rampMesh);
   shadowCasters.push(rampMesh);
+
+  // Industrial steel stair treads, side stringers & twin safety handrails on the 2F access ramp (merged into 1 draw call!)
+  const rampDecoParts: Mesh[] = [];
+  const zRampBot = -17.88 + rampRun;
+  const treadSteps = 14;
+  for (let s = 1; s < treadSteps; s++) {
+    const t = s / treadSteps;
+    const ty = t * rampRise;
+    const tz = zRampBot - t * rampRun;
+    const tread = MeshBuilder.CreateBox(`kh_ramp_tread_${s}`, { width: 2.04, height: 0.045, depth: 0.24 }, scene);
+    tread.position.set(11.7, ty + 0.02, tz);
+    rampDecoParts.push(tread);
+  }
+  for (const side of [-1.02, 1.02]) {
+    const rail = MeshBuilder.CreateBox(`kh_ramp_rail_${side}`, { width: 0.06, height: 0.07, depth: rampLen }, scene);
+    rail.position.set(11.7 + side, rampRise * 0.5 + 0.88, -17.88 + rampRun * 0.5);
+    rail.rotationQuaternion = Quaternion.FromEulerAngles(rampAngle, 0, 0);
+    rampDecoParts.push(rail);
+
+    const stringer = MeshBuilder.CreateBox(`kh_ramp_str_${side}`, { width: 0.07, height: 0.26, depth: rampLen }, scene);
+    stringer.position.set(11.7 + side, rampRise * 0.5 - 0.06, -17.88 + rampRun * 0.5);
+    stringer.rotationQuaternion = Quaternion.FromEulerAngles(rampAngle, 0, 0);
+    rampDecoParts.push(stringer);
+
+    for (let p = 0; p <= 4; p++) {
+      const t = p / 4;
+      const post = MeshBuilder.CreateBox(`kh_ramp_post_${side}_${p}`, { width: 0.06, height: 0.96, depth: 0.06 }, scene);
+      post.position.set(11.7 + side, t * rampRise + 0.44, zRampBot - t * rampRun);
+      rampDecoParts.push(post);
+    }
+  }
+  for (const p of rampDecoParts) p.bakeCurrentTransformIntoVertices();
+  const rampSteelMerged = Mesh.MergeMeshes(rampDecoParts, true, true, undefined, false, false);
+  if (rampSteelMerged) {
+    rampSteelMerged.name = 'kh_2f_ramp_railings_treads';
+    rampSteelMerged.material = darkTrimMat;
+    rampSteelMerged.isPickable = false;
+    rampSteelMerged.receiveShadows = true;
+    disposableMeshes.push(rampSteelMerged);
+    shadowCasters.push(rampSteelMerged);
+  }
 
   // Overhead Signage Plaque on West Facade ("KILLHOUSE // DESTRUCTION WING")
   const signTex = new DynamicTexture('kh_wing_sign_tex', { width: 640, height: 112 }, scene, true);
@@ -851,6 +905,9 @@ export function buildKillhouseWing(
       return wingRef.onVaultZonesChanged;
     },
     update: (dt: number, cameraPos?: Vector3) => {
+      for (let i = 0; i < softWalls.length; i++) {
+        softWalls[i].flushPendingCollider();
+      }
       debris.update(dt, cameraPos);
     },
     dispose: () => {
@@ -978,6 +1035,61 @@ function createDefuserScreenTexture(scene: Scene): DynamicTexture {
   ctx.fillRect(16, 94, 224, 16);
   ctx.fillStyle = '#f59e0b';
   ctx.fillRect(16, 94, 148, 16);
+  tex.update(true);
+  return tex;
+}
+
+function createKillhouseSurfaceTexture(
+  scene: Scene,
+  name: string,
+  baseHex: string,
+  darkHex: string,
+  style: 'concrete' | 'plaster',
+): DynamicTexture {
+  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  let seed = name.length * 4129 + 73;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 1800; i++) {
+    const x = Math.floor(rand() * 256);
+    const y = Math.floor(rand() * 256);
+    const sz = 2 + Math.floor(rand() * 5);
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,252,245,0.05)' : 'rgba(10,12,16,0.08)';
+    ctx.fillRect(x, y, sz, sz);
+  }
+  if (style === 'concrete') {
+    ctx.strokeStyle = darkHex;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, 124, 124);
+    ctx.strokeRect(130, 2, 124, 124);
+    ctx.strokeRect(2, 130, 124, 124);
+    ctx.strokeRect(130, 130, 124, 124);
+    ctx.fillStyle = darkHex;
+    for (const cx of [28, 100, 156, 228]) {
+      for (const cy of [28, 100, 156, 228]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    ctx.strokeStyle = 'rgba(30, 26, 20, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(128, 0);
+    ctx.lineTo(128, 256);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(24, 20, 16, 0.14)';
+    ctx.fillRect(0, 232, 256, 24);
+  }
+  tex.uScale = 2;
+  tex.vScale = 2;
   tex.update(true);
   return tex;
 }

@@ -19,17 +19,16 @@ function getSharedContactShadowMaterial(scene: Scene): StandardMaterial {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, 128, 128);
   const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
-  grad.addColorStop(0.0, 'rgba(6, 9, 14, 0.78)');
-  grad.addColorStop(0.45, 'rgba(8, 12, 18, 0.46)');
-  grad.addColorStop(0.80, 'rgba(10, 14, 20, 0.14)');
-  grad.addColorStop(1.0, 'rgba(10, 14, 20, 0.0)');
+  grad.addColorStop(0.0, 'rgba(3, 5, 9, 0.88)');
+  grad.addColorStop(0.42, 'rgba(5, 8, 13, 0.58)');
+  grad.addColorStop(0.76, 'rgba(8, 12, 18, 0.22)');
+  grad.addColorStop(1.0, 'rgba(8, 12, 18, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
   tex.update(true);
 
   const mat = new StandardMaterial('contact_ao_disc_mat', scene);
   mat.diffuseTexture = tex;
-  mat.opacityTexture = tex;
   mat.useAlphaFromDiffuseTexture = true;
   mat.diffuseColor = Color3.Black();
   mat.emissiveColor = Color3.Black();

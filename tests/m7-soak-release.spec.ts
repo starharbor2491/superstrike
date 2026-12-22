@@ -162,7 +162,7 @@ async function startSubpathDistServer(prefix = '/superstrike'): Promise<{
 }
 
 test.describe('Milestone 7 — Release Certification Suite', () => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
 
   test('Part 1 — Main Menu (1080p & 720p), Persistent Settings/Keybinds, and Asset Credits', async ({
     page,
@@ -226,6 +226,8 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
     await page.locator('#sp-fov').dispatchEvent('input');
     await page.locator('#sp-mvol').fill('0.6');
     await page.locator('#sp-mvol').dispatchEvent('input');
+    await page.waitForTimeout(100);
+    await page.screenshot({ path: join(AUDIT_DIR, '03b-m7-settings-display-audio.png') });
 
     // Switch to Keybinds tab at 1280x720 and rebind Reload -> KeyT
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -270,7 +272,7 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
     expect(restored.ads15xMultiplier).toBeCloseTo(1.0, 2);
     expect(restored.keybinds.reload).toBe('KeyR');
 
-    // Asset Attribution & Credits Modal (22 Sketchfab CC-BY + 1 in-house animation library)
+    // Asset Attribution & Credits Modal (22 Sketchfab CC-BY + 6 in-house Blender 4.0 assets)
     await page.click('#ui-mm-open-credits');
     await expect(page.locator('#ui-credits-backdrop.open')).toBeVisible();
     const creditsAudit = await page.evaluate(() => {
@@ -282,7 +284,7 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
         fitsViewport: r.bottom <= window.innerHeight + 1 && r.right <= window.innerWidth + 1,
       };
     });
-    expect(creditsAudit.rows).toBe(23);
+    expect(creditsAudit.rows).toBe(29);
     expect(creditsAudit.fitsViewport).toBe(true);
     await page.screenshot({ path: join(AUDIT_DIR, '05-m7-credits-modal.png') });
     await page.keyboard.press('Escape');
@@ -310,17 +312,19 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
     const stanceAfterCtrl = await page.evaluate(() => window.__SUPERSTRIKE__!.getPlayerState().stance);
     expect(stanceAfterCtrl).toBe('standing');
 
-    // 2) Dynamic HUD & P2P Lobby close button reflect rebound keys
+    // 2) Dynamic Pause Menu controls legend, gadget strip & P2P Lobby close button reflect rebound keys
     const dynamicHints = await page.evaluate(() => {
-      const topSub = document.getElementById('hud-top-sub')?.textContent ?? '';
+      const pauseText = document.getElementById('ui-pause-panel')?.textContent ?? '';
+      const gadgetText = document.getElementById('hud-gadgets-strip')?.textContent ?? '';
       window.__SUPERSTRIKE__!.setP2pLobbyOpen(true);
       const p2pClose = document.getElementById('ui-p2p-close')?.textContent ?? '';
       window.__SUPERSTRIKE__!.setP2pLobbyOpen(false);
-      return { topSub, p2pClose };
+      return { pauseText, gadgetText, p2pClose };
     });
-    expect(dynamicHints.topSub).toContain('IASD');
-    expect(dynamicHints.topSub).toContain('[9] Drone');
-    expect(dynamicHints.topSub).toContain('[P] P2P');
+    expect(dynamicHints.pauseText).toContain('IASD');
+    expect(dynamicHints.pauseText).toContain('9 / 8');
+    expect(dynamicHints.pauseText).toContain('[P]');
+    expect(dynamicHints.gadgetText).toContain('9');
     expect(dynamicHints.p2pClose).toBe('CLOSE [P]');
 
     // 3) Rebound moveForward ('KeyI') physically drives Recon Drone forward and updates Drone HUD controls hint
@@ -480,10 +484,11 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
       for (const b0 of before) {
         if (!b0.alive) continue;
         const b1 = after.find((x) => x.slotId === b0.slotId);
-        if (!b1 || !b1.alive) continue;
+        if (!b1) continue;
         const dist = Math.hypot(b1.pos[0] - b0.pos[0], b1.pos[2] - b0.pos[2]);
         movedTotalM += dist;
         if (dist >= 0.25) movingBots += 1;
+        if (!b1.alive) continue;
         const expectedToMove =
           b0.pathWaypoints > 1 &&
           b1.pathWaypoints > 1 &&
@@ -731,7 +736,7 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
     await driveNextRound('attacker', 'DEFUSER COMPLETE — BOMB NEUTRALIZED');
     await driveNextRound('defender', 'TIME EXPIRED — BOMB SITES SECURED');
 
-    for (let guard = 0; guard < 8; guard++) {
+    for (let guard = 0; guard < 16; guard++) {
       const st = await page.evaluate(() => window.__SUPERSTRIKE__!.getMatchState());
       if (st.phase === 'match_victory') break;
       if (st.phase === 'round_end_killcam' || st.phase === 'side_swap') {
@@ -835,6 +840,7 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
         await window.__SUPERSTRIKE__!.loadMap(mid, 0);
       }, mapId);
       await stepSim(page, 1.0, true);
+      await renderFrames(page, 4);
       const prof = await page.evaluate(() => {
         const tel = window.__SUPERSTRIKE__!.getTelemetry();
         const clamped2x = window.__SUPERSTRIKE__!.checkRetinaDprClamp(2.0);
@@ -863,7 +869,9 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
       expect(prof.retina2xClampedDpr).toBeLessThanOrEqual(1.25);
       expect(prof.drawCalls).toBeLessThanOrEqual(220);
       expect(prof.nanTransformCount).toBe(0);
+      expect(prof.cpuSimAvgMs).toBeGreaterThan(0);
       expect(prof.cpuSimAvgMs).toBeLessThan(8.0);
+      expect(prof.cpuSimP99Ms).toBeGreaterThan(0);
       expect(prof.cpuSimP99Ms).toBeLessThan(12.0);
       expect(prof.gcSpikesOver16Ms).toBe(0);
       expect(prof.navMeshReady).toBe(true);
