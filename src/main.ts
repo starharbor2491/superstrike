@@ -409,6 +409,7 @@ declare global {
 const CORE_BOOT_ASSETS: string[] = [
   'weapons/m4_cqb.glb',
   'weapons/ak_tac.glb',
+  'weapons/mp5_k.glb',
   'viewmodel/fp_gloves.glb',
   'operators/op_attacker_base.glb',
   'operators/op_defender_base.glb',
@@ -432,7 +433,6 @@ const BACKGROUND_ASSETS: string[] = [
   'weapons/scar_h.glb',
   'weapons/mp7_sd.glb',
   'weapons/vector_45.glb',
-  'weapons/mp5_k.glb',
   'weapons/hk417_dmr.glb',
   'weapons/m870_breach.glb',
   'weapons/sasg_auto.glb',
@@ -837,6 +837,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         });
         triggerDamageFeedback(pos);
         syncInputLock();
+      },
+      onBotGadgetDamage: (slotId, amount, pos, label) => {
+        botManager?.applyGadgetDamageToBot(slotId, amount, pos, label);
+      },
+      onBotStunned: (origin, radiusM, durationSec, attackerTeam, coneDir) =>
+        botManager?.applyFlashOrConcussionToBots(origin, radiusM, durationSec, attackerTeam, coneDir) ?? 0,
+      onBotBarbedWire: (slotId, electrified, wirePos) => {
+        botManager?.applyBarbedWireToBot(slotId, electrified, wirePos);
       },
       onCameraShake: (trauma) => weapon.addTrauma(trauma),
       onVisualChanged: () => {
@@ -1383,8 +1391,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         }
         range.setKillcamVictimVisual(null, false);
         applyCameraFeedMode('fps');
-        // TDM and Training Grounds skip Prep Phase -> spawn bots on entry to Action Phase
-        if (botManager && botManager.getAllBots().length === 0) {
+        // TDM & Training Grounds skip Prep Phase -> ALWAYS spawn a fresh squad on entry to Action Phase (fixes C3 stale bot leak!)
+        const activeModeNow = roundManager.getMode();
+        if (
+          botManager &&
+          (activeModeNow === 'tdm' ||
+            activeModeNow === 'training_grounds' ||
+            botManager.getAllBots().length === 0)
+        ) {
           spawnMatchBotsForActiveRound();
         } else {
           botManager?.setPhase('action_phase');
@@ -1417,7 +1431,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         phase === 'sandbox'
       ) {
         botManager?.setPhase(phase);
-        if (phase === 'sandbox' || phase === 'operator_select') {
+        if (phase === 'sandbox' || phase === 'operator_select' || phase === 'match_victory') {
           botManager?.clearAllBots();
           refreshCombinedBlastTargets();
         }
@@ -1443,6 +1457,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
     },
     onRoundReset: () => {
+      botManager?.clearAllBots();
+      refreshCombinedBlastTargets();
       range.resetForNewRound();
       navMesh.syncDestructibles();
       lightingRig.restoreAllLights();
@@ -1522,6 +1538,31 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     getRemotePeerTargets: () => (netSync ? netSync.getRemotePeerBotTargets() : []),
     onBotDamagedLocalPlayer: (ev) => {
+      const st = fps.getState();
+      const aim = fps.getAimRay();
+      const wSnap = weapon.getHudSnapshot();
+      if (
+        gadgets.isFrontalShotBlockedByShield(
+          ev.fromPos,
+          st.eyePosition,
+          aim.direction,
+          wSnap.adsAlpha,
+          ev.headshot,
+        )
+      ) {
+        audio.playMetalRicochet();
+        weapon.addTrauma(0.12);
+        range.killhouse.debris.spawnBurst(
+          'spark',
+          st.eyePosition.add(aim.direction.scale(0.55)),
+          aim.direction.scale(-1),
+          6,
+          3.2,
+          0.015,
+        );
+        gadgets.showToast('AEGIS SHIELD BLOCKED INCOMING FIRE');
+        return;
+      }
       roundManager.applyDamageToLocalPlayer(ev.damage, {
         killerCallsign: ev.killerCallsign,
         killerTeam: ev.killerTeam,
@@ -1563,6 +1604,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       range.killhouse.syncAcousticPortals(range.acousticGraph);
       navMeshSyncPending = true;
       visualListsDirty = true;
+    },
+    onFriendlyFireBlocked: (allyCallsign) => {
+      hud?.showCheckFireNotice(allyCallsign);
     },
     onBotDestructionEvent: (ev) => {
       if (netSync.session.isConnected() && netSync.session.getIsHost()) {
@@ -2067,6 +2111,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     weapon.setPreferences(settings.toggleAds, settings.screenShakeStrength);
     weapon.reloadKeyCode = settings.keybinds.reload;
     weapon.meleeKeyCode = settings.keybinds.melee;
+    weapon.adsAltKeyCode = settings.keybinds.adsAlt;
     weapon.allowInspectOnKeyI = !Object.values(settings.keybinds).includes('KeyI');
     audio.setVolumes(settings.masterVolume, settings.sfxVolume);
     portalAudio.setVolumes(settings.masterVolume, settings.sfxVolume);
@@ -2077,6 +2122,42 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     engineCtx.applyHardwareScaling();
     hud?.syncSettings(settings);
     return settings;
+  };
+  weapon.reloadKeyCode = settings.keybinds.reload;
+  weapon.meleeKeyCode = settings.keybinds.melee;
+  weapon.adsAltKeyCode = settings.keybinds.adsAlt;
+  weapon.onWheelSwap = () => {
+    if (hud.isAnyModalOpen() || isModalMatchPhase() || intel.getMode() !== 'fps') return;
+    switchWeaponSlot(operatorSelection.activeSlot === 'primary' ? 'secondary' : 'primary');
+  };
+  weapon.onFireBlockedAttempt = (isAds) => {
+    if (gadgets.isShieldExtended()) {
+      if (isAds) {
+        // Right-click / [X] ADS seamlessly collapses AEGIS shield so players are NEVER trapped in shield lock!
+        gadgets.toggleAegisShieldExtend();
+        weapon.setFireBlocked(gadgets.isShieldExtended());
+        weapon.setSyntheticAds(true);
+      } else {
+        audio.playMechanicalClick('dry_fire');
+        gadgets.showToast('SHIELD EXTENDED — PRESS [F] OR [RMB] TO COLLAPSE & FIRE');
+      }
+    }
+  };
+  let wasPointerLocked = false;
+  fps.onPointerLockChanged = (locked) => {
+    if (
+      wasPointerLocked &&
+      !locked &&
+      hud &&
+      !hud.isAnyModalOpen() &&
+      !isModalMatchPhase() &&
+      !mapTransitionInFlight &&
+      intel.getMode() !== 'killcam'
+    ) {
+      // Single-ESC pause: exiting Pointer Lock during active gameplay opens Pause Menu immediately (C8)!
+      hud.setPauseMenuOpen(true);
+    }
+    wasPointerLocked = locked;
   };
 
   let mainMenuLaunchInFlight = false;
@@ -2143,10 +2224,19 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       roundManager.confirmOperatorReady();
     },
     onStartBombMatch: () => {
-      roundManager.startMatch('bomb_5v5', { localTeam: 'attacker' });
+      const team = roundManager.getMode() === 'sandbox'
+        ? OPERATORS[operatorSelection.operatorId].team
+        : roundManager.getLocalTeam();
+      roundManager.startMatch('bomb_5v5', { localTeam: team });
     },
     onStartGameMode: (mode) => {
-      roundManager.startMatch(mode, { localTeam: 'attacker' });
+      const preservedTeam: TeamSide =
+        mode === 'training_grounds'
+          ? 'attacker'
+          : roundManager.getMode() === 'sandbox'
+            ? OPERATORS[operatorSelection.operatorId].team
+            : roundManager.getLocalTeam();
+      roundManager.startMatch(mode, { localTeam: preservedTeam });
     },
     onMainMenuPlay: (mode, mapId, side) => {
       if (mainMenuLaunchInFlight) return;
@@ -3604,42 +3694,48 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     renderFrameTick += 1;
 
     const simStart = performance.now();
-    try {
-      const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
-      let maxSteps = frameMs > 22 ? 1 : 2;
-      if (
-        botManager.getAllBots().length > 0 &&
-        (navMeshSyncPending || navMesh.hasPendingDestructibleSync())
-      ) {
-        navMeshSyncPending = false;
-        navMesh.syncDestructiblesIncremental();
-        maxSteps = performance.now() - simStart >= 1.0 ? 0 : 1;
-      }
-      let steps = 0;
-      while (accumulator >= FIXED_DT && steps < maxSteps) {
-        const stepStart = performance.now();
-        stepFixedSimulation(FIXED_DT);
-        accumulator -= FIXED_DT;
-        steps += 1;
-        const now = performance.now();
-        const elapsed = now - simStart;
-        const stepMs = now - stepStart;
-        const budgetElapsed = heavyCombat ? 1.2 : 2.2;
-        const budgetProjected = heavyCombat ? 2.6 : 4.2;
-        // Predictive spiral-of-death guard: never stack a 2nd step onto a heavy breach/combat step (<12ms p99 lock)
-        if (
-          accumulator >= FIXED_DT &&
-          (stepMs >= 1.5 || elapsed >= budgetElapsed || elapsed + stepMs >= budgetProjected)
-        ) {
-          accumulator = Math.min(accumulator, FIXED_DT * 2);
-          break;
-        }
-      }
-    } catch (err) {
+    const soloSimPaused =
+      hud.isSoloPauseModalOpen() && !netSync.session.isConnected();
+    if (soloSimPaused) {
       accumulator = 0;
-      if (!loggedSimError) {
-        loggedSimError = true;
-        console.error('[SUPERSTRIKE] Fixed simulation error:', err);
+    } else {
+      try {
+        const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
+        let maxSteps = frameMs > 22 ? 1 : 2;
+        if (
+          botManager.getAllBots().length > 0 &&
+          (navMeshSyncPending || navMesh.hasPendingDestructibleSync())
+        ) {
+          navMeshSyncPending = false;
+          navMesh.syncDestructiblesIncremental();
+          maxSteps = performance.now() - simStart >= 1.0 ? 0 : 1;
+        }
+        let steps = 0;
+        while (accumulator >= FIXED_DT && steps < maxSteps) {
+          const stepStart = performance.now();
+          stepFixedSimulation(FIXED_DT);
+          accumulator -= FIXED_DT;
+          steps += 1;
+          const now = performance.now();
+          const elapsed = now - simStart;
+          const stepMs = now - stepStart;
+          const budgetElapsed = heavyCombat ? 1.2 : 2.2;
+          const budgetProjected = heavyCombat ? 2.6 : 4.2;
+          // Predictive spiral-of-death guard: never stack a 2nd step onto a heavy breach/combat step (<12ms p99 lock)
+          if (
+            accumulator >= FIXED_DT &&
+            (stepMs >= 1.5 || elapsed >= budgetElapsed || elapsed + stepMs >= budgetProjected)
+          ) {
+            accumulator = Math.min(accumulator, FIXED_DT * 2);
+            break;
+          }
+        }
+      } catch (err) {
+        accumulator = 0;
+        if (!loggedSimError) {
+          loggedSimError = true;
+          console.error('[SUPERSTRIKE] Fixed simulation error:', err);
+        }
       }
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);

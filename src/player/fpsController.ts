@@ -454,8 +454,9 @@ export class FpsController {
       (1 - adsBlend + adsBlend * fovScale * this.settings.adsSensitivityMultiplier * opticMult);
 
     const invertSign = this.rappelInverted ? -1 : 1;
+    const ySign = this.settings.invertY ? -1 : 1;
     const dYaw = -dx * effectiveSens * invertSign;
-    const dPitch = -dy * effectiveSens * invertSign;
+    const dPitch = -dy * effectiveSens * invertSign * ySign;
 
     this.yawRad += dYaw;
     this.pitchRad = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitchRad + dPitch));
@@ -525,9 +526,18 @@ export class FpsController {
           return true;
         }
       }
-      // Otherwise detach if near bottom or top
+      // Otherwise detach if near bottom or top of facade
       if (this.rappelPos.y <= this.activeRappel.minY + 0.85) {
         this.detachRappel(this.rappelPos.clone());
+        return true;
+      }
+      if (this.rappelPos.y >= this.activeRappel.maxY - 0.65) {
+        const roofLanding = new Vector3(
+          this.rappelPos.x - this.activeRappel.outwardNormal.x * 1.15,
+          this.activeRappel.maxY + 0.08,
+          this.rappelPos.z - this.activeRappel.outwardNormal.z * 1.15,
+        );
+        this.detachRappel(roofLanding);
         return true;
       }
       return false;
@@ -1124,6 +1134,8 @@ export class FpsController {
       this.promptText = `[SPACE] BREACH SWING IN | [${invertLbl}] INVERT`;
     } else if (this.rappelPos.y <= zone.minY + 0.85) {
       this.promptText = `[SPACE] DETACH | [${invertLbl}] INVERT RAPPEL`;
+    } else if (this.rappelPos.y >= zone.maxY - 0.65) {
+      this.promptText = `[SPACE] EXIT ONTO ROOF | [${invertLbl}] INVERT`;
     } else {
       this.promptText = this.rappelInverted
         ? `RAPPEL INVERTED | [${invertLbl}] UPRIGHT`
@@ -1269,9 +1281,13 @@ export class FpsController {
     const speedHoriz = Math.hypot(vel.x, vel.z);
     const isMoving = speedHoriz > 0.25;
     const kb = this.settings.keybinds;
+    const fwdHeld =
+      this.keys.has(kb.moveForward) ||
+      (this.keys.has('ArrowUp') && this.isArrowFallbackAllowed('ArrowUp'));
     const isSprinting =
+      this.sprintSuppressedSec <= 0 &&
       this.keys.has(kb.sprint) &&
-      this.keys.has(kb.moveForward) &&
+      fwdHeld &&
       !this.adsActive &&
       this.stance === 'standing' &&
       !this.activeRappel &&

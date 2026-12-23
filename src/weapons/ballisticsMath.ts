@@ -245,9 +245,9 @@ export function stepRecoilRecovery(
 }
 
 export function getEffectiveAdsTime(weapon: WeaponSpec, loadout: Pick<WeaponLoadout, 'grip'>): number {
-  return weapon.adsTime * GRIPS[loadout.grip].adsTimeMult;
+  return weapon.adsTime * (GRIPS[loadout.grip] ?? GRIPS.none).adsTimeMult;
 }
 
 export function getOpticSpec(loadout: Pick<WeaponLoadout, 'optic'>) {
-  return OPTICS[loadout.optic];
+  return OPTICS[loadout.optic] ?? OPTICS.iron;
 }

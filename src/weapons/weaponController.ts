@@ -181,6 +181,8 @@ export class WeaponController {
   public onGadgetOrDroneHit?: (mesh: AbstractMesh, isMelee?: boolean) => boolean;
   public onCctvDestroyed?: (cctvId: string) => void;
   public onGunshotFired?: (muzzlePos: Vector3, weapon: WeaponSpec, suppressed: boolean) => void;
+  public onWheelSwap?: (dir: 1 | -1) => void;
+  public onFireBlockedAttempt?: (isAds: boolean) => void;
   public isNetworkClientAuthority = false;
   public onBallisticRayFired?: (
     origin: Vector3,
@@ -210,12 +212,15 @@ export class WeaponController {
   private readonly onMouseDownBound: (e: MouseEvent) => void;
   private readonly onMouseUpBound: (e: MouseEvent) => void;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (e: KeyboardEvent) => void;
+  private readonly onWheelBound: (e: WheelEvent) => void;
   private readonly onContextMenuBound: (e: MouseEvent) => void;
   private readonly onBlurBound: () => void;
   private toggleAds = false;
   private screenShakeStrength = 1.0;
   private inputEnabled = true;
   private fireBlocked = false;
+  private lastWheelSwapMs = 0;
 
   constructor(
     scene: Scene,
@@ -283,6 +288,14 @@ export class WeaponController {
     this.onMouseDownBound = this.handleMouseDown.bind(this);
     this.onMouseUpBound = this.handleMouseUp.bind(this);
     this.onKeyDownBound = this.handleKeyDown.bind(this);
+    this.onKeyUpBound = this.handleKeyUp.bind(this);
+    this.onWheelBound = (e: WheelEvent) => {
+      if (!this.inputEnabled || Math.abs(e.deltaY) < 4) return;
+      const now = performance.now();
+      if (now - this.lastWheelSwapMs < 180) return;
+      this.lastWheelSwapMs = now;
+      this.onWheelSwap?.(e.deltaY > 0 ? 1 : -1);
+    };
     this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
     this.onBlurBound = () => {
       this.triggerDown = false;
@@ -294,6 +307,8 @@ export class WeaponController {
     window.addEventListener('mousedown', this.onMouseDownBound);
     window.addEventListener('mouseup', this.onMouseUpBound);
     window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('wheel', this.onWheelBound, { passive: true });
     window.addEventListener('contextmenu', this.onContextMenuBound);
     window.addEventListener('blur', this.onBlurBound);
   }
@@ -459,6 +474,8 @@ export class WeaponController {
     }
     this.meleeCooldown = 0.46;
     this.meleeElapsed = 0.001;
+    this.isReloading = false;
+    this.reloadElapsed = 0;
     this.inspectElapsed = 0;
     this.audio.playMeleeSwing();
 
@@ -705,7 +722,7 @@ export class WeaponController {
   }
 
   private handleMouseDown(e: MouseEvent): void {
-    if (!this.inputEnabled || this.fireBlocked) return;
+    if (!this.inputEnabled) return;
     const isLocked = this.fps.getState().pointerLocked;
     const targetEl = e.target as HTMLElement | null;
     const clickedPlayableViewport =
@@ -720,12 +737,25 @@ export class WeaponController {
       this.fps.requestPointerLock();
     }
 
+    if (this.fireBlocked) {
+      if (e.button === 0 || e.button === 2) {
+        if (e.button === 2) e.preventDefault();
+        this.onFireBlockedAttempt?.(e.button === 2);
+      }
+      return;
+    }
+
     if (e.button === 0) {
       const wasSprinting = this.fps.getState().isSprinting;
+      // Reload cancel on trigger pull when at least 1 round remains in mag (R6S/COD standard!)
+      if (this.isReloading && this.ammoInMag > 0) {
+        this.isReloading = false;
+        this.reloadElapsed = 0;
+      }
       this.triggerDown = true;
       this.queuedTriggerPress = true;
       this.inspectElapsed = 0;
-      this.fps.suppressSprintForFire(0.28);
+      this.fps.suppressSprintForFire(0.32);
       this.tryFireImmediate(wasSprinting);
     } else if (e.button === 2) {
       e.preventDefault();
@@ -733,6 +763,9 @@ export class WeaponController {
         this.adsWanted = !this.adsWanted;
       } else {
         this.adsWanted = true;
+      }
+      if (this.adsWanted) {
+        this.fps.suppressSprintForFire(0.32);
       }
       this.inspectElapsed = 0;
     }
@@ -749,6 +782,7 @@ export class WeaponController {
 
   public reloadKeyCode = 'KeyR';
   public meleeKeyCode = 'KeyV';
+  public adsAltKeyCode = 'KeyX';
   public allowInspectOnKeyI = true;
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -757,8 +791,28 @@ export class WeaponController {
       this.startReload();
     } else if (e.code === this.meleeKeyCode) {
       this.performMelee();
+    } else if (e.code === this.adsAltKeyCode) {
+      if (this.fireBlocked) {
+        this.onFireBlockedAttempt?.(true);
+        return;
+      }
+      if (this.toggleAds) {
+        this.adsWanted = !this.adsWanted;
+      } else {
+        this.adsWanted = true;
+      }
+      if (this.adsWanted) {
+        this.fps.suppressSprintForFire(0.32);
+      }
+      this.inspectElapsed = 0;
     } else if (this.allowInspectOnKeyI && e.code === 'KeyI') {
       this.startInspect();
+    }
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    if (e.code === this.adsAltKeyCode && !this.toggleAds) {
+      this.adsWanted = false;
     }
   }
 
@@ -766,6 +820,18 @@ export class WeaponController {
     this.simTime += dt;
     const spec = WEAPONS[this.loadout.weaponId];
     const optic = OPTICS[this.loadout.optic];
+
+    // Evaluate trigger/ADS intent BEFORE sprint-out timer so holding Shift+W+LMB or Shift+W+RMB
+    // immediately breaks sprint instead of deadlocking forever (Karen C1 fix)!
+    const wantsFire = this.triggerDown || this.queuedTriggerPress;
+    if ((wantsFire || this.adsWanted) && !this.fireBlocked) {
+      this.fps.suppressSprintForFire(0.32);
+      if (wantsFire && this.isReloading && this.ammoInMag > 0) {
+        this.isReloading = false;
+        this.reloadElapsed = 0;
+      }
+    }
+
     const fpsState = this.fps.getState();
 
     // Melee timers
@@ -779,17 +845,16 @@ export class WeaponController {
       }
     }
 
-    // Sprint-out penalty timer
-    if (fpsState.isSprinting) {
+    // Sprint-out penalty timer (never resets while player is actively firing or ADSing!)
+    if (fpsState.isSprinting && !wantsFire && !this.adsWanted) {
       this.sprintOutTimer = spec.sprintOutTime;
     } else if (this.sprintOutTimer > 0) {
       this.sprintOutTimer = Math.max(0, this.sprintOutTimer - dt);
     }
 
-    // ADS transition curve
+    // ADS transition curve (ADS breaks sprint seamlessly — no circular !isSprinting deadlock!)
     const canAds =
       !this.fireBlocked &&
-      !fpsState.isSprinting &&
       !fpsState.isVaulting &&
       !this.isReloading &&
       this.meleeElapsed === 0;
@@ -855,10 +920,6 @@ export class WeaponController {
       easedAds >= 0.95 ? 0 : this.hipSpreadRad * (1 - easedAds * 0.96);
 
     // Scheduled frame-independent fire clock (with tap-click input latch so fast clicks NEVER drop!)
-    const wantsFire = this.triggerDown || this.queuedTriggerPress;
-    if (wantsFire && fpsState.isSprinting) {
-      this.fps.suppressSprintForFire(0.28);
-    }
     const canFire =
       !this.fireBlocked &&
       !this.isReloading &&
@@ -1503,6 +1564,8 @@ export class WeaponController {
     window.removeEventListener('mousedown', this.onMouseDownBound);
     window.removeEventListener('mouseup', this.onMouseUpBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('wheel', this.onWheelBound);
     window.removeEventListener('contextmenu', this.onContextMenuBound);
     window.removeEventListener('blur', this.onBlurBound);
     this.impactMesh.dispose();

@@ -81,6 +81,7 @@ export interface BotManagerCallbacks {
   onBotCompletedDisarm: (disarmerSlotId: string) => void;
   onBotDiscoveredSite?: (siteId: 'A' | 'B') => void;
   onBotDestructionChanged?: () => void;
+  onFriendlyFireBlocked?: (allyCallsign: string) => void;
   onBotDestructionEvent?: (params: {
     kind: 'soft_wall_breach' | 'soft_wall_reinforce' | 'barricade_destroy';
     targetId: string;
@@ -257,81 +258,91 @@ export class TacticalBotManager {
     this.refreshOccluderCache();
   }
 
+  private buildWeaponBatch(relPath: string, tag: string): ThinWeaponBatch | null {
+    if (!this.assetRegistry?.hasContainer(relPath)) return null;
+    const inst = this.assetRegistry.instantiate(relPath, `ai_thin_wep_${tag}`, false, true);
+    if (!inst || inst.rootNodes.length === 0) return null;
+    const rootNode = inst.rootNodes[0] as TransformNode;
+    rootNode.position.set(0, 0, 0);
+    rootNode.rotationQuaternion = null;
+    rootNode.rotation.set(0, 0, 0);
+    rootNode.scaling.set(1, 1, 1);
+    rootNode.computeWorldMatrix(true);
+
+    const byMat = new Map<unknown, Mesh[]>();
+    const allKeptRaw: Mesh[] = [];
+    const children = rootNode.getChildMeshes(false);
+    for (const cm of children) {
+      if (!(cm instanceof Mesh) || cm.getTotalVertices() <= 0) continue;
+      const n = cm.name.toLowerCase();
+      // Keep receiver & magazine silhouette; strip tiny 4mm internal FP sub-meshes
+      if (n.includes('trigger') || n.includes('bolt') || n.includes('charging')) continue;
+      cm.computeWorldMatrix(true);
+      cm.setParent(null);
+      if (cm.material instanceof PBRMaterial) {
+        cm.material.usePhysicalLightFalloff = false;
+      }
+      const key = cm.material ?? '__none__';
+      let list = byMat.get(key);
+      if (!list) {
+        list = [];
+        byMat.set(key, list);
+      }
+      list.push(cm);
+      allKeptRaw.push(cm);
+    }
+    for (const cm of children) {
+      if (!allKeptRaw.includes(cm as Mesh) && !cm.isDisposed()) {
+        cm.dispose(false, false);
+      }
+    }
+    if (!rootNode.isDisposed()) rootNode.dispose(false, false);
+
+    const meshes: Mesh[] = [];
+    const localMats: Matrix[] = [];
+    const buffers: Float32Array[] = [];
+    let mIdx = 0;
+    for (const list of byMat.values()) {
+      const merged =
+        list.length > 1
+          ? Mesh.MergeMeshes(list, true, true, undefined, false, false)
+          : list[0];
+      if (!merged) continue;
+      merged.name = `ai_thin_wep_${tag}_${mIdx++}`;
+      merged.computeWorldMatrix(true);
+      const lmat = merged.getWorldMatrix().clone();
+      merged.position.set(0, 0, 0);
+      merged.rotationQuaternion = null;
+      merged.rotation.set(0, 0, 0);
+      merged.scaling.set(1, 1, 1);
+      merged.isPickable = false;
+      merged.checkCollisions = false;
+      merged.receiveShadows = true;
+      merged.isVisible = false;
+      merged.alwaysSelectAsActiveMesh = true;
+      const buf = new Float32Array(MAX_BOTS * 16);
+      merged.thinInstanceSetBuffer('matrix', buf, 16, false);
+      merged.thinInstanceCount = 0;
+      meshes.push(merged);
+      localMats.push(lmat);
+      buffers.push(buf);
+    }
+    return meshes.length > 0 ? { meshes, localMats, buffers } : null;
+  }
+
+  public ensureWeaponBatchesReady(): void {
+    if (!this.atkWeaponBatch) {
+      this.atkWeaponBatch = this.buildWeaponBatch('weapons/m4_cqb.glb', 'm4');
+    }
+    if (!this.defWeaponBatch) {
+      this.defWeaponBatch =
+        this.buildWeaponBatch('weapons/mp5_k.glb', 'mp5') ??
+        this.buildWeaponBatch('weapons/ak_tac.glb', 'ak_fallback');
+    }
+  }
+
   private initThinInstanceBatches(): void {
-    const buildWeaponBatch = (relPath: string, tag: string): ThinWeaponBatch | null => {
-      if (!this.assetRegistry?.hasContainer(relPath)) return null;
-      const inst = this.assetRegistry.instantiate(relPath, `ai_thin_wep_${tag}`, false, true);
-      if (!inst || inst.rootNodes.length === 0) return null;
-      const rootNode = inst.rootNodes[0] as TransformNode;
-      rootNode.position.set(0, 0, 0);
-      rootNode.rotationQuaternion = null;
-      rootNode.rotation.set(0, 0, 0);
-      rootNode.scaling.set(1, 1, 1);
-      rootNode.computeWorldMatrix(true);
-
-      const byMat = new Map<unknown, Mesh[]>();
-      const allKeptRaw: Mesh[] = [];
-      const children = rootNode.getChildMeshes(false);
-      for (const cm of children) {
-        if (!(cm instanceof Mesh) || cm.getTotalVertices() <= 0) continue;
-        const n = cm.name.toLowerCase();
-        // Keep receiver & magazine silhouette; strip tiny 4mm internal FP sub-meshes
-        if (n.includes('trigger') || n.includes('bolt') || n.includes('charging')) continue;
-        cm.computeWorldMatrix(true);
-        cm.setParent(null);
-        if (cm.material instanceof PBRMaterial) {
-          cm.material.usePhysicalLightFalloff = false;
-        }
-        const key = cm.material ?? '__none__';
-        let list = byMat.get(key);
-        if (!list) {
-          list = [];
-          byMat.set(key, list);
-        }
-        list.push(cm);
-        allKeptRaw.push(cm);
-      }
-      for (const cm of children) {
-        if (!allKeptRaw.includes(cm as Mesh) && !cm.isDisposed()) {
-          cm.dispose(false, false);
-        }
-      }
-      if (!rootNode.isDisposed()) rootNode.dispose(false, false);
-
-      const meshes: Mesh[] = [];
-      const localMats: Matrix[] = [];
-      const buffers: Float32Array[] = [];
-      let mIdx = 0;
-      for (const list of byMat.values()) {
-        const merged =
-          list.length > 1
-            ? Mesh.MergeMeshes(list, true, true, undefined, false, false)
-            : list[0];
-        if (!merged) continue;
-        merged.name = `ai_thin_wep_${tag}_${mIdx++}`;
-        merged.computeWorldMatrix(true);
-        const lmat = merged.getWorldMatrix().clone();
-        merged.position.set(0, 0, 0);
-        merged.rotationQuaternion = null;
-        merged.rotation.set(0, 0, 0);
-        merged.scaling.set(1, 1, 1);
-        merged.isPickable = false;
-        merged.checkCollisions = false;
-        merged.receiveShadows = true;
-        merged.isVisible = false;
-        merged.alwaysSelectAsActiveMesh = true;
-        const buf = new Float32Array(MAX_BOTS * 16);
-        merged.thinInstanceSetBuffer('matrix', buf, 16, false);
-        merged.thinInstanceCount = 0;
-        meshes.push(merged);
-        localMats.push(lmat);
-        buffers.push(buf);
-      }
-      return meshes.length > 0 ? { meshes, localMats, buffers } : null;
-    };
-
-    this.atkWeaponBatch = buildWeaponBatch('weapons/m4_cqb.glb', 'm4');
-    this.defWeaponBatch = buildWeaponBatch('weapons/mp5_k.glb', 'mp5');
+    this.ensureWeaponBatchesReady();
 
     this.aoMasterMesh = createContactAoQuad(this.scene, 'ai_bots_thin_ao_master', {
       width: 0.78,
@@ -458,6 +469,7 @@ export class TacticalBotManager {
     humanSlotIds: ReadonlySet<string>,
   ): void {
     this.clearAllBots();
+    this.ensureWeaponBatchesReady();
     this.refreshOccluderCache();
     this.activeMode = mode;
     // Reset per-round/per-mode counters cleanly so each mode & round reports exact uncontaminated telemetry!
@@ -731,16 +743,10 @@ export class TacticalBotManager {
     const bot = this.botByHitboxId.get(params.mesh.uniqueId);
     if (!bot || !bot.alive) return null;
     const local = this.callbacks.getLocalPlayerState();
-    // Friendly-fire guard in competitive matches
+    // Friendly-fire guard in competitive matches: return null so NO hitmarker/damage readout fakes an enemy hit!
     if (this.activeMode !== 'sandbox' && bot.team === local.team) {
-      return {
-        hit: true,
-        killed: false,
-        hpRemaining: bot.hp,
-        targetId: bot.slotId,
-        callsign: bot.callsign,
-        team: bot.team,
-      };
+      this.callbacks.onFriendlyFireBlocked?.(bot.callsign);
+      return null;
     }
 
     // On P2P Clients, Host owns authoritative bot HP/kills via lag-compensated `fire_shot` -> `hit_confirm`!
@@ -777,6 +783,86 @@ export class TacticalBotManager {
       callsign: bot.callsign,
       team: bot.team,
     };
+  }
+
+  /** Applies direct tactical gadget damage (Claymore, Tripwire EDD, electrified wire) to an enemy AI bot. */
+  public applyGadgetDamageToBot(
+    slotId: string,
+    damage: number,
+    sourcePos: Vector3,
+    weaponLabel: string,
+  ): { hp: number; killed: boolean } | null {
+    if (!this.authorityEnabled) return null;
+    const bot = this.botBySlotId.get(slotId);
+    if (!bot || !bot.alive) return null;
+    const local = this.callbacks.getLocalPlayerState();
+    const dir = bot.torsoWorldPos.subtract(sourcePos);
+    const dist = Math.max(0.5, dir.length());
+    dir.scaleInPlace(1 / dist);
+    return this.damageBot(
+      bot,
+      damage,
+      'torso',
+      dir,
+      false,
+      dist,
+      local.slotId,
+      local.callsign,
+      local.team,
+      weaponLabel,
+      sourcePos,
+    );
+  }
+
+  /** Blinds/disorients enemy AI bots caught inside a Flashbang, Concussion mine, or AEGIS Strobe cone! */
+  public applyFlashOrConcussionToBots(
+    origin: Vector3,
+    radiusM: number,
+    durationSec: number,
+    attackerTeam: TeamSide,
+    coneDir?: Vector3,
+  ): number {
+    if (!this.authorityEnabled) return 0;
+    const rSq = radiusM * radiusM;
+    let affected = 0;
+    for (let i = 0; i < this.bots.length; i++) {
+      const bot = this.bots[i];
+      if (!bot.alive || bot.team === attackerTeam) continue;
+      const dx = bot.eyePos.x - origin.x;
+      const dy = bot.eyePos.y - origin.y;
+      const dz = bot.eyePos.z - origin.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq > rSq) continue;
+      const dist = Math.sqrt(Math.max(0.01, dSq));
+      if (coneDir) {
+        const dot = (dx * coneDir.x + dy * coneDir.y + dz * coneDir.z) / dist;
+        if (dot < 0.35) continue;
+      }
+      if (dist > 2.2 && !this.hasClearLineOfSight(origin, bot.eyePos, dist)) {
+        continue;
+      }
+      const falloff = Math.max(0.45, 1 - dist / (radiusM * 1.15));
+      bot.blindTimerSec = Math.max(bot.blindTimerSec, durationSec * falloff);
+      bot.slowTimerSec = Math.max(bot.slowTimerSec, durationSec * 0.6 * falloff);
+      bot.visibleTargetId = null;
+      bot.burstShotsLeft = 0;
+      bot.reactionTimerSec = Math.max(bot.reactionTimerSec, 0.55);
+      affected += 1;
+    }
+    return affected;
+  }
+
+  /** Slows enemy AI bots walking through razor wire and shocks them if powered by VOLT battery! */
+  public applyBarbedWireToBot(slotId: string, electrified: boolean, wirePos: Vector3): void {
+    if (!this.authorityEnabled) return;
+    const bot = this.botBySlotId.get(slotId);
+    if (!bot || !bot.alive) return;
+    bot.slowTimerSec = Math.max(bot.slowTimerSec, 0.35);
+    if (electrified && bot.wireShockCooldownSec <= 0) {
+      bot.wireShockCooldownSec = 0.75;
+      this.applyGadgetDamageToBot(slotId, 6, wirePos, 'ELECTRIFIED WIRE');
+      this.portalAudio.emitTacticalCue('shock', wirePos, 14);
+    }
   }
 
   /** Host-authoritative damage entry for P2P lag-compensated remote-client shots against live AI bots. */
@@ -1077,6 +1163,18 @@ export class TacticalBotManager {
       bot.stateHoldSec += dt;
       bot.repathCooldownSec = Math.max(0, bot.repathCooldownSec - dt);
       bot.strafePhase += dt * 2.1;
+      if (bot.blindTimerSec > 0) {
+        bot.blindTimerSec = Math.max(0, bot.blindTimerSec - dt);
+        bot.visibleTargetId = null;
+        bot.burstShotsLeft = 0;
+        bot.targetYawRad += dt * 1.45;
+      }
+      if (bot.slowTimerSec > 0) {
+        bot.slowTimerSec = Math.max(0, bot.slowTimerSec - dt);
+      }
+      if (bot.wireShockCooldownSec > 0) {
+        bot.wireShockCooldownSec = Math.max(0, bot.wireShockCooldownSec - dt);
+      }
 
       if (bot.reloadTimerSec > 0) {
         bot.reloadTimerSec = Math.max(0, bot.reloadTimerSec - dt);
@@ -1249,6 +1347,10 @@ export class TacticalBotManager {
    * 3) Fast early-out (`fastCheck=true`) 2-point (head + chest) world raycast LOS
    */
   private updateBotPerception(bot: TacticalBotController): void {
+    if (bot.blindTimerSec > 0) {
+      bot.visibleTargetId = null;
+      return;
+    }
     const bb = bot.team === 'attacker' ? this.attackerBlackboard : this.defenderBlackboard;
     const fwdX = -Math.sin(bot.yawRad);
     const fwdZ = -Math.cos(bot.yawRad);
@@ -2601,6 +2703,9 @@ export class TacticalBotManager {
   public flushThinInstanceBatches(
     extraWeaponTransforms?: Array<{ team: TeamSide; worldMat: Matrix; footPos: Vector3 }>,
   ): void {
+    if ((!this.atkWeaponBatch || !this.defWeaponBatch) && this.bots.length > 0) {
+      this.ensureWeaponBatchesReady();
+    }
     let atkCount = 0;
     let defCount = 0;
     let aoCount = 0;

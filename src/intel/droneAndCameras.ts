@@ -616,8 +616,12 @@ export class TacticalIntelSystem {
 
       if (this.mode === 'drone' && !this.droneJammed) {
         const kb = this.keybinds;
-        const moveF = (this.keys.has(kb.moveForward) ? 1 : 0) - (this.keys.has(kb.moveBack) ? 1 : 0);
-        const moveR = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
+        const moveF =
+          (this.keys.has(kb.moveForward) || this.keys.has('ArrowUp') ? 1 : 0) -
+          (this.keys.has(kb.moveBack) || this.keys.has('ArrowDown') ? 1 : 0);
+        const moveR =
+          (this.keys.has(kb.moveRight) || this.keys.has('ArrowRight') ? 1 : 0) -
+          (this.keys.has(kb.moveLeft) || this.keys.has('ArrowLeft') ? 1 : 0);
         this.scratchFwd.set(-Math.sin(this.droneYaw), 0, -Math.cos(this.droneYaw));
         this.scratchRight.set(Math.cos(this.droneYaw), 0, -Math.sin(this.droneYaw));
         let vx = this.scratchFwd.x * moveF + this.scratchRight.x * moveR;
@@ -646,18 +650,25 @@ export class TacticalIntelSystem {
         m.metadata?.isViewmodel !== true &&
         m.metadata?.isDrone !== true;
 
-      // Horizontal wall sweep with small step-up clearance (glides cleanly through 0.32m vents & up 2F ramps!)
-      const nextX = this.dronePos.x + this.droneVel.x * dt;
-      const nextZ = this.dronePos.z + this.droneVel.z * dt;
-      const horizStep = Math.hypot(nextX - this.dronePos.x, nextZ - this.dronePos.z);
-      if (horizStep > 0.001) {
+      // Axis-separated horizontal wall sweep so the drone slides smoothly along walls & through 0.32m floor vents!
+      const dxStep = this.droneVel.x * dt;
+      if (Math.abs(dxStep) > 0.0005) {
         this.scratchRay.origin.set(this.dronePos.x, this.dronePos.y + 0.05, this.dronePos.z);
-        this.scratchRay.direction.set((nextX - this.dronePos.x) / horizStep, 0, (nextZ - this.dronePos.z) / horizStep);
-        this.scratchRay.length = horizStep + 0.16;
-        const wallHit = this.scene.pickWithRay(this.scratchRay, droneCollisionFilter);
-        if (!wallHit?.hit) {
-          this.dronePos.x = nextX;
-          this.dronePos.z = nextZ;
+        this.scratchRay.direction.set(Math.sign(dxStep), 0, 0);
+        this.scratchRay.length = Math.abs(dxStep) + 0.14;
+        const hitX = this.scene.pickWithRay(this.scratchRay, droneCollisionFilter);
+        if (!hitX?.hit) {
+          this.dronePos.x += dxStep;
+        }
+      }
+      const dzStep = this.droneVel.z * dt;
+      if (Math.abs(dzStep) > 0.0005) {
+        this.scratchRay.origin.set(this.dronePos.x, this.dronePos.y + 0.05, this.dronePos.z);
+        this.scratchRay.direction.set(0, 0, Math.sign(dzStep));
+        this.scratchRay.length = Math.abs(dzStep) + 0.14;
+        const hitZ = this.scene.pickWithRay(this.scratchRay, droneCollisionFilter);
+        if (!hitZ?.hit) {
+          this.dronePos.z += dzStep;
         }
       }
 

@@ -99,6 +99,15 @@ export interface GadgetSystemCallbacks {
   onEmpPulse?: (origin: Vector3, radiusM: number, durationSec: number) => void;
   onPlayerHeal?: (amount: number, maxOverheal: number) => void;
   onPlayerDamage?: (amount: number, sourcePos: Vector3, label: string) => void;
+  onBotGadgetDamage?: (slotId: string, damage: number, sourcePos: Vector3, label: string) => void;
+  onBotStunned?: (
+    origin: Vector3,
+    radiusM: number,
+    durationSec: number,
+    attackerTeam: TeamSide,
+    coneDir?: Vector3,
+  ) => number;
+  onBotBarbedWire?: (slotId: string, electrified: boolean, wirePos: Vector3) => void;
   onCameraShake?: (trauma: number) => void;
   onVisualChanged?: () => void;
   getEnemyTargets?: () => Array<{
@@ -556,6 +565,35 @@ export class TacticalGadgetSystem {
     return this.shieldExtended && !this.shieldStowed;
   }
 
+  /**
+   * Evaluates whether an incoming enemy ballistic shot is intercepted by the local operator's
+   * AEGIS ballistic shield (full ~150° frontal protection including headshots when extended;
+   * ~85° torso/limb cover when collapsed & not ADSing so flanks and ADS head-peeks remain counterable).
+   */
+  public isFrontalShotBlockedByShield(
+    shotFromPos: Vector3,
+    playerEyePos: Vector3,
+    playerForward: Vector3,
+    adsAlpha: number,
+    headshot: boolean,
+  ): boolean {
+    if (!this.shieldEquipped || this.shieldStowed) return false;
+    const dx = shotFromPos.x - playerEyePos.x;
+    const dz = shotFromPos.z - playerEyePos.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) return this.shieldExtended;
+    const fLen = Math.hypot(playerForward.x, playerForward.z) || 1;
+    const dot = (dx * playerForward.x + dz * playerForward.z) / (len * fLen);
+    if (this.shieldExtended) {
+      // Extended full-body wings cover ~150° frontal arc including headshots!
+      return dot > 0.25;
+    }
+    // Collapsed hipfire stance covers ~85° frontal torso/limb cone; aiming down sights exposes the right side/head!
+    if (adsAlpha >= 0.45) return false;
+    if (headshot) return dot > 0.90;
+    return dot > 0.65;
+  }
+
   public getMovementSpeedMultiplier(): number {
     let mult = 1.0;
     if (this.inBarbedWire) mult *= 0.55;
@@ -630,9 +668,14 @@ export class TacticalGadgetSystem {
         if (distSelf < 5.0) {
           this.concussionTimer = Math.max(this.concussionTimer, 4.0 * (1 - distSelf / 5.5));
         }
+        const stunnedBots = this.callbacks.onBotStunned?.(detPos, 6.2, 4.2, op.team) ?? 0;
         this.callbacks.onCameraShake?.(0.38);
-        this.toast(`FLASHPOINT CONCUSSION DETONATED (${this.signatureCharges} left)`);
-        return { ok: true, action: 'concussion_detonated' };
+        this.toast(
+          stunnedBots > 0
+            ? `FLASHPOINT CONCUSSION — ${stunnedBots} HOSTILE${stunnedBots > 1 ? 'S' : ''} DISORIENTED (${this.signatureCharges} left)`
+            : `FLASHPOINT CONCUSSION DETONATED (${this.signatureCharges} left)`,
+        );
+        return { ok: true, action: 'concussion_detonated', detail: `stunned:${stunnedBots}` };
       }
 
       case 'bio_scanner': {
@@ -661,16 +704,21 @@ export class TacticalGadgetSystem {
           return { ok: false, action: 'shield_stowed' };
         }
         if (this.signatureCharges <= 0) {
-          this.toggleAegisShieldExtend();
-          return { ok: true, action: 'shield_toggled' };
+          this.toast('AEGIS STROBE DEPLETED — PRESS [F] TO EXTEND/COLLAPSE SHIELD');
+          return { ok: false, action: 'no_charges' };
         }
         this.signatureCharges -= 1;
         this.shieldFlashBurstTimer = 0.35;
         const flashOrigin = eyePos.add(aimDir.scale(0.55));
         this.debris.spawnBurst('spark', flashOrigin, aimDir, 18, 5.2, 0.02);
         this.portalAudio.emitTacticalCue('gadget', flashOrigin, 22);
-        this.toast(`AEGIS SHIELD FLASH BURST (${this.signatureCharges} left)`);
-        return { ok: true, action: 'shield_flash' };
+        const blindedBots = this.callbacks.onBotStunned?.(flashOrigin, 7.5, 3.6, op.team, aimDir) ?? 0;
+        this.toast(
+          blindedBots > 0
+            ? `AEGIS STROBE BLINDED ${blindedBots} HOSTILE${blindedBots > 1 ? 'S' : ''} (${this.signatureCharges} left)`
+            : `AEGIS SHIELD FLASH BURST (${this.signatureCharges} left)`,
+        );
+        return { ok: true, action: 'shield_flash', detail: `blinded:${blindedBots}` };
       }
 
       case 'signal_jammer': {
@@ -867,8 +915,14 @@ export class TacticalGadgetSystem {
             this.flashBlindTimer = Math.max(this.flashBlindTimer, 2.8 * (1 - dist / 10));
           }
         }
-        this.toast(`FLASHBANG DETONATED (${this.secondaryCharges} left)`);
-        return { ok: true, action: 'flashbang_detonated' };
+        const blindedBots =
+          this.callbacks.onBotStunned?.(pos, 8.8, 3.8, OPERATORS[this.operatorId].team) ?? 0;
+        this.toast(
+          blindedBots > 0
+            ? `FLASHBANG BLINDED ${blindedBots} HOSTILE${blindedBots > 1 ? 'S' : ''} (${this.secondaryCharges} left)`
+            : `FLASHBANG DETONATED (${this.secondaryCharges} left)`,
+        );
+        return { ok: true, action: 'flashbang_detonated', detail: `blinded:${blindedBots}` };
       }
       case 'claymore': {
         this.secondaryCharges -= 1;
@@ -1468,6 +1522,7 @@ export class TacticalGadgetSystem {
     if (emitEmpFizzle) this.empSparkAccum = 0;
 
     const opTeam = OPERATORS[this.operatorId].team;
+    const enemyTargets = this.callbacks.getEnemyTargets?.() ?? [];
     let inWire = false;
     for (let i = 0; i < this.deployed.length; i++) {
       const g = this.deployed[i];
@@ -1515,26 +1570,63 @@ export class TacticalGadgetSystem {
             this.portalAudio.emitTacticalCue('shock', g.position, 14);
           }
         }
-      } else if ((g.kind === 'laser_mine' || g.kind === 'claymore') && g.ownerTeam !== opTeam) {
-        // True forward directional laser beam-segment + player upright capsule height intersection!
-        // Laser beam starts at g.position and extends beamLen (1.35m) strictly forward along +g.normal.
+        // Also slow & shock enemy AI bots crossing Defender razor wire!
+        const wireR2 = g.radiusM * g.radiusM;
+        for (let ei = 0; ei < enemyTargets.length; ei++) {
+          const e = enemyTargets[ei];
+          if (!e.alive || e.team === g.ownerTeam) continue;
+          const edx = e.position.x - g.position.x;
+          const edz = e.position.z - g.position.z;
+          if (edx * edx + edz * edz <= wireR2 && Math.abs(e.position.y - g.position.y) <= 1.75) {
+            this.callbacks.onBotBarbedWire?.(e.id, g.electrified, g.position);
+          }
+        }
+      } else if (g.kind === 'laser_mine' || g.kind === 'claymore') {
+        // True forward directional laser beam-segment intersection against both local enemies AND enemy AI bots!
         const beamLen = 1.35;
         const nLenSq = g.normal.x * g.normal.x + g.normal.z * g.normal.z;
         const bx = nLenSq > 1e-5 ? g.normal.x / Math.sqrt(nLenSq) : 0;
         const bz = nLenSq > 1e-5 ? g.normal.z / Math.sqrt(nLenSq) : 1;
-        const rx = playerFootPos.x - g.position.x;
-        const rz = playerFootPos.z - g.position.z;
-        const along = rx * bx + rz * bz;
-        // Player must cross IN FRONT of the laser emitter (along in [0.04 .. beamLen]) and within 0.42m perpendicular of the beam!
-        const perp = Math.abs(rx * -bz + rz * bx);
-        const withinHeight = g.position.y >= playerFootPos.y - 0.15 && g.position.y <= playerFootPos.y + 1.72;
-        if (along >= 0.04 && along <= beamLen && perp <= 0.42 && withinHeight) {
-          const dmg = g.kind === 'claymore' ? 120 : 60;
-          const pos = g.position.clone();
-          this.destroyGadgetRecord(g);
-          this.explosives.triggerExternalBlast(pos, 2.2, dmg, false);
-          this.callbacks.onPlayerDamage?.(dmg, pos, g.kind === 'claymore' ? 'CLAYMORE' : 'TRIPWIRE EDD');
-          this.portalAudio.emitTacticalCue('breach', pos, 36);
+
+        let triggered = false;
+        if (g.ownerTeam !== opTeam) {
+          const rx = playerFootPos.x - g.position.x;
+          const rz = playerFootPos.z - g.position.z;
+          const along = rx * bx + rz * bz;
+          const perp = Math.abs(rx * -bz + rz * bx);
+          const withinHeight = g.position.y >= playerFootPos.y - 0.15 && g.position.y <= playerFootPos.y + 1.72;
+          if (along >= 0.04 && along <= beamLen && perp <= 0.42 && withinHeight) {
+            const dmg = g.kind === 'claymore' ? 120 : 60;
+            const pos = g.position.clone();
+            const label = g.kind === 'claymore' ? 'CLAYMORE' : 'TRIPWIRE EDD';
+            this.destroyGadgetRecord(g);
+            this.explosives.triggerExternalBlast(pos, 2.2, dmg, false);
+            this.callbacks.onPlayerDamage?.(dmg, pos, label);
+            this.portalAudio.emitTacticalCue('breach', pos, 36);
+            triggered = true;
+          }
+        }
+
+        if (!triggered) {
+          for (let ei = 0; ei < enemyTargets.length; ei++) {
+            const e = enemyTargets[ei];
+            if (!e.alive || e.team === g.ownerTeam) continue;
+            const rx = e.position.x - g.position.x;
+            const rz = e.position.z - g.position.z;
+            const along = rx * bx + rz * bz;
+            const perp = Math.abs(rx * -bz + rz * bx);
+            if (along >= 0.04 && along <= beamLen && perp <= 0.48 && Math.abs(e.position.y - g.position.y) <= 1.75) {
+              const dmg = g.kind === 'claymore' ? 120 : 60;
+              const pos = g.position.clone();
+              const label = g.kind === 'claymore' ? 'CLAYMORE' : 'TRIPWIRE EDD';
+              this.destroyGadgetRecord(g);
+              this.explosives.triggerExternalBlast(pos, 2.2, dmg, false);
+              this.callbacks.onBotGadgetDamage?.(e.id, dmg, pos, label);
+              this.portalAudio.emitTacticalCue('breach', pos, 36);
+              this.toast(`${label} TRIGGERED — HOSTILE HIT!`);
+              break;
+            }
+          }
         }
       }
     }

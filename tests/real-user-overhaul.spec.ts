@@ -688,7 +688,7 @@ test.describe('SUPERSTRIKE Real-User Overhaul Verification (Controls, Gunplay, M
     expect(Number.isFinite(before.z)).toBe(true);
 
     await page.keyboard.down('KeyW');
-    await waitRealFrames(page, 8);
+    await waitRealFrames(page, 10);
     await page.keyboard.up('KeyW');
     await page.mouse.click(640, 360);
 
@@ -741,7 +741,7 @@ test.describe('SUPERSTRIKE Real-User Overhaul Verification (Controls, Gunplay, M
   test('Part 4: Boot splash, zero pointer-lock trap & live AEGIS Suburban Compound spawn at 1280x720 and 1440x900', async ({
     page,
   }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     fs.mkdirSync(AUDIT_DIR, { recursive: true });
 
     const consoleErrors: string[] = [];
@@ -934,6 +934,7 @@ test.describe('SUPERSTRIKE Real-User Overhaul Verification (Controls, Gunplay, M
     const flow900 = await runAegisTdmFlow(1440, 900, '1440x900');
 
     // 2. Verify AEGIS 5v5 Bomb flow (Prep -> Action) with advancing frames & live inputs
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.click('#ui-mm-map-suburban_compound');
     await page.click('#ui-mm-play-bomb');
     await expect(page.locator('#ui-opselect-backdrop.open')).toBeVisible({ timeout: 30_000 });

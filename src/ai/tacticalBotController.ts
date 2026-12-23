@@ -141,6 +141,10 @@ export class TacticalBotController {
   public currentFloor = '1F';
   public isPlanting = false;
   public isDisarming = false;
+  // Gadget status effects applied to AI bots (Flashbang, AEGIS Strobe, Concussion, Barbed Wire)
+  public blindTimerSec = 0;
+  public slowTimerSec = 0;
+  public wireShockCooldownSec = 0;
   /** Host-replicated animation state applied on non-authoritative P2P Clients. */
   public networkAnimOverride: OperatorAnimState | null = null;
 
@@ -302,6 +306,9 @@ export class TacticalBotController {
     sepZ: number,
     faceMovement: boolean,
   ): boolean {
+    if (this.slowTimerSec > 0) {
+      desiredSpeed *= 0.55;
+    }
     if (!this.alive || !this.hasGoal || this.pathIndex >= this.path.length) {
       this.speedMps = 0;
       if (this.alive && this.hasGoal && Vector3.Distance(this.footPos, this.goalPos) > 1.8) {
@@ -494,6 +501,9 @@ export class TacticalBotController {
     this.hp = this.maxHp;
     this.magAmmo = this.weaponSpec.magSize;
     this.reloadTimerSec = 0;
+    this.blindTimerSec = 0;
+    this.slowTimerSec = 0;
+    this.wireShockCooldownSec = 0;
     this.burstShotsLeft = 0;
     this.burstCooldownSec = 0;
     this.reactionTimerSec = 0;

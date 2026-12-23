@@ -39,11 +39,13 @@ describe('Milestone 7 — Persistent Settings, Per-Optic ADS, Keybinds & Asset C
     };
   });
 
-  it('provides deep-cloned defaults for all 18 keybinds and MacBook Air balanced profile', () => {
+  it('provides deep-cloned defaults for all 19 keybinds and MacBook Air balanced profile', () => {
     const a = cloneDefaultSettings();
     const b = cloneDefaultSettings();
-    expect(Object.keys(KEYBIND_LABELS)).toHaveLength(18);
-    expect(Object.keys(DEFAULT_KEYBINDS)).toHaveLength(18);
+    expect(Object.keys(KEYBIND_LABELS)).toHaveLength(19);
+    expect(Object.keys(DEFAULT_KEYBINDS)).toHaveLength(19);
+    expect(a.keybinds.adsAlt).toBe('KeyX');
+    expect(a.invertY).toBe(false);
     expect(a.graphicsPreset).toBe('macbook_air_balanced');
     expect(a.ads1xMultiplier).toBe(1.0);
     expect(a.ads15xMultiplier).toBe(1.0);

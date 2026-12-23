@@ -90,6 +90,7 @@ export class FirstPersonViewmodel {
   private swaySmoothY = 0;
   private muzzleFlashMesh: AbstractMesh | null = null;
   private muzzleFlashTimer = 0;
+  private opticReticleMat: StandardMaterial | null = null;
   private gunmetalTex: DynamicTexture | null = null;
   private sleeveTex: DynamicTexture | null = null;
 
@@ -184,6 +185,7 @@ export class FirstPersonViewmodel {
 
   public rebuildWeapon(loadout: WeaponLoadout): void {
     this.currentLoadout = { ...loadout };
+    this.opticReticleMat = null;
     for (const inst of this.activeInstantiations) {
       inst.dispose();
     }
@@ -715,32 +717,56 @@ export class FirstPersonViewmodel {
     if (optic.id === 'iron') {
       const leftPost = MeshBuilder.CreateBox(
         'vm_iron_rear_l',
-        { width: 0.003, height: 0.011, depth: 0.008 },
+        { width: 0.0032, height: 0.0115, depth: 0.008 },
         this.scene,
       );
-      leftPost.position.set(-0.0065, centerY * 0.75, 0.018);
+      leftPost.position.set(-0.0068, centerY * 0.76, 0.018);
       leftPost.material = steelMat;
       addPart(leftPost, this.opticRailSocket);
 
       const rightPost = MeshBuilder.CreateBox(
         'vm_iron_rear_r',
-        { width: 0.003, height: 0.011, depth: 0.008 },
+        { width: 0.0032, height: 0.0115, depth: 0.008 },
         this.scene,
       );
-      rightPost.position.set(0.0065, centerY * 0.75, 0.018);
+      rightPost.position.set(0.0068, centerY * 0.76, 0.018);
       rightPost.material = steelMat;
       addPart(rightPost, this.opticRailSocket);
 
+      // Crisp Sig Sauer / R6S 3-dot tritium night sights: dual green rear dots + bright front tritium blade
+      const rearTritMat = new StandardMaterial('vm_tritium_rear_mat', this.scene);
+      rearTritMat.emissiveColor = new Color3(0.45, 1.0, 0.52);
+      rearTritMat.disableLighting = true;
+      for (const side of [-1, 1]) {
+        const rearDot = MeshBuilder.CreateSphere(
+          side < 0 ? 'vm_iron_dot_l' : 'vm_iron_dot_r',
+          { diameter: 0.0022, segments: 6 },
+          this.scene,
+        );
+        rearDot.position.set(side * 0.0068, centerY * 0.96, 0.0222);
+        rearDot.material = rearTritMat;
+        addPart(rearDot, this.opticRailSocket);
+      }
+
       const localMuzzleZ = this.muzzleSocket.position.z - this.opticRailSocket.position.z;
       const frontZ = Math.max(-0.22, Math.min(-0.075, localMuzzleZ + 0.018));
-      const frontTip = MeshBuilder.CreateBox(
-        'vm_iron_front_tip',
-        { width: 0.0028, height: 0.0085, depth: 0.004 },
+      const frontPost = MeshBuilder.CreateBox(
+        'vm_iron_front_post',
+        { width: 0.0030, height: 0.0105, depth: 0.0046 },
         this.scene,
       );
-      frontTip.position.set(0, centerY * 0.70, frontZ);
+      frontPost.position.set(0, centerY * 0.72, frontZ);
+      frontPost.material = steelMat;
+      addPart(frontPost, this.opticRailSocket);
+
+      const frontTip = MeshBuilder.CreateSphere(
+        'vm_iron_front_tip',
+        { diameter: 0.0028, segments: 6 },
+        this.scene,
+      );
+      frontTip.position.set(0, centerY * 0.98, frontZ + 0.0022);
       const glow = new StandardMaterial('vm_tritium_mat', this.scene);
-      glow.emissiveColor = Color3.FromHexString(optic.reticleColor);
+      glow.emissiveColor = Color3.FromHexString(optic.reticleColor).scale(1.15);
       glow.disableLighting = true;
       frontTip.material = glow;
       addPart(frontTip, this.opticRailSocket);
@@ -839,18 +865,19 @@ export class FirstPersonViewmodel {
       if (optic.id === 'acog_2_5x') {
         const riserBody = MeshBuilder.CreateBox(
           'vm_acog_ta51_riser',
-          { width: 0.019, height: postH + 0.002, depth: 0.046 },
+          { width: 0.019, height: Math.max(0.003, postH - 0.001), depth: 0.046 },
           this.scene,
         );
-        riserBody.position.set(0, clampH + postH * 0.5, -0.004);
+        riserBody.position.set(0, clampH + Math.max(0.003, postH - 0.001) * 0.5, -0.004);
         bodyParts.push(riserBody);
 
+        // Seat TA51 saddle strictly BELOW outer tube bottom so zero geometry ever protrudes into the sight picture!
         const cradle = MeshBuilder.CreateBox(
           'vm_acog_cradle',
-          { width: 0.024, height: 0.0085, depth: 0.048 },
+          { width: 0.022, height: 0.0052, depth: 0.046 },
           this.scene,
         );
-        cradle.position.set(0, tubeBottomY + 0.002, -0.004);
+        cradle.position.set(0, tubeBottomY - 0.0032, -0.004);
         steelParts.push(cradle);
       } else {
         const ringZs = isMicroTubeDot ? [-0.008, 0.006] : [-0.020, 0.010];
@@ -949,6 +976,8 @@ export class FirstPersonViewmodel {
       lensMat.specularColor = Color3.Black();
       lensMat.disableLighting = true;
       lensMat.backFaceCulling = false;
+      lensMat.alpha = 0.14;
+      this.opticReticleMat = lensMat;
       lens.material = lensMat;
       addPart(lens, this.opticRailSocket);
       return;
@@ -1087,6 +1116,8 @@ export class FirstPersonViewmodel {
     lensMat.specularColor = Color3.Black();
     lensMat.disableLighting = true;
     lensMat.backFaceCulling = false;
+    lensMat.alpha = 0.14;
+    this.opticReticleMat = lensMat;
     lens.material = lensMat;
     addPart(lens, this.opticRailSocket);
   }
@@ -1468,6 +1499,10 @@ export class FirstPersonViewmodel {
       if (this.muzzleFlashTimer <= 0) {
         this.muzzleFlashMesh.setEnabled(false);
       }
+    }
+
+    if (this.opticReticleMat) {
+      this.opticReticleMat.alpha = 0.14 + 0.86 * Math.min(1, input.adsAlpha * 2.2);
     }
 
     this.weaponPivot.position.set(posX, posY, posZ);

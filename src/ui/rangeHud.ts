@@ -125,7 +125,7 @@ function renderStanceSvg(stance: string, leanDir: number, isRappelling: boolean)
   if (stance === 'prone') {
     return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="25" cy="19" r="2.8" fill="currentColor" stroke="none"/><path d="M5 23h17l3-3M9 23l-4 2M18 22l4 2"/></svg>`;
   }
-  if (stance === 'crouch') {
+  if (stance === 'crouched' || stance === 'crouch') {
     return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g ${tilt}><circle cx="16" cy="10" r="3" fill="currentColor" stroke="none"/><path d="M16 14l-1 6 5 3-1 5M15 20l-4 4 1 4M12 16h8"/></g></svg>`;
   }
   return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g ${tilt}><circle cx="16" cy="6.5" r="3.1" fill="currentColor" stroke="none"/><path d="M16 10.5v9.5l-3.5 9M16 20l3.5 9M11 14l5-1 5 1"/></g></svg>`;
@@ -962,6 +962,18 @@ export class RangeHud {
     );
   }
 
+  /** True when the player intentionally opened Pause/Settings/Main Menu so offline solo combat freezes cleanly (C8). */
+  public isSoloPauseModalOpen(): boolean {
+    return this.pauseMenuOpen || this.settingsOpen || this.mainMenuOpen || this.creditsOpen;
+  }
+
+  public showCheckFireNotice(allyCallsign: string): void {
+    this.hitReadoutTimer = 1.1;
+    this.hitReadoutEl.textContent = `CHECK FIRE · FRIENDLY (${allyCallsign})`;
+    this.hitReadoutEl.classList.add('visible');
+    this.hitReadoutEl.classList.remove('headshot');
+  }
+
   public setSuppressEngageHint(suppress: boolean): void {
     this.suppressEngageHint = suppress;
   }
@@ -982,10 +994,13 @@ export class RangeHud {
     const leanKeys = `${formatKeyCodeLabel(kb.leanLeft)} / ${formatKeyCodeLabel(kb.leanRight)}`;
     const stanceKeys = `${formatKeyCodeLabel(kb.crouch)} / ${formatKeyCodeLabel(kb.prone)}`;
     const actKeys = `${formatKeyCodeLabel(kb.reload)} / ${formatKeyCodeLabel(kb.melee)} / ${formatKeyCodeLabel(kb.interact)}`;
+    const adsAltKey = formatKeyCodeLabel(kb.adsAlt);
     const intelKeys = `${formatKeyCodeLabel(kb.drone)} / ${formatKeyCodeLabel(kb.cameras)}`;
     const opKey = formatKeyCodeLabel(kb.operators);
     const sbKey = formatKeyCodeLabel(kb.scoreboard);
     const p2pKey = formatKeyCodeLabel(kb.p2pLobby);
+    const gearLegend = inMatch ? '1–3 / Wheel / G' : '1–3 / 5 / G';
+    const trackpadOn = this.settings.toggleAds;
 
     this.pausePanelEl.innerHTML = `
       <div class="pause-kicker">${modeTitle} · ${mapMeta.name}</div>
@@ -995,18 +1010,19 @@ export class RangeHud {
         <button class="pause-btn" id="ui-pause-loadout"><span>${inMatch ? 'MATCH STATUS &amp; QUICK SETTINGS' : 'LOADOUT &amp; MAP SELECT'}</span><span class="pause-key">[TAB]</span></button>
         ${!inMatch ? `<button class="pause-btn" id="ui-pause-operators"><span>OPERATORS</span><span class="pause-key">[${opKey}]</span></button>` : ''}
         <button class="pause-btn" id="ui-pause-scoreboard"><span>SCOREBOARD</span><span class="pause-key">[${sbKey}]</span></button>
+        <button class="pause-btn" id="ui-pause-trackpad"><span>TRACKPAD MODE (TOGGLE ADS + [${adsAltKey}] AIM)</span><span class="pause-key">${trackpadOn ? 'ON' : 'OFF'}</span></button>
         <button class="pause-btn" id="ui-pause-settings"><span>SETTINGS &amp; CONTROLS</span></button>
-        <button class="pause-btn" id="ui-pause-p2p"><span>CUSTOM P2P LOBBY</span><span class="pause-key">[${p2pKey}]</span></button>
+        <button class="pause-btn" id="ui-pause-p2p"><span>CUSTOM SQUAD LOBBY</span><span class="pause-key">[${p2pKey}]</span></button>
         <button class="pause-btn danger" id="ui-pause-mainmenu"><span>RETURN TO MAIN MENU</span></button>
       </div>
       <div class="pause-controls-mini">
         <span><strong>${mvKeys}</strong> Move</span>
-        <span><strong>LMB / RMB</strong> Fire / ADS</span>
+        <span><strong>LMB / RMB or ${adsAltKey}</strong> Fire / ADS</span>
         <span><strong>${leanKeys}</strong> Lean</span>
         <span><strong>${stanceKeys}</strong> Crouch / Prone</span>
         <span><strong>SPACE</strong> Vault / Rappel</span>
         <span><strong>${actKeys}</strong> Reload / Melee / Use</span>
-        <span><strong>1–3 / 5 / G</strong> Gear &amp; Breach</span>
+        <span><strong>${gearLegend}</strong> Gear &amp; Weapons</span>
         <span><strong>${intelKeys}</strong> Drone / Cams</span>
       </div>
     `;
@@ -1026,6 +1042,14 @@ export class RangeHud {
     this.pausePanelEl.querySelector('#ui-pause-scoreboard')?.addEventListener('click', () => {
       this.setPauseMenuOpen(false);
       this.setScoreboardOpen(true);
+    });
+    this.pausePanelEl.querySelector('#ui-pause-trackpad')?.addEventListener('click', () => {
+      this.settings.toggleAds = !this.settings.toggleAds;
+      this.callbacks.onChangeSettings({
+        ...this.settings,
+        keybinds: { ...this.settings.keybinds },
+      });
+      this.renderPauseMenuContents();
     });
     this.pausePanelEl.querySelector('#ui-pause-settings')?.addEventListener('click', () => {
       this.setPauseMenuOpen(false);
@@ -1243,10 +1267,14 @@ export class RangeHud {
           </div>
 
           <div class="settings-card">
-            <div class="section-label" style="margin-top:0;">INPUT MODE (TOGGLE VS HOLD)</div>
+            <div class="section-label" style="margin-top:0;">INPUT MODE (MOUSE &amp; TRACKPAD)</div>
             <div class="setting-row">
-              <span>Toggle Aim Down Sights (ADS)</span>
+              <span>Toggle Aim Down Sights (Trackpad Mode)</span>
               <input type="checkbox" id="sp-tads" ${s.toggleAds ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>Invert Y-Axis (Vertical Look)</span>
+              <input type="checkbox" id="sp-inverty" ${s.invertY ? 'checked' : ''} />
             </div>
             <div class="setting-row">
               <span>Toggle Crouch</span>
@@ -1261,7 +1289,7 @@ export class RangeHud {
               <input type="checkbox" id="sp-tlean" ${s.toggleLean ? 'checked' : ''} />
             </div>
             <div class="settings-hint">
-              Raw unaccelerated mouse input via Pointer Lock. Per-optic multipliers scale independently for 1.0x, 1.5x, and 2.5x optics.
+              Raw unaccelerated mouse input via Pointer Lock. On MacBook trackpads, enable Toggle ADS or press <strong>[${formatKeyCodeLabel(s.keybinds.adsAlt)}]</strong> to Aim Down Sights cleanly while clicking.
             </div>
           </div>
         </div>
@@ -1417,6 +1445,10 @@ export class RangeHud {
     });
     this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-tads')?.addEventListener('change', (e) => {
       this.settings.toggleAds = (e.target as HTMLInputElement).checked;
+      emit();
+    });
+    this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-inverty')?.addEventListener('change', (e) => {
+      this.settings.invertY = (e.target as HTMLInputElement).checked;
       emit();
     });
     this.settingsPanelEl.querySelector<HTMLInputElement>('#sp-tcrouch')?.addEventListener('change', (e) => {
@@ -3103,7 +3135,7 @@ export class RangeHud {
       }
     }
 
-    // Contextual action prompt (Defuser Plant/Disarm > Defender Reinforce > AEGIS Shield > Vault/Rappel)
+    // Contextual action prompt (Defuser Plant/Disarm > Defender Reinforce > Defender Prep Skip > AEGIS Shield > Vault/Rappel)
     const interactKeyTxt = formatKeyCodeLabel(this.settings.keybinds.interact);
     let promptText = liveFpsHud ? fpsState.promptText : null;
     if (m4 && liveFpsHud) {
@@ -3113,11 +3145,18 @@ export class RangeHud {
         promptText = `[HOLD ${interactKeyTxt}] DISARM DEFUSER`;
       } else if (m4.reinforcePrompt) {
         promptText = m4.reinforcePrompt;
+      } else if (
+        m4.match.mode === 'bomb_5v5' &&
+        m4.match.phase === 'prep_phase' &&
+        m4.match.localPlayerTeam === 'defender' &&
+        (!this.p2pSnap?.connected || this.p2pSnap.isHost)
+      ) {
+        promptText = promptText ?? 'PREP PHASE · [ENTER] START ACTION PHASE NOW';
       } else if (m4.gadgets.shieldEquipped) {
         promptText =
           promptText ??
           (m4.gadgets.shieldExtended
-            ? `[${interactKeyTxt}] COLLAPSE AEGIS SHIELD`
+            ? `[${interactKeyTxt}] OR [RMB] COLLAPSE SHIELD TO FIRE`
             : `[${interactKeyTxt}] EXTEND AEGIS SHIELD`);
       }
     }
@@ -3227,12 +3266,18 @@ export class RangeHud {
       }
     }
 
-    // Weapon & ammo (COD MW / BF borderless crisp typography)
-    this.ammoMagEl.textContent = String(weaponSnap.ammoInMag);
-    this.ammoMagEl.classList.toggle('low', weaponSnap.ammoInMag <= Math.ceil(weaponSnap.magCapacity * 0.25));
-    this.ammoResEl.textContent = `/ ${weaponSnap.reserveAmmo}`;
-    this.weaponNameEl.textContent = weaponSnap.weaponName;
-    this.weaponMetaEl.textContent = `${weaponSnap.opticName.toUpperCase()} · ${weaponSnap.barrelName.toUpperCase()}`;
+    // Weapon & ammo (COD MW / BF borderless crisp typography; clearly dims & signals when AEGIS Shield Extended blocks fire!)
+    const shieldLocked = Boolean(m4?.gadgets.shieldExtended);
+    this.ammoMagEl.textContent = shieldLocked ? '—' : String(weaponSnap.ammoInMag);
+    this.ammoMagEl.classList.toggle(
+      'low',
+      !shieldLocked && weaponSnap.ammoInMag <= Math.ceil(weaponSnap.magCapacity * 0.25),
+    );
+    this.ammoResEl.textContent = shieldLocked ? 'LOCKED' : `/ ${weaponSnap.reserveAmmo}`;
+    this.weaponNameEl.textContent = shieldLocked ? 'AEGIS SHIELD EXTENDED' : weaponSnap.weaponName;
+    this.weaponMetaEl.textContent = shieldLocked
+      ? `FULL FRONTAL COVER · [${interactKeyTxt}] OR [RMB] TO FIRE`
+      : `${weaponSnap.opticName.toUpperCase()} · ${weaponSnap.barrelName.toUpperCase()}`;
 
     this.reloadBarEl.classList.toggle('active', weaponSnap.isReloading);
     if (weaponSnap.isReloading) {

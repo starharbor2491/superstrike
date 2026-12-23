@@ -13,6 +13,7 @@ export type KeybindAction =
   | 'reload'
   | 'melee'
   | 'interact'
+  | 'adsAlt'
   | 'ping'
   | 'scoreboard'
   | 'drone'
@@ -35,12 +36,13 @@ export const KEYBIND_LABELS: Record<KeybindAction, string> = {
   reload: 'Reload',
   melee: 'Melee Strike / Breach',
   interact: 'Interact / Plant / Reinforce',
+  adsAlt: 'Aim Down Sights (Keyboard / Trackpad)',
   ping: 'Tactical Ping',
   scoreboard: 'Tactical Scoreboard',
   drone: 'Deploy / View Drone',
   cameras: 'CCTV Observation',
   operators: 'Operator Roster',
-  p2pLobby: 'WebRTC P2P Lobby',
+  p2pLobby: 'Custom Squad Lobby',
 };
 
 export const DEFAULT_KEYBINDS: KeybindMap = {
@@ -56,6 +58,7 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   reload: 'KeyR',
   melee: 'KeyV',
   interact: 'KeyF',
+  adsAlt: 'KeyX',
   ping: 'KeyB',
   scoreboard: 'KeyM',
   drone: 'Digit7',
@@ -71,6 +74,7 @@ export interface PlayerSettings {
   ads1xMultiplier: number;
   ads15xMultiplier: number;
   ads25xMultiplier: number;
+  invertY: boolean;
   toggleAds: boolean;
   toggleCrouch: boolean;
   toggleProne: boolean;
@@ -92,6 +96,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   ads1xMultiplier: 1.0,
   ads15xMultiplier: 1.0,
   ads25xMultiplier: 1.0,
+  invertY: false,
   toggleAds: false,
   toggleCrouch: true,
   toggleProne: true,
@@ -151,6 +156,7 @@ export function loadPlayerSettings(): PlayerSettings {
       ...DEFAULT_PLAYER_SETTINGS,
       ...parsed,
       graphicsPreset: preset,
+      invertY: Boolean(parsed.invertY ?? false),
       fovHorizontalDeg: clamp(parsed.fovHorizontalDeg ?? 90, 70, 105),
       hipSensitivity: clamp(parsed.hipSensitivity ?? 0.0022, 0.0005, 0.01),
       adsSensitivityMultiplier: clamp(parsed.adsSensitivityMultiplier ?? 1.0, 0.25, 2.0),
