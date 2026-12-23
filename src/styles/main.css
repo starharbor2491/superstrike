@@ -3912,3 +3912,11 @@ input[type='checkbox']:disabled {
   border-top: 1px solid rgba(255, 255, 255, 0.07);
 }
 
+/* P2-2: Ensure SELECTED OPERATION bottom-right callout stays crisp over bright 3D background edges */
+.mm-scene-intel {
+  padding: 10px 14px 10px 30px;
+  background: linear-gradient(270deg, rgba(8, 10, 14, 0.86) 0%, rgba(8, 10, 14, 0.62) 76%, transparent 100%);
+  border-right: 2px solid rgba(235, 168, 52, 0.65);
+}
+
+

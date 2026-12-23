@@ -1137,8 +1137,8 @@ export class CqbMapBuilder {
     const pairIdx = this.sitePairs.length;
     this.sitePairs.push(pair);
 
-    // Shared industrial hazmat chemical bomb canister materials (2 merged meshes per pair -> saves ~16 draw calls!)
-    const steelMat = this.makeFlatMaterial(`${pair.id}_can_steel`, [0.18, 0.21, 0.25], 0.50, 0.68);
+    // Shared industrial hazmat chemical bomb canister materials (textured dark tactical steel roll-cage + hazmat drum)
+    const steelMat = this.makeMaterial(`${pair.id}_can_steel`, 'metal_trim', '#1f252d', '#101419', 0.40, 0.72, 1.8);
     const hazmatTex = createHazmatCanisterTexture(this.scene, `${this.mapId}_${pair.id}_haztex`);
     this.disposableTextures.push(hazmatTex);
     const coreMat = new PBRMaterial(`${this.mapId}_${pair.id}_can_core`, this.scene);
@@ -1148,7 +1148,7 @@ export class CqbMapBuilder {
     coreMat.usePhysicalLightFalloff = false;
     this.disposableMats.push(coreMat);
 
-    const amberWheelMat = this.makeFlatMaterial(`${pair.id}_can_wheel`, [0.92, 0.62, 0.14], 0.46, 0.32);
+    const amberWheelMat = this.makeFlatMaterial(`${pair.id}_can_wheel`, [0.88, 0.56, 0.12], 0.40, 0.42);
 
     const steelParts: Mesh[] = [];
     const coreParts: Mesh[] = [];
@@ -1162,15 +1162,15 @@ export class CqbMapBuilder {
       const fy = center.y;
       const cz = center.z;
 
-      const base = MeshBuilder.CreateBox(`${tag}_base`, { width: 0.80, height: 0.12, depth: 0.76 }, this.scene);
-      base.position.set(cx, fy + 0.06, cz);
+      const base = MeshBuilder.CreateBox(`${tag}_base`, { width: 0.82, height: 0.11, depth: 0.78 }, this.scene);
+      base.position.set(cx, fy + 0.055, cz);
       steelParts.push(base);
 
-      const cap = MeshBuilder.CreateBox(`${tag}_cap`, { width: 0.76, height: 0.10, depth: 0.72 }, this.scene);
+      const cap = MeshBuilder.CreateBox(`${tag}_cap`, { width: 0.76, height: 0.09, depth: 0.72 }, this.scene);
       cap.position.set(cx, fy + 1.01, cz);
       steelParts.push(cap);
 
-      // 4 protective steel roll-cage corner struts
+      // 4 protective steel roll-cage corner struts + mid cross-braces
       const strutOffsets: Array<[number, number]> = [
         [-0.34, -0.32],
         [0.34, -0.32],
@@ -1178,12 +1178,18 @@ export class CqbMapBuilder {
         [0.34, 0.32],
       ];
       for (let i = 0; i < strutOffsets.length; i++) {
-        const s = MeshBuilder.CreateBox(`${tag}_st_${i}`, { width: 0.06, height: 0.84, depth: 0.06 }, this.scene);
+        const s = MeshBuilder.CreateBox(`${tag}_st_${i}`, { width: 0.055, height: 0.86, depth: 0.055 }, this.scene);
         s.position.set(cx + strutOffsets[i][0], fy + 0.54, cz + strutOffsets[i][1]);
         steelParts.push(s);
       }
+      const railFront = MeshBuilder.CreateBox(`${tag}_rf`, { width: 0.68, height: 0.036, depth: 0.036 }, this.scene);
+      railFront.position.set(cx, fy + 0.52, cz + 0.32);
+      steelParts.push(railFront);
+      const railBack = MeshBuilder.CreateBox(`${tag}_rb`, { width: 0.68, height: 0.036, depth: 0.036 }, this.scene);
+      railBack.position.set(cx, fy + 0.52, cz - 0.32);
+      steelParts.push(railBack);
 
-      const neck = MeshBuilder.CreateCylinder(`${tag}_neck`, { diameter: 0.16, height: 0.14, tessellation: 10 }, this.scene);
+      const neck = MeshBuilder.CreateCylinder(`${tag}_neck`, { diameter: 0.16, height: 0.14, tessellation: 12 }, this.scene);
       neck.position.set(cx, fy + 1.13, cz);
       steelParts.push(neck);
 
@@ -1194,20 +1200,21 @@ export class CqbMapBuilder {
       sp2.position.set(cx, fy + 1.21, cz);
       steelParts.push(sp2);
 
-      const cyl = MeshBuilder.CreateCylinder(`${tag}_cyl`, { diameter: 0.56, height: 0.84, tessellation: 12 }, this.scene);
+      const cyl = MeshBuilder.CreateCylinder(`${tag}_cyl`, { diameter: 0.56, height: 0.84, tessellation: 16 }, this.scene);
       cyl.position.set(cx, fy + 0.54, cz);
       cyl.rotation.y = siteLetter === 'A' ? Math.PI * 0.25 : -Math.PI * 0.25;
       coreParts.push(cyl);
 
-      const wheel = MeshBuilder.CreateTorus(`${tag}_wheel`, { diameter: 0.26, thickness: 0.036, tessellation: 14 }, this.scene);
+      const wheel = MeshBuilder.CreateTorus(`${tag}_wheel`, { diameter: 0.26, thickness: 0.036, tessellation: 16 }, this.scene);
       wheel.position.set(cx, fy + 1.21, cz);
       wheelParts.push(wheel);
 
+      // Grounding contact AO above rugs (rug top = fy + 0.004)
       const ao = createContactAoQuad(this.scene, `${tag}_ao`, {
-        width: 1.15,
-        depth: 1.15,
+        width: 1.42,
+        depth: 1.42,
         x: cx,
-        y: fy + 0.008,
+        y: fy + 0.014,
         z: cz,
       });
       aoParts.push(ao);
@@ -1254,17 +1261,21 @@ export class CqbMapBuilder {
     cx: number,
     floorY: number,
     cz: number,
-    bodyMat: PBRMaterial,
+    _bodyMat: PBRMaterial,
     trimMat: PBRMaterial,
     drumMat: PBRMaterial,
   ): void {
     // Full-height vaultable physics & NavMesh proxy covering both side-by-side units
     this.addVaultColliderOnly(name, cx - 1.0, floorY, cz - 0.42, cx + 1.0, floorY + 0.98, cz + 0.42, 'z', 'thin_metal');
-    // Enamel steel chassis body + stainless backsplash console + divider trim + rubber plinth toe-kick
-    this.addDeco(`${name}_body`, cx - 1.0, floorY + 0.08, cz - 0.42, cx + 1.0, floorY + 0.96, cz + 0.42, bodyMat);
+    // Brushed industrial steel enamel chassis (never stark flat white from rear/side breach angles!)
+    const steelBodyMat = this.makeMaterial(`${name}_enamel`, 'metal_trim', '#6b727c', '#4b525c', 0.42, 0.48, 2.2);
+    this.addDeco(`${name}_body`, cx - 1.0, floorY + 0.08, cz - 0.42, cx + 1.0, floorY + 0.96, cz + 0.42, steelBodyMat);
     this.addDeco(`${name}_backsplash`, cx - 1.0, floorY + 0.96, cz - 0.42, cx + 1.0, floorY + 1.18, cz - 0.26, trimMat);
     this.addDeco(`${name}_seam`, cx - 0.025, floorY + 0.06, cz - 0.44, cx + 0.025, floorY + 0.96, cz + 0.44, trimMat);
     this.addDeco(`${name}_kick`, cx - 0.98, floorY, cz - 0.40, cx + 0.98, floorY + 0.09, cz + 0.44, trimMat);
+    // Side/rear utility exhaust duct flanges so the rear view through B1 Armory breach reads as industrial machinery
+    this.addDeco(`${name}_vent_r`, cx + 0.98, floorY + 0.24, cz - 0.28, cx + 1.03, floorY + 0.78, cz + 0.24, trimMat);
+    this.addDeco(`${name}_vent_l`, cx - 1.03, floorY + 0.24, cz - 0.28, cx - 0.98, floorY + 0.78, cz + 0.24, trimMat);
 
     // Dedicated crisp appliance control-strip + porthole front faceplate (1 draw call for both units!)
     const frontTex = createWasherFrontTexture(this.scene, `${this.mapId}_${name}_ftex`);
@@ -1276,8 +1287,8 @@ export class CqbMapBuilder {
     frontMat.usePhysicalLightFalloff = false;
     this.disposableMats.push(frontMat);
 
-    const chromeMat = this.makeFlatMaterial(`${name}_chrome`, [0.74, 0.78, 0.84], 0.24, 0.84);
-    const detMat = this.makeFlatMaterial(`${name}_detergent`, [0.16, 0.50, 0.78], 0.42, 0.08);
+    const chromeMat = this.makeFlatMaterial(`${name}_chrome`, [0.70, 0.74, 0.80], 0.26, 0.84);
+    const detMat = this.makeFlatMaterial(`${name}_detergent`, [0.22, 0.34, 0.44], 0.46, 0.14);
 
     const faceParts: Mesh[] = [];
     for (const dx of [-0.50, 0.50]) {
@@ -1310,12 +1321,12 @@ export class CqbMapBuilder {
       this.disposableMeshes.push(mergedFace);
     }
 
-    // Detergent jug & folded laundry crate resting on top of the right unit
+    // Muted industrial detergent jug & utility bin resting on top
     this.addDeco(`${name}_jug`, cx + 0.58, floorY + 0.96, cz - 0.14, cx + 0.78, floorY + 1.24, cz + 0.06, detMat);
     this.addDeco(`${name}_jug_cap`, cx + 0.64, floorY + 1.24, cz - 0.08, cx + 0.72, floorY + 1.29, cz, chromeMat);
     this.addDeco(`${name}_basket`, cx - 0.74, floorY + 0.96, cz - 0.16, cx - 0.20, floorY + 1.18, cz + 0.26, trimMat);
 
-    const ao = createContactAoQuad(this.scene, `${this.mapId}_${name}_ao`, { width: 2.35, depth: 1.2, x: cx, y: floorY + 0.008, z: cz });
+    const ao = createContactAoQuad(this.scene, `${this.mapId}_${name}_ao`, { width: 2.45, depth: 1.35, x: cx, y: floorY + 0.014, z: cz });
     this.staticAoQuads.push(ao);
   }
 
@@ -1990,10 +2001,10 @@ export class CqbMapBuilder {
 
     const rug = MeshBuilder.CreateBox(
       `${this.mapId}_${name}_rug`,
-      { width: Math.abs(x1 - x0), height: 0.016, depth: Math.abs(z1 - z0) },
+      { width: Math.abs(x1 - x0), height: 0.004, depth: Math.abs(z1 - z0) },
       this.scene,
     );
-    rug.position.set((x0 + x1) * 0.5, floorY + 0.008, (z0 + z1) * 0.5);
+    rug.position.set((x0 + x1) * 0.5, floorY + 0.002, (z0 + z1) * 0.5);
     this.addBucketMesh(rug, mat);
   }
 

@@ -143,6 +143,30 @@ export async function createTacticalFrameGraph(
     clearWorldTask.depthTexture = depthTexture;
     fg.addTask(clearWorldTask);
 
+    let clearViewmodelDepthTask: FrameGraphClearTextureTask | null = null;
+    if (viewmodelCamera) {
+      // Dedicated viewmodel depth/stencil texture cleared BEFORE world pass (while depthMask is guaranteed true)
+      // and completely isolated from mainDepth so NO world mesh can EVER clip or occlude the viewmodel.
+      const viewmodelDepthTexture = fg.textureManager.createRenderTargetTexture('viewmodelDepth', {
+        size: { width: 100, height: 100 },
+        sizeIsPercentage: true,
+        options: {
+          createMipMaps: false,
+          types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
+          formats: [Constants.TEXTUREFORMAT_DEPTH24_STENCIL8],
+          samples: msaaSamples,
+          useSRGBBuffers: [false],
+          labels: ['viewmodelDepth'],
+        },
+      });
+      clearViewmodelDepthTask = new FrameGraphClearTextureTask('clearViewmodelDepth', fg);
+      clearViewmodelDepthTask.clearColor = false;
+      clearViewmodelDepthTask.clearDepth = true;
+      clearViewmodelDepthTask.clearStencil = true;
+      clearViewmodelDepthTask.depthTexture = viewmodelDepthTexture;
+      fg.addTask(clearViewmodelDepthTask);
+    }
+
     const renderWorldTask = new FrameGraphObjectRendererTask('renderWorld', fg, scene, {
       enableClusteredLights: true,
     });
@@ -158,22 +182,11 @@ export async function createTacticalFrameGraph(
 
     let finalColorHandle = renderWorldTask.outputTexture;
     let renderViewmodelTask: FrameGraphObjectRendererTask | null = null;
-    let clearViewmodelDepthTask: FrameGraphClearTextureTask | null = null;
 
-    if (viewmodelCamera) {
-      // Clear both depth AND stencil on DEPTH24_STENCIL8 so WebGPU Metal/Dawn uses hardware loadOp: 'clear'
-      // instead of falling back to partial-aspect WebGPUClearQuad shader drawing.
-      clearViewmodelDepthTask = new FrameGraphClearTextureTask('clearViewmodelDepth', fg);
-      clearViewmodelDepthTask.clearColor = false;
-      clearViewmodelDepthTask.clearDepth = true;
-      clearViewmodelDepthTask.clearStencil = true;
-      clearViewmodelDepthTask.targetTexture = renderWorldTask.outputTexture;
-      clearViewmodelDepthTask.depthTexture = renderWorldTask.outputDepthTexture;
-      fg.addTask(clearViewmodelDepthTask);
-
+    if (viewmodelCamera && clearViewmodelDepthTask) {
       renderViewmodelTask = new FrameGraphObjectRendererTask('renderViewmodel', fg, scene);
       renderViewmodelTask.isMainObjectRenderer = false;
-      renderViewmodelTask.targetTexture = clearViewmodelDepthTask.outputTexture;
+      renderViewmodelTask.targetTexture = renderWorldTask.outputTexture;
       renderViewmodelTask.depthTexture = clearViewmodelDepthTask.outputDepthTexture;
       renderViewmodelTask.camera = currentViewmodelCamera ?? viewmodelCamera;
       renderViewmodelTask.objectList = viewmodelList;
@@ -268,6 +281,8 @@ export async function createTacticalFrameGraph(
     listsDirty = true;
   });
   const beforeRenderObserver = scene.onBeforeRenderObservable.add(() => {
+    // Guarantee WebGL2 gl.depthMask(true) before FrameGraph clear passes even if the previous frame ended on a depth-write-disabled reticle/AO quad!
+    scene.getEngine().setDepthWrite(true);
     if (listsDirty && !disposed) {
       listsDirty = false;
       refreshObjectLists();

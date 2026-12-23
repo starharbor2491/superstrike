@@ -3447,6 +3447,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const center = sw.localToWorld(0, 1.15, 0);
       sw.applyBlast(center, 1.45, 240, true);
       range.killhouse.syncAcousticPortals(range.acousticGraph);
+      portalAudio.emitTacticalCue('breach', center, 40);
       navMesh.syncDestructibles();
       netSync.broadcastDestruction('soft_wall_breach', sw.id, { pos: center, radiusM: 1.45 });
       lightingRig.enforceClusteredMaterialCompatibility();

@@ -794,7 +794,7 @@ export function buildSuburbanCompoundMap(
   // 9. BOMB SITE PAIRS, SPAWNS, DUMMIES, WAYPOINTS & 18 COMPASS CALLOUTS
   // =========================================================================
   b.attackerSpawns.push(
-    { id: 'sc_spawn_north', label: 'NORTH STREET', team: 'attacker', position: new Vector3(5.8, 0.02, -22.2), yawRad: Math.PI + 0.42 },
+    { id: 'sc_spawn_north', label: 'NORTH STREET', team: 'attacker', position: new Vector3(8.2, 0.02, -22.6), yawRad: Math.PI + 0.52 },
     { id: 'sc_spawn_south', label: 'SOUTH YARD', team: 'attacker', position: new Vector3(0.0, 0.02, 22.0), yawRad: -0.46 },
     { id: 'sc_spawn_west', label: 'WEST DRIVEWAY', team: 'attacker', position: new Vector3(-22.2, 0.02, 0.0), yawRad: -Math.PI * 0.5 - 0.52 },
   );

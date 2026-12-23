@@ -345,8 +345,8 @@ export class TacticalBotManager {
     this.ensureWeaponBatchesReady();
 
     this.aoMasterMesh = createContactAoQuad(this.scene, 'ai_bots_thin_ao_master', {
-      width: 0.78,
-      depth: 0.78,
+      width: 0.98,
+      depth: 0.98,
       x: 0,
       y: 0,
       z: 0,
@@ -597,25 +597,40 @@ export class TacticalBotManager {
       fallback.x += ((idx % 3) - 1) * 1.4;
       return { pos: fallback, yaw: this.mapWorld.spawnYawRad };
     }
-    const sp = list[idx % list.length];
-    // Clean lateral + rear flanking fan-out so teammates never stack on the player or jam into forward cover
-    const slotOffset = Math.floor(idx / Math.max(1, list.length));
+    const spIdx =
+      team === this.callbacks.getLocalPlayerState().team && list.length > 1
+        ? 1 + ((idx - 1) % (list.length - 1))
+        : idx % list.length;
+    const sp = list[Math.max(0, spIdx)];
+    // Clean lateral + rear flanking fan-out so teammates never stack on the player or intrude into the player's viewport (P1-1)
+    const slotOffset =
+      team === this.callbacks.getLocalPlayerState().team && list.length > 1
+        ? Math.floor((idx - 1) / (list.length - 1))
+        : Math.floor(idx / Math.max(1, list.length));
     const fan =
       slotOffset === 0
         ? 0
-        : (slotOffset % 2 === 1 ? -1 : 1) * (2.35 + Math.floor((slotOffset - 1) / 2) * 1.45);
+        : (slotOffset % 2 === 1 ? -1 : 1) * (2.6 + Math.floor((slotOffset - 1) / 2) * 1.55);
     const pos = sp.position.clone();
     if (Math.abs(fan) > 0.01) {
       const rightX = Math.cos(sp.yawRad);
       const rightZ = -Math.sin(sp.yawRad);
       const fwdX = -Math.sin(sp.yawRad);
       const fwdZ = -Math.cos(sp.yawRad);
-      pos.x += rightX * fan - fwdX * 1.15;
-      pos.z += rightZ * fan - fwdZ * 1.15;
+      pos.x += rightX * fan - fwdX * 1.35;
+      pos.z += rightZ * fan - fwdZ * 1.35;
     }
     if (this.navMesh.isReady()) {
       const snapped = this.navMesh.getClosestPoint(pos);
-      if (Vector3.Distance(snapped, pos) < 2.2 && Math.abs(snapped.y - pos.y) <= 0.45) {
+      const tooCloseToPlayerSpawn =
+        team === this.callbacks.getLocalPlayerState().team &&
+        list.length > 0 &&
+        Vector3.Distance(snapped, list[0].position) < 3.4;
+      if (
+        !tooCloseToPlayerSpawn &&
+        Vector3.Distance(snapped, pos) < 2.2 &&
+        Math.abs(snapped.y - pos.y) <= 0.45
+      ) {
         pos.copyFrom(snapped);
       }
     }
@@ -2727,7 +2742,7 @@ export class TacticalBotManager {
         }
       }
       if (aoCount < MAX_BOTS) {
-        this.scratchPos.set(footPos.x, footPos.y + 0.009, footPos.z);
+        this.scratchPos.set(footPos.x, footPos.y + 0.015, footPos.z);
         Matrix.ComposeToRef(this.scratchScale, this.scratchQuat, this.scratchPos, this.scratchFinalMat);
         this.scratchFinalMat.copyToArray(this.aoBuffer, aoCount * 16);
         aoCount += 1;

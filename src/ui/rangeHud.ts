@@ -3218,11 +3218,22 @@ export class RangeHud {
         this.iffLayerEl.innerHTML = iffMarkup;
       }
 
-      // 3D Projected Bomb Site / Defuser / Approach Objective Waypoints (C5)
+      // 3D Projected Bomb Site / Defuser / Approach Objective Waypoints (C5, with screen-space anti-stack repulsion!)
       let objMarkup = '';
       if (liveFpsHud && !hideWorldPings && m4.objectiveMarkers && m4.objectiveMarkers.length > 0) {
+        const placedObj: Array<{ x: number; y: number }> = [];
         objMarkup = m4.objectiveMarkers
           .map((om) => {
+            let px = om.screenX;
+            let py = om.screenY;
+            for (let attempt = 0; attempt < 6; attempt++) {
+              const clash = placedObj.find(
+                (o) => Math.abs(o.x - px) < 0.065 && Math.abs(o.y - py) < 0.072,
+              );
+              if (!clash) break;
+              px = px + 0.068 <= 0.93 ? px + 0.068 : Math.max(0.07, clash.x - 0.068);
+            }
+            placedObj.push({ x: px, y: py });
             const floorArrow =
               om.floorDelta === 'above'
                 ? ` ▲${om.floorLabel}`
@@ -3234,7 +3245,7 @@ export class RangeHud {
                 ? `<span class="obj-arrow" style="transform:rotate(${Math.round(om.offscreenAngleDeg)}deg)"></span>`
                 : '';
             return (
-              `<div class="obj-waypoint ${om.kind}" style="left:${(om.screenX * 100).toFixed(1)}%;top:${(om.screenY * 100).toFixed(1)}%">` +
+              `<div class="obj-waypoint ${om.kind}" style="left:${(px * 100).toFixed(1)}%;top:${(py * 100).toFixed(1)}%">` +
               dirArrow +
               `<span class="obj-badge">${om.badge}</span>` +
               `<span class="obj-dist">${om.distanceM}m${floorArrow}</span>` +
