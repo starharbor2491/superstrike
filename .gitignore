@@ -11,3 +11,6 @@ blob-report/
 .env.local
 public/wasm/HavokPhysics.wasm
 public/wasm/meshopt_decoder.js
+public/wasm/glslang/
+public/wasm/twgsl/
+

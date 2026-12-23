@@ -405,21 +405,27 @@ declare global {
   }
 }
 
-async function bootstrapSuperstrike(): Promise<void> {
-  const canvas = document.getElementById('render-canvas') as HTMLCanvasElement | null;
+async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
+  const initialCanvas = document.getElementById('render-canvas') as HTMLCanvasElement | null;
   const hudRoot = document.getElementById('hud-root');
   const uiRoot = document.getElementById('ui-root');
-  if (!canvas || !hudRoot || !uiRoot) {
+  if (!initialCanvas || !hudRoot || !uiRoot) {
     throw new Error('Missing #render-canvas, #hud-root, or #ui-root in DOM');
   }
 
   let settings: PlayerSettings = loadPlayerSettings();
-  const engineCtx = await createGameEngine(canvas, {
-    maxEffectiveDpr: 1.25,
-    renderScale: settings.renderScale,
-    dynamicResolution: settings.dynamicResolution,
-  });
-  const { engine } = engineCtx;
+  const engineCtx = await createGameEngine(
+    initialCanvas,
+    {
+      maxEffectiveDpr: 1.25,
+      renderScale: settings.renderScale,
+      dynamicResolution: settings.dynamicResolution,
+    },
+    forceWebGL,
+  );
+  const { engine, canvas } = engineCtx;
+  (window as unknown as { __SUPERSTRIKE_ACTIVE_ENGINE_CTX__?: typeof engineCtx }).__SUPERSTRIKE_ACTIVE_ENGINE_CTX__ =
+    engineCtx;
 
   const scene = new Scene(engine);
   // Prevent Babylon's unused InputManager from calling preventDefault() on pointerdown (which suppresses native mousedown/mouseup on canvas!)
@@ -886,6 +892,15 @@ async function bootstrapSuperstrike(): Promise<void> {
     }
     if (modalBlocked && document.pointerLockElement) {
       document.exitPointerLock();
+    }
+    if (!modalBlocked) {
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== canvas && active !== document.body) {
+        active.blur();
+      }
+      if (document.activeElement !== canvas) {
+        canvas.focus({ preventScroll: true });
+      }
     }
   };
 
@@ -1999,25 +2014,48 @@ async function bootstrapSuperstrike(): Promise<void> {
       mainMenuLaunchInFlight = true;
       audio.unlock();
       portalAudio.unlock();
-      if (mode === 'sandbox' && range.mapId === mapId) {
+      if (mode !== 'bomb_5v5' && range.mapId === mapId) {
         fps.requestPointerLock();
+      }
+      if (range.mapId !== mapId) {
+        hud.setLaunchLoading(true, mapId);
       }
       void (async () => {
         try {
           if (range.mapId !== mapId) {
             await loadMap(mapId, 0);
           }
-          hud.setMainMenuOpen(false);
+          hud.closeAllOverlays();
           if (mode === 'sandbox') {
             roundManager.returnToSandbox();
           } else {
             const team: TeamSide = mode === 'training_grounds' ? 'attacker' : side;
             roundManager.startMatch(mode, { localTeam: team });
           }
+          fps.syncCameraNow();
+          syncInputLock();
+          if (mode !== 'bomb_5v5') {
+            fps.requestPointerLock();
+          }
+        } catch (err) {
+          console.error('[SUPERSTRIKE] Failed to launch match from menu:', err);
+          hud.setMainMenuOpen(true);
         } finally {
+          hud.setLaunchLoading(false);
           mainMenuLaunchInFlight = false;
         }
       })();
+    },
+    onSkipPrepPhase: () => {
+      if (
+        roundManager.getPhase() === 'prep_phase' &&
+        (!netSync.session.isConnected() || netSync.session.getIsHost())
+      ) {
+        roundManager.skipCurrentPhaseTimer();
+        fps.syncCameraNow();
+        syncInputLock();
+        fps.requestPointerLock();
+      }
     },
     onReturnToSandbox: () => {
       roundManager.returnToSandbox();
@@ -2384,8 +2422,15 @@ async function bootstrapSuperstrike(): Promise<void> {
         (e.code === kb.drone && mode === 'drone') ||
         (e.code === kb.cameras && mode === 'cctv')
       ) {
-        // Attackers stay locked on Recon Drone during Prep Phase until Action Phase begins!
-        if (!(mode === 'drone' && roundManager.getPhase() === 'prep_phase' && curTeam === 'attacker')) {
+        // Attackers stay locked on Recon Drone during Prep Phase until Action Phase begins,
+        // but pressing Escape still opens the Pause Menu cleanly so players are never trapped!
+        const isPrepLockedDrone =
+          mode === 'drone' && roundManager.getPhase() === 'prep_phase' && curTeam === 'attacker';
+        if (isPrepLockedDrone) {
+          if (e.code === 'Escape') {
+            hud.setPauseMenuOpen(true);
+          }
+        } else {
           applyCameraFeedMode('fps');
         }
       }
@@ -2516,8 +2561,11 @@ async function bootstrapSuperstrike(): Promise<void> {
   });
 
   window.addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement === canvas && (intel.getMode() === 'drone' || intel.getMode() === 'cctv')) {
-      intel.applyIntelLookDelta(e.movementX, e.movementY);
+    if (hud.isAnyModalOpen()) return;
+    if (intel.getMode() === 'drone' || intel.getMode() === 'cctv') {
+      if (document.pointerLockElement === canvas || e.buttons !== 0) {
+        intel.applyIntelLookDelta(e.movementX, e.movementY);
+      }
     }
   });
 
@@ -2734,7 +2782,7 @@ async function bootstrapSuperstrike(): Promise<void> {
   const dismissMainMenuForApi = (): void => {
     if (hud.isMainMenuOpen()) {
       hud.setMainMenuOpen(false);
-      fps.fixedUpdate(0);
+      fps.syncCameraNow();
     }
   };
 
@@ -3325,7 +3373,7 @@ async function bootstrapSuperstrike(): Promise<void> {
 
     const simStart = performance.now();
     const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
-    let maxSteps = heavyCombat && frameMs > 22 ? 1 : 2;
+    let maxSteps = frameMs > 22 ? 1 : 2;
     if (
       botManager.getAllBots().length > 0 &&
       (navMeshSyncPending || navMesh.hasPendingDestructibleSync())
@@ -3379,7 +3427,7 @@ async function bootstrapSuperstrike(): Promise<void> {
       }
     } else if (menuCameraActive) {
       menuCameraActive = false;
-      fps.fixedUpdate(0);
+      fps.syncCameraNow();
     }
 
     // Sync spatial audio listener & conservative bot rig occlusion culling ONCE per rendered frame
@@ -3389,6 +3437,10 @@ async function bootstrapSuperstrike(): Promise<void> {
       botManager.updateCameraVisibility(activeCam.position, camFwd);
       botManager.flushThinInstanceBatches(netSync.getExtraThinWeaponTransforms());
     }
+    weapon.flushThinInstances();
+    casings.flushThinInstances();
+    range.killhouse.debris.flushThinInstances();
+    range.flushThinInstances?.();
     flushRagdollThinInstances(scene);
     portalAudio.updateListener(activeCam.position, camFwd);
 
@@ -3437,7 +3489,9 @@ async function bootstrapSuperstrike(): Promise<void> {
       for (let i = 0; i < bots.length; i++) {
         const b = bots[i];
         if (!b.alive || b.team !== localTeam) continue;
-        scratchIffWorld.set(b.footPos.x, b.footPos.y + 1.98, b.footPos.z);
+        const rawDist = Vector3.Distance(camPos, b.footPos);
+        const tagHeight = 1.84 + Math.min(0.14, rawDist * 0.008);
+        scratchIffWorld.set(b.footPos.x, b.footPos.y + tagHeight, b.footPos.z);
         const dist = Vector3.Distance(camPos, scratchIffWorld);
         if (dist < 0.75 || dist > 45) continue;
         Vector3.ProjectToRef(
@@ -3490,4 +3544,38 @@ async function bootstrapSuperstrike(): Promise<void> {
   });
 }
 
-void bootstrapSuperstrike();
+void (async () => {
+  try {
+    await bootstrapSuperstrike(false);
+  } catch (err) {
+    const win = window as unknown as {
+      __SUPERSTRIKE_ACTIVE_ENGINE_CTX__?: { backend?: string; dispose?: () => void };
+    };
+    const activeCtx = win.__SUPERSTRIKE_ACTIVE_ENGINE_CTX__;
+    const wasWebGpu = activeCtx?.backend === 'webgpu' || !activeCtx;
+    const alreadyForcedWebGl =
+      new URLSearchParams(window.location.search).get('backend') === 'webgl2';
+    if (wasWebGpu && !alreadyForcedWebGl) {
+      try {
+        activeCtx?.dispose?.();
+      } catch {
+        // Ignore disposal errors from failed WebGPU context
+      }
+      win.__SUPERSTRIKE_ACTIVE_ENGINE_CTX__ = undefined;
+      const oldCanvas = document.getElementById('render-canvas');
+      if (oldCanvas?.parentElement) {
+        const fresh = document.createElement('canvas');
+        fresh.id = 'render-canvas';
+        fresh.setAttribute('tabindex', '0');
+        oldCanvas.replaceWith(fresh);
+      }
+      const hudRoot = document.getElementById('hud-root');
+      const uiRoot = document.getElementById('ui-root');
+      if (hudRoot) hudRoot.innerHTML = '';
+      if (uiRoot) uiRoot.innerHTML = '';
+      await bootstrapSuperstrike(true);
+      return;
+    }
+    throw err;
+  }
+})();

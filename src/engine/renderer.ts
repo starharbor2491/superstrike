@@ -9,10 +9,16 @@ import '@babylonjs/core/Engines/Extensions/engine.rawTexture';
 import '@babylonjs/core/Engines/Extensions/engine.dynamicTexture';
 import '@babylonjs/core/Engines/Extensions/engine.renderTarget';
 import '@babylonjs/core/Engines/Extensions/engine.cubeTexture';
+import '@babylonjs/core/Engines/WebGPU/Extensions/engine.alpha';
+import '@babylonjs/core/Engines/WebGPU/Extensions/engine.alphaToCoverage';
+import '@babylonjs/core/Engines/WebGPU/Extensions/engine.computeShader';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.rawTexture';
+import '@babylonjs/core/Engines/WebGPU/Extensions/engine.readTexture';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.dynamicTexture';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.renderTarget';
+import '@babylonjs/core/Engines/WebGPU/Extensions/engine.renderTargetCube';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.cubeTexture';
+import '@babylonjs/core/Engines/WebGPU/Extensions/engine.query';
 
 RegisterEnginesExtensionsEngineMultiRender();
 RegisterEnginesExtensionsEngineRenderTargetTexture();
@@ -38,6 +44,7 @@ export interface EngineContext {
   applyHardwareScaling: () => void;
   updateDynamicResolution: (frameMs: number) => void;
   getEffectiveDpr: () => number;
+  dispose: () => void;
 }
 
 const DEFAULT_SCALE_SETTINGS: RenderScaleSettings = {
@@ -46,46 +53,105 @@ const DEFAULT_SCALE_SETTINGS: RenderScaleSettings = {
   dynamicResolution: false,
 };
 
+async function hasHardwareWebGpuAdapter(): Promise<boolean> {
+  if (typeof navigator === 'undefined') return false;
+  const gpu = (navigator as unknown as { gpu?: { requestAdapter?: (opts?: unknown) => Promise<unknown> } }).gpu;
+  if (!gpu || typeof gpu.requestAdapter !== 'function') return false;
+  try {
+    const adapter = (await gpu.requestAdapter({ powerPreference: 'high-performance' })) as {
+      isFallbackAdapter?: boolean;
+      info?: { vendor?: string; architecture?: string; description?: string; device?: string };
+    } | null;
+    if (!adapter) return false;
+    if (adapter.isFallbackAdapter) return false;
+    const desc = [
+      adapter.info?.vendor ?? '',
+      adapter.info?.architecture ?? '',
+      adapter.info?.description ?? '',
+      adapter.info?.device ?? '',
+    ]
+      .join(' ')
+      .toLowerCase();
+    // Never select CPU-emulated software WebGPU adapters (SwiftShader/llvmpipe) that lose context during texture upload
+    if (desc.includes('swiftshader') || desc.includes('llvmpipe') || desc.includes('lavapipe') || desc.includes('software')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function createGameEngine(
   canvas: HTMLCanvasElement,
   initialSettings?: Partial<RenderScaleSettings>,
+  forceWebGLOverride = false,
 ): Promise<EngineContext> {
   const scaleSettings: RenderScaleSettings = {
     ...DEFAULT_SCALE_SETTINGS,
     ...initialSettings,
   };
 
+  let activeCanvas = canvas;
   let engine: AbstractEngine | null = null;
   let backend: GraphicsBackend = 'webgl2';
 
   const forceWebGL =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('backend') === 'webgl2';
+    forceWebGLOverride ||
+    (typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('backend') === 'webgl2');
 
   if (!forceWebGL) {
+    let attemptedWebGpu: WebGPUEngine | null = null;
     try {
-      const supported = await WebGPUEngine.IsSupportedAsync;
+      const supported = await hasHardwareWebGpuAdapter();
       if (supported) {
-        const webgpu = new WebGPUEngine(canvas, {
+        const glslangJsUrl = new URL('./wasm/glslang/glslang.js', window.location.href).href;
+        const glslangWasmUrl = new URL('./wasm/glslang/glslang.wasm', window.location.href).href;
+        const twgslJsUrl = new URL('./wasm/twgsl/twgsl.js', window.location.href).href;
+        const twgslWasmUrl = new URL('./wasm/twgsl/twgsl.wasm', window.location.href).href;
+
+        const webgpu = new WebGPUEngine(activeCanvas, {
           antialias: true,
           stencil: true,
           powerPreference: 'high-performance',
           adaptToDeviceRatio: false,
           setMaximumLimits: false,
+          glslangOptions: { jsPath: glslangJsUrl, wasmPath: glslangWasmUrl },
+          twgslOptions: { jsPath: twgslJsUrl, wasmPath: twgslWasmUrl },
         });
-        await webgpu.initAsync();
+        attemptedWebGpu = webgpu;
+        await webgpu.initAsync(
+          { jsPath: glslangJsUrl, wasmPath: glslangWasmUrl },
+          { jsPath: twgslJsUrl, wasmPath: twgslWasmUrl },
+        );
         engine = webgpu;
         backend = 'webgpu';
       }
     } catch {
-      // Fallback cleanly to WebGL2 when adapter creation fails (headless, VM, older GPUs).
+      // Fallback cleanly to WebGL2; replace canvas because a canvas bound to 'webgpu' cannot acquire 'webgl2'.
+      try {
+        attemptedWebGpu?.dispose();
+      } catch {
+        // Ignore cleanup errors on partially initialized WebGPU engine
+      }
+      if (activeCanvas.parentElement) {
+        const fresh = document.createElement('canvas');
+        fresh.id = activeCanvas.id;
+        fresh.className = activeCanvas.className;
+        if (activeCanvas.hasAttribute('tabindex')) {
+          fresh.setAttribute('tabindex', activeCanvas.getAttribute('tabindex')!);
+        }
+        activeCanvas.replaceWith(fresh);
+        activeCanvas = fresh;
+      }
       engine = null;
     }
   }
 
   if (!engine) {
     engine = new Engine(
-      canvas,
+      activeCanvas,
       true,
       {
         antialias: true,
@@ -140,13 +206,19 @@ export async function createGameEngine(
   };
   window.addEventListener('resize', onResize);
 
+  const dispose = () => {
+    window.removeEventListener('resize', onResize);
+    engine.dispose();
+  };
+
   return {
     engine,
     backend,
-    canvas,
+    canvas: activeCanvas,
     scaleSettings,
     applyHardwareScaling,
     updateDynamicResolution,
     getEffectiveDpr,
+    dispose,
   };
 }

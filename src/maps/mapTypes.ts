@@ -229,5 +229,6 @@ export interface TacticalMapWorld {
   bindShootableLights: (lightingRig: TacticalLightingRig) => void;
   resetForNewRound: () => void;
   update: (dt: number, cameraPos?: Vector3) => void;
+  flushThinInstances?: () => void;
   dispose: () => void;
 }

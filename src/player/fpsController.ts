@@ -165,6 +165,10 @@ export class FpsController {
   private inputEnabled = true;
   private downedCamera = false;
   private downedAlpha = 0;
+  private dragLookActive = false;
+  private lastDragClientX = 0;
+  private lastDragClientY = 0;
+  private readonly lastSafeFootPos = new Vector3();
 
   // Pre-allocated zero-GC scratch vectors/quaternions
   private readonly tmpNetPos = new Vector3();
@@ -186,6 +190,10 @@ export class FpsController {
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onMouseMoveBound: (e: MouseEvent) => void;
+  private readonly onMouseDownBound: (e: MouseEvent) => void;
+  private readonly onMouseUpBound: () => void;
+  private readonly onBlurBound: () => void;
+  private readonly onForceWillBeginBound: (e: Event) => void;
   private readonly onPointerLockChangeBound: () => void;
 
   public onFootstep?: (volume: number, position: Vector3) => void;
@@ -202,6 +210,7 @@ export class FpsController {
     this.scene = scene;
     this.canvas = canvas;
     this.settings = settings;
+    this.lastSafeFootPos.copyFrom(spawnFootPos);
 
     const initCenter = new Vector3(
       spawnFootPos.x,
@@ -242,11 +251,35 @@ export class FpsController {
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
     this.onMouseMoveBound = this.handleMouseMove.bind(this);
+    this.onMouseDownBound = (e: MouseEvent) => {
+      if (!this.inputEnabled || this.pointerLocked) return;
+      const tgt = e.target as HTMLElement | null;
+      if (tgt === this.canvas || tgt?.id === 'ui-lock-hint') {
+        this.dragLookActive = true;
+        this.lastDragClientX = e.clientX;
+        this.lastDragClientY = e.clientY;
+      }
+    };
+    this.onMouseUpBound = () => {
+      this.dragLookActive = false;
+    };
+    this.onBlurBound = () => {
+      this.keys.clear();
+      this.dragLookActive = false;
+    };
+    this.onForceWillBeginBound = (e: Event) => {
+      // Prevent macOS Safari Force Touch trackpad presses from swallowing gameplay clicks
+      e.preventDefault();
+    };
     this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('mousemove', this.onMouseMoveBound);
+    window.addEventListener('mousedown', this.onMouseDownBound);
+    window.addEventListener('mouseup', this.onMouseUpBound);
+    window.addEventListener('blur', this.onBlurBound);
+    this.canvas.addEventListener('webkitmouseforcewillbegin', this.onForceWillBeginBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
 
     this.updateCameraTransform(0.016);
@@ -283,7 +316,17 @@ export class FpsController {
     this.inputEnabled = enabled;
     if (!enabled) {
       this.keys.clear();
+      this.dragLookActive = false;
     }
+  }
+
+  public isInputEnabled(): boolean {
+    return this.inputEnabled;
+  }
+
+  /** Snaps camera and viewmodel transform immediately without stepping Havok PhysicsCharacterController with dt=0. */
+  public syncCameraNow(): void {
+    this.updateCameraTransform(1 / 60);
   }
 
   public setDownedCamera(downed: boolean): void {
@@ -344,10 +387,11 @@ export class FpsController {
   public requestPointerLock(): void {
     if (document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
       try {
+        // Call standard requestPointerLock() without options for maximum Safari/macOS Tahoe compatibility
         const res = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
         if (res && typeof res.catch === 'function') {
           res.catch(() => {
-            // Ignore transient browser lock gesture denials
+            // Ignore transient browser lock gesture denials or ESC cooldown
           });
         }
       } catch {
@@ -369,6 +413,7 @@ export class FpsController {
     this.currentEyeHeight = STANCE_SPECS.standing.eyeOffset;
     this.leanTarget = 0;
     this.leanAlpha = 0;
+    this.lastSafeFootPos.copyFrom(pos);
     this.characterController.setPosition(
       new Vector3(pos.x, pos.y + STANCE_SPECS.standing.capsuleHeight * 0.5, pos.z),
     );
@@ -522,16 +567,27 @@ export class FpsController {
 
   private handlePointerLockChange(): void {
     this.pointerLocked = document.pointerLockElement === this.canvas;
-    if (!this.pointerLocked) {
-      this.keys.clear();
+    if (this.pointerLocked) {
+      this.dragLookActive = false;
     }
     this.onPointerLockChanged?.(this.pointerLocked);
   }
 
   private handleMouseMove(e: MouseEvent): void {
-    if (!this.inputEnabled || !this.pointerLocked) return;
-    // Raw unaccelerated mouse delta (never multiplied by dt)
-    this.applyRawLookDelta(e.movementX, e.movementY);
+    if (!this.inputEnabled) return;
+    if (this.pointerLocked) {
+      // Raw unaccelerated mouse delta (never multiplied by dt)
+      this.applyRawLookDelta(e.movementX, e.movementY);
+      return;
+    }
+    // Unlocked fallback: dragging with a mouse button pressed rotates camera even if browser blocks Pointer Lock
+    if (this.dragLookActive && e.buttons !== 0) {
+      const dx = Number.isFinite(e.movementX) && e.movementX !== 0 ? e.movementX : e.clientX - this.lastDragClientX;
+      const dy = Number.isFinite(e.movementY) && e.movementY !== 0 ? e.movementY : e.clientY - this.lastDragClientY;
+      this.lastDragClientX = e.clientX;
+      this.lastDragClientY = e.clientY;
+      this.applyRawLookDelta(dx, dy);
+    }
   }
 
   private isControlLeftFallbackAllowed(): boolean {
@@ -542,12 +598,24 @@ export class FpsController {
     return true;
   }
 
+  private isArrowFallbackAllowed(arrowCode: string): boolean {
+    const kb = this.settings.keybinds;
+    for (const val of Object.values(kb)) {
+      if (val === arrowCode) return false;
+    }
+    return true;
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.inputEnabled) return;
-    if (e.repeat) return;
     const code = e.code;
     const kb = this.settings.keybinds;
+    // Register held key BEFORE e.repeat check so holding W/A/S/D across menu/phase transitions moves immediately
     this.keys.add(code);
+    if (code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
+      e.preventDefault();
+    }
+    if (e.repeat) return;
 
     if (code === kb.leanLeft) {
       if (this.settings.toggleLean) {
@@ -812,6 +880,13 @@ export class FpsController {
   }
 
   public fixedUpdate(dt: number): void {
+    // CRITICAL: Never pass dt <= 0 into Havok PhysicsCharacterController.integrate(dt),
+    // which computes `invDeltaTime = 1 / dt = Infinity` and poisons `_lastDisplacement` with `0 * Infinity = NaN`!
+    if (!Number.isFinite(dt) || dt <= 1e-5) {
+      this.updateCameraTransform(1 / 60);
+      return;
+    }
+
     // 1. Handle vault parabolic arc
     if (this.isVaulting) {
       this.vaultElapsed += dt;
@@ -824,6 +899,7 @@ export class FpsController {
       const halfH = STANCE_SPECS.standing.capsuleHeight * 0.5;
       this.characterController.setPosition(new Vector3(fx, fy + halfH, fz));
       this.characterController.setVelocity(Vector3.Zero());
+      this.lastSafeFootPos.set(fx, fy, fz);
       if (t >= 1) {
         this.isVaulting = false;
       }
@@ -842,8 +918,20 @@ export class FpsController {
     // 3. Normal Havok PhysicsCharacterController ground & air movement
     this.computeHorizontalBasis();
     const kb = this.settings.keybinds;
-    const moveFwd = (this.keys.has(kb.moveForward) ? 1 : 0) - (this.keys.has(kb.moveBack) ? 1 : 0);
-    const moveRight = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
+    const fwdDown =
+      this.keys.has(kb.moveForward) ||
+      (this.keys.has('ArrowUp') && this.isArrowFallbackAllowed('ArrowUp'));
+    const backDown =
+      this.keys.has(kb.moveBack) ||
+      (this.keys.has('ArrowDown') && this.isArrowFallbackAllowed('ArrowDown'));
+    const rightDown =
+      this.keys.has(kb.moveRight) ||
+      (this.keys.has('ArrowRight') && this.isArrowFallbackAllowed('ArrowRight'));
+    const leftDown =
+      this.keys.has(kb.moveLeft) ||
+      (this.keys.has('ArrowLeft') && this.isArrowFallbackAllowed('ArrowLeft'));
+    const moveFwd = (fwdDown ? 1 : 0) - (backDown ? 1 : 0);
+    const moveRight = (rightDown ? 1 : 0) - (leftDown ? 1 : 0);
 
     this.tmpMove.set(
       this.tmpForward.x * moveFwd + this.tmpRight.x * moveRight,
@@ -900,13 +988,16 @@ export class FpsController {
     this.wasGrounded = grounded;
 
     const currentVel = this.characterController.getVelocity();
+    const safeVelX = Number.isFinite(currentVel.x) ? currentVel.x : 0;
+    const safeVelY = Number.isFinite(currentVel.y) ? currentVel.y : 0;
+    const safeVelZ = Number.isFinite(currentVel.z) ? currentVel.z : 0;
     const accel = grounded ? 18.0 : 4.0;
     const blend = Math.min(1, accel * dt);
 
     const targetVx = isMoving ? this.tmpMove.x * maxSpeed : 0;
     const targetVz = isMoving ? this.tmpMove.z * maxSpeed : 0;
 
-    let vy = currentVel.y;
+    let vy = safeVelY;
     if (grounded) {
       vy = Math.max(-0.5, vy);
     } else {
@@ -914,13 +1005,25 @@ export class FpsController {
     }
 
     this.tmpDesiredVel.set(
-      currentVel.x + (targetVx - currentVel.x) * blend,
+      safeVelX + (targetVx - safeVelX) * blend,
       vy,
-      currentVel.z + (targetVz - currentVel.z) * blend,
+      safeVelZ + (targetVz - safeVelZ) * blend,
     );
 
     this.characterController.setVelocity(this.tmpDesiredVel);
     this.characterController.integrate(dt, support, GRAVITY);
+
+    // Self-heal if Havok solver ever emits a non-finite coordinate
+    const postPos = this.characterController.getPosition();
+    const halfH = STANCE_SPECS[this.activeCapsuleStance].capsuleHeight * 0.5;
+    if (!Number.isFinite(postPos.x) || !Number.isFinite(postPos.y) || !Number.isFinite(postPos.z)) {
+      this.characterController.setPosition(
+        new Vector3(this.lastSafeFootPos.x, this.lastSafeFootPos.y + halfH, this.lastSafeFootPos.z),
+      );
+      this.characterController.setVelocity(Vector3.Zero());
+    } else {
+      this.lastSafeFootPos.set(postPos.x, postPos.y - halfH, postPos.z);
+    }
 
     // Footstep cadence
     const horizSpeed = Math.hypot(this.tmpDesiredVel.x, this.tmpDesiredVel.z);
@@ -1205,6 +1308,10 @@ export class FpsController {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('mousemove', this.onMouseMoveBound);
+    window.removeEventListener('mousedown', this.onMouseDownBound);
+    window.removeEventListener('mouseup', this.onMouseUpBound);
+    window.removeEventListener('blur', this.onBlurBound);
+    this.canvas.removeEventListener('webkitmouseforcewillbegin', this.onForceWillBeginBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.characterController.dispose();
     this.rappelRopeMesh?.dispose();

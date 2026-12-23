@@ -121,8 +121,8 @@ export async function createTacticalFrameGraph(
       shadowTask.mapSize = shadowMapSize;
       shadowTask.filter = ShadowGenerator.FILTER_PCF;
       shadowTask.filteringQuality = ShadowGenerator.QUALITY_LOW;
-      shadowTask.bias = 0.0012;
-      shadowTask.normalBias = 0.045;
+      shadowTask.bias = 0.0018;
+      shadowTask.normalBias = 0.068;
       shadowTask.darkness = 0.08;
       shadowTask.objectList = shadowList;
       fg.addTask(shadowTask);

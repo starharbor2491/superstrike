@@ -168,6 +168,7 @@ function adaptFiringRangeToTacticalMap(
     bindShootableLights: (rig) => range.killhouse.bindShootableLights(rig),
     resetForNewRound: range.resetForNewRound,
     update: range.update,
+    flushThinInstances: range.flushThinInstances,
     dispose: range.dispose,
   };
 }

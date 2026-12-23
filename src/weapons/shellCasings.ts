@@ -44,13 +44,13 @@ export class ShellCasingSystem {
 
     const mesh = MeshBuilder.CreateCylinder(
       'brass_shell_casings_thin',
-      { diameter: 0.011, height: 0.042, tessellation: 8 },
+      { diameter: 0.0072, height: 0.028, tessellation: 8 },
       scene,
     );
     const mat = new PBRMaterial('brass_casing_mat', scene);
-    mat.albedoColor = new Color3(0.86, 0.68, 0.28);
-    mat.metallic = 0.88;
-    mat.roughness = 0.28;
+    mat.albedoColor = new Color3(0.84, 0.66, 0.28);
+    mat.metallic = 0.85;
+    mat.roughness = 0.34;
     mat.usePhysicalLightFalloff = false;
     mesh.material = mat;
     mesh.isPickable = false;
@@ -101,11 +101,15 @@ export class ShellCasingSystem {
     slot.age = 0;
     slot.bounces = 0;
     slot.isShotgun = isShotgun;
-    slot.pos.copyFrom(worldOrigin);
+    slot.pos.set(
+      worldOrigin.x + rightAxis.x * 0.045 + forwardAxis.x * 0.08,
+      worldOrigin.y + rightAxis.y * 0.045 + forwardAxis.y * 0.08,
+      worldOrigin.z + rightAxis.z * 0.045 + forwardAxis.z * 0.08,
+    );
 
-    const sideSpeed = 2.0 + Math.random() * 1.1;
-    const upSpeed = 1.15 + Math.random() * 0.7;
-    const backSpeed = -0.35 - Math.random() * 0.4;
+    const sideSpeed = 2.35 + Math.random() * 0.9;
+    const upSpeed = 1.05 + Math.random() * 0.55;
+    const backSpeed = -0.22 - Math.random() * 0.3;
 
     slot.vel.set(
       rightAxis.x * sideSpeed + upAxis.x * upSpeed + forwardAxis.x * backSpeed,
@@ -210,7 +214,13 @@ export class ShellCasingSystem {
       anyMoved = true;
     }
 
-    if (anyMoved || this.dirty) {
+    if (anyMoved) {
+      this.dirty = true;
+    }
+  }
+
+  public flushThinInstances(): void {
+    if (this.dirty) {
       this.mesh.thinInstanceBufferUpdated('matrix');
       this.dirty = false;
     }

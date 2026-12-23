@@ -125,9 +125,12 @@ export function createTacticalLightingRig(
     for (const mat of scene.materials) {
       if (mat instanceof PBRMaterial) {
         mat.usePhysicalLightFalloff = false;
-        // Guard against Babylon 9.x ClusteredLightContainer + PBR Sheen WGSL/GLSL compile error
+        // Guard against Babylon 9.x ClusteredLightContainer + PBR Sheen/Anisotropy WGSL/GLSL compile errors
         if (mat.sheen.isEnabled) {
           mat.sheen.isEnabled = false;
+        }
+        if (mat.anisotropy.isEnabled) {
+          mat.anisotropy.isEnabled = false;
         }
       }
     }

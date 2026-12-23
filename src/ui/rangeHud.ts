@@ -66,6 +66,7 @@ export interface RangeHudCallbacks {
   onStartBombMatch?: () => void;
   onStartGameMode?: (mode: GameMode) => void;
   onMainMenuPlay?: (mode: GameMode, mapId: MapId, side: TeamSide) => void;
+  onSkipPrepPhase?: () => void;
   onReturnToSandbox?: () => void;
   onSelectCameraId?: (camId: string) => void;
   onSelectMap?: (mapId: MapId, sitePairIndex?: number) => void;
@@ -151,6 +152,14 @@ function renderSlotIconSvg(kind: 'primary' | 'secondary' | 'gadget' | 'throwable
   }
 }
 
+function renderRatingPips(value: number, max = 3): string {
+  let out = '';
+  for (let i = 1; i <= max; i++) {
+    out += `<span class="op-pip ${i <= value ? 'filled' : ''}"></span>`;
+  }
+  return out;
+}
+
 export class RangeHud {
   private readonly hudRoot: HTMLElement;
   private readonly uiRoot: HTMLElement;
@@ -166,6 +175,8 @@ export class RangeHud {
   private pauseMenuOpen = false;
   private mainMenuMapId: MapId = 'suburban_compound';
   private mainMenuSide: TeamSide = 'attacker';
+  private launchLoading = false;
+  private launchLoadingMapName = '';
   private settingsOpen = false;
   private settingsTab: SettingsTabId = 'controls';
   private capturingKeybindAction: KeybindAction | null = null;
@@ -247,6 +258,7 @@ export class RangeHud {
   private intelStaticSubEl!: HTMLElement;
   private intelCamTabsEl!: HTMLElement;
   private intelControlsEl!: HTMLElement;
+  private intelDeployBtnEl!: HTMLButtonElement;
   private killcamOverlayEl!: HTMLElement;
   private killcamReticleEl!: HTMLElement;
   private killcamMainEl!: HTMLElement;
@@ -395,19 +407,33 @@ export class RangeHud {
         if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
         this.setScoreboardOpen(!this.scoreboardOpen);
       } else if (e.code === 'Escape') {
-        if (this.creditsOpen) this.setCreditsOpen(false);
-        else if (this.settingsOpen) this.setSettingsOpen(false);
-        else if (this.scoreboardOpen) this.setScoreboardOpen(false);
-        else if (this.drawerOpen) this.setDrawerOpen(false);
-        else if (this.p2pLobbyOpen) this.setP2pLobbyOpen(false);
-        else if (this.opSelectOpen && this.latestMatchSnap?.phase !== 'operator_select') {
+        if (this.creditsOpen) {
+          this.setCreditsOpen(false);
+          e.stopImmediatePropagation();
+        } else if (this.settingsOpen) {
+          this.setSettingsOpen(false);
+          e.stopImmediatePropagation();
+        } else if (this.scoreboardOpen) {
+          this.setScoreboardOpen(false);
+          e.stopImmediatePropagation();
+        } else if (this.drawerOpen) {
+          this.setDrawerOpen(false);
+          e.stopImmediatePropagation();
+        } else if (this.p2pLobbyOpen) {
+          this.setP2pLobbyOpen(false);
+          e.stopImmediatePropagation();
+        } else if (this.opSelectOpen && this.latestMatchSnap?.phase !== 'operator_select') {
           this.setOperatorSelectOpen(false);
+          e.stopImmediatePropagation();
         } else if (this.pauseMenuOpen) {
           this.setPauseMenuOpen(false);
+          e.stopImmediatePropagation();
         } else if (this.mainMenuOpen) {
           this.setMainMenuOpen(false);
+          e.stopImmediatePropagation();
         } else if (this.lastCamMode === 'fps' && !this.matchEventBackdropEl.classList.contains('open')) {
           this.setPauseMenuOpen(true);
+          e.stopImmediatePropagation();
         }
       }
     };
@@ -486,7 +512,7 @@ export class RangeHud {
       <div class="fx-flash-overlay" id="hud-fx-flash"></div>
       <div class="fx-concuss-overlay" id="hud-fx-concuss"></div>
       <div class="fx-bioscanner-overlay" id="hud-fx-bio">
-        <div class="fx-bioscanner-hud" id="hud-fx-bio-label">PULSEWAVE BIO-SCANNER // ACTIVE</div>
+        <div class="fx-bioscanner-hud" id="hud-fx-bio-label">PULSEWAVE BIO-SCANNER · ACTIVE</div>
         <div class="fx-bio-pings" id="hud-fx-bio-pings"></div>
       </div>
 
@@ -503,6 +529,7 @@ export class RangeHud {
           </div>
         </div>
         <div class="intel-footer-bar">
+          <button type="button" class="intel-deploy-btn" id="hud-intel-deploy-btn">DEPLOY TO ACTION <span class="intel-keycap">ENTER</span></button>
           <div class="intel-cam-tabs" id="hud-intel-cam-tabs"></div>
           <div class="intel-controls-hint" id="hud-intel-controls">
             [WASD] DRIVE · [SPACE] JUMP · [X] SCAN · [7] EXIT DRONE
@@ -511,10 +538,10 @@ export class RangeHud {
       </div>
 
       <div class="killcam-overlay" id="hud-killcam-overlay">
-        <div class="killcam-top-tag">FINAL ELIMINATION REPLAY</div>
+        <div class="killcam-top-tag">FINAL KILLCAM</div>
         <div class="killcam-reticle" id="hud-killcam-reticle"></div>
         <div class="killcam-card">
-          <div class="kc-main" id="hud-killcam-main">VULCAN -> M4-CQB -> DEFENDER</div>
+          <div class="kc-main" id="hud-killcam-main">VULCAN · M4-CQB · DEFENDER</div>
           <div class="kc-sub" id="hud-killcam-sub">HEADSHOT · 15.0M · ROUND WIN</div>
           <div class="kc-track"><div class="kc-fill" id="hud-killcam-fill"></div></div>
         </div>
@@ -522,7 +549,7 @@ export class RangeHud {
 
       <div class="hud-eliminated-banner" id="hud-eliminated-banner">
         <div class="elim-title" id="hud-elim-title">ELIMINATED</div>
-        <div class="elim-sub" id="hud-elim-sub">SPECTATING // PRESS [7] DRONE OR [8] CAMS</div>
+        <div class="elim-sub" id="hud-elim-sub">SPECTATING · PRESS [7] DRONE OR [8] CAMS</div>
       </div>
     `;
 
@@ -584,6 +611,11 @@ export class RangeHud {
       }
     });
     this.intelControlsEl = document.getElementById('hud-intel-controls')!;
+    this.intelDeployBtnEl = document.getElementById('hud-intel-deploy-btn') as HTMLButtonElement;
+    this.intelDeployBtnEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.callbacks.onSkipPrepPhase?.();
+    });
     this.killcamOverlayEl = document.getElementById('hud-killcam-overlay')!;
     this.killcamReticleEl = document.getElementById('hud-killcam-reticle')!;
     this.killcamMainEl = document.getElementById('hud-killcam-main')!;
@@ -745,12 +777,53 @@ export class RangeHud {
       this.pauseBackdropEl.classList.remove('open');
       this.drawerOpen = false;
       this.drawerBackdropEl.classList.remove('open');
+      this.opSelectOpen = false;
+      this.opSelectBackdropEl.classList.remove('open');
+      this.p2pLobbyOpen = false;
+      this.p2pBackdropEl.classList.remove('open');
+      this.settingsOpen = false;
+      this.settingsBackdropEl.classList.remove('open');
+      this.capturingKeybindAction = null;
       this.scoreboardOpen = false;
       this.scoreboardBackdropEl.classList.remove('open');
+      this.creditsOpen = false;
+      this.creditsBackdropEl.classList.remove('open');
+      this.matchEventBackdropEl.classList.remove('open');
       this.renderMainMenuContents();
     }
     this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
+  }
+
+  public setLaunchLoading(loading: boolean, mapId?: MapId): void {
+    this.launchLoading = loading;
+    this.launchLoadingMapName = mapId ? MAP_CATALOG[mapId].name : '';
+    if (this.mainMenuOpen) {
+      this.renderMainMenuContents();
+    }
+  }
+
+  public closeAllOverlays(): void {
+    this.mainMenuOpen = false;
+    this.mainMenuBackdropEl.classList.remove('open');
+    this.pauseMenuOpen = false;
+    this.pauseBackdropEl.classList.remove('open');
+    this.drawerOpen = false;
+    this.drawerBackdropEl.classList.remove('open');
+    this.opSelectOpen = false;
+    this.opSelectBackdropEl.classList.remove('open');
+    this.p2pLobbyOpen = false;
+    this.p2pBackdropEl.classList.remove('open');
+    this.settingsOpen = false;
+    this.settingsBackdropEl.classList.remove('open');
+    this.capturingKeybindAction = null;
+    this.scoreboardOpen = false;
+    this.scoreboardBackdropEl.classList.remove('open');
+    this.creditsOpen = false;
+    this.creditsBackdropEl.classList.remove('open');
+    this.matchEventBackdropEl.classList.remove('open');
+    this.syncHudModalVisibility();
+    this.callbacks.onDrawerToggle(false);
   }
 
   public isMainMenuOpen(): boolean {
@@ -944,11 +1017,12 @@ export class RangeHud {
   }
 
   private renderMainMenuContents(): void {
+    const disAttr = this.launchLoading ? 'disabled' : '';
     const mapCards = ALL_MAP_IDS.map((mid) => {
       const m = MAP_CATALOG[mid];
       const active = mid === this.mainMenuMapId ? 'active' : '';
       return `
-        <button class="mm-map-chip ${active}" data-mm-map="${mid}" id="ui-mm-map-${mid}">
+        <button class="mm-map-chip ${active}" data-mm-map="${mid}" id="ui-mm-map-${mid}" ${disAttr}>
           <span class="mm-map-name">${m.name}</span>
           <span class="mm-map-sub">${m.subtitle}</span>
         </button>
@@ -964,15 +1038,15 @@ export class RangeHud {
           <div class="mm-brand-mark">SUPERSTRIKE</div>
           <nav class="mm-nav" aria-label="Main Navigation">
             <button class="mm-nav-tab active" type="button">PLAY</button>
-            <button class="mm-nav-tab" id="ui-mm-open-operators" type="button">OPERATORS</button>
-            <button class="mm-nav-tab" id="ui-mm-open-p2p" type="button">CUSTOM P2P</button>
-            <button class="mm-nav-tab" id="ui-mm-open-settings" type="button">SETTINGS</button>
-            <button class="mm-nav-tab" id="ui-mm-open-credits" type="button">CREDITS</button>
+            <button class="mm-nav-tab" id="ui-mm-open-operators" type="button" ${disAttr}>OPERATORS</button>
+            <button class="mm-nav-tab" id="ui-mm-open-p2p" type="button" ${disAttr}>CUSTOM P2P</button>
+            <button class="mm-nav-tab" id="ui-mm-open-settings" type="button" ${disAttr}>SETTINGS</button>
+            <button class="mm-nav-tab" id="ui-mm-open-credits" type="button" ${disAttr}>CREDITS</button>
           </nav>
         </div>
         <div class="mm-topbar-right">
           <span class="mm-active-op">${selOp.callsign} · ${this.mainMenuSide === 'attacker' ? 'ATTACK' : 'DEFEND'}</span>
-          <button class="mm-resume-link" id="ui-mm-resume-live" type="button">RESUME <span class="mm-keycap">ESC</span></button>
+          <button class="mm-resume-link" id="ui-mm-resume-live" type="button" ${disAttr}>RESUME <span class="mm-keycap">ESC</span></button>
         </div>
       </header>
 
@@ -983,6 +1057,12 @@ export class RangeHud {
             <h1 class="mm-title">SUPERSTRIKE</h1>
           </div>
 
+          ${
+            this.launchLoading
+              ? `<div class="mm-loading-bar" id="ui-mm-loading-bar"><span class="mm-loading-dot"></span><span>DEPLOYING TO ${this.launchLoadingMapName || selMap.name} · BUILDING NAVMESH &amp; LIGHTING...</span></div>`
+              : ''
+          }
+
           <div class="mm-block">
             <div class="mm-label">1 · OPERATION MAP</div>
             <div class="mm-map-grid">${mapCards}</div>
@@ -991,23 +1071,23 @@ export class RangeHud {
           <div class="mm-block mm-side-block">
             <div class="mm-label">2 · STARTING SIDE</div>
             <div class="mm-side-toggle">
-              <button class="mm-side-btn atk ${this.mainMenuSide === 'attacker' ? 'active' : ''}" id="ui-mm-side-atk" type="button">ATTACKERS</button>
-              <button class="mm-side-btn def ${this.mainMenuSide === 'defender' ? 'active' : ''}" id="ui-mm-side-def" type="button">DEFENDERS</button>
+              <button class="mm-side-btn atk ${this.mainMenuSide === 'attacker' ? 'active' : ''}" id="ui-mm-side-atk" type="button" ${disAttr}>ATTACKERS</button>
+              <button class="mm-side-btn def ${this.mainMenuSide === 'defender' ? 'active' : ''}" id="ui-mm-side-def" type="button" ${disAttr}>DEFENDERS</button>
             </div>
           </div>
 
           <div class="mm-block">
             <div class="mm-label">3 · DEPLOY PLAYLIST</div>
             <div class="mm-mode-stack">
-              <button class="mm-mode-card primary" id="ui-mm-play-bomb" type="button">
+              <button class="mm-mode-card primary" id="ui-mm-play-bomb" type="button" ${disAttr}>
                 <div class="mm-mode-top">
                   <span class="mm-mode-title">5V5 BOMB</span>
-                  <span class="mm-cta-pill primary">DEPLOY ▸</span>
+                  <span class="mm-cta-pill primary">${this.launchLoading ? 'DEPLOYING...' : 'DEPLOY ▸'}</span>
                 </div>
                 <div class="mm-mode-desc">Tactical Standard · Prep drones, breaching, 7s defuser plant &amp; halftime swap.</div>
               </button>
 
-              <button class="mm-mode-card" id="ui-mm-play-tdm" type="button">
+              <button class="mm-mode-card" id="ui-mm-play-tdm" type="button" ${disAttr}>
                 <div class="mm-mode-top">
                   <span class="mm-mode-title">TEAM DEATHMATCH</span>
                   <span class="mm-cta-pill">5V5 · LAUNCH ▸</span>
@@ -1015,7 +1095,7 @@ export class RangeHud {
                 <div class="mm-mode-desc">Fast respawn CQB gunfights across all active corridors and breachable rooms.</div>
               </button>
 
-              <button class="mm-mode-card" id="ui-mm-play-training" type="button">
+              <button class="mm-mode-card" id="ui-mm-play-training" type="button" ${disAttr}>
                 <div class="mm-mode-top">
                   <span class="mm-mode-title">TRAINING GROUNDS</span>
                   <span class="mm-cta-pill">1V8 · LAUNCH ▸</span>
@@ -1023,7 +1103,7 @@ export class RangeHud {
                 <div class="mm-mode-desc">Clear 8 patrolling roamers and site anchors solo or co-op.</div>
               </button>
 
-              <button class="mm-mode-card" id="ui-mm-play-range" type="button">
+              <button class="mm-mode-card" id="ui-mm-play-range" type="button" ${disAttr}>
                 <div class="mm-mode-top">
                   <span class="mm-mode-title">FIRING RANGE</span>
                   <span class="mm-cta-pill">SANDBOX ▸</span>
@@ -1045,20 +1125,24 @@ export class RangeHud {
 
     this.mainMenuPanelEl.querySelectorAll<HTMLButtonElement>('[data-mm-map]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (this.launchLoading) return;
         this.mainMenuMapId = btn.dataset.mmMap as MapId;
         this.renderMainMenuContents();
       });
     });
     this.mainMenuPanelEl.querySelector('#ui-mm-side-atk')?.addEventListener('click', () => {
+      if (this.launchLoading) return;
       this.mainMenuSide = 'attacker';
       this.renderMainMenuContents();
     });
     this.mainMenuPanelEl.querySelector('#ui-mm-side-def')?.addEventListener('click', () => {
+      if (this.launchLoading) return;
       this.mainMenuSide = 'defender';
       this.renderMainMenuContents();
     });
 
     const launchMode = (mode: GameMode, forcedMapId?: MapId) => {
+      if (this.launchLoading) return;
       const targetMap = forcedMapId ?? this.mainMenuMapId;
       if (this.callbacks.onMainMenuPlay) {
         this.callbacks.onMainMenuPlay(mode, targetMap, this.mainMenuSide);
@@ -1235,17 +1319,20 @@ export class RangeHud {
     }
 
     this.settingsPanelEl.innerHTML = `
-      <div class="settings-header">
-        <h2>SETTINGS</h2>
-        <div style="display:flex;gap:8px;align-items:center;">
+      <div class="modal-topbar">
+        <div class="modal-title-group">
+          <span class="modal-kicker">SYSTEM CONFIGURATION</span>
+          <h2>SETTINGS</h2>
+        </div>
+        <div class="modal-actions">
           <button class="tac-btn compact" id="ui-settings-reset">RESET DEFAULTS</button>
           <button class="tac-btn compact active" id="ui-settings-close">CLOSE [ESC]</button>
         </div>
       </div>
-      <div class="settings-tabs">
-        <button class="tac-btn ${this.settingsTab === 'controls' ? 'active' : ''}" id="ui-tab-controls" data-settings-tab="controls">CONTROLS &amp; OPTICS</button>
-        <button class="tac-btn ${this.settingsTab === 'display' ? 'active' : ''}" id="ui-tab-display" data-settings-tab="display">DISPLAY &amp; AUDIO</button>
-        <button class="tac-btn ${this.settingsTab === 'keybinds' ? 'active' : ''}" id="ui-tab-keybinds" data-settings-tab="keybinds">KEYBINDS</button>
+      <div class="modal-underline-tabs">
+        <button class="modal-tab ${this.settingsTab === 'controls' ? 'active' : ''}" id="ui-tab-controls" data-settings-tab="controls" type="button">CONTROLS &amp; OPTICS</button>
+        <button class="modal-tab ${this.settingsTab === 'display' ? 'active' : ''}" id="ui-tab-display" data-settings-tab="display" type="button">DISPLAY &amp; AUDIO</button>
+        <button class="modal-tab ${this.settingsTab === 'keybinds' ? 'active' : ''}" id="ui-tab-keybinds" data-settings-tab="keybinds" type="button">KEYBINDS</button>
       </div>
       <div class="settings-body">${bodyHtml}</div>
     `;
@@ -1394,11 +1481,11 @@ export class RangeHud {
       if (isLocal) return 'LOCAL';
       const peer = p2pMembers.find((m) => m.slotId === slotId);
       if (peer) return `${peer.rttMs} ms`;
-      return 'AI';
+      return 'BOT';
     };
 
     const modeLabel = !snap || snap.mode === 'sandbox'
-      ? 'SANDBOX / FIRING RANGE'
+      ? 'SANDBOX · FIRING RANGE'
       : snap.mode === 'tdm'
         ? 'TEAM DEATHMATCH'
         : snap.mode === 'training_grounds'
@@ -1447,8 +1534,11 @@ export class RangeHud {
     `;
 
     this.scoreboardPanelEl.innerHTML = `
-      <div class="settings-header">
-        <h2>TACTICAL SCOREBOARD // ${mapName} · ${modeLabel}</h2>
+      <div class="modal-topbar">
+        <div class="modal-title-group">
+          <span class="modal-kicker">${mapName} · ${modeLabel}</span>
+          <h2>TACTICAL SCOREBOARD</h2>
+        </div>
         <button class="tac-btn compact active" id="ui-scoreboard-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.scoreboard)} / ESC]</button>
       </div>
       <div class="sb-columns">
@@ -1477,17 +1567,20 @@ export class RangeHud {
     ).join('');
 
     this.creditsPanelEl.innerHTML = `
-      <div class="settings-header">
-        <h2>ASSET ATTRIBUTION &amp; SURGERY LEDGER (${ASSET_CREDITS.length} SELF&#8209;HOSTED)</h2>
+      <div class="modal-topbar">
+        <div class="modal-title-group">
+          <span class="modal-kicker">CC-BY 4.0 ATTRIBUTION · ${ASSET_CREDITS.length} OPTIMIZED MODELS</span>
+          <h2>ASSET CREDITS</h2>
+        </div>
         <button class="tac-btn compact active" id="ui-credits-close">CLOSE [ESC]</button>
       </div>
       <div class="credits-sub">
-        All 22 Sketchfab CC-BY 4.0 models were surgically edited in Blender 4.0 (right-handed -Z alignment, split moving parts, LOD0–LOD2, convex Havok hulls, unified matte PBR, Meshopt + WebP compression) and bundled statically in <code>dist/assets/</code>. See <code>CREDITS.md</code> for full source URLs.
+        All ${ASSET_CREDITS.length} Sketchfab CC-BY 4.0 models are author-attributed, edited for tactical FPS rendering (LOD0–LOD2, Havok collision proxies, unified PBR materials), and bundled locally. Full source URLs are listed in <code>CREDITS.md</code>.
       </div>
       <div class="credits-table-wrap">
         <table class="scoreboard-table credits-table">
           <thead>
-            <tr><th>#</th><th>TYPE</th><th>ASSET TITLE</th><th>CREATOR</th><th>LICENSE</th><th>SURGERY &amp; OPTIMIZATION</th></tr>
+            <tr><th>#</th><th>TYPE</th><th>ASSET TITLE</th><th>CREATOR</th><th>LICENSE</th><th>NOTES</th></tr>
           </thead>
           <tbody>${rows}</tbody>
         </table>
@@ -1519,8 +1612,8 @@ export class RangeHud {
     const members = s?.members ?? [];
 
     const transportButtons = `
-      <button class="tac-btn compact ${this.p2pTransport === 'nostr' ? 'active' : ''}" data-p2p-transport="nostr" ${connected ? 'disabled' : ''}>PUBLIC WEBRTC (NOSTR)</button>
-      <button class="tac-btn compact ${this.p2pTransport === 'local_webrtc' ? 'active' : ''}" data-p2p-transport="local_webrtc" ${connected ? 'disabled' : ''}>LOCAL WEBRTC (LAN/TABS)</button>
+      <button class="tac-btn compact ${this.p2pTransport === 'nostr' ? 'active' : ''}" data-p2p-transport="nostr" ${connected ? 'disabled' : ''}>ONLINE P2P</button>
+      <button class="tac-btn compact ${this.p2pTransport === 'local_webrtc' ? 'active' : ''}" data-p2p-transport="local_webrtc" ${connected ? 'disabled' : ''}>LOCAL LAN / TABS</button>
     `;
 
     const cqbMaps: MapId[] = ['suburban_compound', 'embassy_vault', 'mountain_chalet', 'firing_range'];
@@ -1549,79 +1642,90 @@ export class RangeHud {
         ? members
             .map((m) => {
               const isMe = m.peerId === s?.localPeerId;
+              const sideCls = m.team === 'attacker' ? 'atk' : 'def';
               return `
-                <div class="p2p-peer-row ${m.team === 'attacker' ? 'atk' : 'def'}">
-                  <div><strong>${m.callsign}</strong> ${isMe ? '(YOU)' : ''} · ${m.isHost ? 'HOST' : 'PEER'}</div>
-                  <div style="color:${m.team === 'attacker' ? 'var(--accent-atk)' : 'var(--accent-def)'};font-weight:700">${m.team.toUpperCase()}</div>
-                  <div>${m.operatorId.toUpperCase()}</div>
+                <div class="p2p-peer-row ${sideCls}">
+                  <div class="p2p-peer-name"><strong>${m.callsign}</strong>${isMe ? ' <span class="p2p-tag">YOU</span>' : ''}${m.isHost ? ' <span class="p2p-tag host">HOST</span>' : ''}</div>
+                  <div class="p2p-peer-side ${sideCls}">${m.team === 'attacker' ? 'ATTACK' : 'DEFEND'}</div>
+                  <div class="p2p-peer-op">${m.operatorId.toUpperCase()}</div>
                   <div class="p2p-rtt">${isMe ? 'LOCAL' : `${m.rttMs} ms`}</div>
                 </div>
               `;
             })
             .join('')
-        : `<div style="font-size:11px;color:var(--text-muted);padding:10px 0;">No peers in lobby yet. Create a shareable room code or join a friend's code.</div>`;
+        : `<div class="p2p-empty-state">Create a room code to host a private match, or enter a squadmate's code to join.</div>`;
+
+    const statusText = connected
+      ? `${s!.statusMessage} · ${members.length} CONNECTED${s!.webrtcConnectionsOpen > 0 ? ` · DIRECT PEER LINK ACTIVE` : ''}`
+      : s?.statusMessage ?? 'OFFLINE · CREATE OR JOIN A PRIVATE ROOM CODE';
 
     this.p2pPanelEl.innerHTML = `
-      <div class="p2p-lobby-header">
-        <h2>SERVERLESS WEBRTC P2P LOBBY // HOST-AUTHORITATIVE LAG-COMP</h2>
-        <button class="tac-btn active" id="ui-p2p-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.p2pLobby)}]</button>
+      <div class="modal-topbar">
+        <div class="modal-title-group">
+          <span class="modal-kicker">PRIVATE SQUAD MATCHMAKING · PEER-TO-PEER</span>
+          <h2>CUSTOM MATCH LOBBY</h2>
+        </div>
+        <button class="tac-btn compact active" id="ui-p2p-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.p2pLobby)} / ESC]</button>
       </div>
-      <div class="p2p-status-pill ${connected ? 'connected' : ''}">
-        ${s?.statusMessage ?? 'OFFLINE — CREATE OR JOIN A ROOM CODE'}
-        ${connected ? ` · RTC: ${s!.webrtcConnectionsOpen} · DC: ${s!.dataChannelsOpen} · TX/RX: ${s!.packetsSent}/${s!.packetsReceived}` : ''}
+
+      <div class="p2p-status-strip ${connected ? 'connected' : ''}">
+        <span class="p2p-status-dot"></span>
+        <span>${statusText}</span>
       </div>
+
       <div class="p2p-lobby-grid">
         <div class="p2p-card">
-          <div class="section-label">1. ROOM CODE &amp; SIGNALING TRANSPORT</div>
-          <div class="chip-row">${transportButtons}</div>
+          <div class="section-label" style="margin-top:0;">1 · SESSION ACCESS</div>
           ${
             connected && s?.roomCode
               ? `
                 <div class="p2p-code-box">
                   <div>
-                    <div style="font-size:10px;color:var(--text-muted);letter-spacing:0.12em;">SHAREABLE ROOM CODE</div>
+                    <div class="p2p-code-kicker">ROOM CODE</div>
                     <div class="p2p-code-value" id="ui-p2p-room-code">${s.roomCode}</div>
                   </div>
-                  <div style="display:flex;gap:6px;">
-                    <button class="tac-btn compact" id="ui-p2p-copy">COPY</button>
+                  <div class="modal-actions">
+                    <button class="tac-btn compact active" id="ui-p2p-copy">COPY CODE</button>
                     <button class="tac-btn compact" id="ui-p2p-leave">LEAVE</button>
                   </div>
                 </div>
               `
               : `
-                <button class="op-ready-btn" id="ui-p2p-create">CREATE P2P ROOM CODE</button>
+                <button class="aaa-cta-btn" id="ui-p2p-create"><span>CREATE ROOM CODE</span><span class="aaa-cta-arrow">HOST ▸</span></button>
                 <div class="p2p-input-row">
-                  <input class="p2p-input" id="ui-p2p-join-input" placeholder="STRK-XXXX" maxlength="9" />
-                  <button class="tac-btn active" id="ui-p2p-join-btn">JOIN ROOM</button>
+                  <input class="p2p-input" id="ui-p2p-join-input" placeholder="ENTER CODE (E.G. STRK-A1B2)" maxlength="9" />
+                  <button class="tac-btn active" id="ui-p2p-join-btn">JOIN</button>
                 </div>
               `
           }
 
-          <div class="section-label" style="margin-top:4px;">2. MATCH CONFIGURATION</div>
+          <div class="section-label">2 · RULESET &amp; OPERATION MAP</div>
           <div class="chip-row">${modeChips}</div>
           <div class="chip-row">${mapChips}</div>
-          <div class="setting-row">
-            <span>Fill Remaining 5v5 Slots with Tactical AI Bots</span>
+
+          <div class="section-label">3 · CONNECTION &amp; SQUAD FILL</div>
+          <div class="chip-row">${transportButtons}</div>
+          <div class="setting-row" style="border-bottom:none;padding-bottom:0;">
+            <span>Fill Open 5v5 Slots with Tactical AI</span>
             <input type="checkbox" id="ui-p2p-fillbots" ${cfg.fillWithBots ? 'checked' : ''} ${connected && !isHost ? 'disabled' : ''} />
           </div>
         </div>
 
         <div class="p2p-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <div class="section-label" style="margin:0;">CONNECTED SQUAD (${members.length} / 10)</div>
-            ${connected ? `<button class="tac-btn compact" id="ui-p2p-swap-side">SWITCH SIDE (ATK/DEF)</button>` : ''}
+          <div class="p2p-squad-hdr">
+            <div class="section-label" style="margin:0;">SQUAD ROSTER (${members.length} / 10)</div>
+            ${connected ? `<button class="tac-btn compact" id="ui-p2p-swap-side">SWITCH SIDE</button>` : ''}
           </div>
           <div class="p2p-peer-list">${peerRows}</div>
-          <div style="font-size:10px;color:var(--text-muted);line-height:1.45;margin-top:auto;">
-            NETCODE: 20 Hz Unreliable WebRTC State Channel + Reliable Events · Client Prediction &amp; Reconciliation · 85 ms Entity Interpolation · Host Hit-Rewind Capped at 250 ms.
+          <div class="p2p-footer-slot">
+            ${
+              connected && isHost
+                ? `<button class="aaa-cta-btn" id="ui-p2p-launch"><span>LAUNCH MATCH · ${MAP_CATALOG[cfg.mapId].name}</span><span class="aaa-cta-arrow">DEPLOY ▸</span></button>`
+                : connected
+                  ? `<div class="p2p-waiting-note">WAITING FOR HOST TO LAUNCH OPERATION...</div>`
+                  : `<div class="p2p-waiting-note">Host-authoritative simulation with hit rewind and full 5v5 tactical bot parity.</div>`
+            }
           </div>
-          ${
-            connected && isHost
-              ? `<button class="op-ready-btn" id="ui-p2p-launch">LAUNCH P2P MATCH (${MAP_CATALOG[cfg.mapId].name})</button>`
-              : connected
-                ? `<div class="p2p-status-pill">WAITING FOR HOST TO LAUNCH MATCH...</div>`
-                : ''
-          }
         </div>
       </div>
     `;
@@ -1692,14 +1796,21 @@ export class RangeHud {
           const op = OPERATORS[id];
           const isLocked = lockedTeam !== null && op.team !== lockedTeam;
           const isSel = id === this.selectedOperatorId;
+          const teamCls = op.team === 'attacker' ? 'atk' : 'def';
           return `
-            <button class="op-card ${isSel ? 'selected' : ''} ${isLocked ? 'locked' : ''}" data-op-id="${id}" ${isLocked ? 'disabled' : ''}>
+            <button class="op-card ${teamCls} ${isSel ? 'selected' : ''} ${isLocked ? 'locked' : ''}" data-op-id="${id}" ${isLocked ? 'disabled' : ''}>
               <div class="op-card-top">
-                <span>${op.callsign}</span>
-                <span style="color:${op.accentHex}">${op.badgeCode}</span>
+                <span class="op-card-callsign">${op.callsign}</span>
+                <span class="op-card-code">${op.badgeCode}</span>
               </div>
               <div class="op-card-role">${op.roleTitle}</div>
-              <div class="op-card-stats">${op.armor}A / ${op.speed}S · ${op.maxHp} HP · ${op.signatureGadget.shortLabel}</div>
+              <div class="op-card-foot">
+                <span class="op-card-gadget">${op.signatureGadget.shortLabel}</span>
+                <span class="op-card-pips" title="Armor ${op.armor}/3 · Speed ${op.speed}/3">
+                  <span class="op-pip-tag">A</span>${renderRatingPips(op.armor)}
+                  <span class="op-pip-tag">S</span>${renderRatingPips(op.speed)}
+                </span>
+              </div>
             </button>
           `;
         })
@@ -1740,61 +1851,103 @@ export class RangeHud {
       })
       .join('');
 
-    const headerTitle = isMatchLock
-      ? `ROUND ${this.latestMatchSnap!.roundNumber} // SELECT ${lockedTeam!.toUpperCase()} OPERATOR (<span id="ui-opselect-timer">${Math.ceil(this.latestMatchSnap!.phaseTimeRemainingSec)}s</span>)`
-      : 'OPERATOR ROSTER (12) — ATTACKERS & DEFENDERS';
-
     const isP2pClient = Boolean(this.p2pSnap?.connected && !this.p2pSnap.isHost);
     const waitingForHost = Boolean(isMatchLock && isP2pClient && this.latestMatchSnap?.waitingForHostReady);
 
     const readyText = waitingForHost
-      ? `LOCKED IN ${selOp.callsign} — WAITING FOR HOST`
+      ? `LOCKED IN ${selOp.callsign} · WAITING FOR HOST`
       : isMatchLock && isP2pClient
-        ? `LOCK IN ${selOp.callsign} (READY FOR HOST)`
+        ? `LOCK IN ${selOp.callsign}`
         : isMatchLock
-          ? `LOCK IN ${selOp.callsign} & START PREP PHASE`
+          ? `LOCK IN ${selOp.callsign} &amp; START PREP`
           : `DEPLOY AS ${selOp.callsign}`;
 
+    const readySub = waitingForHost ? 'STANDBY' : isMatchLock ? 'CONFIRM ▸' : 'EQUIP ▸';
+    const selTeamCls = selOp.team === 'attacker' ? 'atk' : 'def';
+
+    this.opSelectPanelEl.classList.toggle('team-atk', lockedTeam === 'attacker');
+    this.opSelectPanelEl.classList.toggle('team-def', lockedTeam === 'defender');
+
     this.opSelectPanelEl.innerHTML = `
-      <div class="opselect-header">
-        <h2>${headerTitle}</h2>
-        <div style="display:flex;gap:8px;">
-          ${!isMatchLock ? `<button class="tac-btn" id="ui-op-start-bomb">LAUNCH 5V5 BOMB MATCH</button>` : ''}
-          ${!isMatchLock ? `<button class="tac-btn active" id="ui-op-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.operators)}]</button>` : ''}
+      <div class="modal-topbar">
+        <div class="modal-title-group">
+          <span class="modal-kicker">${
+            isMatchLock
+              ? `ROUND ${this.latestMatchSnap!.roundNumber} · ${lockedTeam!.toUpperCase()} DEPLOYMENT`
+              : 'TACTICAL SQUAD ROSTER · 12 OPERATORS'
+          }</span>
+          <h2>${isMatchLock ? `SELECT ${lockedTeam!.toUpperCase()} OPERATOR` : 'OPERATORS'}</h2>
+        </div>
+        <div class="modal-actions">
+          ${
+            isMatchLock
+              ? `<div class="op-timer-badge">DEPLOY IN <strong id="ui-opselect-timer">${Math.ceil(this.latestMatchSnap!.phaseTimeRemainingSec)}s</strong></div>`
+              : `<button class="tac-btn compact" id="ui-op-start-bomb">LAUNCH 5V5 BOMB</button><button class="tac-btn compact active" id="ui-op-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.operators)} / ESC]</button>`
+          }
         </div>
       </div>
+
       <div class="opselect-body">
-        <div>
-          <div class="op-roster-group-title atk">ATTACKERS (6) — BREACH · INTEL · VANGUARD</div>
+        <div class="op-roster-col">
+          <div class="op-roster-group-title atk">ATTACKERS · BREACH · INTEL · VANGUARD</div>
           <div class="op-grid">${renderGroup(ATTACKER_IDS)}</div>
-          <div class="op-roster-group-title def">DEFENDERS (6) — DENIAL · ANCHOR · ROAM</div>
+          <div class="op-roster-group-title def">DEFENDERS · DENIAL · ANCHOR · ROAM</div>
           <div class="op-grid">${renderGroup(DEFENDER_IDS)}</div>
         </div>
-        <div class="op-dossier">
-          <div class="dossier-name" style="color:${selOp.accentHex}">${selOp.callsign} <span style="font-size:12px;color:var(--text-muted)">// ${selOp.roleTitle.toUpperCase()}</span></div>
-          <div style="font-family:var(--font-mono);font-size:11px;color:var(--accent-amber)">
-            ${selOp.team.toUpperCase()} · ARMOR ${selOp.armor}/3 · SPEED ${selOp.speed}/3 · ${selOp.maxHp} HP${selOp.usesBallisticShieldPrimary ? ' · BALLISTIC SHIELD' : ''}
-          </div>
-          <div class="section-label" style="margin-bottom:0;">SIGNATURE: ${selOp.signatureGadget.name.toUpperCase()}</div>
-          <div class="dossier-desc">${selOp.signatureGadget.description}</div>
 
-          <div class="section-label" style="margin-bottom:0;">${selOp.usesBallisticShieldPrimary ? 'SHIELD SIDEARM' : 'PRIMARY FIREARM'}</div>
-          <div class="chip-row">${primaryChips}</div>
-
-          <div class="op-attach-block">
-            <div class="op-attach-row"><span class="op-attach-label">OPTIC</span>${opticChips}</div>
-            <div class="op-attach-row"><span class="op-attach-label">BARREL</span>${barrelChips}</div>
-            ${priSpec.allowedGrips.length > 1 ? `<div class="op-attach-row"><span class="op-attach-label">GRIP</span>${gripChips}</div>` : ''}
+        <div class="op-dossier ${selTeamCls}">
+          <div class="dossier-head">
+            <div>
+              <div class="dossier-team-tag ${selTeamCls}">${selOp.team === 'attacker' ? 'ATTACKER' : 'DEFENDER'} · ${selOp.roleTitle.toUpperCase()}</div>
+              <div class="dossier-name">${selOp.callsign}</div>
+            </div>
+            <div class="dossier-hp-badge">
+              <span>${selOp.maxHp}</span>
+              <small>HP</small>
+            </div>
           </div>
 
-          <div style="font-family:var(--font-mono);font-size:10px;color:var(--text-muted)">
-            SIDEARM: <span style="color:var(--text-primary)">${WEAPONS[selOp.secondaryWeapon].name}${selOp.secondarySuppressedDefault ? ' (SUPPRESSED)' : ''}</span>
+          <div class="dossier-stats-row">
+            <div class="dossier-stat-item">
+              <span class="dossier-stat-lbl">ARMOR</span>
+              <div class="dossier-pips">${renderRatingPips(selOp.armor)}</div>
+            </div>
+            <div class="dossier-stat-item">
+              <span class="dossier-stat-lbl">SPEED</span>
+              <div class="dossier-pips">${renderRatingPips(selOp.speed)}</div>
+            </div>
+            ${selOp.usesBallisticShieldPrimary ? `<div class="dossier-shield-pill">BALLISTIC SHIELD</div>` : ''}
           </div>
 
-          <div class="section-label" style="margin-bottom:0;">SECONDARY GADGET</div>
-          <div class="chip-row">${secGadgetChips}</div>
+          <div class="dossier-gadget-box ${selTeamCls}">
+            <div class="dossier-gadget-kicker">SIGNATURE GADGET</div>
+            <div class="dossier-gadget-name">${selOp.signatureGadget.name.toUpperCase()}</div>
+            <div class="dossier-desc">${selOp.signatureGadget.description}</div>
+          </div>
 
-          <button class="op-ready-btn" id="ui-op-ready-btn" ${waitingForHost ? 'disabled' : ''}>${readyText}</button>
+          <div class="dossier-loadout-section">
+            <div class="section-label" style="margin-top:0;">${selOp.usesBallisticShieldPrimary ? 'SHIELD SIDEARM' : 'PRIMARY FIREARM'}</div>
+            <div class="chip-row">${primaryChips}</div>
+
+            <div class="op-attach-block">
+              <div class="op-attach-row"><span class="op-attach-label">OPTIC</span>${opticChips}</div>
+              <div class="op-attach-row"><span class="op-attach-label">BARREL</span>${barrelChips}</div>
+              ${priSpec.allowedGrips.length > 1 ? `<div class="op-attach-row"><span class="op-attach-label">GRIP</span>${gripChips}</div>` : ''}
+            </div>
+
+            <div class="dossier-sidearm-row">
+              <span>SIDEARM</span>
+              <strong>${WEAPONS[selOp.secondaryWeapon].name}${selOp.secondarySuppressedDefault ? ' · SUPPRESSED' : ''}</strong>
+            </div>
+
+            <div class="section-label" style="margin-top:6px;">SECONDARY GADGET</div>
+            <div class="chip-row">${secGadgetChips}</div>
+          </div>
+
+          <button class="aaa-cta-btn op-ready-btn" id="ui-op-ready-btn" ${waitingForHost ? 'disabled' : ''}>
+            <span>${readyText}</span>
+            <span class="aaa-cta-arrow">${readySub}</span>
+          </button>
         </div>
       </div>
     `;
@@ -1886,17 +2039,19 @@ export class RangeHud {
     });
 
     this.opSelectPanelEl.querySelector('#ui-op-ready-btn')?.addEventListener('click', () => {
+      if (isMatchLock && isP2pClient) {
+        this.callbacks.onConfirmOperatorReady?.();
+        if (this.latestMatchSnap) {
+          this.latestMatchSnap = { ...this.latestMatchSnap, waitingForHostReady: true };
+        }
+        this.renderOperatorSelectContents();
+        return;
+      }
+      // Close modal BEFORE confirming ready so pointer lock & input enable cleanly without fighting exitPointerLock()
+      this.setOperatorSelectOpen(false);
       if (isMatchLock) {
         this.callbacks.onConfirmOperatorReady?.();
-        if (isP2pClient) {
-          if (this.latestMatchSnap) {
-            this.latestMatchSnap = { ...this.latestMatchSnap, waitingForHostReady: true };
-          }
-          this.renderOperatorSelectContents();
-          return;
-        }
       }
-      this.setOperatorSelectOpen(false);
       this.callbacks.onRequestLock();
     });
   }
@@ -1909,34 +2064,34 @@ export class RangeHud {
     const weaponBtns = WEAPON_IDS.map((id) => {
       const w = WEAPONS[id];
       const active = id === this.loadout.weaponId ? 'active' : '';
-      return `<button class="tac-btn ${active}" data-weapon="${id}">${w.name}</button>`;
+      return `<button class="tac-btn compact ${active}" data-weapon="${id}">${w.name}</button>`;
     }).join('');
 
     const opticBtns = spec.allowedOptics
       .map((id) => {
         const active = id === this.loadout.optic ? 'active' : '';
-        return `<button class="tac-btn ${active}" data-optic="${id}">${OPTICS[id].name}</button>`;
+        return `<button class="tac-btn compact ${active}" data-optic="${id}">${OPTICS[id].name}</button>`;
       })
       .join('');
 
     const barrelBtns = spec.allowedBarrels
       .map((id) => {
         const active = id === this.loadout.barrel ? 'active' : '';
-        return `<button class="tac-btn ${active}" data-barrel="${id}">${BARRELS[id].name}</button>`;
+        return `<button class="tac-btn compact ${active}" data-barrel="${id}">${BARRELS[id].name}</button>`;
       })
       .join('');
 
     const gripBtns = spec.allowedGrips
       .map((id) => {
         const active = id === this.loadout.grip ? 'active' : '';
-        return `<button class="tac-btn ${active}" data-grip="${id}">${GRIPS[id].name}</button>`;
+        return `<button class="tac-btn compact ${active}" data-grip="${id}">${GRIPS[id].name}</button>`;
       })
       .join('');
 
     const armorBtns = ([100, 110, 125] as const)
       .map((hp) => {
         const active = hp === this.dummyArmorHp ? 'active' : '';
-        return `<button class="tac-btn ${active}" data-armor="${hp}">${hp} HP</button>`;
+        return `<button class="tac-btn compact ${active}" data-armor="${hp}">${hp} HP</button>`;
       })
       .join('');
 
@@ -1960,114 +2115,146 @@ export class RangeHud {
     const inMatch = Boolean(this.latestMatchSnap && this.latestMatchSnap.mode !== 'sandbox');
     const curOp = OPERATORS[this.selectedOperatorId];
 
+    // Normalized 0–100 Gunsmith bar values (COD MW style)
+    const effectiveDmg = spec.pellets > 1 ? Math.min(100, Math.round((spec.damageNear * spec.pellets) / 2.4)) : Math.min(100, Math.round((spec.damageNear / 72) * 100));
+    const rpmPct = Math.min(100, Math.round((spec.rpm / 1100) * 100));
+    const adsMs = Math.round(spec.adsTime * GRIPS[this.loadout.grip].adsTimeMult * 1000);
+    const mobilityPct = Math.max(18, Math.min(100, Math.round(115 - adsMs * 0.22)));
+    const rangePct = Math.min(100, Math.round((spec.falloffEnd / 45) * 100));
+
     const leftColumnHtml = inMatch
       ? `
-        <div>
-          <div class="section-label">ACTIVE MATCH OPERATOR (LOCKED DURING ROUND)</div>
-          <div class="setting-row"><span>Map</span><strong>${curMapMeta.name}</strong></div>
-          <div class="setting-row"><span>Operator</span><strong>${curOp.callsign} (${curOp.team.toUpperCase()})</strong></div>
-          <div class="setting-row"><span>Role / Rating</span><strong>${curOp.roleTitle} · ${curOp.armor}A/${curOp.speed}S</strong></div>
+        <div class="gs-card">
+          <div class="section-label" style="margin-top:0;">DEPLOYED OPERATOR (LOCKED IN ROUND)</div>
+          <div class="setting-row"><span>Operation Map</span><strong>${curMapMeta.name}</strong></div>
+          <div class="setting-row"><span>Operator</span><strong>${curOp.callsign} · ${curOp.team.toUpperCase()}</strong></div>
+          <div class="setting-row"><span>Role &amp; Rating</span><strong>${curOp.roleTitle} · ${curOp.armor}A/${curOp.speed}S</strong></div>
           <div class="setting-row"><span>Signature Gadget</span><strong>${curOp.signatureGadget.name}</strong></div>
           <div class="setting-row"><span>Secondary Gadget</span><strong>${SECONDARY_GADGETS[this.selectedSecondaryGadgetId].name}</strong></div>
-          <div class="setting-row"><span>Equipped Firearm</span><strong>${spec.name}</strong></div>
-          <div class="setting-row"><span>Optic / Barrel / Grip</span><strong>${OPTICS[this.loadout.optic].name} · ${BARRELS[this.loadout.barrel].name} · ${GRIPS[this.loadout.grip].name}</strong></div>
-          <div style="margin-top:14px;font-size:11px;color:var(--text-muted);line-height:1.5;">
-            Loadout and operator switching are locked while a ${this.latestMatchSnap?.mode === 'tdm' ? 'Team Deathmatch' : this.latestMatchSnap?.mode === 'training_grounds' ? 'Training Grounds' : '5v5 Bomb'} match is live. Choose your next operator and kit between rounds or in Firing Range.
+          <div class="setting-row"><span>Equipped Weapon</span><strong>${spec.name}</strong></div>
+          <div class="setting-row" style="border-bottom:none;"><span>Attachments</span><strong>${OPTICS[this.loadout.optic].name} · ${BARRELS[this.loadout.barrel].name} · ${GRIPS[this.loadout.grip].name}</strong></div>
+          <div class="settings-hint">
+            Operator &amp; weapon swaps lock during live rounds. Customize your next operator between rounds or in Firing Range.
           </div>
         </div>
       `
       : `
-        <div>
-          <div class="section-label">TACTICAL CQB MAP (4)</div>
+        <div class="gs-card">
+          <div class="section-label" style="margin-top:0;">OPERATION MAP</div>
           <div class="chip-row">${mapBtns}</div>
           ${sitePairBtns ? `<div class="section-label">BOMB SITE PAIR</div><div class="chip-row">${sitePairBtns}</div>` : ''}
 
-          <div class="section-label">PRIMARY &amp; SECONDARY FIREARMS (12)</div>
+          <div class="section-label">ARMORY FIREARMS (12)</div>
           <div class="chip-row">${weaponBtns}</div>
 
           <div class="section-label">OPTIC SIGHT</div>
           <div class="chip-row">${opticBtns}</div>
 
-          <div class="section-label">BARREL ATTACHMENT</div>
+          <div class="section-label">BARREL MUZZLE</div>
           <div class="chip-row">${barrelBtns}</div>
 
           <div class="section-label">UNDERBARREL GRIP</div>
           <div class="chip-row">${gripBtns}</div>
 
-          <div class="section-label">RANGE DUMMY ARMOR RATING</div>
+          <div class="section-label">TARGET ARMOR CLASS</div>
           <div class="chip-row">${armorBtns}</div>
         </div>
       `;
 
     panel.innerHTML = `
-      <div class="drawer-header">
-        <h2 style="white-space:nowrap;">${inMatch ? 'TACTICAL SETTINGS &amp; STATUS' : 'LOADOUT &amp; TACTICAL SETTINGS'}</h2>
-        <div style="display:flex;gap:5px;flex-wrap:nowrap;justify-content:flex-end;white-space:nowrap;">
+      <div class="modal-topbar">
+        <div class="modal-title-group">
+          <span class="modal-kicker">${curMapMeta.name} · ${inMatch ? 'ACTIVE MATCH' : 'SANDBOX ARMORY'}</span>
+          <h2>${inMatch ? 'MATCH STATUS &amp; TUNING' : 'GUNSMITH &amp; LOADOUT'}</h2>
+        </div>
+        <div class="modal-actions">
           <button class="tac-btn compact" id="ui-drawer-mainmenu">MAIN MENU</button>
-          <button class="tac-btn compact" id="ui-drawer-settings">SETTINGS &amp; KEYS</button>
-          ${!inMatch ? `<button class="tac-btn compact" id="ui-open-opselect">OPS [${formatKeyCodeLabel(this.settings.keybinds.operators)}]</button>` : ''}
-          <button class="tac-btn compact" id="ui-open-p2p">P2P [${formatKeyCodeLabel(this.settings.keybinds.p2pLobby)}]</button>
-          ${
-            inMatch
-              ? `<button class="tac-btn compact" id="ui-return-sandbox">EXIT TO RANGE</button>`
-              : `<button class="tac-btn compact active" id="ui-launch-bomb">5V5 BOMB</button><button class="tac-btn compact" id="ui-launch-tdm">TDM</button><button class="tac-btn compact" id="ui-launch-training">TRAINING</button>`
-          }
+          <button class="tac-btn compact" id="ui-drawer-settings">SETTINGS</button>
+          ${!inMatch ? `<button class="tac-btn compact" id="ui-open-opselect">OPERATORS [${formatKeyCodeLabel(this.settings.keybinds.operators)}]</button>` : ''}
+          <button class="tac-btn compact" id="ui-open-p2p">CUSTOM P2P [${formatKeyCodeLabel(this.settings.keybinds.p2pLobby)}]</button>
           <button class="tac-btn compact active" id="ui-close-drawer">RESUME [TAB]</button>
         </div>
       </div>
+
+      <div class="gs-mode-bar">
+        <span class="gs-mode-lbl">${inMatch ? 'SESSION ACTIONS' : 'QUICK DEPLOY'}</span>
+        <div class="modal-actions">
+          ${
+            inMatch
+              ? `<button class="tac-btn compact" id="ui-return-sandbox">RETURN TO FIRING RANGE</button>`
+              : `<button class="tac-btn compact active" id="ui-launch-bomb">5V5 BOMB</button><button class="tac-btn compact" id="ui-launch-tdm">TEAM DEATHMATCH</button><button class="tac-btn compact" id="ui-launch-training">TRAINING GROUNDS</button>`
+          }
+        </div>
+      </div>
+
       <div class="drawer-grid">
         ${leftColumnHtml}
-        <div>
-          <div class="section-label">CAMERA, INPUT &amp; RENDER SCALE</div>
-          <div class="setting-row">
-            <span>Horizontal FOV (<strong id="val-fov">${this.settings.fovHorizontalDeg}°</strong>)</span>
-            <input type="range" id="set-fov" min="70" max="105" step="1" value="${this.settings.fovHorizontalDeg}" />
-          </div>
-          <div class="setting-row">
-            <span>Hip Sensitivity (<strong id="val-sens">${(this.settings.hipSensitivity * 1000).toFixed(1)}</strong>)</span>
-            <input type="range" id="set-sens" min="0.5" max="6.0" step="0.1" value="${(this.settings.hipSensitivity * 1000).toFixed(1)}" />
-          </div>
-          <div class="setting-row">
-            <span>ADS Sens Mult (<strong id="val-ads">${this.settings.adsSensitivityMultiplier.toFixed(2)}x</strong>)</span>
-            <input type="range" id="set-ads" min="0.4" max="1.8" step="0.05" value="${this.settings.adsSensitivityMultiplier}" />
-          </div>
-          <div class="setting-row">
-            <span>Render Scale (<strong id="val-scale">${Math.round(this.settings.renderScale * 100)}%</strong>)</span>
-            <input type="range" id="set-scale" min="0.5" max="1.5" step="0.05" value="${this.settings.renderScale}" />
-          </div>
-          <div class="setting-row">
-            <span>Dynamic Resolution (60 FPS Target)</span>
-            <input type="checkbox" id="set-dynres" ${this.settings.dynamicResolution ? 'checked' : ''} />
-          </div>
-          <div class="setting-row">
-            <span>Toggle ADS / Toggle Lean</span>
-            <div>
-              <label><input type="checkbox" id="set-tads" ${this.settings.toggleAds ? 'checked' : ''} /> ADS</label>
-              &nbsp;
-              <label><input type="checkbox" id="set-tlean" ${this.settings.toggleLean ? 'checked' : ''} /> Lean</label>
+        <div class="gs-right-stack">
+          <div class="gs-card">
+            <div class="gs-weapon-head">
+              <div>
+                <div class="section-label" style="margin:0;">WEAPON TELEMETRY</div>
+                <div class="gs-weapon-title">${spec.name}</div>
+              </div>
+              <div class="gs-caliber-badge">${spec.caliber} · ${spec.magSize}${spec.canChamberPlusOne ? '+1' : ''} RDS</div>
+            </div>
+            <div class="gs-bars">
+              <div class="gs-bar-row">
+                <span>DAMAGE</span>
+                <div class="gs-bar-track"><div class="gs-bar-fill" style="width:${effectiveDmg}%"></div></div>
+                <strong>${spec.damageNear}${spec.pellets > 1 ? 'x' + spec.pellets : ''}/${spec.damageFar}</strong>
+              </div>
+              <div class="gs-bar-row">
+                <span>FIRE RATE</span>
+                <div class="gs-bar-track"><div class="gs-bar-fill" style="width:${rpmPct}%"></div></div>
+                <strong>${spec.rpm} RPM</strong>
+              </div>
+              <div class="gs-bar-row">
+                <span>ADS SPEED</span>
+                <div class="gs-bar-track"><div class="gs-bar-fill" style="width:${mobilityPct}%"></div></div>
+                <strong>${adsMs} ms</strong>
+              </div>
+              <div class="gs-bar-row">
+                <span>RANGE</span>
+                <div class="gs-bar-track"><div class="gs-bar-fill" style="width:${rangePct}%"></div></div>
+                <strong>${spec.falloffStart}–${spec.falloffEnd}m</strong>
+              </div>
             </div>
           </div>
-          <div class="setting-row">
-            <span>Master Audio (<strong id="val-vol">${Math.round(this.settings.masterVolume * 100)}%</strong>)</span>
-            <input type="range" id="set-vol" min="0" max="1" step="0.05" value="${this.settings.masterVolume}" />
-          </div>
 
-          <div class="section-label" style="margin-top:16px;">SELECTED WEAPON BALLISTICS (${spec.name})</div>
-          <div class="setting-row">
-            <span>Damage (Near / Far)</span>
-            <strong>${spec.damageNear}${spec.pellets > 1 ? 'x' + spec.pellets : ''} / ${spec.damageFar}${spec.pellets > 1 ? 'x' + spec.pellets : ''}</strong>
-          </div>
-          <div class="setting-row">
-            <span>Fire Rate / Magazine</span>
-            <strong>${spec.rpm} RPM · ${spec.magSize}${spec.canChamberPlusOne ? '+1' : ''}</strong>
-          </div>
-          <div class="setting-row">
-            <span>ADS Time / FSRM</span>
-            <strong>${Math.round(spec.adsTime * GRIPS[this.loadout.grip].adsTimeMult * 1000)} ms · ${spec.fsrm.toFixed(2)}x</strong>
-          </div>
-          <div class="setting-row">
-            <span>Falloff Range / Caliber</span>
-            <strong>${spec.falloffStart}m–${spec.falloffEnd}m · ${spec.caliber}</strong>
+          <div class="gs-card">
+            <div class="section-label" style="margin-top:0;">QUICK TUNING</div>
+            <div class="setting-row">
+              <span>Horizontal FOV (<strong id="val-fov">${this.settings.fovHorizontalDeg}°</strong>)</span>
+              <input type="range" id="set-fov" min="70" max="105" step="1" value="${this.settings.fovHorizontalDeg}" />
+            </div>
+            <div class="setting-row">
+              <span>Hip Sensitivity (<strong id="val-sens">${(this.settings.hipSensitivity * 1000).toFixed(1)}</strong>)</span>
+              <input type="range" id="set-sens" min="0.5" max="6.0" step="0.1" value="${(this.settings.hipSensitivity * 1000).toFixed(1)}" />
+            </div>
+            <div class="setting-row">
+              <span>ADS Multiplier (<strong id="val-ads">${this.settings.adsSensitivityMultiplier.toFixed(2)}x</strong>)</span>
+              <input type="range" id="set-ads" min="0.4" max="1.8" step="0.05" value="${this.settings.adsSensitivityMultiplier}" />
+            </div>
+            <div class="setting-row">
+              <span>Render Scale (<strong id="val-scale">${Math.round(this.settings.renderScale * 100)}%</strong>)</span>
+              <input type="range" id="set-scale" min="0.5" max="1.5" step="0.05" value="${this.settings.renderScale}" />
+            </div>
+            <div class="setting-row">
+              <span>Dynamic Resolution (60 FPS)</span>
+              <input type="checkbox" id="set-dynres" ${this.settings.dynamicResolution ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>Toggle Modes</span>
+              <div class="gs-toggle-pair">
+                <label><input type="checkbox" id="set-tads" ${this.settings.toggleAds ? 'checked' : ''} /> ADS</label>
+                <label><input type="checkbox" id="set-tlean" ${this.settings.toggleLean ? 'checked' : ''} /> Lean</label>
+              </div>
+            </div>
+            <div class="setting-row" style="border-bottom:none;padding-bottom:0;">
+              <span>Master Audio (<strong id="val-vol">${Math.round(this.settings.masterVolume * 100)}%</strong>)</span>
+              <input type="range" id="set-vol" min="0" max="1" step="0.05" value="${this.settings.masterVolume}" />
+            </div>
           </div>
         </div>
       </div>
@@ -2303,15 +2490,15 @@ export class RangeHud {
         ? `ELIMINATED BY ${m4.match.lastLocalKillerCallsign}`
         : 'OPERATOR ELIMINATED';
       if (m4.match.mode === 'tdm') {
-        this.eliminatedSubEl.textContent = `TEAM DEATHMATCH // RESPAWNING IN ${Math.max(0.1, m4.match.localRespawnTimerSec).toFixed(1)}S`;
+        this.eliminatedSubEl.textContent = `TEAM DEATHMATCH · RESPAWNING IN ${Math.max(0.1, m4.match.localRespawnTimerSec).toFixed(1)}S`;
       } else if (m4.match.mode === 'training_grounds') {
-        this.eliminatedSubEl.textContent = 'TRAINING GROUNDS // OPERATOR DOWN';
+        this.eliminatedSubEl.textContent = 'TRAINING GROUNDS · OPERATOR DOWN';
       } else {
         const kb = this.settings.keybinds;
         this.eliminatedSubEl.textContent =
           m4.match.localPlayerTeam === 'attacker'
-            ? `SPECTATING // PRESS [${formatKeyCodeLabel(kb.drone)}] FOR RECON DRONE`
-            : `SPECTATING // PRESS [${formatKeyCodeLabel(kb.cameras)}] FOR CCTV CAMERAS`;
+            ? `SPECTATING · PRESS [${formatKeyCodeLabel(kb.drone)}] FOR RECON DRONE`
+            : `SPECTATING · PRESS [${formatKeyCodeLabel(kb.cameras)}] FOR CCTV CAMERAS`;
       }
     }
 
@@ -2540,10 +2727,10 @@ export class RangeHud {
       if (bioVisible) {
         this.fxBioHudEl.classList.toggle('jammed', m4.gadgets.bioScannerJammed);
         this.fxBioHudEl.textContent = m4.gadgets.bioScannerJammed
-          ? 'PULSEWAVE BIO-SCANNER // RF SIGNAL JAMMED'
+          ? 'PULSEWAVE BIO-SCANNER · RF SIGNAL JAMMED'
           : m4.gadgets.bioScanPings.length > 0
-            ? `PULSEWAVE BIO-SCANNER // ${m4.gadgets.bioScanPings.length} HEARTBEAT CONTACT(S) DETECTED`
-            : 'PULSEWAVE BIO-SCANNER // SCANNING (9M RADIUS)';
+            ? `PULSEWAVE BIO-SCANNER · ${m4.gadgets.bioScanPings.length} CONTACT${m4.gadgets.bioScanPings.length === 1 ? '' : 'S'} DETECTED`
+            : 'PULSEWAVE BIO-SCANNER · SCANNING (9M)';
 
         const bioPingMarkup = m4.gadgets.bioScannerJammed
           ? ''
@@ -2653,40 +2840,41 @@ export class RangeHud {
           camMode === 'drone' &&
           m4.match.phase === 'prep_phase' &&
           OPERATORS[m4.gadgets.operatorId].team === 'attacker';
-        this.intelHeaderEl.innerHTML = `<span class="intel-status-dot ${bad ? 'bad' : ''}"></span><span>${m4.intel.activeCameraLabel ?? 'CAMERA FEED'} // ${status}</span>`;
+        this.intelHeaderEl.innerHTML = `<span class="intel-status-dot ${bad ? 'bad' : ''}"></span><span>${m4.intel.activeCameraLabel ?? 'CAMERA FEED'} · ${status}</span>`;
         this.intelStaticEl.classList.toggle('active', bad);
         if (bad) {
           this.intelStaticTitleEl.textContent = status;
           this.intelStaticSubEl.textContent =
             status === 'RF JAMMED'
               ? isPrepLockedDrone
-                ? 'CIPHER SIGNAL JAMMER — DRONE IMMOBILIZED · AWAIT PREP PHASE END OR TEAMMATE EMP'
-                : `CIPHER SIGNAL JAMMER — DRONE IMMOBILIZED · EXIT [${droneLbl}/ESC] OR EMP/DESTROY JAMMER`
+                ? 'CIPHER SIGNAL JAMMER · DRONE IMMOBILIZED · AWAIT PREP END OR DEPLOY NOW'
+                : `CIPHER SIGNAL JAMMER · DRONE IMMOBILIZED · EXIT [${droneLbl}/ESC]`
               : status === 'EMP DISABLED'
-                ? 'STATIC EMP DISRUPTION — REBOOTING FEED'
+                ? 'STATIC EMP DISRUPTION · REBOOTING FEED'
                 : isPrepLockedDrone
-                  ? 'RECON DRONE DESTROYED — AWAIT ACTION PHASE DEPLOYMENT'
+                  ? 'RECON DRONE DESTROYED · AWAIT ACTION PHASE DEPLOYMENT'
                   : 'CAMERA UNIT DESTROYED';
         }
         const canSkipPrep = !this.p2pSnap?.connected || this.p2pSnap.isHost;
+        this.intelDeployBtnEl.classList.toggle('visible', isPrepLockedDrone && canSkipPrep);
         this.intelControlsEl.textContent =
           camMode === 'drone'
             ? !m4.intel.droneAlive
               ? isPrepLockedDrone
                 ? canSkipPrep
-                  ? 'RECON DRONE DESTROYED · [ENTER] DEPLOY TO ACTION PHASE'
-                  : 'RECON DRONE DESTROYED · AWAIT ACTION PHASE DEPLOYMENT'
+                  ? 'RECON DRONE DESTROYED · [ENTER] DEPLOY TO ACTION · [ESC] PAUSE'
+                  : 'RECON DRONE DESTROYED · AWAIT ACTION PHASE DEPLOYMENT · [ESC] PAUSE'
                 : `[${droneLbl}/ESC] RETURN TO OPERATOR VIEW`
               : m4.intel.droneJammed
                 ? isPrepLockedDrone
                   ? canSkipPrep
-                    ? 'DRONE RF JAMMED · [ENTER] DEPLOY TO ACTION PHASE'
-                    : 'DRONE RF JAMMED · AWAIT PREP PHASE END OR TEAMMATE EMP'
-                  : `[${droneLbl}/ESC] EXIT JAMMED DRONE · DESTROY OR EMP CIPHER JAMMER`
+                    ? 'DRONE RF JAMMED · [ENTER] DEPLOY TO ACTION · [ESC] PAUSE'
+                    : 'DRONE RF JAMMED · AWAIT PREP PHASE END · [ESC] PAUSE'
+                  : `[${droneLbl}/ESC] EXIT JAMMED DRONE · DESTROY OR EMP JAMMER`
                 : isPrepLockedDrone
                   ? canSkipPrep
-                    ? `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · [ENTER] DEPLOY NOW`
-                    : `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · PREP PHASE RECON`
+                    ? `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · [ENTER] DEPLOY · [ESC] PAUSE`
+                    : `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · [ESC] PAUSE`
                   : `[${moveLbl}] DRIVE · [SPACE] JUMP · [X] SCAN · [${droneLbl}/ESC] EXIT DRONE`
             : `[LEFT/RIGHT] SWITCH CAM · [MOUSE] PAN/TILT · [X] SCAN · [${camsLbl}/ESC] EXIT CAMS`;
         const tabsMarkup =
@@ -2703,6 +2891,8 @@ export class RangeHud {
           this.lastIntelTabsMarkup = tabsMarkup;
           this.intelCamTabsEl.innerHTML = tabsMarkup;
         }
+      } else {
+        this.intelDeployBtnEl.classList.remove('visible');
       }
 
       // End-of-Round Killcam Overlay
@@ -2737,59 +2927,89 @@ export class RangeHud {
       if (eventPhase && eventKey !== this.lastMatchEventKey) {
         this.lastMatchEventKey = eventKey;
         if (eventPhase === 'side_swap') {
+          const teamCls = m4.match.localPlayerTeam === 'attacker' ? 'atk' : 'def';
+          this.matchEventPanelEl.className = `match-event-panel side-swap`;
           this.matchEventPanelEl.innerHTML = `
-            <h2 style="color:var(--accent-amber)">HALFTIME // SIDE SWAP</h2>
-            <p style="color:var(--text-muted);margin-bottom:10px;">YOU ARE NOW PLAYING AS <strong style="color:${m4.match.localPlayerTeam === 'attacker' ? 'var(--accent-atk)' : 'var(--accent-def)'}">${m4.match.localPlayerTeam.toUpperCase()}</strong></p>
-            <div class="score-big"><span style="color:var(--accent-atk)">ATK ${m4.match.attackerScore}</span> - <span style="color:var(--accent-def)">${m4.match.defenderScore} DEF</span></div>
-            <p style="font-size:12px;color:var(--text-muted);">SELECTING ROUND ${m4.match.roundNumber} OPERATORS...</p>
+            <div class="me-kicker">HALFTIME INTERMISSION</div>
+            <h2 class="me-title">SIDE SWAP</h2>
+            <div class="me-subtitle">DEPLOYING NEXT AS <strong class="me-team ${teamCls}">${m4.match.localPlayerTeam.toUpperCase()}</strong></div>
+            <div class="me-score-strip">
+              <div class="me-score-side atk"><span class="me-side-lbl">ATTACKERS</span><strong>${m4.match.attackerScore}</strong></div>
+              <span class="me-score-sep">—</span>
+              <div class="me-score-side def"><strong>${m4.match.defenderScore}</strong><span class="me-side-lbl">DEFENDERS</span></div>
+            </div>
+            <div class="me-footnote">PREPARING ROUND ${m4.match.roundNumber} OPERATOR SELECTION...</div>
           `;
         } else {
           const rows = m4.match.roster
             .map(
               (r) => `
-                <tr>
-                  <td style="color:${r.team === 'attacker' ? 'var(--accent-atk)' : 'var(--accent-def)'};font-weight:700">${r.team.toUpperCase()}</td>
-                  <td>${r.squadMemberName}</td>
+                <tr class="${r.isLocalPlayer ? 'sb-local-row' : ''}">
+                  <td><span class="me-side-chip ${r.team === 'attacker' ? 'atk' : 'def'}">${r.team === 'attacker' ? 'ATK' : 'DEF'}</span></td>
+                  <td>${r.squadMemberName}${r.isLocalPlayer && r.squadMemberName !== 'YOU' ? ' (YOU)' : ''}</td>
                   <td>${r.callsign}</td>
-                  <td>${r.kills}</td>
+                  <td><strong>${r.kills}</strong></td>
                   <td>${r.deaths}</td>
                   <td>${r.assists}</td>
                 </tr>
               `,
             )
             .join('');
-          const firstHalf = m4.match.history
-            .filter((h) => h.roundNumber <= m4.match.sideSwapAfterRound)
-            .map((h) => `R${h.roundNumber}: ${h.winner.toUpperCase()} (${h.reason})`)
-            .join(' · ');
-          const secondHalf = m4.match.history
-            .filter((h) => h.roundNumber > m4.match.sideSwapAfterRound)
-            .map((h) => `R${h.roundNumber}: ${h.winner.toUpperCase()} (${h.reason})`)
-            .join(' · ');
-          const histHtml = secondHalf
-            ? `${firstHalf} <strong style="color:var(--accent-amber)">| HALFTIME SWAP |</strong> ${secondHalf}`
-            : firstHalf;
+
+          const roundChips = m4.match.history
+            .map((h, idx) => {
+              const sep =
+                idx > 0 &&
+                h.roundNumber > m4.match.sideSwapAfterRound &&
+                m4.match.history[idx - 1].roundNumber <= m4.match.sideSwapAfterRound
+                  ? `<span class="me-hist-swap">SWAP</span>`
+                  : '';
+              const wCls = h.winner === 'attacker' ? 'atk' : 'def';
+              return `${sep}<span class="me-hist-chip ${wCls}" title="${h.reason}">R${h.roundNumber} · ${h.winner === 'attacker' ? 'ATK' : 'DEF'}</span>`;
+            })
+            .join('');
 
           const activeMode = m4.match.mode;
           const resolvedWinner =
             m4.match.matchWinner ??
             (m4.match.defenderScore > m4.match.attackerScore ? 'defender' : 'attacker');
           const isAtkWin = resolvedWinner === 'attacker';
+          let kickerText = '5V5 BOMB · OPERATION COMPLETE';
           let titleText = isAtkWin ? 'ATTACKER VICTORY' : 'DEFENDER VICTORY';
-          let titleColor = isAtkWin ? 'var(--accent-atk)' : 'var(--accent-def)';
-          let scoreBigHtml = `<span style="color:var(--accent-atk)">ATK ${m4.match.attackerScore}</span> - <span style="color:var(--accent-def)">${m4.match.defenderScore} DEF</span>`;
-          let rematchLabel = 'PLAY AGAIN (5V5 BOMB)';
+          let panelAccentCls = isAtkWin ? 'win-atk' : 'win-def';
+          let scoreBannerHtml = `
+            <div class="me-score-strip">
+              <div class="me-score-side atk"><span class="me-side-lbl">ATTACKERS</span><strong>${m4.match.attackerScore}</strong></div>
+              <span class="me-score-sep">—</span>
+              <div class="me-score-side def"><strong>${m4.match.defenderScore}</strong><span class="me-side-lbl">DEFENDERS</span></div>
+            </div>
+          `;
+          let rematchLabel = 'PLAY AGAIN · 5V5 BOMB';
 
           if (activeMode === 'training_grounds') {
-            titleText = isAtkWin ? 'TRAINING GROUNDS // CLEARED' : 'TRAINING GROUNDS // OPERATOR DOWN';
-            titleColor = isAtkWin ? 'var(--accent-ok)' : 'var(--accent-danger)';
+            kickerText = 'TRAINING GROUNDS · AFTER-ACTION REPORT';
+            titleText = isAtkWin ? 'SECTOR CLEARED' : 'OPERATOR DOWN';
+            panelAccentCls = isAtkWin ? 'win-ok' : 'win-danger';
             const totalHostiles = m4.match.roster.filter((r) => r.team === 'defender').length;
-            scoreBigHtml = `<span style="color:var(--accent-atk)">${m4.match.attackerScore} / ${totalHostiles} HOSTILES ELIMINATED</span> <span style="font-size:15px;color:var(--text-muted)">(${m4.match.hostilesRemaining} REMAINING)</span>`;
-            rematchLabel = 'PLAY AGAIN (TRAINING GROUNDS)';
+            scoreBannerHtml = `
+              <div class="me-score-strip">
+                <div class="me-score-side atk"><span class="me-side-lbl">ELIMINATED</span><strong>${m4.match.attackerScore} / ${totalHostiles}</strong></div>
+                <span class="me-score-sep">·</span>
+                <div class="me-score-side def"><strong>${m4.match.hostilesRemaining}</strong><span class="me-side-lbl">REMAINING</span></div>
+              </div>
+            `;
+            rematchLabel = 'PLAY AGAIN · TRAINING GROUNDS';
           } else if (activeMode === 'tdm') {
-            titleText = isAtkWin ? 'TDM // ATTACKER VICTORY' : 'TDM // DEFENDER VICTORY';
-            scoreBigHtml = `<span style="color:var(--accent-atk)">ATK ${m4.match.attackerScore} KILLS</span> - <span style="color:var(--accent-def)">${m4.match.defenderScore} DEF</span>`;
-            rematchLabel = 'PLAY AGAIN (TDM)';
+            kickerText = 'TEAM DEATHMATCH · FINAL SCORE';
+            titleText = isAtkWin ? 'ATTACKER VICTORY' : 'DEFENDER VICTORY';
+            scoreBannerHtml = `
+              <div class="me-score-strip">
+                <div class="me-score-side atk"><span class="me-side-lbl">ATTACKERS</span><strong>${m4.match.attackerScore}</strong></div>
+                <span class="me-score-sep">—</span>
+                <div class="me-score-side def"><strong>${m4.match.defenderScore}</strong><span class="me-side-lbl">DEFENDERS</span></div>
+              </div>
+            `;
+            rematchLabel = 'PLAY AGAIN · TDM';
           }
 
           const p2pConnected = Boolean(this.p2pSnap?.connected);
@@ -2797,17 +3017,21 @@ export class RangeHud {
           const rematchBtnText = p2pConnected && !p2pIsHost ? 'WAITING FOR HOST REMATCH' : rematchLabel;
           const rematchDisabledAttr = p2pConnected && !p2pIsHost ? 'disabled' : '';
 
+          this.matchEventPanelEl.className = `match-event-panel ${panelAccentCls}`;
           this.matchEventPanelEl.innerHTML = `
-            <h2 style="color:${titleColor}">${titleText}</h2>
-            <div class="score-big">${scoreBigHtml}</div>
-            <p style="font-size:11px;color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${histHtml}</p>
-            <table class="scoreboard-table">
-              <thead><tr><th>SIDE</th><th>PLAYER</th><th>OPERATOR</th><th>K</th><th>D</th><th>A</th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>
-            <div style="display:flex;justify-content:center;gap:10px;">
-              <button class="tac-btn active" id="ui-victory-rematch" ${rematchDisabledAttr}>${rematchBtnText}</button>
-              <button class="tac-btn" id="ui-victory-range">RETURN TO FIRING RANGE</button>
+            <div class="me-kicker">${kickerText}</div>
+            <h2 class="me-title">${titleText}</h2>
+            ${scoreBannerHtml}
+            ${roundChips ? `<div class="me-hist-row">${roundChips}</div>` : ''}
+            <div class="me-table-wrap">
+              <table class="scoreboard-table">
+                <thead><tr><th>SIDE</th><th>PLAYER</th><th>OPERATOR</th><th>K</th><th>D</th><th>A</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+            <div class="me-actions">
+              <button class="aaa-cta-btn me-primary-btn" id="ui-victory-rematch" ${rematchDisabledAttr}><span>${rematchBtnText}</span><span class="aaa-cta-arrow">DEPLOY ▸</span></button>
+              <button class="tac-btn" id="ui-victory-range">FIRING RANGE</button>
               <button class="tac-btn" id="ui-victory-mainmenu">MAIN MENU</button>
             </div>
           `;

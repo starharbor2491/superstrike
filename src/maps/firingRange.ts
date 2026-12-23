@@ -82,6 +82,7 @@ export interface FiringRangeWorld {
   setKillcamVictimVisual: (targetId: string | null, showAlivePose: boolean) => void;
   resetForNewRound: () => void;
   update: (dt: number, cameraPos?: Vector3) => void;
+  flushThinInstances?: () => void;
   dispose: () => void;
 }
 
@@ -323,6 +324,7 @@ export function buildFiringRange(
     { id: 'dummy_40m', dist: 40, x: -1.4, z: -36.0, team: 'attacker', anim: 'idle' },
   ];
 
+  const indoorNoSunShadow: AbstractMesh[] = [];
   for (const dp of dummyPlacements) {
     const dummy = createTargetDummy(
       scene,
@@ -331,7 +333,7 @@ export function buildFiringRange(
       dp.x,
       0,
       dp.z,
-      shadowCasters,
+      indoorNoSunShadow,
       disposableMeshes,
       undefined,
       assetRegistry,
@@ -416,9 +418,6 @@ export function buildFiringRange(
       });
       if (vis) {
         editedStaticProps.push(vis);
-        for (const vm of vis.meshes) {
-          shadowCasters.push(vm);
-        }
       }
       staticAoQuads.push(
         createContactAoQuad(scene, `jersey_ao_${idx}`, {
@@ -650,7 +649,6 @@ export function buildFiringRange(
     { id: 'dummy_wallbang', label: 'WALLBANG', dist: 18, x: 10.45, y: 0, z: -21.0, yaw: -Math.PI * 0.5, team: 'defender', anim: 'ads' },
     { id: 'dummy_vertical_1f', label: 'VERT 1F', dist: 22, x: 11.30, y: 0, z: -24.0, yaw: -Math.PI * 0.5, team: 'defender', anim: 'idle' },
   ];
-  const indoorNoSunShadow: AbstractMesh[] = [];
   for (const kd of killhouseDummiesSpec) {
     const dummy = createTargetDummy(
       scene,
@@ -926,6 +924,7 @@ export function buildFiringRange(
   dummyAoMaster.thinInstanceSetBuffer('matrix', dummyAoBuf, 16, false);
   disposableMeshes.push(dummyAoMaster);
 
+  let dummyAoDirty = true;
   const syncDummyAoThinInstances = () => {
     let count = 0;
     for (let i = 0; i < dummies.length; i++) {
@@ -938,10 +937,19 @@ export function buildFiringRange(
     dummyAoMaster.thinInstanceCount = count;
     dummyAoMaster.isVisible = count > 0;
     if (count > 0) {
-      dummyAoMaster.thinInstanceBufferUpdated('matrix');
+      dummyAoDirty = true;
+    }
+  };
+  const flushThinInstances = () => {
+    if (dummyAoDirty) {
+      dummyAoDirty = false;
+      if (dummyAoMaster.thinInstanceCount > 0) {
+        dummyAoMaster.thinInstanceBufferUpdated('matrix');
+      }
     }
   };
   syncDummyAoThinInstances();
+  flushThinInstances();
 
   const update = (dt: number, cameraPos?: Vector3) => {
     rangeTimeSec += dt;
@@ -1005,6 +1013,7 @@ export function buildFiringRange(
     setKillcamVictimVisual,
     resetForNewRound,
     update,
+    flushThinInstances,
     dispose: () => {
       for (const r of ragdollPool) r.dispose();
       ragdollPool.length = 0;

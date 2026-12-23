@@ -628,7 +628,7 @@ export class DestructionDebrisPool {
       }
 
       if (anyUpdated) {
-        ch.mesh.thinInstanceBufferUpdated('matrix');
+        ch.dirty = true;
       }
       ch.mesh.isVisible = anyActive;
     }
@@ -683,6 +683,16 @@ export class DestructionDebrisPool {
       const sz = f.maxRadius * (0.55 + Math.pow(t, 0.42) * 1.45);
       f.mesh.scaling.set(sz, sz, 1);
       f.mat.alpha = (1 - t) * (1 - t) * 0.90;
+    }
+  }
+
+  public flushThinInstances(): void {
+    for (const key of Object.keys(this.channels) as DebrisKind[]) {
+      const ch = this.channels[key];
+      if (ch.dirty) {
+        ch.mesh.thinInstanceBufferUpdated('matrix');
+        ch.dirty = false;
+      }
     }
   }
 

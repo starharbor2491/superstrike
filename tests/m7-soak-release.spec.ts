@@ -325,7 +325,7 @@ test.describe('Milestone 7 — Release Certification Suite', () => {
     expect(dynamicHints.pauseText).toContain('9 / 8');
     expect(dynamicHints.pauseText).toContain('[P]');
     expect(dynamicHints.gadgetText).toContain('9');
-    expect(dynamicHints.p2pClose).toBe('CLOSE [P]');
+    expect(dynamicHints.p2pClose).toBe('CLOSE [P / ESC]');
 
     // 3) Rebound moveForward ('KeyI') physically drives Recon Drone forward and updates Drone HUD controls hint
     await page.evaluate(() => {

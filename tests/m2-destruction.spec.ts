@@ -32,6 +32,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     polling: 200,
     timeout: 30_000,
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.setMainMenuOpen(false));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getTelemetry().frameCount ?? 0) >= 8,
     null,
@@ -60,12 +61,14 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(5.0, 1.45, -21.0);
     h.setAds(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
     { polling: 200, timeout: 45_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.03));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getDestructionState().barricades[0].intactSegments ?? 18) < 18,
     null,
@@ -82,10 +85,10 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   // Move up close to barricade: 1st melee -> peek gap; 2nd melee -> vaultable breach; capture visual; 3rd melee -> full collapse!
   await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
-    h.teleportFoot(3.75, 0.02, -21.0);
+    h.teleportFoot(4.15, 0.02, -21.0);
     h.aimAtWorldPoint(5.0, 1.25, -21.0);
   });
-  await page.waitForTimeout(200);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.12));
   const meleeBar1 = await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
     const res = h.performMelee(true);
@@ -101,12 +104,13 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     return { res, bar: h.getDestructionState().barricades[0] };
   });
   expect(meleeBar2.bar.vaultable).toBe(true);
-  await page.waitForTimeout(650);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.45));
   await page.screenshot({ path: 'test-results/m2/02-barricade-plank-breach-vaultable.png' });
 
   // 3rd melee collapses barricade completely into flying wood splinters!
   const meleeBar3 = await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
+    h.aimAtWorldPoint(5.0, 1.72, -21.35);
     h.performMelee(true);
     return h.getDestructionState().barricades[0];
   });
@@ -122,12 +126,12 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.teleportFoot(6.2, 0.02, -22.35);
     h.aimAtWorldPoint(8.8, 1.45, -22.35);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getWeaponState().isMeleeing === false,
     null,
     { polling: 150, timeout: 45_000 },
   );
-  await page.waitForTimeout(250);
   await page.screenshot({ path: 'test-results/m2/03-softwall-vs-reinforced-contrast.png' });
 
   // Test 2A: Real multi-hit WALLBANG torso shot through intact soft_wall_breach onto dummy_wallbang behind it!
@@ -139,6 +143,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(target.torsoPos[0], target.torsoPos[1], target.torsoPos[2]);
     h.setAds(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
@@ -146,6 +151,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   );
   const shotsBeforeWallbang = await page.evaluate(() => window.__SUPERSTRIKE__!.getWeaponState().shotsFiredTotal);
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.03));
   await page.waitForFunction(
     (s0) => (window.__SUPERSTRIKE__?.getWeaponState().shotsFiredTotal ?? 0) >= s0 + 1,
     shotsBeforeWallbang,
@@ -177,7 +183,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.teleportFoot(7.55, 0.02, -21.0);
     h.aimAtWorldPoint(8.8, 1.50, -21.0);
   });
-  await page.waitForTimeout(250);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.25));
   const meleeSoft = await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
     const res = h.performMelee(true);
@@ -196,12 +202,12 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.teleportFoot(6.95, 0.02, -21.0);
     h.aimAtWorldPoint(target.headPos[0], target.headPos[1], target.headPos[2]);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getWeaponState().isMeleeing === false,
     null,
     { polling: 150, timeout: 60_000 },
   );
-  await page.waitForTimeout(250);
   await page.screenshot({ path: 'test-results/m2/04-softwall-murderhole-studs-wallbang.png' });
 
   await page.evaluate(() => {
@@ -210,12 +216,14 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(target.headPos[0], target.headPos[1], target.headPos[2]);
     h.setAds(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
     { polling: 200, timeout: 45_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.08));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getDummyStates().find((d) => d.id === 'dummy_wallbang')?.alive === false,
     null,
@@ -228,6 +236,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
   });
 
   // Wait deterministically (framerate-independent) for the 9-body constrained Havok ragdoll to collapse under gravity
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.2));
   await page.waitForFunction(
     () => {
       const r = window.__SUPERSTRIKE__?.getDestructionState().ragdolls[0];
@@ -251,6 +260,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(8.8, 1.05, -21.0);
     h.throwImpact(22.0);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => {
       const w = window.__SUPERSTRIKE__?.getDestructionState().softWalls.find((x) => x.id === 'soft_wall_breach');
@@ -259,7 +269,6 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     null,
     { polling: 200, timeout: 45_000 },
   );
-  await page.waitForTimeout(300);
   await page.screenshot({ path: 'test-results/m2/05-softwall-rotation-breach-and-ragdoll.png' });
 
   // Physically walk forward (East +X) straight through the newly rebuilt Havok breach hole in soft_wall_breach!
@@ -269,6 +278,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(11.5, 1.5, -21.0);
     h.setSyntheticKey('KeyW', true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.0));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getPlayerState().footPosition.x ?? 0) > 9.4,
     null,
@@ -316,6 +326,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(8.8, 1.35, -23.76);
     h.useThermite(); // Ignites 1.2s thermite burn!
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.5));
   await page.waitForFunction(
     () => {
       const w = window.__SUPERSTRIKE__?.getDestructionState().softWalls.find((x) => x.id === 'soft_wall_reinforced');
@@ -324,7 +335,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     null,
     { polling: 250, timeout: 45_000 },
   );
-  await page.waitForTimeout(1200);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.4));
   await page.screenshot({ path: 'test-results/m2/06-hard-reinforcement-thermite-breach.png' });
 
   // =========================================================================
@@ -343,6 +354,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(11.3, 3.10, -24.0);
     h.throwImpact(18.0);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getDestructionState().verticalFloors[0].intactRatio ?? 1) < 0.85,
     null,
@@ -362,7 +374,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     const vTarget = h.getDummyStates().find((d) => d.id === 'dummy_vertical_1f')!;
     h.aimAtWorldPoint(vTarget.headPos[0], vTarget.headPos[1], vTarget.headPos[2]);
   });
-  await page.waitForTimeout(350);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.25));
   await page.screenshot({ path: 'test-results/m2/07-vertical-floor-joists-sightline.png' });
 
   const playerOnJoistsY = await page.evaluate(() => window.__SUPERSTRIKE__!.getPlayerState().footPosition.y);
@@ -375,6 +387,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(12.2, 3.10, -20.6);
     h.throwImpact(18.0);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getDestructionState().ceilingHatches[0].destroyed === true,
     null,
@@ -387,6 +400,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.teleportFoot(12.20, 3.17, -20.60);
     h.aimAtWorldPoint(12.20, 0.2, -22.5);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.2));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getPlayerState().footPosition.y ?? 3) < 0.30,
     null,
@@ -404,12 +418,12 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.teleportFoot(7.35, 0.02, -26.70);
     h.aimAtWorldPoint(11.15, 1.56, -27.35);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(2.5));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getExplosivesState().statusBanner === null,
     null,
     { polling: 200, timeout: 45_000 },
   );
-  await page.waitForTimeout(250);
   await page.screenshot({ path: 'test-results/m2/08-glass-office-lit-before.png' });
 
   // Shoot shatterable glass_partition + shoot crimson extinguisher_1 (7s CO2 plume!) + throw Frag into clutter + shoot out killhouse_lamp_1!
@@ -418,6 +432,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(8.8, 1.60, -26.70);
     h.setTrigger(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.12));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getDestructionState().glassPanes[0].shattered === true,
     null,
@@ -432,12 +447,14 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(11.15, 2.78, -27.35);
     h.setAds(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.95,
     null,
     { polling: 200, timeout: 60_000 },
   );
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.12));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getDestructionState().shootableLights[0].intact === false,
     null,
@@ -456,6 +473,7 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     h.aimAtWorldPoint(10.8, 0.75, -27.10);
     h.throwFrag(0.6, 11.0);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.0));
   await page.waitForFunction(
     () => {
       const d = window.__SUPERSTRIKE__?.getDestructionState();
@@ -468,14 +486,13 @@ test('M2 Destruction, Multi-Hit Wallbangs, Vertical Play, Barricades, Hard Reinf
     { polling: 250, timeout: 45_000 },
   );
   // Allow displaced Havok clutter & soft CO2 vapor plume to settle naturally before matched darkroom capture
-  await page.waitForTimeout(1500);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.6));
   // Restore exact matched before/after camera framing so BOTH the dark shattered ceiling lamp & darkened room contrast cleanly with 08!
   await page.evaluate(() => {
     const h = window.__SUPERSTRIKE__!;
     h.teleportFoot(7.35, 0.02, -26.70);
     h.aimAtWorldPoint(11.15, 1.56, -27.35);
   });
-  await page.waitForTimeout(350);
   await page.screenshot({ path: 'test-results/m2/09-shattered-glass-co2-clutter-darkroom.png' });
 
   // =========================================================================

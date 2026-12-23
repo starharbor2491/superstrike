@@ -18,20 +18,33 @@ function copyRuntimeWasmPlugin(): Plugin {
     rootDir,
     'node_modules/meshoptimizer/meshopt_decoder.mjs',
   );
+  const srcGlslangDir = path.resolve(
+    rootDir,
+    'node_modules/@babylonjs/core/assets/glslang',
+  );
+  const srcTwgslDir = path.resolve(
+    rootDir,
+    'node_modules/@babylonjs/core/assets/twgsl',
+  );
   const destDir = path.resolve(rootDir, 'public/wasm');
   const destWasm = path.join(destDir, 'HavokPhysics.wasm');
   const destMeshopt = path.join(destDir, 'meshopt_decoder.js');
 
+  const copyIfChanged = (src: string, dst: string) => {
+    if (!fs.existsSync(src)) return;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    if (!fs.existsSync(dst) || fs.statSync(src).size !== fs.statSync(dst).size) {
+      fs.copyFileSync(src, dst);
+    }
+  };
+
   const syncWasm = () => {
     fs.mkdirSync(destDir, { recursive: true });
-    if (fs.existsSync(srcWasm)) {
-      if (
-        !fs.existsSync(destWasm) ||
-        fs.statSync(srcWasm).size !== fs.statSync(destWasm).size
-      ) {
-        fs.copyFileSync(srcWasm, destWasm);
-      }
-    }
+    copyIfChanged(srcWasm, destWasm);
+    copyIfChanged(path.join(srcGlslangDir, 'glslang.js'), path.join(destDir, 'glslang/glslang.js'));
+    copyIfChanged(path.join(srcGlslangDir, 'glslang.wasm'), path.join(destDir, 'glslang/glslang.wasm'));
+    copyIfChanged(path.join(srcTwgslDir, 'twgsl.js'), path.join(destDir, 'twgsl/twgsl.js'));
+    copyIfChanged(path.join(srcTwgslDir, 'twgsl.wasm'), path.join(destDir, 'twgsl/twgsl.wasm'));
     if (fs.existsSync(srcMeshopt)) {
       const esmSrc = fs.readFileSync(srcMeshopt, 'utf8');
       const classicSrc =

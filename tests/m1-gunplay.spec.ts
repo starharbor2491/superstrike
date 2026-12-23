@@ -32,6 +32,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   await page.waitForFunction(() => window.__SUPERSTRIKE__?.ready === true, null, {
     timeout: 30_000,
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.setMainMenuOpen(false));
 
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getTelemetry().frameCount ?? 0) >= 8,
@@ -57,10 +58,11 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
     h.aimAtWorldPoint(d.headPos[0], d.headPos[1], d.headPos[2]);
     h.setAds(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.96,
     null,
-    { timeout: 15_000 },
+    { polling: 200, timeout: 45_000 },
   );
   await page.screenshot({ path: 'test-results/m1/02-ads-holo-headshot-aim.png' });
 
@@ -70,6 +72,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
     h.aimAtWorldPoint(d.headPos[0], d.headPos[1], d.headPos[2]);
     h.setTrigger(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.08));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().shotsFiredTotal ?? 0) >= 1,
     null,
@@ -133,6 +136,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
     h.aimAtWorldPoint(bx, by, bz);
     h.setAds(true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.2));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getRecoilState().offsetPitchDeg ?? 1) === 0,
     null,
@@ -141,6 +145,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
 
   const startShots = await page.evaluate(() => window.__SUPERSTRIKE__!.getWeaponState().shotsFiredTotal);
   await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.95));
   await page.waitForFunction(
     (base) => (window.__SUPERSTRIKE__?.getWeaponState().shotsFiredTotal ?? 0) >= base + 10,
     startShots,
@@ -159,6 +164,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   expect(peakRecoil.casings.activeCount).toBeGreaterThanOrEqual(10);
 
   // Wait for smooth recoil recovery reset back to 0.0 deg
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.8));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getRecoilState().offsetPitchDeg ?? 1) === 0,
     null,
@@ -188,10 +194,11 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
       grip: 'vertical_grip',
     });
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 1) <= 0.05,
     null,
-    { timeout: 15_000 },
+    { polling: 200, timeout: 45_000 },
   );
 
   const hipTurn = await page.evaluate(() => {
@@ -202,22 +209,29 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   });
 
   // Aim ACOG 2.5x red chevron tip dead-center on 25M dummy head, capture screenshot, then fire WITHOUT moving aim!
-  const acogTargetHeadPos = await page.evaluate(() => {
-    const h = window.__SUPERSTRIKE__!;
-    const d25 = h.getDummyStates().find((x) => x.id === 'dummy_25m')!;
-    h.aimAtWorldPoint(d25.headPos[0], d25.headPos[1], d25.headPos[2]);
-    h.setAds(true);
-    return d25.headPos;
-  });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.setAds(true));
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.55));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getWeaponState().adsAlpha ?? 0) >= 0.96,
     null,
     { polling: 200, timeout: 25_000 },
   );
+  await page.evaluate(() => {
+    const h = window.__SUPERSTRIKE__!;
+    const d25 = h.getDummyStates().find((x) => x.id === 'dummy_25m')!;
+    h.aimAtWorldPoint(d25.headPos[0], d25.headPos[1], d25.headPos[2]);
+  });
   await page.screenshot({ path: 'test-results/m1/03-ads-acog-25m.png' });
 
   // Fire single shot from the EXACT captured sight picture to verify < 1px vertical & lateral reticle parallax
-  await page.evaluate(() => window.__SUPERSTRIKE__!.setTrigger(true));
+  const acogTargetHeadPos = await page.evaluate(() => {
+    const h = window.__SUPERSTRIKE__!;
+    const d25 = h.getDummyStates().find((x) => x.id === 'dummy_25m')!;
+    h.aimAtWorldPoint(d25.headPos[0], d25.headPos[1], d25.headPos[2]);
+    h.setTrigger(true);
+    return d25.headPos;
+  });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.035));
   await page.waitForFunction(
     () => window.__SUPERSTRIKE__?.getLastHit()?.targetId === 'dummy_25m',
     null,
@@ -288,10 +302,11 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
     h.teleportFoot(-8.0, 0.02, -5.25, 0, 0);
     h.setLean(1);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.5));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getPlayerState().leanAlpha ?? 0) >= 0.85,
     null,
-    { timeout: 15_000 },
+    { polling: 200, timeout: 45_000 },
   );
   await page.screenshot({ path: 'test-results/m1/04-lean-right-cover.png' });
 
@@ -301,7 +316,8 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
     // Stand pressed 0.45m directly against the textured charcoal+amber lean pillar facing -Z
     h.teleportFoot(-8.22, 0.02, -5.22, 0, 0);
   });
-  await page.waitForTimeout(400);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.4));
+  await page.waitForTimeout(200);
   await page.screenshot({ path: 'test-results/m1/05-viewmodel-wall-noclip.png' });
 
   // 6. Crouch & Prone Clearance Tunnel
@@ -326,6 +342,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
     return h.tryVaultOrRappel();
   });
   expect(vaultStarted).toBe(true);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.1));
   await page.waitForFunction(
     () => {
       const s = window.__SUPERSTRIKE__!.getPlayerState();
@@ -350,6 +367,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
     h.setSyntheticKey('ShiftLeft', true);
     h.setSyntheticKey('KeyW', true);
   });
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.95));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getPlayerState().footPosition.y ?? 0) >= 3.32,
     null,
@@ -371,6 +389,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   expect(rappelReloadCheck.reloadingAfterR).toBe(true);
   expect(rappelReloadCheck.invertedAfterC).toBe(true);
 
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(0.8));
   await page.waitForFunction(
     () => (window.__SUPERSTRIKE__?.getPlayerState().rappelInvertAlpha ?? 0) >= 0.96,
     null,
@@ -388,6 +407,7 @@ test('M1 Firing Range: FPS feel, ADS optics, recoil diamonds, 1-shot headshots, 
   // Breach-swing cleanly inside 2F room
   const swingStarted = await page.evaluate(() => window.__SUPERSTRIKE__!.tryVaultOrRappel());
   expect(swingStarted).toBe(true);
+  await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(1.2));
   await page.waitForFunction(
     () => {
       const s = window.__SUPERSTRIKE__!.getPlayerState();

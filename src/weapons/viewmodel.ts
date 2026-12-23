@@ -800,10 +800,10 @@ export class FirstPersonViewmodel {
 
       const lever = MeshBuilder.CreateBox(
         'vm_optic_qd_lever',
-        { width: 0.0036, height: 0.0048, depth: depth * 0.52 },
+        { width: 0.0020, height: 0.0042, depth: depth * 0.48 },
         this.scene,
       );
-      lever.position.set(-width * 0.5 - 0.0018, clampH * 0.52, 0.004);
+      lever.position.set(-width * 0.5 - 0.0008, clampH * 0.50, 0.004);
       steelParts.push(lever);
 
       for (const bz of [-depth * 0.28, depth * 0.28]) {
@@ -993,7 +993,8 @@ export class FirstPersonViewmodel {
     }
 
     // Slim watertight chamfered armor hood (thin sight pillars keep wide-open R6S/COD ADS peripheral visibility!)
-    const sideH = optic.housingHeight * 0.86;
+    const topDrop = isHolo ? 0.0020 : 0;
+    const sideH = optic.housingHeight * 0.86 - topDrop;
     const bevelLen = 0.0112;
     for (const side of [-1, 1]) {
       const cheek = MeshBuilder.CreateBox(
@@ -1009,7 +1010,7 @@ export class FirstPersonViewmodel {
         { width: wallThick * 1.32, height: bevelLen, depth: frameDepth },
         this.scene,
       );
-      bevel.position.set(side * (hw - 0.0009), centerY + hh - 0.0009, 0);
+      bevel.position.set(side * (hw - 0.0009), centerY + hh - topDrop - 0.0009, 0);
       bevel.rotation.z = side * Math.PI * 0.25;
       bodyParts.push(bevel);
 
@@ -1030,7 +1031,7 @@ export class FirstPersonViewmodel {
       { width: optic.housingWidth - 0.0020, height: wallThick * 1.08, depth: frameDepth },
       this.scene,
     );
-    topArch.position.set(0, centerY + hh + wallThick * 0.42, 0);
+    topArch.position.set(0, centerY + hh - topDrop + wallThick * 0.42, 0);
     bodyParts.push(topArch);
 
     if (isHolo) {
@@ -1039,7 +1040,7 @@ export class FirstPersonViewmodel {
         { width: optic.housingWidth + wallThick * 2.4, height: 0.0014, depth: frameDepth * 0.84 },
         this.scene,
       );
-      outerTop.position.set(0, centerY + hh + wallThick + 0.0020, -0.001);
+      outerTop.position.set(0, centerY + hh - topDrop + wallThick + 0.0020, -0.001);
       bodyParts.push(outerTop);
     }
 

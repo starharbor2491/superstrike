@@ -148,6 +148,7 @@ export class WeaponController {
   private readonly impactPositions = new Float32Array(MAX_IMPACTS * 3);
   private readonly impactActive = new Uint8Array(MAX_IMPACTS);
   private impactIndex = 0;
+  private impactDirty = false;
   private readonly tracers: TracerSlot[] = [];
   private readonly hiddenMatrix = Matrix.Scaling(0, 0, 0);
 
@@ -650,6 +651,10 @@ export class WeaponController {
     }
   }
 
+  public isInputEnabled(): boolean {
+    return this.inputEnabled;
+  }
+
   private tryFireImmediate(wasSprinting: boolean): boolean {
     const spec = WEAPONS[this.loadout.weaponId];
     const fpsState = this.fps.getState();
@@ -697,11 +702,15 @@ export class WeaponController {
   private handleMouseDown(e: MouseEvent): void {
     if (!this.inputEnabled || this.fireBlocked) return;
     const isLocked = this.fps.getState().pointerLocked;
-    const clickedCanvas = e.target === this.fps.canvas;
-    if (!isLocked && !clickedCanvas) return;
+    const targetEl = e.target as HTMLElement | null;
+    const clickedPlayableViewport =
+      targetEl === this.fps.canvas ||
+      targetEl?.id === 'ui-lock-hint' ||
+      targetEl?.closest?.('#ui-lock-hint') !== null;
+    if (!isLocked && !clickedPlayableViewport) return;
 
     this.audio.unlock();
-    if (!isLocked && clickedCanvas) {
+    if (!isLocked && clickedPlayableViewport) {
       // Lock pointer immediately on mousedown AND honor the player's shot/ADS on click #1!
       this.fps.requestPointerLock();
     }
@@ -1373,7 +1382,7 @@ export class WeaponController {
     this.impactPositions[idx * 3 + 1] = this.scratchImpactPos.y;
     this.impactPositions[idx * 3 + 2] = this.scratchImpactPos.z;
     this.impactActive[idx] = 1;
-    this.impactMesh.thinInstanceBufferUpdated('matrix');
+    this.impactDirty = true;
   }
 
   /**
@@ -1398,7 +1407,7 @@ export class WeaponController {
       }
     }
     if (cleared) {
-      this.impactMesh.thinInstanceBufferUpdated('matrix');
+      this.impactDirty = true;
     }
   }
 
@@ -1414,7 +1423,14 @@ export class WeaponController {
     }
     this.impactIndex = 0;
     if (cleared) {
+      this.impactDirty = true;
+    }
+  }
+
+  public flushThinInstances(): void {
+    if (this.impactDirty) {
       this.impactMesh.thinInstanceBufferUpdated('matrix');
+      this.impactDirty = false;
     }
   }
 
