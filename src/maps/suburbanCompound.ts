@@ -638,7 +638,7 @@ export function buildSuburbanCompoundMap(
     roomA: 'sc_2f_kids',
     roomB: 'sc_2f_landing',
   });
-  b.addSolid('f2_hall_e_top', 4.0, 5.45, -0.1, 6.0, 6.20, 0.1, plasterMat);
+  b.addSolid('f2_hall_e_top', 4.006, 5.45, -0.1, 6.0, 6.20, 0.1, plasterMat);
   b.addSolid('f2_hall_e', 6.0, 3.20, -0.1, 12.0, 6.20, 0.1, plasterMat);
 
   // 2F Sculpted Residential Furniture, Woven Bedroom Rugs, Wall Artwork & Thin-Instanced Sketchfab Props!
@@ -794,9 +794,9 @@ export function buildSuburbanCompoundMap(
   // 9. BOMB SITE PAIRS, SPAWNS, DUMMIES, WAYPOINTS & 18 COMPASS CALLOUTS
   // =========================================================================
   b.attackerSpawns.push(
-    { id: 'sc_spawn_north', label: 'NORTH STREET', team: 'attacker', position: new Vector3(5.8, 0.02, -22.2), yawRad: Math.PI - 0.70 },
-    { id: 'sc_spawn_south', label: 'SOUTH YARD', team: 'attacker', position: new Vector3(0.0, 0.02, 22.0), yawRad: 0.72 },
-    { id: 'sc_spawn_west', label: 'WEST DRIVEWAY', team: 'attacker', position: new Vector3(-22.2, 0.02, 0.0), yawRad: -Math.PI * 0.5 + 0.55 },
+    { id: 'sc_spawn_north', label: 'NORTH STREET', team: 'attacker', position: new Vector3(5.8, 0.02, -22.2), yawRad: Math.PI + 0.42 },
+    { id: 'sc_spawn_south', label: 'SOUTH YARD', team: 'attacker', position: new Vector3(0.0, 0.02, 22.0), yawRad: -0.46 },
+    { id: 'sc_spawn_west', label: 'WEST DRIVEWAY', team: 'attacker', position: new Vector3(-22.2, 0.02, 0.0), yawRad: -Math.PI * 0.5 - 0.52 },
   );
   b.droneSpawns.push(
     { pos: new Vector3(-8.0, 0.14, -11.6), yawRad: Math.PI },

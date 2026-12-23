@@ -152,8 +152,8 @@ export class SoftWallPanel {
       }
     }
 
-    // Distinct, unmistakable Siege-style soft-wall material (interior drywall OR ribbed alpine garage door!)
-    const drywallMat = this.createDrywallMaterial(opts.tintHex ?? '#c9bfa9', opts.exteriorStyle ?? 'drywall');
+    // Distinct, unmistakable Siege-style soft-wall material (warm oak/gypsum panel contrast vs solid plaster!)
+    const drywallMat = this.createDrywallMaterial(opts.tintHex ?? '#b6976c', opts.exteriorStyle ?? 'drywall');
     const woodStudMat = this.makePbr(`${this.id}_stud_mat`, [0.58, 0.39, 0.21], 0.80, 0.04);
     const frameMat = this.makePbr(`${this.id}_frame_mat`, [0.22, 0.24, 0.28], 0.52, 0.55);
     const steelReinforceMat = this.createReinforcementMaterial();
@@ -299,34 +299,43 @@ export class SoftWallPanel {
         ctx.fillRect(sx - 5, 484, 10, 20);
       }
     } else {
-      // Subtle drywall board vertical tape seams + nail dots so players immediately read soft walls
-      ctx.strokeStyle = 'rgba(42, 36, 28, 0.22)';
+      // Unmistakable Siege-style breachable wood-panel drywall: alternating warm timber grain planks + vertical stud seams + dark kickboard!
+      for (let x = 0; x < 512; x += 64) {
+        ctx.fillStyle = (x / 64) % 2 === 0 ? 'rgba(62, 42, 24, 0.14)' : 'rgba(255, 244, 225, 0.06)';
+        ctx.fillRect(x, 0, 64, 438);
+      }
+      ctx.strokeStyle = 'rgba(38, 26, 16, 0.42)';
       ctx.lineWidth = 4;
-      for (let x = 85; x < 512; x += 85) {
+      for (let x = 64; x < 512; x += 64) {
         ctx.beginPath();
         ctx.moveTo(x, 0);
-        ctx.lineTo(x, 512);
+        ctx.lineTo(x, 438);
         ctx.stroke();
       }
+      // Subtle horizontal chair-rail trim separating upper breach panel from lower timber wainscot
+      ctx.fillStyle = 'rgba(38, 28, 18, 0.62)';
+      ctx.fillRect(0, 326, 512, 8);
+      ctx.fillStyle = 'rgba(64, 46, 28, 0.28)';
+      ctx.fillRect(0, 334, 512, 104);
       // Lower dark wooden wainscot/baseboard band
-      ctx.fillStyle = 'rgba(54, 42, 30, 0.42)';
-      ctx.fillRect(0, 442, 512, 70);
-      ctx.fillStyle = 'rgba(30, 24, 18, 0.55)';
-      ctx.fillRect(0, 438, 512, 6);
+      ctx.fillStyle = 'rgba(42, 30, 20, 0.68)';
+      ctx.fillRect(0, 438, 512, 74);
+      ctx.fillStyle = 'rgba(22, 16, 10, 0.72)';
+      ctx.fillRect(0, 434, 512, 6);
 
-      // Subtle stenciled tactical soft-wall stud ticks along lower band
-      ctx.fillStyle = 'rgba(235, 168, 52, 0.55)';
+      // Clear amber stud anchor markers along lower kickboard (Siege soft-wall read!)
+      ctx.fillStyle = 'rgba(242, 174, 56, 0.78)';
       for (let s = 0; s < STUD_COUNT; s++) {
         const sx = ((s + 0.5) / STUD_COUNT) * 512;
-        ctx.fillRect(sx - 3, 458, 6, 22);
+        ctx.fillRect(sx - 4, 456, 8, 24);
       }
     }
     tex.update(true);
 
     const mat = new PBRMaterial(`${this.id}_drywall_mat`, this.scene);
     mat.albedoTexture = tex;
-    mat.roughness = style === 'garage_door' ? 0.70 : 0.84;
-    mat.metallic = style === 'garage_door' ? 0.22 : 0.03;
+    mat.roughness = style === 'garage_door' ? 0.70 : 0.86;
+    mat.metallic = style === 'garage_door' ? 0.22 : 0.04;
     mat.usePhysicalLightFalloff = false;
     return mat;
   }
@@ -367,12 +376,12 @@ export class SoftWallPanel {
   private buildFrameChannel(): void {
     const buf = createBoxMeshBuffers();
     const hw = this.width * 0.5;
-    const hd = this.thickness * 0.5 + 0.008;
+    const hd = this.thickness * 0.5 + 0.012;
     // Top header channel (0.08m tall)
     appendExtrudedBox(buf, -hw, this.height - 0.08, -hd, hw, this.height, hd);
     // Bottom track channel (0.05m tall)
     appendExtrudedBox(buf, -hw, 0, -hd, hw, 0.05, hd);
-    // Left & right side channels (0.06m wide)
+    // Left & right side channels (0.06m wide) — strictly enclose drywall sheet edges with zero coplanar z-fighting!
     appendExtrudedBox(buf, -hw, 0.05, -hd, -hw + 0.06, this.height - 0.08, hd);
     appendExtrudedBox(buf, hw - 0.06, 0.05, -hd, hw, this.height - 0.08, hd);
     applyBoxBuffersToMesh(buf, this.frameMesh);
@@ -847,12 +856,18 @@ export class SoftWallPanel {
     const z0 = combineFrontSolid ? -halfD : side === 'front' ? halfD - skinThick : -halfD;
     const z1 = combineFrontSolid ? halfD : side === 'front' ? halfD : -halfD + skinThick;
 
+    const inset = 0.008;
     for (let i = 0; i < rects.length; i++) {
       const rc = rects[i];
-      const x0 = -halfW + rc.c0 * cellW;
-      const x1 = -halfW + (rc.c0 + rc.w) * cellW;
-      const y0 = rc.r0 * cellH;
-      const y1 = (rc.r0 + rc.h) * cellH;
+      const rawX0 = -halfW + rc.c0 * cellW;
+      const rawX1 = -halfW + (rc.c0 + rc.w) * cellW;
+      const rawY0 = rc.r0 * cellH;
+      const rawY1 = (rc.r0 + rc.h) * cellH;
+      const x0 = Math.max(-halfW + inset, rawX0);
+      const x1 = Math.min(halfW - inset, rawX1);
+      const y0 = Math.max(inset, rawY0);
+      const y1 = Math.min(this.height - inset, rawY1);
+      if (x1 <= x0 + 0.001 || y1 <= y0 + 0.001) continue;
       const u0 = rc.c0 / this.cols;
       const u1 = (rc.c0 + rc.w) / this.cols;
       const v0 = rc.r0 / this.rows;

@@ -140,6 +140,7 @@ export class TacticalRoundManager {
   private tdmTargetKills = 35;
   private hostilesRemaining = 8;
   private localRespawnTimerSec = 0;
+  private localDamageCooldownSec = 0;
   private networkClientAuthority = false;
   private localClientReadyWaiting = false;
   private clientObjectiveSentForPhase = false;
@@ -739,6 +740,7 @@ export class TacticalRoundManager {
   ): { hp: number; alive: boolean } {
     const slot = this.getLocalSlot();
     if (!slot || !slot.alive) return { hp: 0, alive: false };
+    this.localDamageCooldownSec = 4.5;
     slot.hp = Math.max(0, slot.hp - amount);
     if (slot.hp <= 0) {
       slot.alive = false;
@@ -788,10 +790,22 @@ export class TacticalRoundManager {
       if (this.killfeed[i].remainingSec <= 0) this.killfeed.splice(i, 1);
     }
 
-    // Overheal decay above maxHp (1 HP / 1.5s)
+    // Overheal decay above maxHp (1 HP / 1.5s) & TDM out-of-combat HP regeneration (+15 HP/s after 4.5s)
     const local = this.getLocalSlot();
-    if (local && local.alive && local.hp > local.maxHp) {
-      local.hp = Math.max(local.maxHp, local.hp - dt * 0.65);
+    if (this.localDamageCooldownSec > 0) {
+      this.localDamageCooldownSec = Math.max(0, this.localDamageCooldownSec - dt);
+    }
+    if (local && local.alive) {
+      if (local.hp > local.maxHp) {
+        local.hp = Math.max(local.maxHp, local.hp - dt * 0.65);
+      } else if (
+        this.mode === 'tdm' &&
+        this.phase === 'action_phase' &&
+        local.hp < local.maxHp &&
+        this.localDamageCooldownSec <= 0
+      ) {
+        local.hp = Math.min(local.maxHp, local.hp + dt * 15);
+      }
     }
 
     // TDM local player & remote-slot 3.5s respawn countdowns
@@ -801,6 +815,7 @@ export class TacticalRoundManager {
         if (this.localRespawnTimerSec <= 0) {
           local.alive = true;
           local.hp = local.maxHp;
+          this.localDamageCooldownSec = 0;
           this.callbacks.onLocalRespawn?.(this.localPlayerTeam);
         }
       }

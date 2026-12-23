@@ -726,13 +726,13 @@ export function buildMountainChaletMap(
   // Spawns, Bomb Site Pairs (Pair 1 = Iconic B1 Snowmobile Garage & Wine Cellar!), Dummies & 19 Callouts
   b.attackerSpawns.push(
     { id: 'mc_spawn_lakeside', label: 'LAKESIDE PIER', team: 'attacker', position: new Vector3(-7.2, 0.02, 22.0), yawRad: 0.08 },
-    { id: 'mc_spawn_helipad', label: 'HELIPAD LANDING', team: 'attacker', position: new Vector3(22.2, 0.02, 0.0), yawRad: Math.PI * 0.5 - 0.72 },
-    { id: 'mc_spawn_campfire', label: 'CAMPFIRE RIDGE', team: 'attacker', position: new Vector3(-22.2, 0.02, 0.0), yawRad: -Math.PI * 0.5 + 0.72 },
+    { id: 'mc_spawn_helipad', label: 'HELIPAD LANDING', team: 'attacker', position: new Vector3(22.2, 0.02, 0.0), yawRad: Math.PI * 0.5 + 0.48 },
+    { id: 'mc_spawn_campfire', label: 'CAMPFIRE RIDGE', team: 'attacker', position: new Vector3(-22.2, 0.02, 0.0), yawRad: -Math.PI * 0.5 - 0.48 },
   );
   b.droneSpawns.push(
-    { pos: new Vector3(-3.5, -3.06, -12.0), yawRad: Math.PI },
     { pos: new Vector3(-6.5, 0.14, 11.6), yawRad: 0 },
     { pos: new Vector3(13.6, 0.14, -7.0), yawRad: Math.PI * 0.5 },
+    { pos: new Vector3(-13.6, 0.14, 3.0), yawRad: -Math.PI * 0.5 },
   );
 
   b.addSitePair({

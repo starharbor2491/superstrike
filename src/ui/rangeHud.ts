@@ -88,6 +88,41 @@ export interface FriendlyIffMarker {
   screenY: number;
 }
 
+export interface ObjectiveHudMarker {
+  id: string;
+  badge: string;
+  label: string;
+  kind: 'site' | 'defuser' | 'approach';
+  screenX: number;
+  screenY: number;
+  onScreen: boolean;
+  offscreenAngleDeg?: number;
+  distanceM: number;
+  floorDelta: 'same' | 'above' | 'below';
+  floorLabel: string;
+}
+
+export interface MinimapHudData {
+  playerX: number;
+  playerZ: number;
+  playerYawRad: number;
+  playerFloor: string;
+  rooms: Array<{
+    name: string;
+    floor: string;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  }>;
+  allies: Array<{ x: number; z: number; floor: string }>;
+  enemies: Array<{ x: number; z: number; floor: string; scanned: boolean }>;
+  sites: Array<{ id: 'A' | 'B'; x: number; z: number; floor: string; discovered: boolean }>;
+  defuser?: { x: number; z: number; floor: string } | null;
+  localTeam: TeamSide;
+  mode: GameMode;
+}
+
 export interface M4HudFrameData {
   match: MatchHudSnapshot;
   gadgets: GadgetHudSnapshot;
@@ -99,6 +134,8 @@ export interface M4HudFrameData {
   reinforcePrompt?: string | null;
   mapName?: string;
   friendlyMarkers?: FriendlyIffMarker[];
+  objectiveMarkers?: ObjectiveHudMarker[];
+  minimap?: MinimapHudData;
 }
 
 function formatClock(seconds: number): string {
@@ -131,8 +168,10 @@ function renderStanceSvg(stance: string, leanDir: number, isRappelling: boolean)
   return `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g ${tilt}><circle cx="16" cy="6.5" r="3.1" fill="currentColor" stroke="none"/><path d="M16 10.5v9.5l-3.5 9M16 20l3.5 9M11 14l5-1 5 1"/></g></svg>`;
 }
 
-function renderSlotIconSvg(kind: 'primary' | 'secondary' | 'gadget' | 'throwable' | 'drone' | 'cam' | 'breach' | 'reinf'): string {
+function renderSlotIconSvg(kind: 'primary' | 'shield' | 'secondary' | 'gadget' | 'throwable' | 'drone' | 'cam' | 'breach' | 'reinf'): string {
   switch (kind) {
+    case 'shield':
+      return `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 2.5h10v6.2c0 2.6-2.2 4.4-5 5.4-2.8-1-5-2.8-5-5.4V2.5z"/><rect x="5" y="4.5" width="6" height="2.4" fill="currentColor" stroke="none"/></svg>`;
     case 'primary':
       return `<svg viewBox="0 0 24 14" width="20" height="12" fill="currentColor"><path d="M1 6h14l2-1.5h5v2h-4l-1.5 1H14v3h-2V8H8l-1.5 3H4.5L6 8H1z"/></svg>`;
     case 'secondary':
@@ -250,7 +289,13 @@ export class RangeHud {
   private fxDamageRingEl!: HTMLElement;
   private fxLowHpEl!: HTMLElement;
   private iffLayerEl!: HTMLElement;
+  private objectivesLayerEl!: HTMLElement;
   private pingsLayerEl!: HTMLElement;
+  private minimapWrapEl!: HTMLElement;
+  private minimapCanvasEl!: HTMLCanvasElement;
+  private minimapCtx: CanvasRenderingContext2D | null = null;
+  private minimapFloorEl!: HTMLElement;
+  private killBannerEl!: HTMLElement;
   private intelOverlayEl!: HTMLElement;
   private intelHeaderEl!: HTMLElement;
   private intelStaticEl!: HTMLElement;
@@ -294,6 +339,7 @@ export class RangeHud {
   private lastMatchBarMarkup = '';
   private lastKillfeedMarkup = '';
   private lastIffMarkup = '';
+  private lastObjectivesMarkup = '';
   private lastPingsMarkup = '';
   private lastBioPingsMarkup = '';
   private lastIntelTabsMarkup = '';
@@ -302,9 +348,11 @@ export class RangeHud {
   private lastMatchEventKey = '';
   private lastScoreboardKey = '';
   private lastAutoOpSelectRound = -1;
+  private hasEnteredLivePlay = false;
 
   private hitmarkerTimer = 0;
   private hitReadoutTimer = 0;
+  private killBannerTimer = 0;
   private damageIndicatorTimer = 0;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
@@ -428,11 +476,17 @@ export class RangeHud {
         } else if (this.opSelectOpen && this.latestMatchSnap?.phase !== 'operator_select') {
           this.setOperatorSelectOpen(false);
           e.stopImmediatePropagation();
+        } else if (this.opSelectOpen && this.latestMatchSnap?.phase === 'operator_select') {
+          // Never trap the player inside mandatory round operator_select; ESC toggles Pause Menu cleanly!
+          this.setPauseMenuOpen(!this.pauseMenuOpen);
+          e.stopImmediatePropagation();
         } else if (this.pauseMenuOpen) {
           this.setPauseMenuOpen(false);
           e.stopImmediatePropagation();
         } else if (this.mainMenuOpen) {
-          this.setMainMenuOpen(false);
+          if (this.hasEnteredLivePlay) {
+            this.setMainMenuOpen(false);
+          }
           e.stopImmediatePropagation();
         } else if (this.lastCamMode === 'fps' && !this.matchEventBackdropEl.classList.contains('open')) {
           this.setPauseMenuOpen(true);
@@ -451,6 +505,12 @@ export class RangeHud {
         <div class="op-chip-row" id="hud-op-chip-row"></div>
       </div>
 
+      <div class="hud-minimap-wrap" id="hud-minimap-wrap">
+        <canvas id="hud-minimap-canvas" width="146" height="146"></canvas>
+        <div class="minimap-floor-badge" id="hud-minimap-floor">1F</div>
+        <div class="minimap-scale-badge">TAC-MAP</div>
+      </div>
+
       <div class="hud-match-bar" id="hud-match-bar"></div>
       <div class="hud-objective-pill" id="hud-objective-pill"></div>
       <div class="hud-telemetry" id="hud-telemetry-box"></div>
@@ -465,6 +525,7 @@ export class RangeHud {
       </div>
       <div class="hitmarker" id="hud-hitmarker"></div>
       <div class="hit-readout" id="hud-hit-readout"></div>
+      <div class="hud-kill-banner" id="hud-kill-banner"></div>
 
       <div class="defuser-channel" id="hud-defuser-channel">
         <div class="ch-label">
@@ -508,6 +569,7 @@ export class RangeHud {
         <div class="reload-bar" id="hud-reload-bar"><div class="fill" id="hud-reload-fill"></div></div>
       </div>
 
+      <div class="hud-objectives-layer" id="hud-objectives-layer"></div>
       <div class="hud-iff-layer" id="hud-iff-layer"></div>
       <div class="hud-pings-layer" id="hud-pings-layer"></div>
       <div class="fx-low-hp-vignette" id="hud-fx-low-hp"></div>
@@ -559,11 +621,16 @@ export class RangeHud {
     this.topLeftTitleEl = document.getElementById('hud-top-title')!;
     this.topLeftSubEl = document.getElementById('hud-top-sub')!;
     this.opChipRowEl = document.getElementById('hud-op-chip-row')!;
+    this.minimapWrapEl = document.getElementById('hud-minimap-wrap')!;
+    this.minimapCanvasEl = document.getElementById('hud-minimap-canvas') as HTMLCanvasElement;
+    this.minimapCtx = this.minimapCanvasEl.getContext('2d');
+    this.minimapFloorEl = document.getElementById('hud-minimap-floor')!;
     this.matchBarEl = document.getElementById('hud-match-bar')!;
     this.objectivePillEl = document.getElementById('hud-objective-pill')!;
     this.crosshairEl = document.getElementById('hud-crosshair')!;
     this.hitmarkerEl = document.getElementById('hud-hitmarker')!;
     this.hitReadoutEl = document.getElementById('hud-hit-readout')!;
+    this.killBannerEl = document.getElementById('hud-kill-banner')!;
     this.promptEl = document.getElementById('hud-action-prompt')!;
     this.stanceBoxEl = document.getElementById('hud-stance-box')!;
     this.stanceSvgEl = document.getElementById('hud-stance-svg')!;
@@ -598,6 +665,7 @@ export class RangeHud {
     this.fxBioPingsEl = document.getElementById('hud-fx-bio-pings')!;
     this.fxDamageRingEl = document.getElementById('hud-fx-damage-ring')!;
     this.fxLowHpEl = document.getElementById('hud-fx-low-hp')!;
+    this.objectivesLayerEl = document.getElementById('hud-objectives-layer')!;
     this.iffLayerEl = document.getElementById('hud-iff-layer')!;
     this.pingsLayerEl = document.getElementById('hud-pings-layer')!;
     this.intelOverlayEl = document.getElementById('hud-intel-overlay')!;
@@ -784,6 +852,9 @@ export class RangeHud {
 
   public setMainMenuOpen(open: boolean): void {
     this.mainMenuOpen = open;
+    if (!open) {
+      this.hasEnteredLivePlay = true;
+    }
     this.mainMenuBackdropEl.classList.toggle('open', open);
     if (open) {
       if (document.pointerLockElement) document.exitPointerLock();
@@ -827,6 +898,7 @@ export class RangeHud {
   }
 
   public closeAllOverlays(): void {
+    this.hasEnteredLivePlay = true;
     this.mainMenuOpen = false;
     this.mainMenuBackdropEl.classList.remove('open');
     this.pauseMenuOpen = false;
@@ -1067,7 +1139,11 @@ export class RangeHud {
 
   private renderMainMenuContents(): void {
     const disAttr = this.launchLoading ? 'disabled' : '';
-    const mapCards = ALL_MAP_IDS.map((mid) => {
+    const opMaps = ALL_MAP_IDS.filter((mid) => mid !== 'firing_range');
+    if (this.mainMenuMapId === 'firing_range') {
+      this.mainMenuMapId = 'suburban_compound';
+    }
+    const mapCards = opMaps.map((mid) => {
       const m = MAP_CATALOG[mid];
       const active = mid === this.mainMenuMapId ? 'active' : '';
       return `
@@ -1080,6 +1156,9 @@ export class RangeHud {
 
     const selMap = MAP_CATALOG[this.mainMenuMapId];
     const selOp = OPERATORS[this.selectedOperatorId];
+    const resumeBtnHtml = this.hasEnteredLivePlay
+      ? `<button class="mm-resume-link" id="ui-mm-resume-live" type="button" ${disAttr}>RESUME <span class="mm-keycap">ESC</span></button>`
+      : '';
 
     this.mainMenuPanelEl.innerHTML = `
       <header class="mm-topbar">
@@ -1088,14 +1167,14 @@ export class RangeHud {
           <nav class="mm-nav" aria-label="Main Navigation">
             <button class="mm-nav-tab active" type="button">PLAY</button>
             <button class="mm-nav-tab" id="ui-mm-open-operators" type="button" ${disAttr}>OPERATORS</button>
-            <button class="mm-nav-tab" id="ui-mm-open-p2p" type="button" ${disAttr}>CUSTOM P2P</button>
+            <button class="mm-nav-tab" id="ui-mm-open-p2p" type="button" ${disAttr}>CUSTOM LOBBY</button>
             <button class="mm-nav-tab" id="ui-mm-open-settings" type="button" ${disAttr}>SETTINGS</button>
             <button class="mm-nav-tab" id="ui-mm-open-credits" type="button" ${disAttr}>CREDITS</button>
           </nav>
         </div>
         <div class="mm-topbar-right">
           <span class="mm-active-op">${selOp.callsign} · ${this.mainMenuSide === 'attacker' ? 'ATTACK' : 'DEFEND'}</span>
-          <button class="mm-resume-link" id="ui-mm-resume-live" type="button" ${disAttr}>RESUME <span class="mm-keycap">ESC</span></button>
+          ${resumeBtnHtml}
         </div>
       </header>
 
@@ -1179,15 +1258,33 @@ export class RangeHud {
         this.renderMainMenuContents();
       });
     });
+    const syncOperatorForSide = (side: TeamSide) => {
+      this.mainMenuSide = side;
+      if (OPERATORS[this.selectedOperatorId].team !== side) {
+        const nextOpId: OperatorId = side === 'attacker' ? 'vulcan' : 'volt';
+        const nextOp = OPERATORS[nextOpId];
+        this.selectedOperatorId = nextOpId;
+        this.selectedPrimaryId = nextOp.primaryOptions[0];
+        this.selectedPrimaryLoadout = {
+          weaponId: this.selectedPrimaryId,
+          ...WEAPONS[this.selectedPrimaryId].defaultAttachments,
+        };
+        this.selectedSecondaryGadgetId = nextOp.secondaryGadgetOptions[0];
+        this.callbacks.onSelectOperator?.(
+          this.selectedOperatorId,
+          this.selectedPrimaryId,
+          this.selectedSecondaryGadgetId,
+        );
+      }
+      this.renderMainMenuContents();
+    };
     this.mainMenuPanelEl.querySelector('#ui-mm-side-atk')?.addEventListener('click', () => {
       if (this.launchLoading) return;
-      this.mainMenuSide = 'attacker';
-      this.renderMainMenuContents();
+      syncOperatorForSide('attacker');
     });
     this.mainMenuPanelEl.querySelector('#ui-mm-side-def')?.addEventListener('click', () => {
       if (this.launchLoading) return;
-      this.mainMenuSide = 'defender';
-      this.renderMainMenuContents();
+      syncOperatorForSide('defender');
     });
 
     const launchMode = (mode: GameMode, forcedMapId?: MapId) => {
@@ -1931,6 +2028,18 @@ export class RangeHud {
           : 'EQUIP ▸';
     const selTeamCls = selOp.team === 'attacker' ? 'atk' : 'def';
 
+    const barrelSpec = BARRELS[activeLoadout.barrel] ?? BARRELS.standard;
+    const gripSpec = GRIPS[activeLoadout.grip] ?? GRIPS.none;
+    const statParts: string[] = [];
+    if (barrelSpec.fsrmMult < 0.99) statParts.push(`-${Math.round((1 - barrelSpec.fsrmMult) * 100)}% 1st-shot`);
+    if (barrelSpec.verticalMult < 0.99) statParts.push(`-${Math.round((1 - barrelSpec.verticalMult) * 100)}% V-recoil`);
+    if (barrelSpec.horizontalMult < 0.99) statParts.push(`-${Math.round((1 - barrelSpec.horizontalMult) * 100)}% H-recoil`);
+    if (barrelSpec.suppressor) statParts.push(`Suppressed (-${Math.round((1 - barrelSpec.damageMult) * 100)}% DMG)`);
+    if (gripSpec.verticalMult < 0.99) statParts.push(`-${Math.round((1 - gripSpec.verticalMult) * 100)}% Grip V-recoil`);
+    if (gripSpec.adsTimeMult < 0.99) statParts.push(`+${Math.round((1 - gripSpec.adsTimeMult) * 100)}% faster ADS`);
+    const attachStatSummary =
+      statParts.length > 0 ? statParts.join(' · ') : 'Baseline recoil & ADS handling';
+
     this.opSelectPanelEl.classList.toggle('team-atk', lockedTeam === 'attacker');
     this.opSelectPanelEl.classList.toggle('team-def', lockedTeam === 'defender');
 
@@ -1947,7 +2056,7 @@ export class RangeHud {
         <div class="modal-actions">
           ${
             isMatchLock
-              ? `<div class="op-timer-badge">DEPLOY IN <strong id="ui-opselect-timer">${Math.ceil(this.latestMatchSnap!.phaseTimeRemainingSec)}s</strong></div>`
+              ? `<button class="tac-btn compact" id="ui-op-abort-menu">MAIN MENU</button><div class="op-timer-badge">DEPLOY IN <strong id="ui-opselect-timer">${Math.ceil(this.latestMatchSnap!.phaseTimeRemainingSec)}s</strong></div>`
               : `<button class="tac-btn compact" id="ui-op-start-bomb">LAUNCH 5V5 BOMB</button><button class="tac-btn compact active" id="ui-op-close">CLOSE [${formatKeyCodeLabel(this.settings.keybinds.operators)} / ESC]</button>`
           }
         </div>
@@ -1999,6 +2108,7 @@ export class RangeHud {
               <div class="op-attach-row"><span class="op-attach-label">OPTIC</span>${opticChips}</div>
               <div class="op-attach-row"><span class="op-attach-label">BARREL</span>${barrelChips}</div>
               ${priSpec.allowedGrips.length > 1 ? `<div class="op-attach-row"><span class="op-attach-label">GRIP</span>${gripChips}</div>` : ''}
+              <div class="op-attach-stats">${attachStatSummary}</div>
             </div>
 
             <div class="dossier-sidearm-row">
@@ -2020,13 +2130,24 @@ export class RangeHud {
 
     this.opSelectTimerEl = this.opSelectPanelEl.querySelector('#ui-opselect-timer');
 
+    this.opSelectPanelEl.querySelector('#ui-op-abort-menu')?.addEventListener('click', () => {
+      this.setOperatorSelectOpen(false);
+      this.callbacks.onReturnToSandbox?.();
+      this.setMainMenuOpen(true);
+    });
     this.opSelectPanelEl.querySelector('#ui-op-close')?.addEventListener('click', () => {
       this.setOperatorSelectOpen(false);
     });
     this.opSelectPanelEl.querySelector('#ui-op-start-bomb')?.addEventListener('click', () => {
       this.setOperatorSelectOpen(false);
       this.setMainMenuOpen(false);
-      this.callbacks.onStartBombMatch?.();
+      if (this.callbacks.onMainMenuPlay) {
+        const mapId: MapId =
+          this.mainMenuMapId === 'firing_range' ? 'suburban_compound' : this.mainMenuMapId;
+        this.callbacks.onMainMenuPlay('bomb_5v5', mapId, selOp.team);
+      } else {
+        this.callbacks.onStartBombMatch?.();
+      }
     });
 
     this.opSelectPanelEl.querySelectorAll<HTMLButtonElement>('[data-op-id]').forEach((btn) => {
@@ -2496,7 +2617,7 @@ export class RangeHud {
   }
 
   public flashHit(report: HitReport): void {
-    this.hitmarkerTimer = report.killed ? 0.24 : 0.14;
+    this.hitmarkerTimer = report.killed ? 0.26 : 0.14;
     this.hitReadoutTimer = 1.8;
     this.hitmarkerEl.classList.add('active');
     this.hitmarkerEl.classList.toggle('headshot', report.zone === 'head');
@@ -2511,6 +2632,195 @@ export class RangeHud {
     }
     this.hitReadoutEl.classList.add('visible');
     this.hitReadoutEl.classList.toggle('headshot', report.zone === 'head');
+
+    if (report.killed) {
+      this.killBannerTimer = 2.0;
+      const tags = [
+        report.zone === 'head' ? 'HEADSHOT' : '',
+        report.wallbang ? 'WALLBANG' : '',
+        report.melee ? 'MELEE' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const pts = report.zone === 'head' ? '+120' : '+100';
+      this.killBannerEl.textContent = tags ? `${pts} ELIMINATION · ${tags}` : `${pts} ELIMINATION`;
+      this.killBannerEl.classList.add('visible');
+      this.killBannerEl.classList.toggle('headshot', report.zone === 'head');
+    }
+  }
+
+  private renderMinimap(data: MinimapHudData): void {
+    const ctx = this.minimapCtx;
+    if (!ctx) return;
+    const w = this.minimapCanvasEl.width;
+    const h = this.minimapCanvasEl.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    // Scale: ~26m radius visible across half the 146px canvas (~2.8 px per meter)
+    const pxPerM = 2.85;
+    const sinY = Math.sin(data.playerYawRad);
+    const cosY = Math.cos(data.playerYawRad);
+
+    const toMapX = (wx: number, wz: number): number => {
+      const dx = wx - data.playerX;
+      const dz = wz - data.playerZ;
+      const localRight = dx * cosY - dz * sinY;
+      return cx + localRight * pxPerM;
+    };
+    const toMapY = (wx: number, wz: number): number => {
+      const dx = wx - data.playerX;
+      const dz = wz - data.playerZ;
+      const localForward = -dx * sinY - dz * cosY;
+      return cy - localForward * pxPerM;
+    };
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle radar background grid
+    ctx.fillStyle = 'rgba(10, 14, 20, 0.88)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.lineWidth = 1;
+    for (const r of [24, 48]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Draw room footprints (current floor bright, other indoor floors dim)
+    const activeFloor = data.playerFloor === 'EXT' ? '1F' : data.playerFloor;
+    for (let i = 0; i < data.rooms.length; i++) {
+      const rm = data.rooms[i];
+      if (rm.floor === 'EXT') continue;
+      const sameFloor = rm.floor === activeFloor;
+      const c0x = toMapX(rm.minX, rm.minZ);
+      const c0y = toMapY(rm.minX, rm.minZ);
+      const c1x = toMapX(rm.maxX, rm.minZ);
+      const c1y = toMapY(rm.maxX, rm.minZ);
+      const c2x = toMapX(rm.maxX, rm.maxZ);
+      const c2y = toMapY(rm.maxX, rm.maxZ);
+      const c3x = toMapX(rm.minX, rm.maxZ);
+      const c3y = toMapY(rm.minX, rm.maxZ);
+
+      ctx.beginPath();
+      ctx.moveTo(c0x, c0y);
+      ctx.lineTo(c1x, c1y);
+      ctx.lineTo(c2x, c2y);
+      ctx.lineTo(c3x, c3y);
+      ctx.closePath();
+      ctx.fillStyle = sameFloor ? 'rgba(148, 163, 184, 0.22)' : 'rgba(71, 85, 105, 0.07)';
+      ctx.fill();
+      ctx.strokeStyle = sameFloor ? 'rgba(226, 232, 240, 0.42)' : 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = sameFloor ? 1.15 : 0.7;
+      ctx.stroke();
+    }
+
+    // Bomb sites A / B
+    for (let i = 0; i < data.sites.length; i++) {
+      const s = data.sites[i];
+      if (data.localTeam === 'attacker' && !s.discovered) continue;
+      let sx = toMapX(s.x, s.z);
+      let sy = toMapY(s.x, s.z);
+      const vx = sx - cx;
+      const vy = sy - cy;
+      const distPx = Math.hypot(vx, vy);
+      if (distPx > 60) {
+        sx = cx + (vx / distPx) * 60;
+        sy = cy + (vy / distPx) * 60;
+      }
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(sx - 6, sy - 6, 12, 12);
+      ctx.fillStyle = '#090a0c';
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(s.id, sx, sy + 0.5);
+    }
+
+    // Planted defuser pulsing beacon
+    if (data.defuser) {
+      let dx = toMapX(data.defuser.x, data.defuser.z);
+      let dy = toMapY(data.defuser.x, data.defuser.z);
+      const vx = dx - cx;
+      const vy = dy - cy;
+      const distPx = Math.hypot(vx, vy);
+      if (distPx > 60) {
+        dx = cx + (vx / distPx) * 60;
+        dy = cy + (vy / distPx) * 60;
+      }
+      ctx.beginPath();
+      ctx.arc(dx, dy, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
+
+    // Friendly teammates (Blue for Attackers, Orange for Defenders — consistent with scoreboard & IFF!)
+    const allyColor = data.localTeam === 'defender' ? '#fb923c' : '#38bdf8';
+    for (let i = 0; i < data.allies.length; i++) {
+      const a = data.allies[i];
+      const ax = toMapX(a.x, a.z);
+      const ay = toMapY(a.x, a.z);
+      if (ax < 4 || ax > w - 4 || ay < 4 || ay > h - 4) continue;
+      ctx.beginPath();
+      ctx.arc(ax, ay, a.floor === data.playerFloor ? 3.5 : 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = allyColor;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Scanned / spotted enemy pings
+    for (let i = 0; i < data.enemies.length; i++) {
+      const en = data.enemies[i];
+      if (!en.scanned) continue;
+      const ex = toMapX(en.x, en.z);
+      const ey = toMapY(en.x, en.z);
+      if (ex < 4 || ex > w - 4 || ey < 4 || ey > h - 4) continue;
+      ctx.beginPath();
+      ctx.moveTo(ex, ey - 4.5);
+      ctx.lineTo(ex + 4.5, ey);
+      ctx.lineTo(ex, ey + 4.5);
+      ctx.lineTo(ex - 4.5, ey);
+      ctx.closePath();
+      ctx.fillStyle = '#ef4444';
+      ctx.fill();
+    }
+
+    // Player FOV cone (always pointing straight UP in player-up minimap)
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, 24, -Math.PI * 0.5 - 0.52, -Math.PI * 0.5 + 0.52);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fill();
+
+    // Player directional chevron arrow
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 6);
+    ctx.lineTo(cx + 4.5, cy + 4);
+    ctx.lineTo(cx, cy + 1.8);
+    ctx.lineTo(cx - 4.5, cy + 4);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = '#090a0c';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Dynamic North rim tick
+    const nRight = sinY;
+    const nFwd = cosY;
+    const nx = cx + nRight * 63;
+    const ny = cy - nFwd * 63;
+    ctx.fillStyle = '#f87171';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx, ny);
   }
 
   public update(
@@ -2576,9 +2886,11 @@ export class RangeHud {
     if (!liveFpsHud || this.isAnyModalOpen()) {
       this.hitmarkerTimer = 0;
       this.hitReadoutTimer = 0;
+      this.killBannerTimer = 0;
       this.damageIndicatorTimer = 0;
       this.hitmarkerEl.classList.remove('active');
       this.hitReadoutEl.classList.remove('visible');
+      this.killBannerEl.classList.remove('visible');
       this.fxDamageRingEl.style.opacity = '0';
       this.fxLowHpEl.style.opacity = '0';
     } else {
@@ -2589,6 +2901,10 @@ export class RangeHud {
       if (this.hitReadoutTimer > 0) {
         this.hitReadoutTimer -= dt;
         if (this.hitReadoutTimer <= 0) this.hitReadoutEl.classList.remove('visible');
+      }
+      if (this.killBannerTimer > 0) {
+        this.killBannerTimer -= dt;
+        if (this.killBannerTimer <= 0) this.killBannerEl.classList.remove('visible');
       }
       if (this.damageIndicatorTimer > 0) {
         this.damageIndicatorTimer = Math.max(0, this.damageIndicatorTimer - dt);
@@ -2867,9 +3183,10 @@ export class RangeHud {
         this.pingsLayerEl.innerHTML = pingMarkup;
       }
 
-      // Friendly Squad IFF Overhead Markers (R6S / Battlefield Blue Chevron + Callsign + Compact HP, zero overlap!)
+      // Friendly Squad IFF Overhead Markers (Blue for Attackers, Orange for Defenders — matches scoreboard!)
       let iffMarkup = '';
       if (liveFpsHud && !hideWorldPings && m4.friendlyMarkers && m4.friendlyMarkers.length > 0) {
+        const teamCls = m4.match.localPlayerTeam === 'defender' ? 'def' : 'atk';
         const sorted = [...m4.friendlyMarkers].sort((a, b) => a.distanceM - b.distanceM);
         const placedIff: Array<{ x: number; y: number }> = [];
         iffMarkup = sorted
@@ -2887,7 +3204,7 @@ export class RangeHud {
             const hpPct = Math.max(0, Math.min(100, Math.round((m.hp / Math.max(1, m.maxHp)) * 100)));
             const showHp = m.distanceM <= 20;
             return (
-              `<div class="iff-marker" style="left:${(m.screenX * 100).toFixed(1)}%;top:${(clampedY * 100).toFixed(1)}%">` +
+              `<div class="iff-marker ${teamCls}" style="left:${(m.screenX * 100).toFixed(1)}%;top:${(clampedY * 100).toFixed(1)}%">` +
               `<span class="iff-callsign">${m.callsign} · ${m.distanceM}m</span>` +
               (showHp ? `<span class="iff-hp-track"><span class="iff-hp-fill" style="width:${hpPct}%"></span></span>` : '') +
               `<span class="iff-chevron"></span>` +
@@ -2899,6 +3216,46 @@ export class RangeHud {
       if (iffMarkup !== this.lastIffMarkup) {
         this.lastIffMarkup = iffMarkup;
         this.iffLayerEl.innerHTML = iffMarkup;
+      }
+
+      // 3D Projected Bomb Site / Defuser / Approach Objective Waypoints (C5)
+      let objMarkup = '';
+      if (liveFpsHud && !hideWorldPings && m4.objectiveMarkers && m4.objectiveMarkers.length > 0) {
+        objMarkup = m4.objectiveMarkers
+          .map((om) => {
+            const floorArrow =
+              om.floorDelta === 'above'
+                ? ` ▲${om.floorLabel}`
+                : om.floorDelta === 'below'
+                  ? ` ▼${om.floorLabel}`
+                  : '';
+            const dirArrow =
+              !om.onScreen && om.offscreenAngleDeg !== undefined
+                ? `<span class="obj-arrow" style="transform:rotate(${Math.round(om.offscreenAngleDeg)}deg)"></span>`
+                : '';
+            return (
+              `<div class="obj-waypoint ${om.kind}" style="left:${(om.screenX * 100).toFixed(1)}%;top:${(om.screenY * 100).toFixed(1)}%">` +
+              dirArrow +
+              `<span class="obj-badge">${om.badge}</span>` +
+              `<span class="obj-dist">${om.distanceM}m${floorArrow}</span>` +
+              `</div>`
+            );
+          })
+          .join('');
+      }
+      if (objMarkup !== this.lastObjectivesMarkup) {
+        this.lastObjectivesMarkup = objMarkup;
+        this.objectivesLayerEl.innerHTML = objMarkup;
+      }
+
+      // Top-Left Player-Up Tactical Minimap (C5)
+      const showMinimap = Boolean(liveFpsHud && !this.isAnyModalOpen() && m4.minimap);
+      this.minimapWrapEl.classList.toggle('visible', showMinimap);
+      if (showMinimap && m4.minimap) {
+        if (this.minimapFloorEl.textContent !== m4.minimap.playerFloor) {
+          this.minimapFloorEl.textContent = m4.minimap.playerFloor;
+        }
+        this.renderMinimap(m4.minimap);
       }
 
       // Drone & CCTV / Argus Live Camera Overlay
@@ -2989,8 +3346,12 @@ export class RangeHud {
       const nextEventOpen = eventPhase !== null;
       this.matchEventBackdropEl.classList.toggle('open', nextEventOpen);
       if (nextEventOpen !== wasEventOpen) {
-        if (nextEventOpen && document.pointerLockElement) {
-          document.exitPointerLock();
+        if (nextEventOpen) {
+          this.pauseMenuOpen = false;
+          this.pauseBackdropEl.classList.remove('open');
+          if (document.pointerLockElement) {
+            document.exitPointerLock();
+          }
         }
         this.syncHudModalVisibility();
         this.callbacks.onDrawerToggle(this.isAnyModalOpen());
@@ -3012,20 +3373,21 @@ export class RangeHud {
             <div class="me-footnote">PREPARING ROUND ${m4.match.roundNumber} OPERATOR SELECTION...</div>
           `;
         } else {
-          const rows = m4.match.roster
-            .map(
-              (r) => `
-                <tr class="${r.isLocalPlayer ? 'sb-local-row' : ''}">
-                  <td><span class="me-side-chip ${r.team === 'attacker' ? 'atk' : 'def'}">${r.team === 'attacker' ? 'ATK' : 'DEF'}</span></td>
-                  <td>${r.squadMemberName}${r.isLocalPlayer && r.squadMemberName !== 'YOU' ? ' (YOU)' : ''}</td>
-                  <td>${r.callsign}</td>
-                  <td><strong>${r.kills}</strong></td>
-                  <td>${r.deaths}</td>
-                  <td>${r.assists}</td>
-                </tr>
-              `,
-            )
-            .join('');
+          const buildTeamRows = (team: TeamSide) =>
+            m4.match.roster
+              .filter((r) => r.team === team)
+              .map(
+                (r) => `
+                  <tr class="${r.isLocalPlayer ? 'sb-local-row' : ''}">
+                    <td>${r.squadMemberName}${r.isLocalPlayer && r.squadMemberName !== 'YOU' ? ' (YOU)' : ''}</td>
+                    <td>${r.callsign}</td>
+                    <td><strong>${r.kills}</strong></td>
+                    <td>${r.deaths}</td>
+                    <td>${r.assists}</td>
+                  </tr>
+                `,
+              )
+              .join('');
 
           const roundChips = m4.match.history
             .map((h, idx) => {
@@ -3045,9 +3407,10 @@ export class RangeHud {
             m4.match.matchWinner ??
             (m4.match.defenderScore > m4.match.attackerScore ? 'defender' : 'attacker');
           const isAtkWin = resolvedWinner === 'attacker';
-          let kickerText = '5V5 BOMB · OPERATION COMPLETE';
-          let titleText = isAtkWin ? 'ATTACKER VICTORY' : 'DEFENDER VICTORY';
-          let panelAccentCls = isAtkWin ? 'win-atk' : 'win-def';
+          const localWon = m4.match.localPlayerTeam === resolvedWinner;
+          let kickerText = `5V5 BOMB · ${isAtkWin ? 'ATTACKERS WIN' : 'DEFENDERS WIN'}`;
+          let titleText = localWon ? 'VICTORY' : 'DEFEAT';
+          let panelAccentCls = localWon ? 'win-ok' : 'win-danger';
           let scoreBannerHtml = `
             <div class="me-score-strip">
               <div class="me-score-side atk"><span class="me-side-lbl">ATTACKERS</span><strong>${m4.match.attackerScore}</strong></div>
@@ -3071,8 +3434,9 @@ export class RangeHud {
             `;
             rematchLabel = 'PLAY AGAIN · TRAINING GROUNDS';
           } else if (activeMode === 'tdm') {
-            kickerText = 'TEAM DEATHMATCH · FINAL SCORE';
-            titleText = isAtkWin ? 'ATTACKER VICTORY' : 'DEFENDER VICTORY';
+            kickerText = `TEAM DEATHMATCH · ${isAtkWin ? 'ATTACKERS WIN' : 'DEFENDERS WIN'}`;
+            titleText = localWon ? 'VICTORY' : 'DEFEAT';
+            panelAccentCls = localWon ? 'win-ok' : 'win-danger';
             scoreBannerHtml = `
               <div class="me-score-strip">
                 <div class="me-score-side atk"><span class="me-side-lbl">ATTACKERS</span><strong>${m4.match.attackerScore}</strong></div>
@@ -3088,17 +3452,30 @@ export class RangeHud {
           const rematchBtnText = p2pConnected && !p2pIsHost ? 'WAITING FOR HOST REMATCH' : rematchLabel;
           const rematchDisabledAttr = p2pConnected && !p2pIsHost ? 'disabled' : '';
 
-          this.matchEventPanelEl.className = `match-event-panel ${panelAccentCls}`;
+          const atkRows = buildTeamRows('attacker');
+          const defRows = buildTeamRows('defender');
+
+          this.matchEventPanelEl.className = `match-event-panel victory-wide ${panelAccentCls}`;
           this.matchEventPanelEl.innerHTML = `
             <div class="me-kicker">${kickerText}</div>
             <h2 class="me-title">${titleText}</h2>
             ${scoreBannerHtml}
             ${roundChips ? `<div class="me-hist-row">${roundChips}</div>` : ''}
-            <div class="me-table-wrap">
-              <table class="scoreboard-table">
-                <thead><tr><th>SIDE</th><th>PLAYER</th><th>OPERATOR</th><th>K</th><th>D</th><th>A</th></tr></thead>
-                <tbody>${rows}</tbody>
-              </table>
+            <div class="me-columns">
+              <div class="me-team-col atk">
+                <div class="me-team-hdr"><span>ATTACKERS</span><span>${m4.match.attackerScore}</span></div>
+                <table class="scoreboard-table">
+                  <thead><tr><th>PLAYER</th><th>OP</th><th>K</th><th>D</th><th>A</th></tr></thead>
+                  <tbody>${atkRows}</tbody>
+                </table>
+              </div>
+              <div class="me-team-col def">
+                <div class="me-team-hdr"><span>DEFENDERS</span><span>${activeMode === 'training_grounds' ? m4.match.hostilesRemaining : m4.match.defenderScore}</span></div>
+                <table class="scoreboard-table">
+                  <thead><tr><th>PLAYER</th><th>OP</th><th>K</th><th>D</th><th>A</th></tr></thead>
+                  <tbody>${defRows}</tbody>
+                </table>
+              </div>
             </div>
             <div class="me-actions">
               <button class="aaa-cta-btn me-primary-btn" id="ui-victory-rematch" ${rematchDisabledAttr}><span>${rematchBtnText}</span><span class="aaa-cta-arrow">DEPLOY ▸</span></button>
@@ -3152,12 +3529,13 @@ export class RangeHud {
         (!this.p2pSnap?.connected || this.p2pSnap.isHost)
       ) {
         promptText = promptText ?? 'PREP PHASE · [ENTER] START ACTION PHASE NOW';
-      } else if (m4.gadgets.shieldEquipped) {
-        promptText =
-          promptText ??
-          (m4.gadgets.shieldExtended
-            ? `[${interactKeyTxt}] OR [RMB] COLLAPSE SHIELD TO FIRE`
-            : `[${interactKeyTxt}] EXTEND AEGIS SHIELD`);
+      } else if (
+        m4.gadgets.shieldEquipped &&
+        !m4.gadgets.shieldExtended &&
+        weaponSnap.adsAlpha < 0.25
+      ) {
+        // Keep sight picture crisp during ADS and avoid duplicating bottom-right prompt when already extended (P0-1, P1-3)
+        promptText = promptText ?? `[${interactKeyTxt}] EXTEND AEGIS SHIELD`;
       }
     }
     if (promptText && liveFpsHud) {
@@ -3197,8 +3575,11 @@ export class RangeHud {
 
       const priCls = m4.operatorSelection.activeSlot === 'primary' ? 'armed' : '';
       const sideCls = m4.operatorSelection.activeSlot === 'secondary' ? 'armed' : '';
+      const priIcon: Parameters<typeof renderSlotIconSvg>[0] = opSpec.usesBallisticShieldPrimary
+        ? 'shield'
+        : 'primary';
       const priName = opSpec.usesBallisticShieldPrimary
-        ? 'SHIELD'
+        ? 'SHIELD+P226'
         : m4.match.mode === 'sandbox' && m4.operatorSelection.activeSlot === 'primary'
           ? weaponSnap.weaponName
           : WEAPONS[m4.operatorSelection.primaryLoadout.weaponId].name;
@@ -3219,7 +3600,7 @@ export class RangeHud {
               ? 'empty'
               : '';
         markup =
-          slotHtml('1', 'primary', priName, '', priCls) +
+          slotHtml('1', priIcon, priName, '', priCls) +
           slotHtml('2', 'secondary', sideName, '', sideCls) +
           slotHtml('3', 'gadget', sig.signatureLabel, sigCountTxt, sigCls) +
           slotHtml('5', 'breach', 'BREACH', String(explosives.breachChargeCount), brCls) +
@@ -3229,6 +3610,13 @@ export class RangeHud {
           slotHtml('G', 'throwable', sig.secondaryLabel, String(sig.secondaryCharges), secCls) +
           slotHtml(droneKeyTxt, 'drone', 'DRONE', '') +
           slotHtml(camsKeyTxt, 'cam', 'CAMS', '');
+      } else if (m4.match.mode === 'tdm') {
+        // Hide Bomb-only REINF / DRONE / CAMS pills in Team Deathmatch (G4)
+        markup =
+          slotHtml('1', priIcon, priName, '', priCls) +
+          slotHtml('2', 'secondary', sideName, '', sideCls) +
+          slotHtml('3', 'gadget', sig.signatureLabel, sigCountTxt, sigCls) +
+          slotHtml('G', 'throwable', sig.secondaryLabel, String(sig.secondaryCharges), secCls);
       } else {
         const intelPill =
           opSpec.team === 'attacker'
@@ -3239,7 +3627,7 @@ export class RangeHud {
             ? slotHtml(interactKeyTxt, 'reinf', 'REINF', String(sig.reinforcementsRemaining))
             : '';
         markup =
-          slotHtml('1', 'primary', priName, '', priCls) +
+          slotHtml('1', priIcon, priName, '', priCls) +
           slotHtml('2', 'secondary', sideName, '', sideCls) +
           slotHtml('3', 'gadget', sig.signatureLabel, sigCountTxt, sigCls) +
           slotHtml('G', 'throwable', sig.secondaryLabel, String(sig.secondaryCharges), secCls) +
@@ -3266,7 +3654,7 @@ export class RangeHud {
       }
     }
 
-    // Weapon & ammo (COD MW / BF borderless crisp typography; clearly dims & signals when AEGIS Shield Extended blocks fire!)
+    // Weapon & ammo (COD MW / BF borderless crisp typography; compact shield-extended readout with zero 720p overlap!)
     const shieldLocked = Boolean(m4?.gadgets.shieldExtended);
     this.ammoMagEl.textContent = shieldLocked ? '—' : String(weaponSnap.ammoInMag);
     this.ammoMagEl.classList.toggle(
@@ -3274,9 +3662,9 @@ export class RangeHud {
       !shieldLocked && weaponSnap.ammoInMag <= Math.ceil(weaponSnap.magCapacity * 0.25),
     );
     this.ammoResEl.textContent = shieldLocked ? 'LOCKED' : `/ ${weaponSnap.reserveAmmo}`;
-    this.weaponNameEl.textContent = shieldLocked ? 'AEGIS SHIELD EXTENDED' : weaponSnap.weaponName;
+    this.weaponNameEl.textContent = shieldLocked ? 'SHIELD EXTENDED' : weaponSnap.weaponName;
     this.weaponMetaEl.textContent = shieldLocked
-      ? `FULL FRONTAL COVER · [${interactKeyTxt}] OR [RMB] TO FIRE`
+      ? `[${interactKeyTxt}] OR [RMB] TO FIRE`
       : `${weaponSnap.opticName.toUpperCase()} · ${weaponSnap.barrelName.toUpperCase()}`;
 
     this.reloadBarEl.classList.toggle('active', weaponSnap.isReloading);

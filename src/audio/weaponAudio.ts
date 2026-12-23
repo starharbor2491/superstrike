@@ -151,17 +151,46 @@ export class TacticalAudio {
   public playHitmarker(headshot: boolean, kill: boolean): void {
     if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+
+    // 1) Immediate tactile hit tick (crisp high-mid snap on body, bright metallic dink on headshot)
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = headshot ? 'triangle' : 'sine';
-    osc.frequency.setValueAtTime(headshot ? 1850 : 620, now);
-    osc.frequency.exponentialRampToValueAtTime(headshot ? 2650 : 280, now + 0.055);
-    gain.gain.setValueAtTime(headshot ? 0.34 : 0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (kill ? 0.11 : 0.065));
+    osc.frequency.setValueAtTime(headshot ? 1950 : 640, now);
+    osc.frequency.exponentialRampToValueAtTime(headshot ? 2950 : 290, now + 0.055);
+    gain.gain.setValueAtTime(headshot ? 0.36 : 0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (kill ? 0.12 : 0.065));
     osc.connect(gain);
     gain.connect(this.sfxGain);
     osc.start(now);
-    osc.stop(now + 0.12);
+    osc.stop(now + 0.13);
+
+    // 2) AAA Kill-Confirm layer: crisp resonant harmonic chime + tight sub-thump punch!
+    if (kill) {
+      const thump = this.ctx.createOscillator();
+      const thumpGain = this.ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(headshot ? 165 : 132, now + 0.012);
+      thump.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+      thumpGain.gain.setValueAtTime(0.32, now + 0.012);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+      thump.connect(thumpGain);
+      thumpGain.connect(this.sfxGain);
+      thump.start(now + 0.012);
+      thump.stop(now + 0.18);
+
+      const chime = this.ctx.createOscillator();
+      const chimeGain = this.ctx.createGain();
+      chime.type = 'triangle';
+      chime.frequency.setValueAtTime(headshot ? 2480 : 1280, now + 0.02);
+      chime.frequency.exponentialRampToValueAtTime(headshot ? 3240 : 1620, now + 0.14);
+      chimeGain.gain.setValueAtTime(headshot ? 0.24 : 0.16, now + 0.02);
+      chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      chime.connect(chimeGain);
+      chimeGain.connect(this.sfxGain);
+      chime.start(now + 0.02);
+      chime.stop(now + 0.17);
+    }
   }
 
   public playMechanicalClick(type: 'dry_fire' | 'mag_out' | 'mag_in' | 'bolt_rack'): void {

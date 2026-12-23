@@ -273,6 +273,7 @@ export class FirstPersonViewmodel {
       // strictly preserving Blender-authored multi-material PBR maps (BaseColor + ORM + Normal!)
       const isAk = loadout.weaponId === 'ak_tac';
       const isShotgun = spec.weaponClass === 'shotgun';
+      const isDarkTactical = spec.weaponClass === 'sidearm' || loadout.weaponId === 'mp7_sd' || loadout.weaponId === 'mp5_k';
       for (const m of glbRoot.getChildMeshes(false)) {
         m.isPickable = false;
         m.checkCollisions = false;
@@ -282,18 +283,37 @@ export class FirstPersonViewmodel {
           const mLow = m.material.name.toLowerCase();
           const isWalnutOrPolymer = mLow.includes('walnut') || mLow.includes('polymer') || mLow.includes('wood');
           const hasOrmMap = Boolean(m.material.metallicTexture);
-          m.material.environmentIntensity = isWalnutOrPolymer ? 0.48 : isShotgun ? 0.68 : isAk ? 0.54 : 0.48;
-          m.material.directIntensity = isWalnutOrPolymer ? 1.00 : 0.94;
-          m.material.specularIntensity = isWalnutOrPolymer ? 0.30 : isShotgun ? 0.55 : 0.38;
+          m.material.environmentIntensity = isWalnutOrPolymer
+            ? 0.50
+            : isDarkTactical
+              ? 0.95
+              : isShotgun
+                ? 0.72
+                : isAk
+                  ? 0.58
+                  : 0.58;
+          m.material.directIntensity = isWalnutOrPolymer ? 1.00 : isDarkTactical ? 1.18 : 1.02;
+          m.material.specularIntensity = isWalnutOrPolymer ? 0.30 : isDarkTactical ? 0.68 : isShotgun ? 0.55 : 0.44;
           // Never crush or overwrite an authored ORM metallicRoughnessTexture!
           if (!hasOrmMap && !isWalnutOrPolymer && !mLow.includes('chrome')) {
-            m.material.roughness = Math.max(0.42, Math.min(0.72, m.material.roughness ?? 0.52));
-            m.material.metallic = Math.max(0.18, Math.min(0.72, m.material.metallic ?? 0.48));
+            m.material.roughness = Math.max(0.32, Math.min(0.62, m.material.roughness ?? 0.46));
+            m.material.metallic = Math.max(0.24, Math.min(0.76, m.material.metallic ?? 0.54));
           }
           if (!m.material.albedoTexture && !mLow.includes('chrome') && this.gunmetalTex) {
             m.material.albedoTexture = this.gunmetalTex;
           }
-          if (!m.material.albedoTexture) {
+          if (isDarkTactical) {
+            // Prevent crushed pitch-black gunmetal silhouettes on P226 MK25 and MP7A2 in indoor rooms
+            const c = m.material.albedoColor;
+            const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+            if (lum < 0.36) {
+              m.material.albedoColor = new Color3(
+                Math.max(0.34, c.r * 1.45),
+                Math.max(0.37, c.g * 1.48),
+                Math.max(0.42, c.b * 1.54),
+              );
+            }
+          } else if (!m.material.albedoTexture) {
             const c = m.material.albedoColor;
             const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
             if (lum < 0.22) {
@@ -365,8 +385,13 @@ export class FirstPersonViewmodel {
     // Align ADS Y strictly to the optic's optical centerline above opticRailSocket (< 1px parallax!)
     const opticOpticalY = this.opticRailSocket.position.y + (optic.adsYOffset - 0.036);
     const opticXOffset = this.opticRailSocket.position.x;
-    // Keep crisp R6S/COD eye-relief distance so the rear receiver never crowds the bottom frame in ADS
-    const extraReliefZ = loadout.weaponId === 'm4_cqb' && optic.id === 'holo' ? -0.006 : 0.0;
+    // Sidearms are held at arm's length (~0.41m) instead of cheek-welded at 0.27m so the rear slide never crowds the screen!
+    const extraReliefZ =
+      spec.weaponClass === 'sidearm'
+        ? -0.145
+        : loadout.weaponId === 'm4_cqb' && optic.id === 'holo'
+          ? -0.006
+          : 0.0;
     this.adsPos.set(-opticXOffset, -opticOpticalY, -0.27 + optic.eyeReliefOffsetZ + extraReliefZ);
 
     // Mount swappable barrel attachment onto muzzle_socket
@@ -715,58 +740,66 @@ export class FirstPersonViewmodel {
     const hh = optic.housingHeight * 0.5;
 
     if (optic.id === 'iron') {
+      const rearZ = 0.022;
+      const rearPostH = Math.max(0.011, centerY * 0.95);
       const leftPost = MeshBuilder.CreateBox(
         'vm_iron_rear_l',
-        { width: 0.0032, height: 0.0115, depth: 0.008 },
+        { width: 0.0040, height: rearPostH, depth: 0.0085 },
         this.scene,
       );
-      leftPost.position.set(-0.0068, centerY * 0.76, 0.018);
+      leftPost.position.set(-0.0080, centerY - rearPostH * 0.36, rearZ);
       leftPost.material = steelMat;
       addPart(leftPost, this.opticRailSocket);
 
       const rightPost = MeshBuilder.CreateBox(
         'vm_iron_rear_r',
-        { width: 0.0032, height: 0.0115, depth: 0.008 },
+        { width: 0.0040, height: rearPostH, depth: 0.0085 },
         this.scene,
       );
-      rightPost.position.set(0.0068, centerY * 0.76, 0.018);
+      rightPost.position.set(0.0080, centerY - rearPostH * 0.36, rearZ);
       rightPost.material = steelMat;
       addPart(rightPost, this.opticRailSocket);
 
-      // Crisp Sig Sauer / R6S 3-dot tritium night sights: dual green rear dots + bright front tritium blade
+      // High-visibility Sig Sauer / R6S 3-dot tritium night sights: crisp luminous neon-green rear dots flanking an open notch
       const rearTritMat = new StandardMaterial('vm_tritium_rear_mat', this.scene);
-      rearTritMat.emissiveColor = new Color3(0.45, 1.0, 0.52);
+      rearTritMat.emissiveColor = new Color3(0.32, 1.0, 0.52);
+      rearTritMat.diffuseColor = Color3.Black();
+      rearTritMat.specularColor = Color3.Black();
       rearTritMat.disableLighting = true;
       for (const side of [-1, 1]) {
         const rearDot = MeshBuilder.CreateSphere(
           side < 0 ? 'vm_iron_dot_l' : 'vm_iron_dot_r',
-          { diameter: 0.0022, segments: 6 },
+          { diameter: 0.0036, segments: 8 },
           this.scene,
         );
-        rearDot.position.set(side * 0.0068, centerY * 0.96, 0.0222);
+        rearDot.position.set(side * 0.0080, centerY, rearZ + 0.0044);
         rearDot.material = rearTritMat;
         addPart(rearDot, this.opticRailSocket);
       }
 
       const localMuzzleZ = this.muzzleSocket.position.z - this.opticRailSocket.position.z;
       const frontZ = Math.max(-0.22, Math.min(-0.075, localMuzzleZ + 0.018));
+      const frontPostH = Math.max(0.011, centerY * 0.95);
       const frontPost = MeshBuilder.CreateBox(
         'vm_iron_front_post',
-        { width: 0.0030, height: 0.0105, depth: 0.0046 },
+        { width: 0.0036, height: frontPostH, depth: 0.0050 },
         this.scene,
       );
-      frontPost.position.set(0, centerY * 0.72, frontZ);
+      frontPost.position.set(0, centerY - frontPostH * 0.36, frontZ);
       frontPost.material = steelMat;
       addPart(frontPost, this.opticRailSocket);
 
+      // High-contrast luminous neon-orange/red front tritium bead centered dead-on optical axis (0, centerY)
       const frontTip = MeshBuilder.CreateSphere(
         'vm_iron_front_tip',
-        { diameter: 0.0028, segments: 6 },
+        { diameter: 0.0042, segments: 8 },
         this.scene,
       );
-      frontTip.position.set(0, centerY * 0.98, frontZ + 0.0022);
+      frontTip.position.set(0, centerY, frontZ + 0.0026);
       const glow = new StandardMaterial('vm_tritium_mat', this.scene);
-      glow.emissiveColor = Color3.FromHexString(optic.reticleColor).scale(1.15);
+      glow.emissiveColor = new Color3(1.0, 0.36, 0.14);
+      glow.diffuseColor = Color3.Black();
+      glow.specularColor = Color3.Black();
       glow.disableLighting = true;
       frontTip.material = glow;
       addPart(frontTip, this.opticRailSocket);
@@ -1291,7 +1324,13 @@ export class FirstPersonViewmodel {
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, 256, 256);
 
-    ctx.fillStyle = 'rgba(32, 78, 108, 0.07)';
+    // Subtle multi-coated anti-reflective cyan optic glass tint + diagonal lens glint
+    const glassGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    glassGrad.addColorStop(0.0, 'rgba(64, 158, 210, 0.16)');
+    glassGrad.addColorStop(0.45, 'rgba(28, 76, 112, 0.08)');
+    glassGrad.addColorStop(0.55, 'rgba(128, 210, 245, 0.14)');
+    glassGrad.addColorStop(1.0, 'rgba(24, 62, 92, 0.10)');
+    ctx.fillStyle = glassGrad;
     ctx.fillRect(0, 0, 256, 256);
 
     const cx = 128;

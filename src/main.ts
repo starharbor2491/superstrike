@@ -39,7 +39,13 @@ import { buildMapById } from './maps/mapRegistry';
 import type { MapId, TacticalMapWorld } from './maps/mapTypes';
 import { TacticalNavMeshManager, type NavMeshTelemetry } from './ai/navMeshManager';
 import { TacticalBotManager, type BotManagerTelemetry } from './ai/botManager';
-import { RangeHud, type FriendlyIffMarker, type SettingsTabId } from './ui/rangeHud';
+import {
+  RangeHud,
+  type FriendlyIffMarker,
+  type MinimapHudData,
+  type ObjectiveHudMarker,
+  type SettingsTabId,
+} from './ui/rangeHud';
 import { ExplosivesSystem, type BlastableTarget, type ExplosivesHudState } from './destruction/explosives';
 import { flushRagdollThinInstances, prewarmRagdollResources } from './destruction/ragdoll';
 import {
@@ -113,6 +119,7 @@ export interface DestructionStateSnapshot {
     intactStuds: number;
     openness: number;
     walkableBreach: boolean;
+    position?: [number, number, number];
   }>;
   barricades: Array<{
     id: string;
@@ -2144,10 +2151,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
   };
   let wasPointerLocked = false;
+  let suppressAutoPauseUntilMs = 0;
   fps.onPointerLockChanged = (locked) => {
     if (
       wasPointerLocked &&
       !locked &&
+      performance.now() >= suppressAutoPauseUntilMs &&
       hud &&
       !hud.isAnyModalOpen() &&
       !isModalMatchPhase() &&
@@ -2480,6 +2489,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       };
     }
 
+    suppressAutoPauseUntilMs = performance.now() + 1200;
+    hud.setPauseMenuOpen(false);
     mapTransitionInFlight = true;
     try {
       killcam.stopPlayback();
@@ -2572,6 +2583,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       };
     } finally {
       if (seq === mapLoadSeq) {
+        suppressAutoPauseUntilMs = performance.now() + 700;
         mapTransitionInFlight = false;
         hud.setMapTransitionOverlay(false);
       }
@@ -2934,14 +2946,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   };
 
   const getDestructionState = (): DestructionStateSnapshot => ({
-    softWalls: range.killhouse.softWalls.map((w) => ({
-      id: w.id,
-      reinforced: w.isWallReinforced(),
-      intactDrywallRatio: w.getIntactDrywallRatio(),
-      intactStuds: w.getIntactStudCount(),
-      openness: w.getOpenness(),
-      walkableBreach: w.hasWalkableBreach(),
-    })),
+    softWalls: range.killhouse.softWalls.map((w) => {
+      const p = w.localToWorld(0, 0, 0);
+      return {
+        id: w.id,
+        reinforced: w.isWallReinforced(),
+        intactDrywallRatio: w.getIntactDrywallRatio(),
+        intactStuds: w.getIntactStudCount(),
+        openness: w.getOpenness(),
+        walkableBreach: w.hasWalkableBreach(),
+        position: [Number(p.x.toFixed(2)), Number(p.y.toFixed(2)), Number(p.z.toFixed(2))],
+      };
+    }),
     barricades: range.killhouse.barricades.map((b) => ({
       id: b.id,
       intactSegments: b.getIntactSegmentCount(),
@@ -3079,10 +3095,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   };
 
   const dismissMainMenuForApi = (): void => {
+    suppressAutoPauseUntilMs = performance.now() + 500;
     if (hud.isMainMenuOpen()) {
       hud.setMainMenuOpen(false);
       fps.syncCameraNow();
     }
+    hud.setPauseMenuOpen(false);
   };
 
   window.__SUPERSTRIKE__ = {
@@ -3542,6 +3560,25 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const scratchIffProj = new Vector3();
   const unitIffViewport = new Viewport(0, 0, 1, 1);
   const friendlyIffMarkers: FriendlyIffMarker[] = [];
+  const objectiveHudMarkers: ObjectiveHudMarker[] = [];
+  let cachedMinimapRoomsMapId: MapId | null = null;
+  let cachedMinimapRooms: MinimapHudData['rooms'] = [];
+  const minimapAlliesScratch: MinimapHudData['allies'] = [];
+  const minimapEnemiesScratch: MinimapHudData['enemies'] = [];
+  const minimapSitesScratch: MinimapHudData['sites'] = [];
+  const minimapDataScratch: MinimapHudData = {
+    playerX: 0,
+    playerZ: 0,
+    playerYawRad: 0,
+    playerFloor: '1F',
+    rooms: cachedMinimapRooms,
+    allies: minimapAlliesScratch,
+    enemies: minimapEnemiesScratch,
+    sites: minimapSitesScratch,
+    defuser: null,
+    localTeam: 'attacker',
+    mode: 'sandbox',
+  };
 
   // Fixed-timestep simulation accumulator (60 Hz) + CPU simulation timer
   const FIXED_DT = 1 / 60;
@@ -3825,16 +3862,17 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         : null;
 
       const matchSnap = roundManager.getSnapshot(curFpsState.footPosition);
+      const intelSnap = intel.getHudSnapshot();
+      const killcamSnap = killcam.getSnapshot();
       friendlyIffMarkers.length = 0;
-      if (
-        matchSnap.mode !== 'sandbox' &&
-        intel.getMode() === 'fps' &&
-        !hud.isAnyModalOpen() &&
-        !killcam.getSnapshot().active
-      ) {
+      objectiveHudMarkers.length = 0;
+      const liveFpsHudReady =
+        intel.getMode() === 'fps' && !hud.isAnyModalOpen() && !killcamSnap.active;
+      const transform = fps.camera.getTransformationMatrix();
+      const camPos = fps.camera.position;
+
+      if (matchSnap.mode !== 'sandbox' && liveFpsHudReady) {
         const localTeam = matchSnap.localPlayerTeam;
-        const transform = fps.camera.getTransformationMatrix();
-        const camPos = fps.camera.position;
         const bots = botManager.getAllBots();
         for (let i = 0; i < bots.length; i++) {
           const b = bots[i];
@@ -3872,6 +3910,229 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         }
       }
 
+      // Project 3D Objective Waypoints ([A], [B], [DEF], or compound [OBJ] approach)
+      const pushObjectiveWaypoint = (
+        id: string,
+        badge: string,
+        label: string,
+        kind: ObjectiveHudMarker['kind'],
+        wx: number,
+        wy: number,
+        wz: number,
+        floorLabel: string,
+      ): void => {
+        scratchIffWorld.set(wx, wy, wz);
+        const dist = Vector3.Distance(camPos, scratchIffWorld);
+        Vector3.ProjectToRef(
+          scratchIffWorld,
+          Matrix.IdentityReadOnly,
+          transform,
+          unitIffViewport,
+          scratchIffProj,
+        );
+        const behind = scratchIffProj.z < 0 || scratchIffProj.z > 1;
+        let sx = scratchIffProj.x;
+        let sy = scratchIffProj.y;
+        const onScreen =
+          !behind && sx >= 0.06 && sx <= 0.94 && sy >= 0.14 && sy <= 0.84;
+        let offscreenAngleDeg: number | undefined;
+        if (!onScreen) {
+          let dx = sx - 0.5;
+          let dy = sy - 0.5;
+          if (behind) {
+            dx = -dx;
+            dy = -dy;
+            if (Math.hypot(dx, dy) < 0.001) dy = 1;
+          }
+          const len = Math.max(0.0001, Math.hypot(dx, dy));
+          const ux = dx / len;
+          const uy = dy / len;
+          const maxRx = 0.43;
+          const maxRy = 0.34;
+          const tScale = Math.min(
+            Math.abs(ux) > 1e-4 ? maxRx / Math.abs(ux) : 10,
+            Math.abs(uy) > 1e-4 ? maxRy / Math.abs(uy) : 10,
+          );
+          sx = Math.max(0.06, Math.min(0.94, 0.5 + ux * tScale));
+          sy = Math.max(0.14, Math.min(0.84, 0.5 + uy * tScale));
+          offscreenAngleDeg = (Math.atan2(uy, ux) * 180) / Math.PI + 90;
+        }
+        const dyWorld = wy - curFpsState.eyePosition.y;
+        const floorDelta: ObjectiveHudMarker['floorDelta'] =
+          dyWorld > 2.1 ? 'above' : dyWorld < -2.1 ? 'below' : 'same';
+        objectiveHudMarkers.push({
+          id,
+          badge,
+          label,
+          kind,
+          screenX: Math.round(sx * 1000) / 1000,
+          screenY: Math.round(sy * 1000) / 1000,
+          onScreen,
+          offscreenAngleDeg,
+          distanceM: Math.round(dist),
+          floorDelta,
+          floorLabel,
+        });
+      };
+
+      if (liveFpsHudReady && matchSnap.mode === 'bomb_5v5') {
+        const sites = range.killhouse.bombSites;
+        if (matchSnap.phase === 'post_plant' && matchSnap.defuser.plantedPosition) {
+          const dp = matchSnap.defuser.plantedPosition;
+          const defRoom = range.acousticGraph.findRoomAt(dp);
+          pushObjectiveWaypoint(
+            'defuser',
+            'DEF',
+            'DEFUSER',
+            'defuser',
+            dp[0],
+            dp[1] + 1.15,
+            dp[2],
+            defRoom?.floor ?? '1F',
+          );
+        } else {
+          let shownSiteCount = 0;
+          for (let i = 0; i < sites.length; i++) {
+            const s = sites[i];
+            const visibleForTeam =
+              matchSnap.localPlayerTeam === 'defender' ||
+              s.discovered ||
+              intelSnap.discoveredSites.includes(s.id);
+            if (!visibleForTeam) continue;
+            shownSiteCount++;
+            pushObjectiveWaypoint(
+              `site_${s.id}`,
+              s.id,
+              s.callout,
+              'site',
+              s.center.x,
+              s.center.y + 1.45,
+              s.center.z,
+              s.floor ?? '1F',
+            );
+          }
+          // Before Attackers discover a bomb site, show a clean compound approach waypoint so players always know where to breach!
+          if (shownSiteCount === 0 && sites.length > 0 && matchSnap.localPlayerTeam === 'attacker') {
+            let cx = 0;
+            let cy = 0;
+            let cz = 0;
+            for (let i = 0; i < sites.length; i++) {
+              cx += sites[i].center.x;
+              cy += sites[i].center.y;
+              cz += sites[i].center.z;
+            }
+            const inv = 1 / sites.length;
+            pushObjectiveWaypoint(
+              'approach_obj',
+              'OBJ',
+              'BREACH COMPOUND',
+              'approach',
+              cx * inv,
+              cy * inv + 1.45,
+              cz * inv,
+              sites[0].floor ?? '1F',
+            );
+          }
+        }
+      } else if (
+        liveFpsHudReady &&
+        matchSnap.mode === 'training_grounds' &&
+        (curRoom?.floor === 'EXT' || !curRoom) &&
+        range.killhouse.bombSites.length > 0
+      ) {
+        const s0 = range.killhouse.bombSites[0];
+        pushObjectiveWaypoint(
+          'tg_approach',
+          'OBJ',
+          'COMPOUND',
+          'approach',
+          s0.center.x,
+          s0.center.y + 1.45,
+          s0.center.z,
+          s0.floor ?? '1F',
+        );
+      }
+
+      // Update zero-GC tactical minimap snapshot (shown on all tactical CQB maps & match modes)
+      let activeMinimap: MinimapHudData | undefined;
+      if (liveFpsHudReady && (matchSnap.mode !== 'sandbox' || range.mapId !== 'firing_range')) {
+        if (cachedMinimapRoomsMapId !== range.mapId) {
+          cachedMinimapRoomsMapId = range.mapId;
+          cachedMinimapRooms = range.acousticGraph.getAllRooms().map((r) => ({
+            name: r.calloutName,
+            floor: r.floor,
+            minX: r.min[0],
+            maxX: r.max[0],
+            minZ: r.min[2],
+            maxZ: r.max[2],
+          }));
+          minimapDataScratch.rooms = cachedMinimapRooms;
+        }
+        minimapDataScratch.playerX = curFpsState.footPosition.x;
+        minimapDataScratch.playerZ = curFpsState.footPosition.z;
+        minimapDataScratch.playerYawRad = curFpsState.yawRad;
+        minimapDataScratch.playerFloor = curRoom?.floor ?? '1F';
+        minimapDataScratch.localTeam = matchSnap.localPlayerTeam;
+        minimapDataScratch.mode = matchSnap.mode;
+
+        minimapAlliesScratch.length = 0;
+        minimapEnemiesScratch.length = 0;
+        const bots = botManager.getAllBots();
+        for (let i = 0; i < bots.length; i++) {
+          const b = bots[i];
+          if (!b.alive) continue;
+          const bRoom = range.acousticGraph.findRoomAt([b.footPos.x, b.footPos.y + 1.0, b.footPos.z]);
+          if (b.team === matchSnap.localPlayerTeam) {
+            minimapAlliesScratch.push({
+              x: b.footPos.x,
+              z: b.footPos.z,
+              floor: bRoom?.floor ?? '1F',
+            });
+          } else {
+            const scanned = intelSnap.pings.some(
+              (p) => p.kind === 'red_enemy_scan' && p.label.includes(b.callsign),
+            );
+            if (scanned) {
+              minimapEnemiesScratch.push({
+                x: b.footPos.x,
+                z: b.footPos.z,
+                floor: bRoom?.floor ?? '1F',
+                scanned: true,
+              });
+            }
+          }
+        }
+
+        minimapSitesScratch.length = 0;
+        if (matchSnap.mode === 'bomb_5v5') {
+          for (let i = 0; i < range.killhouse.bombSites.length; i++) {
+            const s = range.killhouse.bombSites[i];
+            minimapSitesScratch.push({
+              id: s.id,
+              x: s.center.x,
+              z: s.center.z,
+              floor: s.floor ?? '1F',
+              discovered:
+                matchSnap.localPlayerTeam === 'defender' ||
+                s.discovered ||
+                intelSnap.discoveredSites.includes(s.id),
+            });
+          }
+        }
+        if (matchSnap.phase === 'post_plant' && matchSnap.defuser.plantedPosition) {
+          const dp = matchSnap.defuser.plantedPosition;
+          const defRoom = range.acousticGraph.findRoomAt(dp);
+          minimapDataScratch.defuser = {
+            x: dp[0],
+            z: dp[2],
+            floor: defRoom?.floor ?? '1F',
+          };
+        } else {
+          minimapDataScratch.defuser = null;
+        }
+        activeMinimap = minimapDataScratch;
+      }
+
       hud.update(
         dtSec,
         curFpsState,
@@ -3881,14 +4142,16 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         {
           match: matchSnap,
           gadgets: gadgets.getHudSnapshot(),
-          intel: intel.getHudSnapshot(),
-          killcam: killcam.getSnapshot(),
+          intel: intelSnap,
+          killcam: killcamSnap,
           calloutName: curRoom?.calloutName ?? range.mapName,
           calloutFloor: curRoom?.floor ?? '1F',
           operatorSelection,
           reinforcePrompt,
           mapName: range.mapName,
           friendlyMarkers: friendlyIffMarkers,
+          objectiveMarkers: objectiveHudMarkers,
+          minimap: activeMinimap,
         },
       );
     } catch (err) {

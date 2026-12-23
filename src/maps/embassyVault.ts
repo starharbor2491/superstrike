@@ -735,8 +735,8 @@ export function buildEmbassyVaultMap(
   // Spawns, Bomb Site Pairs, Dummies & 20 Named Compass Callouts
   b.attackerSpawns.push(
     { id: 'ev_spawn_south', label: 'SOUTH FOUNTAIN', team: 'attacker', position: new Vector3(0.0, 0.02, 22.8), yawRad: -0.06 },
-    { id: 'ev_spawn_east', label: 'EAST SECURITY GATE', team: 'attacker', position: new Vector3(22.8, 0.02, 0.0), yawRad: Math.PI * 0.5 - 0.62 },
-    { id: 'ev_spawn_west', label: 'WEST PLAZA', team: 'attacker', position: new Vector3(-22.8, 0.02, 0.0), yawRad: -Math.PI * 0.5 + 0.62 },
+    { id: 'ev_spawn_east', label: 'EAST SECURITY GATE', team: 'attacker', position: new Vector3(22.8, 0.02, 0.0), yawRad: Math.PI * 0.5 + 0.48 },
+    { id: 'ev_spawn_west', label: 'WEST PLAZA', team: 'attacker', position: new Vector3(-22.8, 0.02, 0.0), yawRad: -Math.PI * 0.5 - 0.48 },
   );
   b.droneSpawns.push(
     { pos: new Vector3(-8.8, 0.14, 11.6), yawRad: 0 },

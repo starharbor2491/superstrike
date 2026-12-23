@@ -3604,3 +3604,311 @@ input[type='checkbox']:disabled {
   background: var(--accent-amber);
   flex-shrink: 0;
 }
+
+/* =========================================================================
+   SPRINT 2 & CRITIC P0/P1 POLISH — IFF, MINIMAP, WAYPOINTS, KILL FEED, VICTORY
+   ========================================================================= */
+
+/* P1-1: Orange/Amber Friendly IFF Markers when playing on Defenders */
+.iff-marker.def .iff-callsign {
+  color: #fed7aa;
+  border-left-color: #fb923c;
+}
+
+.iff-marker.def .iff-hp-track {
+  border-color: rgba(251, 146, 60, 0.45);
+}
+
+.iff-marker.def .iff-hp-fill {
+  background: #fb923c;
+}
+
+.iff-marker.def .iff-chevron {
+  background: #fb923c;
+  border-color: #ffedd5;
+  box-shadow: 0 0 6px rgba(251, 146, 60, 0.65);
+}
+
+/* P0-1: Prevent bottom-center gadget strip and bottom-right weapon box overlap at <= 1380px (720p/1280px) */
+@media (max-width: 1420px) {
+  .hud-gadgets {
+    gap: 8px;
+    padding: 4px 10px;
+  }
+  .hud-gadgets .gadget-pill {
+    padding: 3px 2px 4px;
+  }
+  .hud-gadgets .gadget-pill .gp-lbl {
+    font-size: 8.5px;
+    letter-spacing: 0.04em;
+  }
+  .hud-gadgets .gadget-pill .gp-key {
+    padding: 0 4px;
+    font-size: 9px;
+  }
+  .hud-weapon {
+    right: 14px;
+    min-width: 170px;
+    max-width: 245px;
+    padding: 6px 12px 6px 20px;
+  }
+  .hud-weapon .ammo-mag {
+    font-size: 40px;
+  }
+  .hud-weapon .ammo-res {
+    font-size: 17px;
+  }
+  .hud-weapon .weapon-name {
+    font-size: 13.5px;
+    letter-spacing: 0.10em;
+  }
+  .hud-weapon .weapon-meta {
+    font-size: 8.8px;
+    letter-spacing: 0.05em;
+  }
+}
+
+/* C5: 3D Projected Objective Waypoints ([A], [B], [DEF], [OBJ]) */
+.hud-objectives-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 11;
+}
+
+.obj-waypoint {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.96);
+}
+
+.obj-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #090a0c;
+  background: #f59e0b;
+  border: 1.5px solid #fef3c7;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.72);
+}
+
+.obj-waypoint.defuser .obj-badge {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #fecaca;
+  animation: obj-pulse 0.85s ease-in-out infinite;
+}
+
+.obj-waypoint.approach .obj-badge {
+  background: rgba(56, 189, 248, 0.92);
+  color: #06131c;
+  border-color: #e0f2fe;
+}
+
+@keyframes obj-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 8px rgba(239, 68, 68, 0.75); }
+  50% { transform: scale(1.1); box-shadow: 0 0 16px rgba(239, 68, 68, 0.98); }
+}
+
+.obj-dist {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+  padding: 1px 5px;
+  background: rgba(7, 10, 14, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  white-space: nowrap;
+}
+
+.obj-arrow {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 8px solid #fbbf24;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9));
+}
+
+.obj-waypoint.defuser .obj-arrow {
+  border-bottom-color: #f87171;
+}
+
+.obj-waypoint.approach .obj-arrow {
+  border-bottom-color: #38bdf8;
+}
+
+/* C5: Top-Left Tactical Floor Minimap */
+.hud-minimap-wrap {
+  position: fixed;
+  top: 70px;
+  left: 16px;
+  width: 146px;
+  height: 146px;
+  z-index: 15;
+  background: rgba(8, 11, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-top: 2px solid rgba(235, 168, 52, 0.75);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+  display: none;
+  pointer-events: none;
+}
+
+.hud-minimap-wrap.visible {
+  display: block;
+}
+
+#hud-minimap-canvas {
+  display: block;
+  width: 146px;
+  height: 146px;
+}
+
+.minimap-floor-badge {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  padding: 1px 5px;
+  background: rgba(9, 11, 15, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  color: #f8fafc;
+}
+
+.minimap-scale-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 5px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: rgba(243, 244, 246, 0.56);
+}
+
+/* G2: Kill Confirmation Banner & High-Contrast Killfeed */
+.hud-kill-banner {
+  position: fixed;
+  left: 50%;
+  top: 59%;
+  transform: translate(-50%, -50%) scale(0.94);
+  z-index: 16;
+  padding: 5px 16px;
+  background: linear-gradient(90deg, transparent, rgba(12, 14, 18, 0.90) 14%, rgba(12, 14, 18, 0.90) 86%, transparent);
+  border-bottom: 2px solid #f59e0b;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #ffffff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 110ms ease-out, transform 110ms ease-out;
+}
+
+.hud-kill-banner.visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.hud-kill-banner.headshot {
+  border-bottom-color: #ef4444;
+  color: #fef08a;
+}
+
+.killfeed-row {
+  background: rgba(8, 10, 14, 0.88);
+  border-right: 2px solid rgba(255, 255, 255, 0.24);
+  padding: 3px 10px;
+}
+
+.killfeed-row .kf-atk {
+  color: #5ce1ff;
+}
+
+.killfeed-row .kf-def {
+  color: #ff944d;
+}
+
+/* G2: Compact 2-Column 10-Player Match Victory Screen (fits cleanly at 1280x720) */
+.match-event-panel.victory-wide {
+  width: min(920px, 96vw);
+  padding: 18px 22px;
+}
+
+.me-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+  text-align: left;
+}
+
+.me-team-col {
+  background: rgba(9, 10, 12, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  padding: 8px 10px;
+}
+
+.me-team-col.atk {
+  border-top: 2px solid var(--accent-atk);
+}
+
+.me-team-col.def {
+  border-top: 2px solid var(--accent-def);
+}
+
+.me-team-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 5px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.me-team-col.atk .me-team-hdr {
+  color: var(--accent-atk);
+}
+
+.me-team-col.def .me-team-hdr {
+  color: var(--accent-def);
+}
+
+.me-team-col .scoreboard-table th,
+.me-team-col .scoreboard-table td {
+  padding: 4px 6px;
+  font-size: 10.5px;
+}
+
+/* G4: Crisp 1-line attachment stat delta line inside Operator Select */
+.op-attach-stats {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: rgba(247, 207, 115, 0.92);
+  padding-top: 3px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+

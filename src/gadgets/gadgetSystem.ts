@@ -1787,65 +1787,50 @@ function createAegisShieldTexture(scene: Scene): DynamicTexture {
   const tex = new DynamicTexture('tex_aegis_ballistic_plate', { width: 512, height: 512 }, scene, true);
   const ctx = tex.getContext();
 
-  // Layered dark gunmetal ballistic composite weave (operator-facing interior armor plate — zero mirrored text!)
+  // Layered dark ballistic aramid-steel composite weave (aspect-ratio-safe — zero stretched circles!)
   const grad = ctx.createLinearGradient(0, 0, 512, 512);
-  grad.addColorStop(0, '#2a323d');
-  grad.addColorStop(0.5, '#202730');
-  grad.addColorStop(1, '#181e26');
+  grad.addColorStop(0, '#323c49');
+  grad.addColorStop(0.5, '#252e38');
+  grad.addColorStop(1, '#1c232c');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Fine composite carbon cross-hatch pattern
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 512; i += 16) {
+  // Fine composite carbon diagonal micro-weave
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+  ctx.lineWidth = 1.5;
+  for (let i = -512; i < 1024; i += 14) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
+    ctx.lineTo(i + 512, 512);
+    ctx.moveTo(i + 512, 0);
     ctx.lineTo(i, 512);
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
     ctx.stroke();
   }
 
-  // Horizontal ballistic plate seam + recessed structural reinforcement ribs
-  ctx.strokeStyle = 'rgba(10, 13, 18, 0.78)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(18, 18, 476, 476);
-  ctx.beginPath();
-  ctx.moveTo(18, 256);
-  ctx.lineTo(494, 256);
-  ctx.stroke();
-
-  // Subtle metallic highlight along panel bevel
-  ctx.strokeStyle = 'rgba(155, 175, 200, 0.14)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(24, 24, 464, 464);
-
-  // Machined perimeter hex armor bolts
-  const boltCoords = [44, 140, 256, 372, 468];
-  for (const bx of boltCoords) {
-    for (const by of [44, 236, 276, 468]) {
-      ctx.fillStyle = '#0d1015';
-      ctx.beginPath();
-      ctx.arc(bx, by, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#5a687a';
-      ctx.beginPath();
-      ctx.arc(bx - 1, by - 1, 5, 0, Math.PI * 2);
-      ctx.fill();
-    }
+  // Subtle horizontal brushed ceramic-steel grain + perimeter bevel highlight
+  ctx.strokeStyle = 'rgba(180, 200, 224, 0.06)';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < 512; y += 6) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(512, y);
+    ctx.stroke();
   }
+  ctx.strokeStyle = 'rgba(12, 16, 22, 0.65)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 504, 504);
+  ctx.strokeStyle = 'rgba(170, 195, 220, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(12, 12, 488, 488);
 
-  // Subtle directional combat wear scratches (symmetric/organic, no reversed lettering)
-  ctx.strokeStyle = 'rgba(185, 200, 218, 0.14)';
+  // Subtle combat surface scuffs (organic, aspect-agnostic)
+  ctx.strokeStyle = 'rgba(190, 208, 226, 0.14)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(92, 128);
-  ctx.lineTo(154, 142);
-  ctx.moveTo(330, 340);
-  ctx.lineTo(410, 316);
-  ctx.moveTo(168, 370);
-  ctx.lineTo(246, 382);
+  ctx.moveTo(86, 124);
+  ctx.lineTo(162, 138);
+  ctx.moveTo(324, 344);
+  ctx.lineTo(418, 318);
   ctx.stroke();
 
   tex.update(false);
