@@ -343,6 +343,11 @@ export class WeaponController {
     this.viewmodel.rebuildWeapon(loadout);
   }
 
+  /** Rebuilds the viewmodel mesh for the current loadout without resetting ammo, recoil, or reload state. */
+  public refreshViewmodelMesh(): void {
+    this.viewmodel.rebuildWeapon(this.loadout);
+  }
+
   public getLoadout(): WeaponLoadout {
     return { ...this.loadout };
   }

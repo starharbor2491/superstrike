@@ -6,7 +6,7 @@ import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { Ray } from '@babylonjs/core/Culling/ray';
 
 import { createGameEngine } from './engine/renderer';
-import { initHavokPhysics } from './engine/physics';
+import { initHavokPhysics, preloadHavokWasm } from './engine/physics';
 import { createTacticalFrameGraph } from './engine/frameGraph';
 import { createTacticalLightingRig } from './engine/lighting';
 import { TacticalAssetRegistry, type AssetLoadTelemetry } from './engine/assetLoader';
@@ -397,12 +397,112 @@ export interface SuperstrikeDebugHandle {
   getPlayerSettings: () => PlayerSettings;
   setPlayerSettings: (patch: Partial<PlayerSettings>) => PlayerSettings;
   resetPlayerSettings: () => PlayerSettings;
+  waitForAllAssets: () => Promise<void>;
 }
 
 declare global {
   interface Window {
     __SUPERSTRIKE__?: SuperstrikeDebugHandle;
   }
+}
+
+const CORE_BOOT_ASSETS: string[] = [
+  'weapons/m4_cqb.glb',
+  'weapons/ak_tac.glb',
+  'viewmodel/fp_gloves.glb',
+  'operators/op_attacker_base.glb',
+  'operators/op_defender_base.glb',
+  'operators/tactical_anims.glb',
+  'props/prop_extinguisher.glb',
+  'props/prop_extinguisher_fractured.glb',
+  'props/prop_office_chair.glb',
+  'props/prop_office_chair_fractured.glb',
+  'props/prop_monitor.glb',
+  'props/prop_monitor_fractured.glb',
+  'props/prop_crate.glb',
+  'props/prop_crate_fractured.glb',
+  'props/prop_cctv.glb',
+  'props/prop_cctv_fractured.glb',
+  'props/prop_jersey_barrier.glb',
+  'props/prop_ceiling_light.glb',
+  'props/prop_ceiling_light_fractured.glb',
+];
+
+const BACKGROUND_ASSETS: string[] = [
+  'weapons/scar_h.glb',
+  'weapons/mp7_sd.glb',
+  'weapons/vector_45.glb',
+  'weapons/mp5_k.glb',
+  'weapons/hk417_dmr.glb',
+  'weapons/m870_breach.glb',
+  'weapons/sasg_auto.glb',
+  'weapons/p226_tac.glb',
+  'weapons/smg11_sec.glb',
+  'weapons/super_shorty.glb',
+  'props/prop_pine_tree.glb',
+  'props/prop_pine_tree_snow.glb',
+  'props/prop_hedge_bush.glb',
+  'props/prop_swat_bearcat.glb',
+  'props/prop_embassy_fountain.glb',
+  'props/prop_tactical_sofa.glb',
+];
+
+function getRequiredAssetsForMap(
+  mapId: MapId,
+  extraWeaponIds: WeaponId[] = [],
+): string[] {
+  const list = [...CORE_BOOT_ASSETS];
+  for (const wid of extraWeaponIds) {
+    list.push(`weapons/${wid}.glb`);
+  }
+  if (mapId === 'suburban_compound') {
+    list.push(
+      'props/prop_swat_bearcat.glb',
+      'props/prop_tactical_sofa.glb',
+      'props/prop_hedge_bush.glb',
+      'props/prop_pine_tree.glb',
+    );
+  } else if (mapId === 'embassy_vault') {
+    list.push(
+      'props/prop_embassy_fountain.glb',
+      'props/prop_tactical_sofa.glb',
+      'props/prop_hedge_bush.glb',
+      'props/prop_pine_tree.glb',
+    );
+  } else if (mapId === 'mountain_chalet') {
+    list.push(
+      'props/prop_pine_tree_snow.glb',
+      'props/prop_pine_tree.glb',
+      'props/prop_tactical_sofa.glb',
+      'props/prop_hedge_bush.glb',
+    );
+  }
+  return list;
+}
+
+function setBootSplashProgress(pct: number, stage: string): void {
+  const fill = document.getElementById('boot-splash-bar-fill');
+  const pctEl = document.getElementById('boot-splash-pct');
+  const stageEl = document.getElementById('boot-splash-stage');
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  if (fill) fill.style.width = `${clamped}%`;
+  if (pctEl) pctEl.textContent = `${clamped}%`;
+  if (stageEl) stageEl.textContent = stage;
+}
+
+let bootSplashHideTimer: number | null = null;
+function dismissBootSplash(): void {
+  const splash = document.getElementById('boot-splash');
+  if (!splash) return;
+  setBootSplashProgress(100, 'READY');
+  splash.classList.add('hidden');
+  if (bootSplashHideTimer !== null) {
+    window.clearTimeout(bootSplashHideTimer);
+  }
+  bootSplashHideTimer = window.setTimeout(() => {
+    splash.style.display = 'none';
+    bootSplashHideTimer = null;
+  }, 240);
 }
 
 async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
@@ -414,16 +514,45 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   }
 
   let settings: PlayerSettings = loadPlayerSettings();
-  const engineCtx = await createGameEngine(
-    initialCanvas,
-    {
-      maxEffectiveDpr: 1.25,
-      renderScale: settings.renderScale,
-      dynamicResolution: settings.dynamicResolution,
-    },
-    forceWebGL,
-  );
+  let bootCompleted = false;
+  let webGpuLostDuringBoot = false;
+  let webGpuLostReason = '';
+  let webGlRecoveryTriggered = false;
+  const triggerWebGl2RecoveryOnce = (): void => {
+    if (webGlRecoveryTriggered) return;
+    webGlRecoveryTriggered = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('backend') === 'webgpu') return;
+    try {
+      sessionStorage.setItem('superstrike_force_webgl2', '1');
+    } catch {
+      // Ignore storage quota/privacy mode failures
+    }
+    window.location.reload();
+  };
+
+  setBootSplashProgress(10, 'INITIALIZING GRAPHICS & PHYSICS...');
+  const [engineCtx] = await Promise.all([
+    createGameEngine(
+      initialCanvas,
+      {
+        maxEffectiveDpr: 1.25,
+        renderScale: settings.renderScale,
+        dynamicResolution: settings.dynamicResolution,
+      },
+      forceWebGL,
+    ),
+    preloadHavokWasm(),
+  ]);
   const { engine, canvas } = engineCtx;
+  engineCtx.onWebGpuDeviceLost = (reason: string) => {
+    if (!bootCompleted) {
+      webGpuLostDuringBoot = true;
+      webGpuLostReason = reason;
+      return;
+    }
+    triggerWebGl2RecoveryOnce();
+  };
   (window as unknown as { __SUPERSTRIKE_ACTIVE_ENGINE_CTX__?: typeof engineCtx }).__SUPERSTRIKE_ACTIVE_ENGINE_CTX__ =
     engineCtx;
 
@@ -437,53 +566,40 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const skyColor = new Color4(0.30, 0.39, 0.50, 1.0);
   scene.clearColor = skyColor;
 
+  setBootSplashProgress(24, 'STARTING HAVOK PHYSICS...');
   await initHavokPhysics(scene);
 
   // Self-hosted procedural PBR IBL environment cubemap (zero external CDN .env requests)
   const iblTex = createProceduralTacticalIbl(scene, 0.46);
 
-  // Preload all Blender-edited, Meshopt+WebP compressed Sketchfab GLBs from public/assets/
+  // Preload core tactical GLBs in parallel with AudioEngineV2 initialization; defer secondary weapons & map-specific props
   const assets = new TacticalAssetRegistry(scene);
-  const preloadList = [
-    ...WEAPON_IDS.map((wid) => `weapons/${wid}.glb`),
-    'viewmodel/fp_gloves.glb',
-    'operators/op_attacker_base.glb',
-    'operators/op_defender_base.glb',
-    'operators/tactical_anims.glb',
-    'props/prop_extinguisher.glb',
-    'props/prop_extinguisher_fractured.glb',
-    'props/prop_office_chair.glb',
-    'props/prop_office_chair_fractured.glb',
-    'props/prop_monitor.glb',
-    'props/prop_monitor_fractured.glb',
-    'props/prop_crate.glb',
-    'props/prop_crate_fractured.glb',
-    'props/prop_cctv.glb',
-    'props/prop_cctv_fractured.glb',
-    'props/prop_jersey_barrier.glb',
-    'props/prop_ceiling_light.glb',
-    'props/prop_ceiling_light_fractured.glb',
-    'props/prop_pine_tree.glb',
-    'props/prop_pine_tree_snow.glb',
-    'props/prop_hedge_bush.glb',
-    'props/prop_swat_bearcat.glb',
-    'props/prop_embassy_fountain.glb',
-    'props/prop_tactical_sofa.glb',
-  ];
-  await assets.preload(preloadList);
+  const portalAudio = new PortalSpatialAudioEngine();
+  portalAudio.setVolumes(settings.masterVolume, settings.sfxVolume);
+  setBootSplashProgress(28, `STREAMING TACTICAL ASSETS (0/${CORE_BOOT_ASSETS.length})...`);
+  await Promise.all([
+    assets.preload(CORE_BOOT_ASSETS, {
+      concurrency: 6,
+      onProgress: (loaded, total) => {
+        const pct = 28 + (loaded / Math.max(1, total)) * 36;
+        setBootSplashProgress(pct, `STREAMING TACTICAL ASSETS (${loaded}/${total})...`);
+      },
+    }),
+    portalAudio.initAudioEngineV2(),
+  ]);
+  setBootSplashProgress(66, 'PREPARING OPERATOR RIGS...');
   await TacticalOperatorRig.initSharedAnimationLibrary(scene, assets);
 
   const audio = new TacticalAudio();
   audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
+  setBootSplashProgress(72, 'ASSEMBLING ARENA & LIGHTING...');
   // Active Tactical Map World (starts on Firing Range for backward-compatible M1-M4 boot; hot-swappable to all 3 CQB maps!)
   let range: TacticalMapWorld = buildMapById(scene, 'firing_range', assets, 0);
   let navMesh = new TacticalNavMeshManager();
 
-  // Babylon.js 9 AudioEngineV2 + Room-Portal Spatial Audio Engine
-  const portalAudio = new PortalSpatialAudioEngine(range.acousticGraph);
-  portalAudio.setVolumes(settings.masterVolume, settings.sfxVolume);
-  await portalAudio.initAudioEngineV2();
+  // Bind Firing Range acoustic graph onto already-initialized Babylon.js 9 AudioEngineV2
+  portalAudio.setGraph(range.acousticGraph);
 
   // Havok PhysicsCharacterController FPS rig + depth-cleared viewmodel camera
   const fps = new FpsController(scene, canvas, range.spawnFootPos, settings);
@@ -941,6 +1057,28 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     slotAmmo.secondary = null;
   };
 
+  let mapLoadSeq = 0;
+  let mapTransitionInFlight = false;
+  let backgroundAssetPromise: Promise<void> | null = null;
+  let firingRangeNavMeshPromise: Promise<boolean> | null = null;
+
+  const ensureWeaponAssetLoaded = (weaponId: WeaponId): void => {
+    const rel = `weapons/${weaponId}.glb`;
+    if (assets.hasContainer(rel)) return;
+    void assets.loadContainer(rel).then((container) => {
+      if (!container) return;
+      const activeId = killcamActiveViewmodelWeaponId ?? weapon.getLoadout().weaponId;
+      if (activeId !== weaponId) return;
+      if (killcamActiveViewmodelWeaponId === weaponId) {
+        viewmodel.rebuildWeapon(resolveKillcamLoadout(weaponId));
+      } else {
+        weapon.refreshViewmodelMesh();
+      }
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+    });
+  };
+
   const switchWeaponSlot = (targetSlot: 'primary' | 'secondary'): void => {
     // Re-pressing the already-active slot is a strict no-op (prevents reload-cancel / ammo-refill / recoil-reset exploits!)
     if (operatorSelection.activeSlot === targetSlot) return;
@@ -963,6 +1101,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         ? { ammoInMag: saved.ammoInMag, reserveAmmo: saved.reserveAmmo }
         : undefined;
     weapon.equipLoadout(nextLoadout, preserved, true);
+    ensureWeaponAssetLoaded(nextLoadout.weaponId);
     hud?.syncLoadout(nextLoadout);
     fg.refreshObjectLists();
   };
@@ -1023,6 +1162,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
     }
     weapon.equipLoadout(nextSel.primaryLoadout);
+    ensureWeaponAssetLoaded(nextSel.primaryLoadout.weaponId);
     hud?.syncLoadout(nextSel.primaryLoadout);
     hud?.syncOperatorSelection(nextSel);
     lightingRig.enforceClusteredMaterialCompatibility();
@@ -1139,6 +1279,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     if (currentEquipped === weaponId) return;
     killcamActiveViewmodelWeaponId = weaponId;
     viewmodel.rebuildWeapon(resolveKillcamLoadout(weaponId));
+    ensureWeaponAssetLoaded(weaponId);
     visualListsDirty = true;
   };
   const restoreLiveViewmodelWeapon = (): void => {
@@ -1148,6 +1289,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     killcamActiveViewmodelWeaponId = null;
     if (needsRebuild) {
       viewmodel.rebuildWeapon(liveLoadout);
+      ensureWeaponAssetLoaded(liveLoadout.weaponId);
       visualListsDirty = true;
     }
   };
@@ -1894,23 +2036,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     return gadgets.tryShootGadget(mesh, isMelee);
   };
 
+  setBootSplashProgress(84, 'COMPILING SHADERS & MATERIALS...');
   prewarmRagdollResources(scene);
+  await gadgets.prewarmMaterialsAsync();
   await scene.whenReadyAsync(true);
 
-  // Pre-warm Havok physics, Babylon single & multi raycast caches, and simulation JIT paths on boot!
+  // Pre-warm Babylon single & multi raycast caches on boot (simulation warmup runs once below)
   const warmupRay = fps.getAimRay();
   const warmRayObj = new Ray(warmupRay.origin, warmupRay.direction, 80);
   const pickPred = (m: { isEnabled: () => boolean; isPickable: boolean; metadata?: { isViewmodel?: boolean } }) =>
     m.isEnabled() && m.isPickable && m.metadata?.isViewmodel !== true;
   scene.pickWithRay(warmRayObj, pickPred);
   scene.multiPickWithRay(warmRayObj, pickPred);
-  for (let i = 0; i < 8; i++) {
-    fps.fixedUpdate(1 / 60);
-    weapon.update(1 / 60);
-    casings.update(1 / 60);
-    range.update(1 / 60);
-    explosives.update(1 / 60, fps.getState().eyePosition);
-  }
 
   const telemetry = new PerformanceTelemetry(
     scene,
@@ -1946,6 +2083,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   hud = new RangeHud(hudRoot, uiRoot, initialLoadout, settings, {
     onRequestLock: () => {
+      if (hud.isAnyModalOpen() || isModalMatchPhase() || mapTransitionInFlight) return;
       audio.unlock();
       portalAudio.unlock();
       fps.requestPointerLock();
@@ -1957,6 +2095,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         operatorSelection.secondaryLoadout = { ...nextLoadout };
       }
       weapon.equipLoadout(nextLoadout);
+      ensureWeaponAssetLoaded(nextLoadout.weaponId);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
     },
@@ -2024,6 +2163,16 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         try {
           if (range.mapId !== mapId) {
             await loadMap(mapId, 0);
+          } else if (mode !== 'sandbox') {
+            await ensureActiveNavMeshReady();
+          }
+          const primaryWid = operatorSelection.primaryLoadout.weaponId;
+          const primaryRel = `weapons/${primaryWid}.glb`;
+          if (!assets.hasContainer(primaryRel)) {
+            await assets.loadContainer(primaryRel);
+            weapon.refreshViewmodelMesh();
+            lightingRig.enforceClusteredMaterialCompatibility();
+            fg.refreshObjectLists();
           }
           hud.closeAllOverlays();
           if (mode === 'sandbox') {
@@ -2176,10 +2325,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   };
   bindBlastHandler();
 
-  const buildNavMeshForActiveMap = async (): Promise<boolean> => {
-    navMesh.dispose();
-    navMesh = new TacticalNavMeshManager();
-    const ok = await navMesh.buildFromMeshes(range.navSourceMeshes, {
+  const buildNavMeshForActiveMap = async (expectedSeq: number): Promise<boolean> => {
+    const nextNav = new TacticalNavMeshManager();
+    const ok = await nextNav.buildFromMeshes(range.navSourceMeshes, {
       softWalls: range.killhouse.softWalls,
       barricades: range.killhouse.barricades,
       hatches: range.killhouse.ceilingHatches,
@@ -2188,8 +2336,27 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       tileSize: 32,
       maxObstacles: 64,
     });
+    if (expectedSeq !== mapLoadSeq) {
+      nextNav.dispose();
+      return false;
+    }
+    navMesh.dispose();
+    navMesh = nextNav;
     botManager.setWorldContext(range, navMesh);
     return ok;
+  };
+
+  const ensureActiveNavMeshReady = (): Promise<boolean> => {
+    if (navMesh.isReady()) return Promise.resolve(true);
+    if (!firingRangeNavMeshPromise) {
+      const seq = mapLoadSeq;
+      firingRangeNavMeshPromise = buildNavMeshForActiveMap(seq).finally(() => {
+        if (seq === mapLoadSeq) {
+          firingRangeNavMeshPromise = null;
+        }
+      });
+    }
+    return firingRangeNavMeshPromise;
   };
 
   const loadMap = async (
@@ -2202,80 +2369,123 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     calloutCount: number;
     cctvCount: number;
   }> => {
-    killcam.stopPlayback();
-    killcam.resetRecording();
-    restoreLiveViewmodelWeapon();
-    applyCameraFeedMode('fps');
+    const seq = ++mapLoadSeq;
+    const extraWeapons: WeaponId[] = [
+      operatorSelection.primaryLoadout.weaponId,
+      operatorSelection.secondaryLoadout.weaponId,
+    ];
+    if (!hud.isMainMenuOpen()) {
+      hud.setMapTransitionOverlay(true, mapId);
+    }
 
-    botManager.clearAllBots();
-    empLightTimers.clear();
-    weapon.clearAllBulletImpacts();
-    gadgets.clearAllDeployed();
-    explosives.resetForNewRound();
+    // Stream required map GLBs BEFORE pausing rendering or disposing the active world
+    await assets.preload(getRequiredAssetsForMap(mapId, extraWeapons), { concurrency: 6 });
+    if (seq !== mapLoadSeq) {
+      return {
+        mapId: range.mapId,
+        mapName: range.mapName,
+        navMeshReady: navMesh.isReady(),
+        calloutCount: range.acousticGraph.getAllRooms().length,
+        cctvCount: range.mapCameras.length,
+      };
+    }
 
-    range.dispose();
-    range = buildMapById(scene, mapId, assets, sitePairIndex);
+    mapTransitionInFlight = true;
+    try {
+      killcam.stopPlayback();
+      killcam.resetRecording();
+      restoreLiveViewmodelWeapon();
+      applyCameraFeedMode('fps');
 
-    scene.clearColor = range.skyColor.clone();
-    lightingRig.rebuildForMap(range.lightSpecs, {
-      sunDirection: range.sunDirection,
-      sunColor: range.sunColor,
-      sunIntensity: range.sunIntensity,
-      hemiIntensity: range.hemiIntensity,
-      shadowCasters: range.shadowCasters,
-    });
-    range.bindShootableLights(lightingRig);
-    telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
+      botManager.clearAllBots();
+      empLightTimers.clear();
+      weapon.clearAllBulletImpacts();
+      gadgets.clearAllDeployed();
+      explosives.resetForNewRound();
 
-    portalAudio.setGraph(range.acousticGraph);
-    refreshCombinedBlastTargets();
-    const nextDestructionWorld = {
-      softWalls: range.killhouse.softWalls,
-      verticalFloors: range.killhouse.verticalFloors,
-      ceilingHatches: range.killhouse.ceilingHatches,
-      barricades: range.killhouse.barricades,
-      glassPanes: range.killhouse.glassPanes,
-      clutterProps: range.killhouse.clutterProps,
-      shootableLights: range.killhouse.shootableLights,
-      ragdolls: range.ragdolls,
-      blastTargets: combinedBlastTargets,
-    };
-    explosives.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
-    gadgets.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
-    weapon.setTargetHitHandler(compositeHitHandler);
-    netSync.setMapWorld(range);
-    bindBlastHandler();
+      range.dispose();
+      range = buildMapById(scene, mapId, assets, sitePairIndex);
 
-    range.killhouse.onVaultZonesChanged = () => {
+      scene.clearColor = range.skyColor.clone();
+      fg.setClearColor(range.skyColor);
+      lightingRig.rebuildForMap(range.lightSpecs, {
+        sunDirection: range.sunDirection,
+        sunColor: range.sunColor,
+        sunIntensity: range.sunIntensity,
+        hemiIntensity: range.hemiIntensity,
+        shadowCasters: range.shadowCasters,
+      });
+      range.bindShootableLights(lightingRig);
+      telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
+
+      portalAudio.setGraph(range.acousticGraph);
+      refreshCombinedBlastTargets();
+      const nextDestructionWorld = {
+        softWalls: range.killhouse.softWalls,
+        verticalFloors: range.killhouse.verticalFloors,
+        ceilingHatches: range.killhouse.ceilingHatches,
+        barricades: range.killhouse.barricades,
+        glassPanes: range.killhouse.glassPanes,
+        clutterProps: range.killhouse.clutterProps,
+        shootableLights: range.killhouse.shootableLights,
+        ragdolls: range.ragdolls,
+        blastTargets: combinedBlastTargets,
+      };
+      explosives.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
+      gadgets.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
+      weapon.setTargetHitHandler(compositeHitHandler);
+      netSync.setMapWorld(range);
+      bindBlastHandler();
+
+      // Synchronously rebind botManager BEFORE any await so disposed map refs can never be touched
+      botManager.setWorldContext(range, navMesh);
+
+      range.killhouse.onVaultZonesChanged = () => {
+        fps.setVaultZones(range.getActiveVaultZones());
+      };
       fps.setVaultZones(range.getActiveVaultZones());
-    };
-    fps.setVaultZones(range.getActiveVaultZones());
-    fps.setRappelZones(range.rappelZones);
-    fps.teleportFoot(range.spawnFootPos, range.spawnYawRad, 0);
+      fps.setRappelZones(range.rappelZones);
+      fps.teleportFoot(range.spawnFootPos, range.spawnYawRad, 0);
 
-    rebuildDummyIdentities();
-    intel.setBombSites(range.killhouse.bombSites);
-    intel.registerMapCameras(range.mapCameras);
-    const dSpawn = range.droneSpawns[0];
-    if (dSpawn) intel.deployDroneAt(dSpawn.pos, dSpawn.yawRad);
-    roundManager.setBombSites(range.killhouse.bombSites);
+      rebuildDummyIdentities();
+      intel.setBombSites(range.killhouse.bombSites);
+      intel.registerMapCameras(range.mapCameras);
+      const dSpawn = range.droneSpawns[0];
+      if (dSpawn) intel.deployDroneAt(dSpawn.pos, dSpawn.yawRad);
+      roundManager.setBombSites(range.killhouse.bombSites);
 
-    hud.syncMapSelection(mapId, range.activeSitePairIndex);
-    lightingRig.enforceClusteredMaterialCompatibility();
-    fg.refreshObjectLists();
+      hud.syncMapSelection(mapId, range.activeSitePairIndex);
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
 
-    const navMeshReady = await buildNavMeshForActiveMap();
-    await scene.whenReadyAsync(true);
-    resetSimClockPending = true;
-    telemetry.resetSimStats();
+      const navMeshReady = await buildNavMeshForActiveMap(seq);
+      if (seq !== mapLoadSeq) {
+        return {
+          mapId: range.mapId,
+          mapName: range.mapName,
+          navMeshReady: navMesh.isReady(),
+          calloutCount: range.acousticGraph.getAllRooms().length,
+          cctvCount: range.mapCameras.length,
+        };
+      }
+      await scene.whenReadyAsync(true);
+      fps.syncCameraNow();
+      resetSimClockPending = true;
+      telemetry.resetSimStats();
 
-    return {
-      mapId: range.mapId,
-      mapName: range.mapName,
-      navMeshReady,
-      calloutCount: range.acousticGraph.getAllRooms().length,
-      cctvCount: range.mapCameras.length,
-    };
+      return {
+        mapId: range.mapId,
+        mapName: range.mapName,
+        navMeshReady,
+        calloutCount: range.acousticGraph.getAllRooms().length,
+        cctvCount: range.mapCameras.length,
+      };
+    } finally {
+      if (seq === mapLoadSeq) {
+        mapTransitionInFlight = false;
+        hud.setMapTransitionOverlay(false);
+      }
+    }
   };
 
   const getMapInfo = () => ({
@@ -2376,8 +2586,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     };
   };
 
-  // Bake Firing Range initial NavMesh cleanly at boot (non-blocking fast TileCache)
-  await buildNavMeshForActiveMap();
+  // Initial Firing Range NavMesh is baked asynchronously right after Main Menu renders & boot splash dismisses
 
   const tagExplosiveWeapon = (kind: string): void => {
     if (kind === 'frag') lastExplosiveWeaponName = 'FRAG GRENADE';
@@ -2570,7 +2779,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   });
 
   canvas.addEventListener('click', () => {
-    if (!hud.isAnyModalOpen()) {
+    if (!hud.isAnyModalOpen() && !isModalMatchPhase() && !mapTransitionInFlight) {
       audio.unlock();
       portalAudio.unlock();
       fps.requestPointerLock();
@@ -2834,6 +3043,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     setLoadout: (l) => {
       dismissMainMenuForApi();
       weapon.equipLoadout(l);
+      ensureWeaponAssetLoaded(l.weaponId);
       hud.syncLoadout(l);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
@@ -3227,6 +3437,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         },
       }),
     resetPlayerSettings: () => applyPlayerSettings(cloneDefaultSettings()),
+    waitForAllAssets: () => {
+      if (!backgroundAssetPromise) {
+        backgroundAssetPromise = assets.preload(BACKGROUND_ASSETS, { concurrency: 6 });
+      }
+      return backgroundAssetPromise;
+    },
   };
 
   // Pre-allocated scratch vectors for 60Hz hot loop (zero GC!)
@@ -3342,26 +3558,42 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   });
 
   // Pre-warm full fixed simulation JIT path & initial FrameGraph shader pass before starting live telemetry
-  for (let w = 0; w < 10; w++) {
+  setBootSplashProgress(94, 'WARMING SIMULATION...');
+  for (let w = 0; w < 4; w++) {
     stepFixedSimulation(FIXED_DT);
   }
   scene.render();
   accumulator = 0;
   telemetry.resetSimStats();
 
+  if (webGpuLostDuringBoot) {
+    throw new Error(webGpuLostReason || 'WebGPU context lost during boot');
+  }
+
   let menuCameraActive = false;
   let menuDriftSec = 0;
+  let consecutiveRenderErrors = 0;
+  let loggedSimError = false;
+  let loggedRenderError = false;
+  let loggedHudError = false;
 
   engine.runRenderLoop(() => {
-    // MacBook Air thermal & multi-tab discipline: skip GPU scene rendering when tab is hidden/paused
-    if (document.hidden || renderPaused) {
+    // MacBook Air thermal & multi-tab discipline: skip GPU scene rendering when tab is hidden/paused or swapping maps
+    if (document.hidden || renderPaused || mapTransitionInFlight) {
       return;
     }
     if (resetSimClockPending) {
       resetSimClockPending = false;
       // Warm up both alternating AI ticks (perception + Recast repath) & Havok broadphase before live telemetry starts
-      stepFixedSimulation(FIXED_DT);
-      stepFixedSimulation(FIXED_DT);
+      try {
+        stepFixedSimulation(FIXED_DT);
+        stepFixedSimulation(FIXED_DT);
+      } catch (err) {
+        if (!loggedSimError) {
+          loggedSimError = true;
+          console.error('[SUPERSTRIKE] Warmup simulation step failed:', err);
+        }
+      }
       accumulator = 0;
       telemetry.tick();
       telemetry.resetSimStats();
@@ -3372,34 +3604,42 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     renderFrameTick += 1;
 
     const simStart = performance.now();
-    const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
-    let maxSteps = frameMs > 22 ? 1 : 2;
-    if (
-      botManager.getAllBots().length > 0 &&
-      (navMeshSyncPending || navMesh.hasPendingDestructibleSync())
-    ) {
-      navMeshSyncPending = false;
-      navMesh.syncDestructiblesIncremental();
-      maxSteps = performance.now() - simStart >= 1.0 ? 0 : 1;
-    }
-    let steps = 0;
-    while (accumulator >= FIXED_DT && steps < maxSteps) {
-      const stepStart = performance.now();
-      stepFixedSimulation(FIXED_DT);
-      accumulator -= FIXED_DT;
-      steps += 1;
-      const now = performance.now();
-      const elapsed = now - simStart;
-      const stepMs = now - stepStart;
-      const budgetElapsed = heavyCombat ? 1.2 : 2.2;
-      const budgetProjected = heavyCombat ? 2.6 : 4.2;
-      // Predictive spiral-of-death guard: never stack a 2nd step onto a heavy breach/combat step (<12ms p99 lock)
+    try {
+      const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
+      let maxSteps = frameMs > 22 ? 1 : 2;
       if (
-        accumulator >= FIXED_DT &&
-        (stepMs >= 1.5 || elapsed >= budgetElapsed || elapsed + stepMs >= budgetProjected)
+        botManager.getAllBots().length > 0 &&
+        (navMeshSyncPending || navMesh.hasPendingDestructibleSync())
       ) {
-        accumulator = Math.min(accumulator, FIXED_DT * 2);
-        break;
+        navMeshSyncPending = false;
+        navMesh.syncDestructiblesIncremental();
+        maxSteps = performance.now() - simStart >= 1.0 ? 0 : 1;
+      }
+      let steps = 0;
+      while (accumulator >= FIXED_DT && steps < maxSteps) {
+        const stepStart = performance.now();
+        stepFixedSimulation(FIXED_DT);
+        accumulator -= FIXED_DT;
+        steps += 1;
+        const now = performance.now();
+        const elapsed = now - simStart;
+        const stepMs = now - stepStart;
+        const budgetElapsed = heavyCombat ? 1.2 : 2.2;
+        const budgetProjected = heavyCombat ? 2.6 : 4.2;
+        // Predictive spiral-of-death guard: never stack a 2nd step onto a heavy breach/combat step (<12ms p99 lock)
+        if (
+          accumulator >= FIXED_DT &&
+          (stepMs >= 1.5 || elapsed >= budgetElapsed || elapsed + stepMs >= budgetProjected)
+        ) {
+          accumulator = Math.min(accumulator, FIXED_DT * 2);
+          break;
+        }
+      }
+    } catch (err) {
+      accumulator = 0;
+      if (!loggedSimError) {
+        loggedSimError = true;
+        console.error('[SUPERSTRIKE] Fixed simulation error:', err);
       }
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);
@@ -3431,117 +3671,161 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
 
     // Sync spatial audio listener & conservative bot rig occlusion culling ONCE per rendered frame
-    const activeCam = intel.getMode() === 'fps' ? fps.camera : intel.intelCamera;
-    const camFwd = activeCam.getForwardRay().direction;
-    if (botManager.getAllBots().length > 0 || netSync.session.isConnected()) {
-      botManager.updateCameraVisibility(activeCam.position, camFwd);
-      botManager.flushThinInstanceBatches(netSync.getExtraThinWeaponTransforms());
-    }
-    weapon.flushThinInstances();
-    casings.flushThinInstances();
-    range.killhouse.debris.flushThinInstances();
-    range.flushThinInstances?.();
-    flushRagdollThinInstances(scene);
-    portalAudio.updateListener(activeCam.position, camFwd);
+    try {
+      const activeCam = intel.getMode() === 'fps' ? fps.camera : intel.intelCamera;
+      const camFwd = activeCam.getForwardRay().direction;
+      if (botManager.getAllBots().length > 0 || netSync.session.isConnected()) {
+        botManager.updateCameraVisibility(activeCam.position, camFwd);
+        botManager.flushThinInstanceBatches(netSync.getExtraThinWeaponTransforms());
+      }
+      weapon.flushThinInstances();
+      casings.flushThinInstances();
+      range.killhouse.debris.flushThinInstances();
+      range.flushThinInstances?.();
+      flushRagdollThinInstances(scene);
+      portalAudio.updateListener(activeCam.position, camFwd);
 
-    if (visualListsDirty) {
-      visualListsDirty = false;
-      lightingRig.enforceClusteredMaterialCompatibility();
-      fg.refreshObjectLists();
-    }
+      if (visualListsDirty) {
+        visualListsDirty = false;
+        lightingRig.enforceClusteredMaterialCompatibility();
+        fg.refreshObjectLists();
+      }
 
-    scene.render();
-
-    hudTelemetryAccum += frameMs;
-    const snap = hudTelemetryAccum >= 220 ? telemetry.getSnapshot() : undefined;
-    if (snap) hudTelemetryAccum = 0;
-
-    const curFpsState = fps.getState();
-    const curRoom = range.acousticGraph.findRoomAt([
-      curFpsState.eyePosition.x,
-      curFpsState.eyePosition.y,
-      curFpsState.eyePosition.z,
-    ]);
-    fps.getAimRayToRef(scratchAimOrigin, scratchAimDir);
-    const reinfTarget =
-      intel.getMode() === 'fps'
-        ? findReinforceTarget(curFpsState.footPosition, scratchAimOrigin, scratchAimDir)
-        : null;
-    const reinfKey = formatKeyCodeLabel(settings.keybinds.interact);
-    const reinforcePrompt = reinfTarget
-      ? reinfTarget.kind === 'wall'
-        ? `[${reinfKey}] REINFORCE WALL`
-        : `[${reinfKey}] REINFORCE HATCH`
-      : null;
-
-    const matchSnap = roundManager.getSnapshot(curFpsState.footPosition);
-    friendlyIffMarkers.length = 0;
-    if (
-      matchSnap.mode !== 'sandbox' &&
-      intel.getMode() === 'fps' &&
-      !hud.isAnyModalOpen() &&
-      !killcam.getSnapshot().active
-    ) {
-      const localTeam = matchSnap.localPlayerTeam;
-      const transform = fps.camera.getTransformationMatrix();
-      const camPos = fps.camera.position;
-      const bots = botManager.getAllBots();
-      for (let i = 0; i < bots.length; i++) {
-        const b = bots[i];
-        if (!b.alive || b.team !== localTeam) continue;
-        const rawDist = Vector3.Distance(camPos, b.footPos);
-        const tagHeight = 1.84 + Math.min(0.14, rawDist * 0.008);
-        scratchIffWorld.set(b.footPos.x, b.footPos.y + tagHeight, b.footPos.z);
-        const dist = Vector3.Distance(camPos, scratchIffWorld);
-        if (dist < 0.75 || dist > 45) continue;
-        Vector3.ProjectToRef(
-          scratchIffWorld,
-          Matrix.IdentityReadOnly,
-          transform,
-          unitIffViewport,
-          scratchIffProj,
-        );
-        if (
-          scratchIffProj.z >= 0 &&
-          scratchIffProj.z <= 1 &&
-          scratchIffProj.x >= 0.04 &&
-          scratchIffProj.x <= 0.96 &&
-          scratchIffProj.y >= 0.08 &&
-          scratchIffProj.y <= 0.90
-        ) {
-          friendlyIffMarkers.push({
-            id: b.slotId,
-            callsign: b.callsign,
-            hp: Math.round(b.hp),
-            maxHp: Math.round(b.maxHp),
-            distanceM: Math.round(dist),
-            screenX: Math.round(scratchIffProj.x * 1000) / 1000,
-            screenY: Math.round(scratchIffProj.y * 1000) / 1000,
-          });
-        }
+      scene.render();
+      consecutiveRenderErrors = 0;
+    } catch (err) {
+      consecutiveRenderErrors += 1;
+      if (!loggedRenderError) {
+        loggedRenderError = true;
+        console.error('[SUPERSTRIKE] Render error:', err);
+      }
+      if (engineCtx.backend === 'webgpu' && consecutiveRenderErrors >= 3) {
+        triggerWebGl2RecoveryOnce();
+        return;
       }
     }
 
-    hud.update(
-      dtSec,
-      curFpsState,
-      weapon.getHudSnapshot(),
-      snap,
-      explosives.getHudState(),
-      {
-        match: matchSnap,
-        gadgets: gadgets.getHudSnapshot(),
-        intel: intel.getHudSnapshot(),
-        killcam: killcam.getSnapshot(),
-        calloutName: curRoom?.calloutName ?? range.mapName,
-        calloutFloor: curRoom?.floor ?? '1F',
-        operatorSelection,
-        reinforcePrompt,
-        mapName: range.mapName,
-        friendlyMarkers: friendlyIffMarkers,
-      },
-    );
+    try {
+      hudTelemetryAccum += frameMs;
+      const snap = hudTelemetryAccum >= 220 ? telemetry.getSnapshot() : undefined;
+      if (snap) hudTelemetryAccum = 0;
+
+      const curFpsState = fps.getState();
+      const curRoom = range.acousticGraph.findRoomAt([
+        curFpsState.eyePosition.x,
+        curFpsState.eyePosition.y,
+        curFpsState.eyePosition.z,
+      ]);
+      fps.getAimRayToRef(scratchAimOrigin, scratchAimDir);
+      const reinfTarget =
+        intel.getMode() === 'fps'
+          ? findReinforceTarget(curFpsState.footPosition, scratchAimOrigin, scratchAimDir)
+          : null;
+      const reinfKey = formatKeyCodeLabel(settings.keybinds.interact);
+      const reinforcePrompt = reinfTarget
+        ? reinfTarget.kind === 'wall'
+          ? `[${reinfKey}] REINFORCE WALL`
+          : `[${reinfKey}] REINFORCE HATCH`
+        : null;
+
+      const matchSnap = roundManager.getSnapshot(curFpsState.footPosition);
+      friendlyIffMarkers.length = 0;
+      if (
+        matchSnap.mode !== 'sandbox' &&
+        intel.getMode() === 'fps' &&
+        !hud.isAnyModalOpen() &&
+        !killcam.getSnapshot().active
+      ) {
+        const localTeam = matchSnap.localPlayerTeam;
+        const transform = fps.camera.getTransformationMatrix();
+        const camPos = fps.camera.position;
+        const bots = botManager.getAllBots();
+        for (let i = 0; i < bots.length; i++) {
+          const b = bots[i];
+          if (!b.alive || b.team !== localTeam) continue;
+          const rawDist = Vector3.Distance(camPos, b.footPos);
+          const tagHeight = 1.84 + Math.min(0.14, rawDist * 0.008);
+          scratchIffWorld.set(b.footPos.x, b.footPos.y + tagHeight, b.footPos.z);
+          const dist = Vector3.Distance(camPos, scratchIffWorld);
+          if (dist < 0.75 || dist > 45) continue;
+          Vector3.ProjectToRef(
+            scratchIffWorld,
+            Matrix.IdentityReadOnly,
+            transform,
+            unitIffViewport,
+            scratchIffProj,
+          );
+          if (
+            scratchIffProj.z >= 0 &&
+            scratchIffProj.z <= 1 &&
+            scratchIffProj.x >= 0.04 &&
+            scratchIffProj.x <= 0.96 &&
+            scratchIffProj.y >= 0.08 &&
+            scratchIffProj.y <= 0.90
+          ) {
+            friendlyIffMarkers.push({
+              id: b.slotId,
+              callsign: b.callsign,
+              hp: Math.round(b.hp),
+              maxHp: Math.round(b.maxHp),
+              distanceM: Math.round(dist),
+              screenX: Math.round(scratchIffProj.x * 1000) / 1000,
+              screenY: Math.round(scratchIffProj.y * 1000) / 1000,
+            });
+          }
+        }
+      }
+
+      hud.update(
+        dtSec,
+        curFpsState,
+        weapon.getHudSnapshot(),
+        snap,
+        explosives.getHudState(),
+        {
+          match: matchSnap,
+          gadgets: gadgets.getHudSnapshot(),
+          intel: intel.getHudSnapshot(),
+          killcam: killcam.getSnapshot(),
+          calloutName: curRoom?.calloutName ?? range.mapName,
+          calloutFloor: curRoom?.floor ?? '1F',
+          operatorSelection,
+          reinforcePrompt,
+          mapName: range.mapName,
+          friendlyMarkers: friendlyIffMarkers,
+        },
+      );
+    } catch (err) {
+      if (!loggedHudError) {
+        loggedHudError = true;
+        console.error('[SUPERSTRIKE] HUD update error:', err);
+      }
+    }
   });
+
+  bootCompleted = true;
+  dismissBootSplash();
+
+  // Gently trickle non-core weapon/map GLBs one-by-one after Main Menu settles so clicks & map loads never stall
+  window.setTimeout(() => {
+    let idx = 0;
+    const stepNext = (): void => {
+      if (idx >= BACKGROUND_ASSETS.length) return;
+      if (document.hidden || mapTransitionInFlight || mainMenuLaunchInFlight) {
+        window.setTimeout(stepNext, 400);
+        return;
+      }
+      const rel = BACKGROUND_ASSETS[idx++];
+      if (assets.hasContainer(rel)) {
+        window.setTimeout(stepNext, 20);
+        return;
+      }
+      void assets.loadContainer(rel).finally(() => {
+        window.setTimeout(stepNext, 140);
+      });
+    };
+    stepNext();
+  }, 1500);
 }
 
 void (async () => {
@@ -3556,6 +3840,7 @@ void (async () => {
     const alreadyForcedWebGl =
       new URLSearchParams(window.location.search).get('backend') === 'webgl2';
     if (wasWebGpu && !alreadyForcedWebGl) {
+      setBootSplashProgress(18, 'SWITCHING TO WEBGL2 COMPATIBILITY MODE...');
       try {
         activeCtx?.dispose?.();
       } catch {

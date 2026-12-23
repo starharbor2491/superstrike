@@ -32,6 +32,7 @@ export interface TacticalFrameGraphHandle {
   active: boolean;
   setWorldCamera: (camera: Camera) => void;
   setViewmodelCamera: (camera: Camera | undefined) => void;
+  setClearColor: (color: Color4) => void;
   refreshObjectLists: () => void;
   rebuildAsync: () => Promise<void>;
   dispose: () => void;
@@ -60,25 +61,30 @@ export async function createTacticalFrameGraph(
 
   let currentWorldCamera: Camera = worldCamera;
   let currentViewmodelCamera: Camera | undefined = viewmodelCamera;
+  const currentClearColor = clearColor.clone();
+
+  const filterAlive = (meshes: AbstractMesh[]): AbstractMesh[] =>
+    meshes.filter((m) => !m.isDisposed());
 
   const worldList: FrameGraphObjectList = {
-    meshes: getWorldMeshes ? getWorldMeshes() : scene.meshes,
+    meshes: filterAlive(getWorldMeshes ? getWorldMeshes() : scene.meshes),
     particleSystems: getParticleSystems ? getParticleSystems() : scene.particleSystems,
   };
 
   const viewmodelList: FrameGraphObjectList = {
-    meshes: getViewmodelMeshes ? getViewmodelMeshes() : [],
+    meshes: filterAlive(getViewmodelMeshes ? getViewmodelMeshes() : []),
     particleSystems: [],
   };
 
   const shadowList: FrameGraphObjectList = {
-    meshes: getShadowCasters ? getShadowCasters() : [],
+    meshes: filterAlive(getShadowCasters ? getShadowCasters() : []),
     particleSystems: [],
   };
 
   interface BuiltGraphState {
     frameGraph: FrameGraph;
     shadowTask: FrameGraphShadowGeneratorTask | null;
+    clearWorldTask: FrameGraphClearTextureTask;
     renderWorldTask: FrameGraphObjectRendererTask;
     renderViewmodelTask: FrameGraphObjectRendererTask | null;
     clearViewmodelDepthTask: FrameGraphClearTextureTask | null;
@@ -132,7 +138,7 @@ export async function createTacticalFrameGraph(
     clearWorldTask.clearColor = true;
     clearWorldTask.clearDepth = true;
     clearWorldTask.clearStencil = true;
-    clearWorldTask.color = clearColor;
+    clearWorldTask.color = currentClearColor.clone();
     clearWorldTask.targetTexture = colorTexture;
     clearWorldTask.depthTexture = depthTexture;
     fg.addTask(clearWorldTask);
@@ -155,10 +161,12 @@ export async function createTacticalFrameGraph(
     let clearViewmodelDepthTask: FrameGraphClearTextureTask | null = null;
 
     if (viewmodelCamera) {
+      // Clear both depth AND stencil on DEPTH24_STENCIL8 so WebGPU Metal/Dawn uses hardware loadOp: 'clear'
+      // instead of falling back to partial-aspect WebGPUClearQuad shader drawing.
       clearViewmodelDepthTask = new FrameGraphClearTextureTask('clearViewmodelDepth', fg);
       clearViewmodelDepthTask.clearColor = false;
       clearViewmodelDepthTask.clearDepth = true;
-      clearViewmodelDepthTask.clearStencil = false;
+      clearViewmodelDepthTask.clearStencil = true;
       clearViewmodelDepthTask.targetTexture = renderWorldTask.outputTexture;
       clearViewmodelDepthTask.depthTexture = renderWorldTask.outputDepthTexture;
       fg.addTask(clearViewmodelDepthTask);
@@ -184,6 +192,7 @@ export async function createTacticalFrameGraph(
     return {
       frameGraph: fg,
       shadowTask,
+      clearWorldTask,
       renderWorldTask,
       renderViewmodelTask,
       clearViewmodelDepthTask,
@@ -235,13 +244,13 @@ export async function createTacticalFrameGraph(
   });
 
   const refreshObjectLists = () => {
-    worldList.meshes = getWorldMeshes ? getWorldMeshes() : scene.meshes;
+    worldList.meshes = filterAlive(getWorldMeshes ? getWorldMeshes() : scene.meshes);
     worldList.particleSystems = getParticleSystems ? getParticleSystems() : scene.particleSystems;
     if (getViewmodelMeshes) {
-      viewmodelList.meshes = currentViewmodelCamera ? getViewmodelMeshes() : [];
+      viewmodelList.meshes = currentViewmodelCamera ? filterAlive(getViewmodelMeshes()) : [];
     }
     if (getShadowCasters) {
-      shadowList.meshes = getShadowCasters();
+      shadowList.meshes = filterAlive(getShadowCasters());
     }
   };
 
@@ -281,11 +290,15 @@ export async function createTacticalFrameGraph(
       if (state.renderViewmodelTask) {
         if (camera) {
           state.renderViewmodelTask.camera = camera;
-          viewmodelList.meshes = getViewmodelMeshes ? getViewmodelMeshes() : [];
+          viewmodelList.meshes = filterAlive(getViewmodelMeshes ? getViewmodelMeshes() : []);
         } else {
           viewmodelList.meshes = [];
         }
       }
+    },
+    setClearColor: (color: Color4) => {
+      currentClearColor.copyFrom(color);
+      state.clearWorldTask.color.copyFrom(color);
     },
     refreshObjectLists,
     rebuildAsync,

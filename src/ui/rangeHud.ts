@@ -285,6 +285,9 @@ export class RangeHud {
   private matchEventPanelEl!: HTMLElement;
   private p2pBackdropEl!: HTMLElement;
   private p2pPanelEl!: HTMLElement;
+  private mapTransitionEl!: HTMLElement;
+  private mapTransitionTitleEl!: HTMLElement;
+  private mapTransitionSubEl!: HTMLElement;
 
   // Memoization keys for zero DOM churn
   private lastGadgetsMarkup = '';
@@ -656,6 +659,14 @@ export class RangeHud {
       <div class="modal-backdrop" id="ui-match-event-backdrop">
         <div class="match-event-panel" id="ui-match-event-panel"></div>
       </div>
+      <div class="map-transition-overlay" id="ui-map-transition" role="status" aria-live="polite">
+        <div class="mt-card">
+          <div class="mt-kicker">TACTICAL DEPLOYMENT</div>
+          <div class="mt-title" id="ui-mt-title">LOADING OPERATION</div>
+          <div class="mt-bar"><div class="mt-bar-fill"></div></div>
+          <div class="mt-sub" id="ui-mt-sub">LOADING TACTICAL GEOMETRY &amp; NAVMESH...</div>
+        </div>
+      </div>
     `;
 
     this.lockHintEl = document.getElementById('ui-lock-hint')!;
@@ -676,6 +687,9 @@ export class RangeHud {
     this.creditsPanelEl = document.getElementById('ui-credits-panel')!;
     this.matchEventBackdropEl = document.getElementById('ui-match-event-backdrop')!;
     this.matchEventPanelEl = document.getElementById('ui-match-event-panel')!;
+    this.mapTransitionEl = document.getElementById('ui-map-transition')!;
+    this.mapTransitionTitleEl = document.getElementById('ui-mt-title')!;
+    this.mapTransitionSubEl = document.getElementById('ui-mt-sub')!;
 
     this.lockHintEl.addEventListener('click', () => {
       if (!this.isAnyModalOpen()) {
@@ -740,7 +754,7 @@ export class RangeHud {
     const op = OPERATORS[sel.operatorId];
     const chipMarkup =
       `<span class="op-badge ${op.team}">${op.callsign}</span>` +
-      `<span class="op-role-meta">${op.armor}A/${op.speed}S · ${op.roleTitle.toUpperCase()}</span>`;
+      `<span class="op-role-meta">${op.armor}A/${op.speed}S</span>`;
     if (this.opChipRowEl && chipMarkup !== this.lastOpChipMarkup) {
       this.lastOpChipMarkup = chipMarkup;
       this.opChipRowEl.innerHTML = chipMarkup;
@@ -801,6 +815,15 @@ export class RangeHud {
     if (this.mainMenuOpen) {
       this.renderMainMenuContents();
     }
+  }
+
+  public setMapTransitionOverlay(visible: boolean, mapId?: MapId): void {
+    if (!this.mapTransitionEl) return;
+    if (visible && mapId) {
+      this.mapTransitionTitleEl.textContent = MAP_CATALOG[mapId].name;
+      this.mapTransitionSubEl.textContent = 'STREAMING ASSETS & GEOMETRY...';
+    }
+    this.mapTransitionEl.classList.toggle('open', visible);
   }
 
   public closeAllOverlays(): void {
@@ -894,6 +917,8 @@ export class RangeHud {
     if (open) {
       if (document.pointerLockElement) document.exitPointerLock();
       this.renderOperatorSelectContents();
+    } else if (this.mainMenuOpen) {
+      this.renderMainMenuContents();
     }
     this.syncHudModalVisibility();
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
@@ -1853,6 +1878,7 @@ export class RangeHud {
 
     const isP2pClient = Boolean(this.p2pSnap?.connected && !this.p2pSnap.isHost);
     const waitingForHost = Boolean(isMatchLock && isP2pClient && this.latestMatchSnap?.waitingForHostReady);
+    const openedFromMainMenu = !isMatchLock && this.mainMenuOpen;
 
     const readyText = waitingForHost
       ? `LOCKED IN ${selOp.callsign} · WAITING FOR HOST`
@@ -1860,9 +1886,17 @@ export class RangeHud {
         ? `LOCK IN ${selOp.callsign}`
         : isMatchLock
           ? `LOCK IN ${selOp.callsign} &amp; START PREP`
-          : `DEPLOY AS ${selOp.callsign}`;
+          : openedFromMainMenu
+            ? `CONFIRM ${selOp.callsign}`
+            : `DEPLOY AS ${selOp.callsign}`;
 
-    const readySub = waitingForHost ? 'STANDBY' : isMatchLock ? 'CONFIRM ▸' : 'EQUIP ▸';
+    const readySub = waitingForHost
+      ? 'STANDBY'
+      : isMatchLock
+        ? 'CONFIRM ▸'
+        : openedFromMainMenu
+          ? 'BACK TO MENU ▸'
+          : 'EQUIP ▸';
     const selTeamCls = selOp.team === 'attacker' ? 'atk' : 'def';
 
     this.opSelectPanelEl.classList.toggle('team-atk', lockedTeam === 'attacker');
@@ -1974,6 +2008,9 @@ export class RangeHud {
           ...WEAPONS[this.selectedPrimaryId].defaultAttachments,
         };
         this.selectedSecondaryGadgetId = op.secondaryGadgetOptions[0];
+        if (!isMatchLock && this.mainMenuOpen) {
+          this.mainMenuSide = op.team;
+        }
         this.callbacks.onSelectOperator?.(
           this.selectedOperatorId,
           this.selectedPrimaryId,
@@ -2052,7 +2089,9 @@ export class RangeHud {
       if (isMatchLock) {
         this.callbacks.onConfirmOperatorReady?.();
       }
-      this.callbacks.onRequestLock();
+      if (!this.isAnyModalOpen()) {
+        this.callbacks.onRequestLock();
+      }
     });
   }
 

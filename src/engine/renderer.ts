@@ -12,6 +12,7 @@ import '@babylonjs/core/Engines/Extensions/engine.cubeTexture';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.alpha';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.alphaToCoverage';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.computeShader';
+import '@babylonjs/core/Engines/WebGPU/Extensions/engine.debugging';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.rawTexture';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.readTexture';
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.dynamicTexture';
@@ -44,6 +45,7 @@ export interface EngineContext {
   applyHardwareScaling: () => void;
   updateDynamicResolution: (frameMs: number) => void;
   getEffectiveDpr: () => number;
+  onWebGpuDeviceLost?: (reason: string) => void;
   dispose: () => void;
 }
 
@@ -95,11 +97,30 @@ export async function createGameEngine(
   let activeCanvas = canvas;
   let engine: AbstractEngine | null = null;
   let backend: GraphicsBackend = 'webgl2';
+  let contextLostObserverCleanup: (() => void) | null = null;
+  let contextRef: EngineContext | null = null;
 
-  const forceWebGL =
-    forceWebGLOverride ||
-    (typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('backend') === 'webgl2');
+  const backendParam =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('backend')
+      : null;
+  if (backendParam === 'webgpu' && typeof sessionStorage !== 'undefined') {
+    try {
+      sessionStorage.removeItem('superstrike_force_webgl2');
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  let sessionForceWebGL = false;
+  if (typeof sessionStorage !== 'undefined' && backendParam !== 'webgpu') {
+    try {
+      sessionForceWebGL = sessionStorage.getItem('superstrike_force_webgl2') === '1';
+    } catch {
+      sessionForceWebGL = false;
+    }
+  }
+
+  const forceWebGL = forceWebGLOverride || backendParam === 'webgl2' || sessionForceWebGL;
 
   if (!forceWebGL) {
     let attemptedWebGpu: WebGPUEngine | null = null;
@@ -125,6 +146,12 @@ export async function createGameEngine(
           { jsPath: glslangJsUrl, wasmPath: glslangWasmUrl },
           { jsPath: twgslJsUrl, wasmPath: twgslWasmUrl },
         );
+        const lostObs = webgpu.onContextLostObservable.add(() => {
+          contextRef?.onWebGpuDeviceLost?.('webgpu_context_lost');
+        });
+        contextLostObserverCleanup = () => {
+          if (lostObs) webgpu.onContextLostObservable.remove(lostObs);
+        };
         engine = webgpu;
         backend = 'webgpu';
       }
@@ -208,10 +235,12 @@ export async function createGameEngine(
 
   const dispose = () => {
     window.removeEventListener('resize', onResize);
+    contextLostObserverCleanup?.();
+    contextLostObserverCleanup = null;
     engine.dispose();
   };
 
-  return {
+  contextRef = {
     engine,
     backend,
     canvas: activeCanvas,
@@ -221,4 +250,5 @@ export async function createGameEngine(
     getEffectiveDpr,
     dispose,
   };
+  return contextRef;
 }

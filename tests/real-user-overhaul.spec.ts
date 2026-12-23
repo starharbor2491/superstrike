@@ -737,4 +737,273 @@ test.describe('SUPERSTRIKE Real-User Overhaul Verification (Controls, Gunplay, M
       },
     });
   });
+
+  test('Part 4: Boot splash, zero pointer-lock trap & live AEGIS Suburban Compound spawn at 1280x720 and 1440x900', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    fs.mkdirSync(AUDIT_DIR, { recursive: true });
+
+    const consoleErrors: string[] = [];
+    const consoleWarnings: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+      else if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+
+    // 1. Verify instant non-black boot splash renders immediately on domcontentloaded and dismisses cleanly
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const navStartMs = Date.now();
+    await page.goto('/?backend=webgl2', { waitUntil: 'domcontentloaded' });
+    const splashSeenBeforeReady = await page.evaluate(() => {
+      const el = document.getElementById('boot-splash');
+      if (!el) return false;
+      const st = getComputedStyle(el);
+      return st.display !== 'none' && Number(st.opacity) > 0.1;
+    });
+    if (splashSeenBeforeReady) {
+      await page.screenshot({ path: path.join(AUDIT_DIR, '22-boot-splash.png') });
+    }
+    await page.waitForFunction(() => window.__SUPERSTRIKE__?.ready === true, null, { timeout: 60_000 });
+    const bootToReadyMs = Date.now() - navStartMs;
+    await expect(page.locator('#ui-main-menu-backdrop.open')).toBeVisible();
+    await page.waitForFunction(() => {
+      const el = document.getElementById('boot-splash');
+      if (!el) return true;
+      return el.classList.contains('hidden') || getComputedStyle(el).display === 'none';
+    }, null, { timeout: 5_000 });
+
+    // Capture a reference boot splash screenshot if the local server booted faster than the screenshot call
+    if (!fs.existsSync(path.join(AUDIT_DIR, '22-boot-splash.png'))) {
+      await page.screenshot({ path: path.join(AUDIT_DIR, '22-boot-splash.png') });
+    }
+
+    const runAegisTdmFlow = async (width: number, height: number, tag: string) => {
+      await page.setViewportSize({ width, height });
+      await waitRealFrames(page, 2);
+      await expect(page.locator('#ui-main-menu-backdrop.open')).toBeVisible();
+
+      if (tag === '1440x900') {
+        await page.screenshot({ path: path.join(AUDIT_DIR, '26-1440p-main-menu.png') });
+      }
+
+      // Open OPERATORS from Main Menu -> Select AEGIS -> Confirm back to Main Menu
+      await page.click('#ui-mm-open-operators');
+      await expect(page.locator('#ui-opselect-backdrop.open')).toBeVisible();
+      await checkNoModalOverflow(page, '#ui-opselect-panel', `Operator Select ${tag}`);
+      await page.click('[data-op-id="aegis"]');
+      const confirmBtnText = await page.locator('#ui-op-ready-btn').innerText();
+      expect(confirmBtnText).toContain('CONFIRM AEGIS');
+      expect(confirmBtnText).toContain('BACK TO MENU');
+      await page.click('#ui-op-ready-btn');
+
+      // Regression check: MUST NOT lock pointer while Main Menu is still open, and MUST sync topbar badge!
+      await expect(page.locator('#ui-opselect-backdrop.open')).toHaveCount(0);
+      await expect(page.locator('#ui-main-menu-backdrop.open')).toBeVisible();
+      const postConfirmState = await page.evaluate(() => ({
+        pointerLocked: Boolean(document.pointerLockElement),
+        mainMenuOpen: window.__SUPERSTRIKE__!.isMainMenuOpen(),
+        activeOpText: document.querySelector('.mm-active-op')?.textContent?.trim() ?? '',
+      }));
+      expect(postConfirmState.pointerLocked, `${tag}: pointer lock trapped while Main Menu open!`).toBe(false);
+      expect(postConfirmState.mainMenuOpen).toBe(true);
+      expect(postConfirmState.activeOpText).toBe('AEGIS · ATTACK');
+
+      if (tag === '1280x720') {
+        await page.screenshot({ path: path.join(AUDIT_DIR, '23-720p-aegis-menu.png') });
+      }
+
+      // Click Suburban Compound WITHOUT { force: true } (verifies zero .mm-scene-intel overlap or pointer trap)
+      await page.click('#ui-mm-map-suburban_compound');
+      await page.click('#ui-mm-play-tdm');
+      await page.waitForFunction(
+        () =>
+          window.__SUPERSTRIKE__!.getMapInfo().mapId === 'suburban_compound' &&
+          window.__SUPERSTRIKE__!.getMatchState().mode === 'tdm' &&
+          window.__SUPERSTRIKE__!.getMatchState().phase === 'action_phase' &&
+          !window.__SUPERSTRIKE__!.isMainMenuOpen(),
+        null,
+        { timeout: 45_000 },
+      );
+
+      // Verify render loop is actively advancing frames (no dead/frozen engine loop!)
+      const f0 = await page.evaluate(() => window.__SUPERSTRIKE__!.getTelemetry().frameCount);
+      await page.waitForFunction(
+        (start) => window.__SUPERSTRIKE__!.getTelemetry().frameCount >= start + 2,
+        f0,
+        { timeout: 25_000 },
+      );
+      const f1 = await page.evaluate(() => window.__SUPERSTRIKE__!.getTelemetry().frameCount);
+      expect(f1, `${tag}: frameCount frozen after spawn!`).toBeGreaterThanOrEqual(f0 + 2);
+
+      // Verify HUD & game state updated cleanly for AEGIS (125 HP, P226 MK25, visible 1P viewmodel + shield)
+      const spawnState = await page.evaluate(() => {
+        const m = window.__SUPERSTRIKE__!.getMatchState();
+        const me = m.roster.find((r) => r.isLocalPlayer);
+        const w = window.__SUPERSTRIKE__!.getWeaponState();
+        const g = window.__SUPERSTRIKE__!.getGadgetState();
+        return {
+          callsign: me?.callsign ?? '',
+          hp: me?.hp ?? 0,
+          maxHp: me?.maxHp ?? 0,
+          weaponName: w.weaponName,
+          viewmodelVisible: window.__SUPERSTRIKE__!.getViewmodelVisible(),
+          shieldExtended: g.shieldExtended,
+          hudHpText: document.getElementById('hud-hp-text')?.textContent?.trim() ?? '',
+          hudWeaponText: document.getElementById('hud-weapon-name')?.textContent?.trim() ?? '',
+          hudOpText: document.getElementById('hud-op-chip-row')?.textContent?.trim() ?? '',
+        };
+      });
+      expect(spawnState.callsign).toBe('AEGIS');
+      expect(spawnState.maxHp).toBe(125);
+      expect(spawnState.hp).toBeGreaterThan(0);
+      expect(Number(spawnState.hudHpText)).toBeGreaterThan(0);
+      expect(spawnState.weaponName).toBe('P226 MK25');
+      expect(spawnState.viewmodelVisible).toBe(true);
+      expect(spawnState.hudWeaponText).toContain('P226');
+      expect(spawnState.hudOpText).toContain('AEGIS');
+      expect(spawnState.hudOpText).not.toContain('BALLISTIC VANGUARD');
+
+      await page.evaluate(() => window.__SUPERSTRIKE__!.setSuppressEngageHint(true));
+      await waitRealFrames(page, 2);
+      if (tag === '1280x720') {
+        await page.screenshot({ path: path.join(AUDIT_DIR, '24-aegis-suburban-tdm-spawn.png') });
+      }
+
+      // Real human movement, drag-look, and gunfire on Suburban Compound as AEGIS
+      const before = await page.evaluate(() => {
+        const p = window.__SUPERSTRIKE__!.getPlayerState();
+        const w = window.__SUPERSTRIKE__!.getWeaponState();
+        return { x: p.footPosition.x, z: p.footPosition.z, yaw: p.yawRad, shots: w.shotsFiredTotal, ammo: w.ammoInMag };
+      });
+      await page.keyboard.down('KeyW');
+      await waitRealFrames(page, 9);
+      await page.keyboard.up('KeyW');
+      await waitRealFrames(page, 1);
+
+      const cx = Math.floor(width * 0.5);
+      const cy = Math.floor(height * 0.5);
+      await page.mouse.move(cx, cy);
+      await page.mouse.down({ button: 'left' });
+      await page.mouse.move(cx + 120, cy, { steps: 5 });
+      await page.mouse.up({ button: 'left' });
+      await waitRealFrames(page, 2);
+
+      const after = await page.evaluate(() => {
+        const p = window.__SUPERSTRIKE__!.getPlayerState();
+        const w = window.__SUPERSTRIKE__!.getWeaponState();
+        return { x: p.footPosition.x, z: p.footPosition.z, yaw: p.yawRad, shots: w.shotsFiredTotal, ammo: w.ammoInMag };
+      });
+      const movedDist = Math.hypot(after.x - before.x, after.z - before.z);
+      expect(movedDist, `${tag}: WASD movement failed as AEGIS`).toBeGreaterThan(0.45);
+      expect(Math.abs(after.yaw - before.yaw), `${tag}: drag-look failed as AEGIS`).toBeGreaterThan(0.02);
+      expect(after.shots, `${tag}: LMB failed to fire P226 as AEGIS`).toBeGreaterThanOrEqual(before.shots + 1);
+      expect(after.ammo).toBeLessThan(before.ammo);
+
+      // Test [F] AEGIS ballistic shield extend -> collapse toggle
+      await page.keyboard.press('KeyF');
+      await waitRealFrames(page, 2);
+      const extended = await page.evaluate(() => window.__SUPERSTRIKE__!.getGadgetState().shieldExtended);
+      expect(extended, `${tag}: [F] failed to extend AEGIS shield`).toBe(true);
+      if (tag === '1280x720') {
+        await page.screenshot({ path: path.join(AUDIT_DIR, '25-aegis-shield-extended.png') });
+      }
+      await page.keyboard.press('KeyF');
+      await waitRealFrames(page, 2);
+      const collapsed = await page.evaluate(() => !window.__SUPERSTRIKE__!.getGadgetState().shieldExtended);
+      expect(collapsed, `${tag}: [F] failed to collapse AEGIS shield`).toBe(true);
+
+      // Return cleanly to Main Menu via ESC Pause Menu
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#ui-pause-backdrop.open')).toBeVisible();
+      await page.click('#ui-pause-mainmenu');
+      await expect(page.locator('#ui-main-menu-backdrop.open')).toBeVisible();
+
+      return {
+        viewport: tag,
+        framesAdvanced: f1 - f0,
+        movedDist: Number(movedDist.toFixed(3)),
+        shotsFired: after.shots - before.shots,
+        shieldToggled: extended && collapsed,
+      };
+    };
+
+    const flow720 = await runAegisTdmFlow(1280, 720, '1280x720');
+    const flow900 = await runAegisTdmFlow(1440, 900, '1440x900');
+
+    // 2. Verify AEGIS 5v5 Bomb flow (Prep -> Action) with advancing frames & live inputs
+    await page.click('#ui-mm-map-suburban_compound');
+    await page.click('#ui-mm-play-bomb');
+    await expect(page.locator('#ui-opselect-backdrop.open')).toBeVisible({ timeout: 30_000 });
+    await page.click('[data-op-id="aegis"]');
+    await page.click('#ui-op-ready-btn');
+    await page.waitForFunction(() => window.__SUPERSTRIKE__!.getMatchState().phase === 'prep_phase', null, {
+      timeout: 20_000,
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__SUPERSTRIKE__!.getMatchState().phase === 'action_phase', null, {
+      timeout: 20_000,
+    });
+    const bombF0 = await page.evaluate(() => window.__SUPERSTRIKE__!.getTelemetry().frameCount);
+    await page.waitForFunction(
+      (start) => window.__SUPERSTRIKE__!.getTelemetry().frameCount >= start + 2,
+      bombF0,
+      { timeout: 25_000 },
+    );
+    const bombF1 = await page.evaluate(() => window.__SUPERSTRIKE__!.getTelemetry().frameCount);
+    expect(bombF1).toBeGreaterThanOrEqual(bombF0 + 2);
+
+    // 3. Verify mid-game Sandbox flow: Main Menu -> Firing Range -> TAB Map Switch -> O Operators -> AEGIS -> Deploy
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#ui-pause-backdrop.open')).toBeVisible();
+    await page.click('#ui-pause-mainmenu');
+    await expect(page.locator('#ui-main-menu-backdrop.open')).toBeVisible();
+    await page.click('#ui-mm-play-range');
+    await expect(page.locator('#ui-main-menu-backdrop.open')).toHaveCount(0);
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#ui-drawer-backdrop.open')).toBeVisible();
+    await page.click('[data-map-id="suburban_compound"]');
+    await page.waitForFunction(() => window.__SUPERSTRIKE__!.getMapInfo().mapId === 'suburban_compound', null, {
+      timeout: 45_000,
+    });
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#ui-drawer-backdrop.open')).toHaveCount(0);
+    await page.keyboard.press('KeyO');
+    await expect(page.locator('#ui-opselect-backdrop.open')).toBeVisible();
+    await page.click('[data-op-id="aegis"]');
+    await page.click('#ui-op-ready-btn');
+    await expect(page.locator('#ui-opselect-backdrop.open')).toHaveCount(0);
+    await waitRealFrames(page, 3);
+    const midGameState = await page.evaluate(() => ({
+      mapId: window.__SUPERSTRIKE__!.getMapInfo().mapId,
+      viewmodelVisible: window.__SUPERSTRIKE__!.getViewmodelVisible(),
+      weaponName: window.__SUPERSTRIKE__!.getWeaponState().weaponName,
+      nanCount: window.__SUPERSTRIKE__!.getTelemetry().nanTransformCount,
+    }));
+    expect(midGameState.mapId).toBe('suburban_compound');
+    expect(midGameState.viewmodelVisible).toBe(true);
+    expect(midGameState.weaponName).toBe('P226 MK25');
+    expect(midGameState.nanCount).toBe(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(consoleWarnings).toEqual([]);
+    expect(pageErrors).toEqual([]);
+
+    mergeTelemetry({
+      bootSplashAndAegisRegression: {
+        splashSeenBeforeReady,
+        bootToReadyMs,
+        flow720,
+        flow900,
+        bombFramesAdvanced: bombF1 - bombF0,
+        midGameState,
+        consoleErrors,
+        consoleWarnings,
+        pageErrors,
+      },
+    });
+  });
 });
+

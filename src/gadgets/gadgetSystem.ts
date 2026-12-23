@@ -445,13 +445,40 @@ export class TacticalGadgetSystem {
   public getViewmodelMeshes(): AbstractMesh[] {
     const out: AbstractMesh[] = [];
     if (this.shieldEquipped && !this.shieldStowed) {
-      for (const m of this.shieldBaseMeshes) out.push(m);
-      if (this.shieldGlassMesh) out.push(this.shieldGlassMesh);
+      for (const m of this.shieldBaseMeshes) {
+        if (!m.isDisposed()) out.push(m);
+      }
+      if (this.shieldGlassMesh && !this.shieldGlassMesh.isDisposed()) {
+        out.push(this.shieldGlassMesh);
+      }
       if (this.shieldExtended) {
-        for (const m of this.shieldExtendMeshes) out.push(m);
+        for (const m of this.shieldExtendMeshes) {
+          if (!m.isDisposed()) out.push(m);
+        }
       }
     }
     return out;
+  }
+
+  /** Pre-compiles AEGIS ballistic shield materials on boot so switching to AEGIS never stalls or fails mid-match. */
+  public async prewarmMaterialsAsync(): Promise<void> {
+    const sampleSteel = this.shieldBaseMeshes[0];
+    const sampleGlass = this.shieldGlassMesh;
+    const tasks: Promise<void>[] = [];
+    const safeCompile = (mesh: Mesh | null | undefined, mat: PBRMaterial | StandardMaterial) => {
+      if (!mesh || mesh.isDisposed()) return;
+      tasks.push(
+        mat.forceCompilationAsync(mesh).catch(() => {
+          // Non-fatal fallback; material compiles normally on equip
+        }),
+      );
+    };
+    safeCompile(sampleSteel, this.matShieldSteel);
+    safeCompile(this.shieldBaseMeshes[1], this.matDarkMetal);
+    safeCompile(this.shieldBaseMeshes[2], this.matWireMetal);
+    safeCompile(this.shieldBaseMeshes[3], this.matFlashLens);
+    safeCompile(sampleGlass, this.matShieldGlass);
+    await Promise.all(tasks);
   }
 
   public configureForOperator(operatorId: OperatorId, secondaryId?: SecondaryGadgetId): void {

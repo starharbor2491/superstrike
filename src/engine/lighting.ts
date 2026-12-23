@@ -7,6 +7,7 @@ import { PointLight } from '@babylonjs/core/Lights/pointLight';
 import { SpotLight } from '@babylonjs/core/Lights/spotLight';
 import { ClusteredLightContainer } from '@babylonjs/core/Lights/Clustered/clusteredLightContainer';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { Constants } from '@babylonjs/core/Engines/constants';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 
@@ -79,34 +80,34 @@ export function createTacticalLightingRig(
   const initialRanges = new Map<string, number>();
   const shadowCasters: AbstractMesh[] = [];
 
-  const buildClustered = (specs: InteriorLightSpec[]): ClusteredLightContainer => {
-    const clusteredList: Array<PointLight | SpotLight> = [];
-    for (const spec of specs) {
-      let light: PointLight | SpotLight;
-      if (spec.spotDirection) {
-        light = new SpotLight(
-          spec.id,
-          spec.position.clone(),
-          spec.spotDirection.clone().normalize(),
-          spec.spotAngle ?? Math.PI * 0.42,
-          spec.spotExponent ?? 2.2,
-          scene,
-          true,
-        );
-      } else {
-        light = new PointLight(spec.id, spec.position.clone(), scene, true);
-      }
-      light.diffuse = spec.color.clone();
-      light.specular = spec.color.clone();
-      light.intensity = spec.intensity;
-      const clampedRange = Math.max(2.0, Math.min(24.0, spec.range));
-      light.range = clampedRange;
-      interiorLights.set(spec.id, light);
-      initialIntensities.set(spec.id, spec.intensity);
-      initialRanges.set(spec.id, clampedRange);
-      clusteredList.push(light);
+  const createInteriorLight = (spec: InteriorLightSpec): PointLight | SpotLight => {
+    let light: PointLight | SpotLight;
+    if (spec.spotDirection) {
+      light = new SpotLight(
+        spec.id,
+        spec.position.clone(),
+        spec.spotDirection.clone().normalize(),
+        spec.spotAngle ?? Math.PI * 0.42,
+        spec.spotExponent ?? 2.2,
+        scene,
+        true,
+      );
+    } else {
+      light = new PointLight(spec.id, spec.position.clone(), scene, true);
     }
+    light.diffuse = spec.color.clone();
+    light.specular = spec.color.clone();
+    light.intensity = spec.intensity;
+    const clampedRange = Math.max(2.0, Math.min(24.0, spec.range));
+    light.range = clampedRange;
+    interiorLights.set(spec.id, light);
+    initialIntensities.set(spec.id, spec.intensity);
+    initialRanges.set(spec.id, clampedRange);
+    return light;
+  };
 
+  const buildClustered = (specs: InteriorLightSpec[]): ClusteredLightContainer => {
+    const clusteredList = specs.map((spec) => createInteriorLight(spec));
     const container = new ClusteredLightContainer(
       'clustered_cqb_lights',
       clusteredList,
@@ -119,7 +120,7 @@ export function createTacticalLightingRig(
     return container;
   };
 
-  let clusteredContainer = buildClustered(interiorSpecs);
+  const clusteredContainer = buildClustered(interiorSpecs);
 
   const enforceClusteredMaterialCompatibility = () => {
     for (const mat of scene.materials) {
@@ -168,9 +169,19 @@ export function createTacticalLightingRig(
     },
     enforceClusteredMaterialCompatibility,
     rebuildForMap: (nextSpecs, nextOpts) => {
-      clusteredContainer.dispose();
+      // Reuse ClusteredLightContainer across map switches so its WebGPU StorageBuffer,
+      // RawTexture, and async WGSL lightProxy pipeline stay valid for all live PBR materials.
+      // removeLight() re-adds each child to scene.lights, so dispose immediately after removal.
+      for (const light of [...clusteredContainer.lights]) {
+        clusteredContainer.removeLight(light);
+        if (!light.isDisposed()) {
+          light.dispose();
+        }
+      }
       for (const light of interiorLights.values()) {
-        light.dispose();
+        if (!light.isDisposed()) {
+          light.dispose();
+        }
       }
       interiorLights.clear();
       initialIntensities.clear();
@@ -194,13 +205,18 @@ export function createTacticalLightingRig(
       if (nextOpts?.shadowCasters) {
         for (const c of nextOpts.shadowCasters) shadowCasters.push(c);
       }
-      clusteredContainer = buildClustered(nextSpecs);
+      for (const spec of nextSpecs) {
+        clusteredContainer.addLight(createInteriorLight(spec));
+      }
+      scene.markAllMaterialsAsDirty(Constants.MATERIAL_LightDirtyFlag);
       enforceClusteredMaterialCompatibility();
     },
     dispose: () => {
       clusteredContainer.dispose();
       for (const light of interiorLights.values()) {
-        light.dispose();
+        if (!light.isDisposed()) {
+          light.dispose();
+        }
       }
       sunLight.dispose();
       hemiLight.dispose();

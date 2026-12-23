@@ -28,16 +28,27 @@ export const CollisionLayer = {
 export const GRAVITY = new Vector3(0, -9.81, 0);
 
 let cachedHavokInstance: unknown | null = null;
+let havokLoadPromise: Promise<unknown> | null = null;
 
-export async function initHavokPhysics(scene: Scene): Promise<HavokPlugin> {
-  if (!cachedHavokInstance) {
+export function preloadHavokWasm(): Promise<unknown> {
+  if (cachedHavokInstance) {
+    return Promise.resolve(cachedHavokInstance);
+  }
+  if (!havokLoadPromise) {
     const wasmUrl = new URL('./wasm/HavokPhysics.wasm', window.location.href).href;
-    cachedHavokInstance = await HavokPhysics({
+    havokLoadPromise = HavokPhysics({
       locateFile: () => wasmUrl,
+    }).then((inst) => {
+      cachedHavokInstance = inst;
+      return inst;
     });
   }
+  return havokLoadPromise;
+}
 
-  const plugin = new HavokPlugin(true, cachedHavokInstance);
+export async function initHavokPhysics(scene: Scene): Promise<HavokPlugin> {
+  const instance = await preloadHavokWasm();
+  const plugin = new HavokPlugin(true, instance);
   scene.enablePhysics(GRAVITY, plugin);
   return plugin;
 }

@@ -10,8 +10,113 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0e12'/%3E%3Cpath d='M16 4v8M16 20v8M4 16h8M20 16h8' stroke='%23eba834' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%233ea6ff'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="./src/styles/main.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0a0c0f;
+        color: #f3f4f6;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background:
+          radial-gradient(ellipse 80% 65% at 50% 42%, rgba(28, 35, 44, 0.72) 0%, rgba(10, 12, 15, 0.98) 72%),
+          repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 44px),
+          repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 44px),
+          #0a0c0f;
+        transition: opacity 220ms ease;
+        user-select: none;
+      }
+      #boot-splash.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .bs-inner {
+        width: min(460px, 86vw);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 28px 30px;
+        background: rgba(13, 16, 20, 0.86);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-left: 3px solid #eba834;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      }
+      .bs-kicker {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.28em;
+        color: #eba834;
+        text-transform: uppercase;
+      }
+      .bs-title {
+        margin: 0;
+        font-size: clamp(32px, 5vw, 44px);
+        font-weight: 800;
+        letter-spacing: 0.16em;
+        line-height: 1;
+        color: #f9fafb;
+      }
+      .bs-bar-track {
+        width: 100%;
+        height: 3px;
+        background: rgba(255, 255, 255, 0.10);
+        overflow: hidden;
+        margin-top: 6px;
+      }
+      #boot-splash-bar-fill {
+        width: 6%;
+        height: 100%;
+        background: linear-gradient(90deg, #eba834 0%, #f7cf73 100%);
+        transition: width 160ms ease-out;
+      }
+      .bs-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10.5px;
+        letter-spacing: 0.12em;
+        color: rgba(243, 244, 246, 0.72);
+      }
+      #boot-splash-stage {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #boot-splash-pct {
+        color: #f9fafb;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-live="polite">
+      <div class="bs-inner">
+        <div class="bs-kicker">5V5 TACTICAL CQB</div>
+        <h1 class="bs-title">SUPERSTRIKE</h1>
+        <div class="bs-bar-track">
+          <div id="boot-splash-bar-fill"></div>
+        </div>
+        <div class="bs-meta">
+          <span id="boot-splash-stage">LOADING ENGINE MODULES...</span>
+          <span id="boot-splash-pct">6%</span>
+        </div>
+      </div>
+    </div>
     <canvas id="render-canvas" tabindex="0" touch-action="none"></canvas>
     <div id="hud-root"></div>
     <div id="ui-root"></div>

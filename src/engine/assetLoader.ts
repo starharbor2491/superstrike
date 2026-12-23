@@ -47,8 +47,41 @@ export class TacticalAssetRegistry {
     this.scene = scene;
   }
 
-  public async preload(relativePaths: string[]): Promise<void> {
-    await Promise.all(relativePaths.map((p) => this.loadContainer(p)));
+  public async preload(
+    relativePaths: string[],
+    options?: {
+      concurrency?: number;
+      onProgress?: (loaded: number, total: number, lastPath: string) => void;
+    },
+  ): Promise<void> {
+    const unique = Array.from(new Set(relativePaths.map((p) => p.replace(/^\.?\//, ''))));
+    const total = unique.length;
+    if (total === 0) return;
+
+    let done = 0;
+    const toLoad: string[] = [];
+    for (const rel of unique) {
+      if (this.containers.has(rel)) {
+        done += 1;
+        options?.onProgress?.(done, total, rel);
+      } else {
+        toLoad.push(rel);
+      }
+    }
+    if (toLoad.length === 0) return;
+
+    const concurrency = Math.max(1, Math.min(options?.concurrency ?? 6, toLoad.length));
+    let nextIdx = 0;
+    const worker = async (): Promise<void> => {
+      while (nextIdx < toLoad.length) {
+        const idx = nextIdx++;
+        const rel = toLoad[idx];
+        await this.loadContainer(rel);
+        done += 1;
+        options?.onProgress?.(done, total, rel);
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
   }
 
   public async loadContainer(relativePath: string): Promise<AssetContainer | null> {
