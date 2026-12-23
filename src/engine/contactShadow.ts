@@ -18,11 +18,11 @@ function getSharedContactShadowMaterial(scene: Scene): StandardMaterial {
   tex.hasAlpha = true;
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, 128, 128);
-  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
-  grad.addColorStop(0.0, 'rgba(3, 5, 9, 0.88)');
-  grad.addColorStop(0.42, 'rgba(5, 8, 13, 0.58)');
-  grad.addColorStop(0.76, 'rgba(8, 12, 18, 0.22)');
-  grad.addColorStop(1.0, 'rgba(8, 12, 18, 0.0)');
+  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  grad.addColorStop(0.0, 'rgba(2, 4, 7, 0.94)');
+  grad.addColorStop(0.52, 'rgba(4, 6, 11, 0.74)');
+  grad.addColorStop(0.80, 'rgba(6, 10, 16, 0.36)');
+  grad.addColorStop(1.0, 'rgba(6, 10, 16, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
   tex.update(true);
@@ -36,6 +36,7 @@ function getSharedContactShadowMaterial(scene: Scene): StandardMaterial {
   mat.disableLighting = true;
   mat.disableDepthWrite = true;
   mat.backFaceCulling = false;
+  mat.zOffset = -2;
 
   scene.onDisposeObservable.addOnce(() => {
     sharedMaterialByScene.delete(scene);

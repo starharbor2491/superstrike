@@ -815,10 +815,17 @@ export class RangeHud {
   }
 
   public syncOperatorSelection(sel: OperatorSelectionState): void {
+    const opChanged = this.selectedOperatorId !== sel.operatorId;
     this.selectedOperatorId = sel.operatorId;
     this.selectedPrimaryId = sel.primaryLoadout.weaponId;
     this.selectedPrimaryLoadout = { ...sel.primaryLoadout };
     this.selectedSecondaryGadgetId = sel.secondaryGadget;
+    if (opChanged) {
+      this.hitReadoutTimer = 0;
+      this.killBannerTimer = 0;
+      this.hitReadoutEl?.classList.remove('visible', 'headshot');
+      this.killBannerEl?.classList.remove('visible', 'headshot');
+    }
     const op = OPERATORS[sel.operatorId];
     const chipMarkup =
       `<span class="op-badge ${op.team}">${op.callsign}</span>` +
@@ -3400,6 +3407,9 @@ export class RangeHud {
               )
               .join('');
 
+          const passedHalftime = m4.match.history.some(
+            (h) => h.roundNumber > m4.match.sideSwapAfterRound,
+          );
           const roundChips = m4.match.history
             .map((h, idx) => {
               const sep =
@@ -3408,8 +3418,16 @@ export class RangeHud {
                 m4.match.history[idx - 1].roundNumber <= m4.match.sideSwapAfterRound
                   ? `<span class="me-hist-swap">SWAP</span>`
                   : '';
-              const wCls = h.winner === 'attacker' ? 'atk' : 'def';
-              return `${sep}<span class="me-hist-chip ${wCls}" title="${h.reason}">R${h.roundNumber} · ${h.winner === 'attacker' ? 'ATK' : 'DEF'}</span>`;
+              // Map pre-swap round winners onto their final post-swap team color so chip totals match final ATK/DEF score 1:1!
+              const finalTeamSide: TeamSide =
+                passedHalftime && h.roundNumber <= m4.match.sideSwapAfterRound
+                  ? h.winner === 'attacker'
+                    ? 'defender'
+                    : 'attacker'
+                  : h.winner;
+              const wCls = finalTeamSide === 'attacker' ? 'atk' : 'def';
+              const lbl = finalTeamSide === 'attacker' ? 'ATK' : 'DEF';
+              return `${sep}<span class="me-hist-chip ${wCls}" title="${h.reason}">R${h.roundNumber} · ${lbl}</span>`;
             })
             .join('');
 

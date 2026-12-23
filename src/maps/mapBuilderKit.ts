@@ -915,16 +915,16 @@ export class CqbMapBuilder {
       prop_tactical_sofa: 0.0,
     };
     const aoSizeMap: Record<Exclude<StaticSketchfabPropId, 'prop_jersey_barrier'>, [number, number]> = {
-      prop_extinguisher: [0.42, 0.42],
-      prop_office_chair: [0.80, 0.80],
-      prop_monitor: [0.50, 0.34],
-      prop_crate: [0.56, 1.42],
-      prop_pine_tree: [3.4, 3.4],
-      prop_pine_tree_snow: [3.4, 3.4],
-      prop_hedge_bush: [1.1, 0.9],
-      prop_swat_bearcat: [2.85, 6.45],
-      prop_embassy_fountain: [7.6, 7.6],
-      prop_tactical_sofa: [2.90, 1.24],
+      prop_extinguisher: [0.82, 0.82],
+      prop_office_chair: [1.18, 1.18],
+      prop_monitor: [0.68, 0.50],
+      prop_crate: [1.16, 1.98],
+      prop_pine_tree: [3.6, 3.6],
+      prop_pine_tree_snow: [3.6, 3.6],
+      prop_hedge_bush: [1.3, 1.1],
+      prop_swat_bearcat: [3.2, 6.8],
+      prop_embassy_fountain: [8.0, 8.0],
+      prop_tactical_sofa: [3.35, 1.65],
     };
     const centerPos = new Vector3(floorPos.x, floorPos.y + halfHeightMap[assetId] * scale, floorPos.z);
     let bucket = this.staticPropInstances.get(assetId);
@@ -940,7 +940,7 @@ export class CqbMapBuilder {
         width: aoW * scale,
         depth: aoD * scale,
         x: floorPos.x,
-        y: floorPos.y + 0.008,
+        y: floorPos.y + 0.015,
         z: floorPos.z,
       });
       ao.rotation.y = yawRad;
@@ -1209,14 +1209,15 @@ export class CqbMapBuilder {
       wheel.position.set(cx, fy + 1.21, cz);
       wheelParts.push(wheel);
 
-      // Grounding contact AO above rugs (rug top = fy + 0.004)
+      // Grounding contact AO above rugs (rug top = fy + 0.004) with generous 1.88m halo beyond steel base
       const ao = createContactAoQuad(this.scene, `${tag}_ao`, {
-        width: 1.42,
-        depth: 1.42,
+        width: 1.88,
+        depth: 1.88,
         x: cx,
-        y: fy + 0.014,
+        y: fy + 0.015,
         z: cz,
       });
+      ao.computeWorldMatrix(true);
       aoParts.push(ao);
     };
 
@@ -1225,6 +1226,7 @@ export class CqbMapBuilder {
 
     const mergeGroup = (list: Mesh[], mat: PBRMaterial, suffix: string, pickable: boolean) => {
       if (list.length === 0) return;
+      for (let i = 0; i < list.length; i++) list[i].computeWorldMatrix(true);
       const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
       if (!merged) return;
       merged.name = `${this.mapId}_${pair.id}_${suffix}`;
@@ -1240,6 +1242,7 @@ export class CqbMapBuilder {
     mergeGroup(wheelParts, amberWheelMat, 'can_wheel', false);
     if (aoParts.length > 0) {
       const aoMat = aoParts[0].material;
+      for (let i = 0; i < aoParts.length; i++) aoParts[i].computeWorldMatrix(true);
       const mergedAo = Mesh.MergeMeshes(aoParts, true, true, undefined, false, false);
       if (mergedAo) {
         mergedAo.name = `${this.mapId}_${pair.id}_can_ao`;
@@ -2344,10 +2347,10 @@ export class CqbMapBuilder {
     this.addDeco(`${name}_l3`, x0 + 0.04, floorY, z1 - 0.04 - legT, x0 + 0.04 + legT, topY - 0.08, z1 - 0.04, legMat);
     this.addDeco(`${name}_l4`, x1 - 0.04 - legT, floorY, z1 - 0.04 - legT, x1 - 0.04, topY - 0.08, z1 - 0.04, legMat);
     const ao = createContactAoQuad(this.scene, `${this.mapId}_${name}_ao`, {
-      width: Math.abs(x1 - x0) + 0.35,
-      depth: Math.abs(z1 - z0) + 0.35,
+      width: Math.abs(x1 - x0) + 0.78,
+      depth: Math.abs(z1 - z0) + 0.78,
       x: (x0 + x1) * 0.5,
-      y: floorY + 0.008,
+      y: floorY + 0.015,
       z: (z0 + z1) * 0.5,
     });
     this.staticAoQuads.push(ao);
@@ -2510,6 +2513,9 @@ export class CqbMapBuilder {
     // 1b. Merge all static prop Contact AO quads into 1 draw call total across the entire 3-story map!
     if (this.staticAoQuads.length > 0) {
       const aoMat = this.staticAoQuads[0].material;
+      for (let i = 0; i < this.staticAoQuads.length; i++) {
+        this.staticAoQuads[i].computeWorldMatrix(true);
+      }
       const mergedAo = Mesh.MergeMeshes(this.staticAoQuads, true, true, undefined, false, false);
       if (mergedAo) {
         mergedAo.name = `${this.mapId}_static_ao_batch`;

@@ -659,7 +659,7 @@ export function buildSuburbanCompoundMap(
   b.addStaticSketchfabProp('prop_crate', new Vector3(-1.3, 3.20, -8.8), 0.22);
   b.addStaticSketchfabProp('prop_extinguisher', new Vector3(-0.55, 3.20, -4.8), 0);
   b.addStaticSketchfabProp('prop_crate', new Vector3(2.6, 3.20, -8.4), -0.25);
-  b.addStaticSketchfabProp('prop_office_chair', new Vector3(3.6, 3.20, -5.0), -2.4);
+  b.addStaticSketchfabProp('prop_office_chair', new Vector3(9.6, 3.20, -3.95), 0.25);
 
   b.addTacticalDeskOrTable('f2_kids_desk', 8.4, 3.20, -3.4, 10.8, 4.12, -2.2, woodFloorMat, trimMat, 'z');
   b.addDeco('b1_laundry_shelf_1', -11.9, -1.95, -8.2, -11.4, -1.88, -5.8, trimMat);

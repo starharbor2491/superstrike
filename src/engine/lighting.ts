@@ -72,8 +72,8 @@ export function createTacticalLightingRig(
 
   const hemiLight = new HemisphericLight('ambient_fill_light', new Vector3(0, 1, 0), scene);
   hemiLight.diffuse = new Color3(0.68, 0.74, 0.84);
-  hemiLight.groundColor = new Color3(0.24, 0.26, 0.30);
-  hemiLight.intensity = options?.hemiIntensity ?? 0.44;
+  hemiLight.groundColor = new Color3(0.14, 0.16, 0.20);
+  hemiLight.intensity = options?.hemiIntensity ?? 0.40;
 
   const interiorLights = new Map<string, PointLight | SpotLight>();
   const initialIntensities = new Map<string, number>();
