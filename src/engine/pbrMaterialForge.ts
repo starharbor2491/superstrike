@@ -145,70 +145,71 @@ export function forgeMultiChannelPbrMaterial(
         rough = (0.84 - wetness * 0.56 + (fbmFine - 0.5) * 0.12) * roughScale;
         metal = 0.05 + wetness * 0.12;
       } else if (kind === 'formwork_concrete') {
-        // Architectural poured concrete panels with recessed tie-rod dimples, panel seams & subtle vertical water streaks
+        // Architectural poured concrete panels with subtle recessed tie-rod dimples, crisp panel seams & micro surface grain
         const panelU = (u * 2) % 1;
         const panelV = (v * 2) % 1;
-        const seam = Math.min(panelU, 1 - panelU, panelV, 1 - panelV) < 0.012 ? 1 : 0;
+        const seam = Math.min(panelU, 1 - panelU, panelV, 1 - panelV) < 0.010 ? 1 : 0;
         const tieDist = Math.hypot(panelU - 0.25, panelV - 0.5);
         const tieDist2 = Math.hypot(panelU - 0.75, panelV - 0.5);
-        const tieHole = tieDist < 0.032 || tieDist2 < 0.032 ? 1 : 0;
-        const streak = tileableFbm(u * 2.5, v * 0.35, 6, 2, seed + 89);
+        const tieHole = tieDist < 0.015 || tieDist2 < 0.015 ? 1 : 0;
+        const streak = tileableFbm(u * 3.0, v * 0.6, 6, 2, seed + 89);
 
-        const shade = 0.84 + fbmCoarse * 0.26 - seam * 0.26 - tieHole * 0.35 - (streak > 0.62 ? (streak - 0.62) * 0.38 : 0);
-        r = br * shade + (micro - 0.5) * 16;
-        g = bg * shade + (micro - 0.5) * 16;
-        b = bb * shade + (micro - 0.5) * 16;
-        h = 0.55 + (fbmFine - 0.5) * 0.22 - seam * 0.42 - tieHole * 0.52;
-        ao = 0.94 - seam * 0.44 - tieHole * 0.55 - (1 - fbmCoarse) * 0.14;
-        rough = (0.76 + (fbmCoarse - 0.5) * 0.24 + seam * 0.15) * roughScale;
+        const shade = 0.86 + fbmCoarse * 0.24 - seam * 0.22 - tieHole * 0.16 - (streak > 0.64 ? (streak - 0.64) * 0.28 : 0);
+        r = br * shade + (micro - 0.5) * 14;
+        g = bg * shade + (micro - 0.5) * 14;
+        b = bb * shade + (micro - 0.5) * 14;
+        h = 0.55 + (fbmFine - 0.5) * 0.20 - seam * 0.36 - tieHole * 0.30;
+        ao = 0.95 - seam * 0.36 - tieHole * 0.26 - (1 - fbmCoarse) * 0.12;
+        rough = (0.78 + (fbmCoarse - 0.5) * 0.22 + seam * 0.14) * roughScale;
         metal = 0.04;
       } else if (kind === 'corrugated_steel') {
-        // Deep trapezoidal vertical steel ribs (shipping containers, industrial maze bulkheads)
-        const ribPhase = (u * 14) % 1;
+        // Crisp trapezoidal vertical steel ribs with isotropic micro-scuffing (zero stretched blotches!)
+        const ribPhase = (u * 16) % 1;
         const rib = ribPhase < 0.2 ? ribPhase / 0.2 : ribPhase < 0.5 ? 1 : ribPhase < 0.7 ? 1 - (ribPhase - 0.5) / 0.2 : 0;
-        const ribCrestWear = Math.abs(rib - 0.5) > 0.38 && fbmFine > 0.58 ? (fbmFine - 0.58) * 1.8 : 0;
-        const scratch = tileableFbm(u * 0.6, v * 4.0, 8, 2, seed + 143);
-        const wearMask = Math.min(1, ribCrestWear + (scratch > 0.76 ? 0.55 : 0));
+        const isoWeather = tileableFbm(u * 3.0, v * 3.0, 10, 3, seed + 143);
+        const ribEdge = Math.abs(rib - 0.5) > 0.42 ? 1 : 0;
+        const wearMask = Math.min(0.45, ribEdge * Math.max(0, (isoWeather - 0.60) * 1.45));
+        const grimeBand = 0.90 + (fbmCoarse - 0.5) * 0.14 + (isoWeather - 0.5) * 0.10;
 
-        const panelShade = 0.76 + rib * 0.26 + (fbmCoarse - 0.5) * 0.18;
-        // Worn edges reveal bare scratched steel!
-        r = br * panelShade * (1 - wearMask) + (165 + micro * 35) * wearMask;
-        g = bg * panelShade * (1 - wearMask) + (170 + micro * 35) * wearMask;
-        b = bb * panelShade * (1 - wearMask) + (178 + micro * 35) * wearMask;
-        h = 0.18 + rib * 0.74 + (fbmFine - 0.5) * 0.06;
-        ao = 0.58 + rib * 0.40;
-        rough = (0.50 - wearMask * 0.24 + (1 - rib) * 0.16 + (fbmCoarse - 0.5) * 0.14) * roughScale;
-        metal = Math.min(0.95, 0.34 + wearMask * 0.58);
+        const panelShade = (0.74 + rib * 0.28) * grimeBand;
+        r = br * panelShade * (1 - wearMask) + (152 + micro * 24) * wearMask;
+        g = bg * panelShade * (1 - wearMask) + (158 + micro * 24) * wearMask;
+        b = bb * panelShade * (1 - wearMask) + (166 + micro * 24) * wearMask;
+        h = 0.20 + rib * 0.72 + (fbmFine - 0.5) * 0.05;
+        ao = 0.62 + rib * 0.36;
+        rough = (0.48 - wearMask * 0.20 + (1 - rib) * 0.14 + (fbmCoarse - 0.5) * 0.10) * roughScale;
+        metal = Math.min(0.92, 0.38 + wearMask * 0.48);
       } else if (kind === 'brushed_metal_trim') {
-        // Heavy dark structural steel I-beams & trim with directional brushed streaks & rivet line
-        const brushed = tileableFbm(u * 0.5, v * 6.0, 8, 2, seed + 71);
-        const edgeWear = (v < 0.07 || v > 0.93) ? 0.45 : 0;
-        const rivetD = Math.hypot(((u * 8) % 1) - 0.5, v - 0.5);
-        const rivet = rivetD < 0.08 ? 1 - rivetD / 0.08 : 0;
-        const shade = 0.78 + brushed * 0.32 + edgeWear * 0.25 + rivet * 0.14;
+        // Heavy dark structural steel I-beams & trim with crisp brushed sheen & subtle bolt rivets
+        const brushed = tileableFbm(u * 2.0, v * 4.0, 8, 2, seed + 71);
+        const edgeWear = (v < 0.06 || v > 0.94) ? 0.35 : 0;
+        const rivetD = Math.hypot(((u * 10) % 1) - 0.5, v - 0.5);
+        const rivet = rivetD < 0.065 ? 1 - rivetD / 0.065 : 0;
+        const shade = 0.80 + brushed * 0.26 + edgeWear * 0.22 + rivet * 0.14;
         r = br * shade;
         g = bg * shade;
         b = bb * shade;
-        h = 0.48 + brushed * 0.14 + rivet * 0.44;
-        ao = 0.92 - (rivetD > 0.08 && rivetD < 0.12 ? 0.32 : 0);
-        rough = (0.34 + (1 - brushed) * 0.22 - edgeWear * 0.12) * roughScale;
-        metal = Math.min(0.96, 0.78 + edgeWear * 0.16);
+        h = 0.48 + brushed * 0.12 + rivet * 0.38;
+        ao = 0.92 - (rivetD > 0.065 && rivetD < 0.10 ? 0.28 : 0);
+        rough = (0.36 + (1 - brushed) * 0.20 - edgeWear * 0.10) * roughScale;
+        metal = Math.min(0.94, 0.74 + edgeWear * 0.14);
       } else if (kind === 'diamond_plate') {
-        // Raised industrial tread-plate steel for catwalks & stairs
-        const gx = (u * 12) % 1;
-        const gy = (v * 12) % 1;
-        const alt = ((Math.floor(u * 12) + Math.floor(v * 12)) & 1) === 0;
+        // Fine industrial tread-plate steel (~4cm raised diamond lugs for realistic catwalks & stairs)
+        const freq = 28;
+        const gx = (u * freq) % 1;
+        const gy = (v * freq) % 1;
+        const alt = ((Math.floor(u * freq) + Math.floor(v * freq)) & 1) === 0;
         const dx = alt ? Math.abs(gx - gy) : Math.abs(gx + gy - 1);
         const dy = alt ? Math.abs(gx + gy - 1) : Math.abs(gx - gy);
-        const tread = dx < 0.14 && dy < 0.46 ? 1 : 0;
-        const shade = 0.74 + tread * 0.34 + (fbmCoarse - 0.5) * 0.18;
+        const tread = dx < 0.12 && dy < 0.42 ? 1 : 0;
+        const shade = 0.78 + tread * 0.26 + (fbmCoarse - 0.5) * 0.14;
         r = br * shade;
         g = bg * shade;
         b = bb * shade;
-        h = 0.36 + tread * 0.56 + (fbmFine - 0.5) * 0.08;
-        ao = 0.72 + tread * 0.26;
-        rough = (0.46 - tread * 0.20 + (fbmCoarse - 0.5) * 0.16) * roughScale;
-        metal = 0.72 + tread * 0.20;
+        h = 0.42 + tread * 0.44 + (fbmFine - 0.5) * 0.06;
+        ao = 0.78 + tread * 0.20;
+        rough = (0.48 - tread * 0.16 + (fbmCoarse - 0.5) * 0.12) * roughScale;
+        metal = 0.68 + tread * 0.18;
       } else if (kind === 'tactical_brick') {
         // Gritty weathered industrial dark brick with deeply recessed mortar joints
         const rows = 8;

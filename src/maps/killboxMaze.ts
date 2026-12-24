@@ -61,78 +61,101 @@ export function buildKillboxMazeMap(
     return bundle.material;
   };
 
-  // Damp scuffed industrial concrete floor catching dramatic specular highlights from overhead lamps!
+  // Grounded industrial concrete floor with restrained specular breakup (zero plastic ripple!)
   const floorConcrete = registerForged(
     'floor_wet_concrete',
     'wet_concrete_floor',
-    { baseHex: '#4e5866', accentHex: '#252b34', seed: 11, size: 512, normalStrength: 2.8, uvScale: 0.65 },
+    { baseHex: '#46505e', accentHex: '#20262e', seed: 11, size: 512, normalStrength: 1.35, uvScale: 0.70 },
     false,
   );
+  floorConcrete.roughness = 0.78;
+  floorConcrete.specularIntensity = 0.34;
   // Atrium lighter sun-washed concrete pad
   const floorAtrium = registerForged(
     'floor_atrium',
     'wet_concrete_floor',
-    { baseHex: '#606b7b', accentHex: '#2e3642', seed: 29, size: 256, normalStrength: 2.5, uvScale: 0.72 },
+    { baseHex: '#5a6676', accentHex: '#2a323e', seed: 29, size: 512, normalStrength: 1.25, uvScale: 0.75 },
     false,
   );
+  floorAtrium.roughness = 0.76;
+  floorAtrium.specularIntensity = 0.36;
   // Brutalist formwork architectural concrete walls (casts crisp PCF shadows!)
   const wallConcrete = registerForged(
     'wall_formwork',
     'formwork_concrete',
-    { baseHex: '#6d7888', accentHex: '#2a323e', seed: 43, size: 512, normalStrength: 3.1, uvScale: 0.58 },
+    { baseHex: '#5e6978', accentHex: '#252d38', seed: 43, size: 512, normalStrength: 2.8, uvScale: 0.62 },
     true,
   );
-  // Weathered warm industrial masonry for Bravo Foundry & perimeter recesses
+  // Color-coded quadrant concrete architectural finishes so every maze wing reads instantaneously!
+  const wallAlpha = registerForged(
+    'wall_alpha_cryo',
+    'formwork_concrete',
+    { baseHex: '#436480', accentHex: '#192a3a', seed: 47, size: 512, normalStrength: 2.7, uvScale: 0.62 },
+    true,
+  );
+  const wallCharlie = registerForged(
+    'wall_charlie_armory',
+    'formwork_concrete',
+    { baseHex: '#72444a', accentHex: '#2c171a', seed: 53, size: 512, normalStrength: 2.7, uvScale: 0.62 },
+    true,
+  );
+  const wallDelta = registerForged(
+    'wall_delta_core',
+    'formwork_concrete',
+    { baseHex: '#3a6c68', accentHex: '#152d2b', seed: 59, size: 512, normalStrength: 2.7, uvScale: 0.62 },
+    true,
+  );
+  // Weathered warm industrial masonry for Bravo Foundry
   const wallBrick = registerForged(
     'wall_brick',
     'tactical_brick',
-    { baseHex: '#8d5644', accentHex: '#312320', seed: 61, size: 256, normalStrength: 3.4, uvScale: 0.75 },
+    { baseHex: '#94523e', accentHex: '#31211d', seed: 61, size: 512, normalStrength: 3.2, uvScale: 0.85 },
     true,
   );
   // Heavy brushed dark gunmetal structural steel (columns, I-beams, baseboards, catwalk girders, trusses)
   const steelDark = registerForged(
     'steel_dark',
     'brushed_metal_trim',
-    { baseHex: '#35404e', accentHex: '#181e26', seed: 73, size: 256, normalStrength: 2.4, uvScale: 0.8 },
+    { baseHex: '#2e3846', accentHex: '#141920', seed: 73, size: 512, normalStrength: 2.2, uvScale: 0.9 },
     true,
   );
-  // Raised diamond-plate steel for 2F catwalk & inclined ramps
+  // Fine 4cm industrial diamond-plate steel for 2F catwalk & inclined ramps (512px crisp!)
   const steelCatwalk = registerForged(
     'steel_diamond',
     'diamond_plate',
-    { baseHex: '#4f5c6d', accentHex: '#232a34', seed: 83, size: 256, normalStrength: 3.0, uvScale: 0.9 },
+    { baseHex: '#495668', accentHex: '#1e252e', seed: 83, size: 512, normalStrength: 2.6, uvScale: 1.25 },
     true,
   );
-  // Vibrant corrugated shipping-container & bulkhead finishes per quadrant
+  // Crisp 512px corrugated shipping-container finishes per quadrant (isotropic weathering, zero stretch!)
   const containerNavy = registerForged(
     'container_navy',
     'corrugated_steel',
-    { baseHex: '#2f5d8f', accentHex: '#152b44', seed: 101, size: 256, normalStrength: 3.8, uvScale: 0.85 },
+    { baseHex: '#285a8f', accentHex: '#102640', seed: 101, size: 512, normalStrength: 3.4, uvScale: 1.15 },
     true,
   );
   const containerAmber = registerForged(
     'container_amber',
     'corrugated_steel',
-    { baseHex: '#cf8026', accentHex: '#472a0c', seed: 113, size: 256, normalStrength: 3.8, uvScale: 0.85 },
+    { baseHex: '#cc7a22', accentHex: '#442609', seed: 113, size: 512, normalStrength: 3.4, uvScale: 1.15 },
     true,
   );
   const containerCrimson = registerForged(
     'container_crimson',
     'corrugated_steel',
-    { baseHex: '#b23539', accentHex: '#3e1214', seed: 127, size: 256, normalStrength: 3.8, uvScale: 0.85 },
+    { baseHex: '#b23238', accentHex: '#3b1012', seed: 127, size: 512, normalStrength: 3.4, uvScale: 1.15 },
     true,
   );
   const containerTeal = registerForged(
     'container_teal',
     'corrugated_steel',
-    { baseHex: '#21837c', accentHex: '#0e3432', seed: 139, size: 256, normalStrength: 3.8, uvScale: 0.85 },
+    { baseHex: '#1e827a', accentHex: '#0c3330', seed: 139, size: 512, normalStrength: 3.4, uvScale: 1.15 },
     true,
   );
   // Acoustic industrial slatted dark ceiling
   const ceilingDark = registerForged(
     'ceiling_baffle',
     'acoustic_ceiling',
-    { baseHex: '#343e4c', accentHex: '#1c222b', seed: 151, size: 256, normalStrength: 2.6, uvScale: 0.65 },
+    { baseHex: '#2b3442', accentHex: '#151a22', seed: 151, size: 256, normalStrength: 2.5, uvScale: 0.70 },
     true,
   );
   // Industrial caution chevron trim
@@ -142,6 +165,21 @@ export function buildKillboxMazeMap(
     { baseHex: '#e2a326', accentHex: '#1c2026', seed: 163, size: 256, normalStrength: 2.0, uvScale: 1.4 },
     false,
   );
+
+  // Painted matte floor wayfinding lane stripes per quadrant (instant spatial navigation!)
+  const makeFloorBandMat = (name: string, hex: [number, number, number]): PBRMaterial => {
+    const m = new PBRMaterial(`kb_band_${name}`, scene);
+    m.albedoColor = new Color3(hex[0], hex[1], hex[2]);
+    m.roughness = 0.62;
+    m.metallic = 0.08;
+    m.usePhysicalLightFalloff = false;
+    b.registerMaterial(m);
+    return m;
+  };
+  const bandCyan = makeFloorBandMat('cyan', [0.16, 0.68, 0.90]);
+  const bandAmber = makeFloorBandMat('amber', [0.90, 0.56, 0.14]);
+  const bandCrimson = makeFloorBandMat('crimson', [0.85, 0.22, 0.22]);
+  const bandTeal = makeFloorBandMat('teal', [0.12, 0.78, 0.64]);
 
   // HDR Emissive light bar materials (> 1.0 linear energy triggers authentic FrameGraphBloomTask glow!)
   const makeHdrGlowMat = (name: string, r: number, g: number, bl: number): StandardMaterial => {
@@ -153,11 +191,11 @@ export function buildKillboxMazeMap(
     b.registerMaterial(m);
     return m;
   };
-  const glowCyan = makeHdrGlowMat('cyan', 0.85, 2.25, 2.90);
-  const glowWhite = makeHdrGlowMat('white', 2.25, 2.40, 2.65);
-  const glowAmber = makeHdrGlowMat('amber', 2.85, 1.65, 0.55);
-  const glowCrimson = makeHdrGlowMat('crimson', 2.80, 0.42, 0.35);
-  const glowTeal = makeHdrGlowMat('teal', 0.45, 2.40, 1.85);
+  const glowCyan = makeHdrGlowMat('cyan', 0.65, 2.25, 2.95);
+  const glowWhite = makeHdrGlowMat('white', 2.20, 2.35, 2.60);
+  const glowAmber = makeHdrGlowMat('amber', 2.90, 1.55, 0.42);
+  const glowCrimson = makeHdrGlowMat('crimson', 2.90, 0.38, 0.30);
+  const glowTeal = makeHdrGlowMat('teal', 0.35, 2.45, 1.90);
 
   // Crisp steel-blue industrial dawn skybox visible overhead through the central skylight truss
   b.addSkyBackdrop('#1b2a42', '#354d6d', '#5c738c');
@@ -261,6 +299,11 @@ export function buildKillboxMazeMap(
     b.addDeco(`${name}_p4`, x1 - t, y0, z1 - t, x1 + 0.02, y1, z1 + 0.02, steelDark);
   };
 
+  // Helper: full-height steel structural jamb column (eliminates any floating/unanchored ceiling header!)
+  const addJambColumn = (name: string, cx: number, cz: number, height = 4.6): void => {
+    b.addSolid(name, cx - 0.24, 0, cz - 0.24, cx + 0.24, height, cz + 0.24, steelDark, 'reinforced_steel', true);
+  };
+
   // =========================================================================
   // 2. ARENA FLOOR SLAB, PERIMETER SHELL & OPEN-SKYLIGHT ROOF TRUSSES
   // =========================================================================
@@ -274,11 +317,25 @@ export function buildKillboxMazeMap(
   b.addDeco('atrium_stripe_w', -7.42, 0.012, -7.2, -7.18, 0.018, 7.2, hazardTrim);
   b.addDeco('atrium_stripe_e', 7.18, 0.012, -7.2, 7.42, 0.018, 7.2, hazardTrim);
 
-  // Outer perimeter containment shell (`x = +-20`, `z = +-20`, height `7.4m` for dramatic skyline)
-  addFramedWall('perim_north', -20.4, 0, -20.4, 20.4, 7.2, -19.6, wallConcrete);
-  addFramedWall('perim_south', -20.4, 0, 19.6, 20.4, 7.2, 20.4, wallConcrete);
-  addFramedWall('perim_west', -20.4, 0, -19.6, -19.6, 7.2, 19.6, wallConcrete);
-  addFramedWall('perim_east', 19.6, 0, -19.6, 20.4, 7.2, 19.6, wallConcrete);
+  // Color-coded painted floor lane guide bands in each of the 4 outer rings + quadrant mouths!
+  b.addDeco('fl_band_nw_1', -18.2, 0.006, -15.9, -7.6, 0.012, -15.55, bandCyan);
+  b.addDeco('fl_band_nw_2', -15.9, 0.006, -15.9, -15.55, 0.012, -7.6, bandCyan);
+  b.addDeco('fl_band_ne_1', 7.6, 0.006, -15.9, 18.2, 0.012, -15.55, bandAmber);
+  b.addDeco('fl_band_ne_2', 15.55, 0.006, -15.9, 15.9, 0.012, -7.6, bandAmber);
+  b.addDeco('fl_band_sw_1', -18.2, 0.006, 15.55, -7.6, 0.012, 15.9, bandCrimson);
+  b.addDeco('fl_band_sw_2', -15.9, 0.006, 7.6, -15.55, 0.012, 15.9, bandCrimson);
+  b.addDeco('fl_band_se_1', 7.6, 0.006, 15.55, 18.2, 0.012, 15.9, bandTeal);
+  b.addDeco('fl_band_se_2', 15.55, 0.006, 7.6, 15.9, 0.012, 15.9, bandTeal);
+
+  // Outer perimeter containment shell (`x = +-20`, `z = +-20`, height `7.2m`) split by sector palette!
+  addFramedWall('perim_north_w', -20.4, 0, -20.4, 0.0, 7.2, -19.6, wallAlpha, glowCyan);
+  addFramedWall('perim_north_e', 0.0, 0, -20.4, 20.4, 7.2, -19.6, wallBrick, glowAmber);
+  addFramedWall('perim_south_w', -20.4, 0, 19.6, 0.0, 7.2, 20.4, wallCharlie, glowCrimson);
+  addFramedWall('perim_south_e', 0.0, 0, 19.6, 20.4, 7.2, 20.4, wallDelta, glowTeal);
+  addFramedWall('perim_west_n', -20.4, 0, -19.6, -19.6, 7.2, 0.0, wallAlpha, glowCyan);
+  addFramedWall('perim_west_s', -20.4, 0, 0.0, -19.6, 7.2, 19.6, wallCharlie, glowCrimson);
+  addFramedWall('perim_east_n', 19.6, 0, -19.6, 20.4, 7.2, 0.0, wallBrick, glowAmber);
+  addFramedWall('perim_east_s', 19.6, 0, 0.0, 20.4, 7.2, 19.6, wallDelta, glowTeal);
 
   // Enclosed industrial roof slabs over the 4 outer maze rings (leaving Central Atrium `[-7.5, +7.5]` OPEN to twilight sky!)
   b.addSolid('roof_north', -20, H, -20, 20, H + 0.35, -7.5, ceilingDark, 'concrete', false);
@@ -308,14 +365,14 @@ export function buildKillboxMazeMap(
 
   // =========================================================================
   // 3. CONTINUOUS-LOOP INNER MAZE WALLS (4 COLOR-CODED INTERLOCKING QUADRANTS)
-  // Every ring has wide 3.4m-4.4m continuous corridors & zero dead ends!
+  // Every ceiling header is structurally anchored by grounded steel jamb columns on BOTH ends!
   // =========================================================================
 
   // --- NW QUADRANT: ALPHA // CRYO BAY (Cool Cyan LEDs + Navy Steel + Glass Lab) ---
-  addFramedWall('nw_outer_n', -15.4, 0, -15.4, -10.4, H, -14.8, wallConcrete, glowCyan);
-  addFramedWall('nw_outer_w', -15.4, 0, -14.8, -14.8, H, -10.4, wallConcrete, glowCyan);
+  addFramedWall('nw_outer_n', -15.4, 0, -15.4, -10.4, H, -14.8, wallAlpha, glowCyan);
+  addFramedWall('nw_outer_w', -15.4, 0, -14.8, -14.8, H, -10.4, wallAlpha, glowCyan);
   addShippingContainer('nw_cryo_container', -11.8, 0, -11.8, -8.4, 2.75, -9.8, containerNavy);
-  addFramedWall('nw_atrium_e', -7.8, 0, -14.8, -7.2, H, -11.4, wallConcrete, glowCyan);
+  addFramedWall('nw_atrium_e', -7.8, 0, -14.8, -7.2, H, -11.4, wallAlpha, glowCyan);
   b.addGlassPartition({
     id: 'kb_glass_alpha',
     position: new Vector3(-7.5, 1.55, -9.5),
@@ -323,8 +380,9 @@ export function buildKillboxMazeMap(
     height: 2.3,
     yawRad: Math.PI * 0.5,
   });
-  b.addSolid('nw_glass_header', -7.8, 2.72, -11.4, -7.2, H, -7.6, steelDark, 'reinforced_steel', false);
-  b.addSolid('nw_glass_sill', -7.8, 0, -11.4, -7.2, 0.42, -7.6, steelDark, 'concrete', true);
+  b.addSolid('nw_glass_header', -7.8, 2.72, -11.4, -7.2, H, -7.5, steelDark, 'reinforced_steel', false);
+  b.addSolid('nw_glass_sill', -7.8, 0, -11.4, -7.2, 0.42, -7.5, steelDark, 'concrete', true);
+  addJambColumn('nw_glass_col_s', -7.5, -7.5, H);
   b.addSoftWall({
     id: 'kb_soft_alpha_sw',
     position: new Vector3(-11.4, 0, -7.5),
@@ -332,8 +390,9 @@ export function buildKillboxMazeMap(
     height: 3.0,
     yawRad: 0,
   });
-  b.addSolid('nw_soft_hdr', -12.9, 3.0, -7.75, -9.9, H, -7.25, steelDark, 'reinforced_steel', false);
-  addFramedWall('nw_soft_flank_w', -15.2, 0, -7.8, -12.9, H, -7.2, wallConcrete);
+  b.addSolid('nw_soft_hdr', -12.9, 3.0, -7.75, -9.75, H, -7.25, steelDark, 'reinforced_steel', false);
+  addJambColumn('nw_soft_col_e', -9.75, -7.5, H);
+  addFramedWall('nw_soft_flank_w', -15.2, 0, -7.8, -12.9, H, -7.2, wallAlpha, glowCyan);
   addSectorSign('alpha_main', -12.8, 3.35, -14.74, 0, 'SECTOR A // CRYO', 'LOOP NORTH  <-->  ATRIUM', '#38bdf8');
   addSectorSign('alpha_outer', -14.74, 3.35, -12.6, Math.PI * 0.5, 'ALPHA RING', 'PERIMETER LOOP', '#38bdf8');
 
@@ -342,7 +401,8 @@ export function buildKillboxMazeMap(
   addFramedWall('ne_outer_e', 14.8, 0, -14.8, 15.4, H, -10.4, wallBrick, glowAmber);
   addShippingContainer('ne_foundry_container', 8.4, 0, -12.0, 11.8, 2.75, -9.8, containerAmber);
   addFramedWall('ne_atrium_w', 7.2, 0, -14.8, 7.8, H, -11.4, wallBrick, glowAmber);
-  b.addSolid('ne_portal_hdr', 7.2, 3.1, -11.4, 7.8, H, -7.4, steelDark, 'reinforced_steel', false);
+  b.addSolid('ne_portal_hdr', 7.2, 3.1, -11.4, 7.8, H, -7.5, steelDark, 'reinforced_steel', false);
+  addJambColumn('ne_portal_col_s', 7.5, -7.5, H);
   b.addSoftWall({
     id: 'kb_soft_bravo_se',
     position: new Vector3(11.4, 0, -7.5),
@@ -350,17 +410,19 @@ export function buildKillboxMazeMap(
     height: 3.0,
     yawRad: 0,
   });
-  b.addSolid('ne_soft_hdr', 9.9, 3.0, -7.75, 12.9, H, -7.25, steelDark, 'reinforced_steel', false);
-  addFramedWall('ne_soft_flank_e', 12.9, 0, -7.8, 15.2, H, -7.2, wallBrick);
+  b.addSolid('ne_soft_hdr', 9.75, 3.0, -7.75, 12.9, H, -7.25, steelDark, 'reinforced_steel', false);
+  addJambColumn('ne_soft_col_w', 9.75, -7.5, H);
+  addFramedWall('ne_soft_flank_e', 12.9, 0, -7.8, 15.2, H, -7.2, wallBrick, glowAmber);
   addSectorSign('bravo_main', 12.8, 3.35, -14.74, 0, 'SECTOR B // FOUNDRY', 'EAST LOOP  <-->  ATRIUM', '#f59e0b');
   addSectorSign('bravo_outer', 14.74, 3.35, -12.6, -Math.PI * 0.5, 'BRAVO RING', 'PERIMETER LOOP', '#f59e0b');
 
   // --- SW QUADRANT: CHARLIE // ARMORY (Crimson Emergency Strobes + Red Container + Soft Breach) ---
-  addFramedWall('sw_outer_s', -15.4, 0, 14.8, -10.4, H, 15.4, wallConcrete, glowCrimson);
-  addFramedWall('sw_outer_w', -15.4, 0, 10.4, -14.8, H, 14.8, wallConcrete, glowCrimson);
+  addFramedWall('sw_outer_s', -15.4, 0, 14.8, -10.4, H, 15.4, wallCharlie, glowCrimson);
+  addFramedWall('sw_outer_w', -15.4, 0, 10.4, -14.8, H, 14.8, wallCharlie, glowCrimson);
   addShippingContainer('sw_armory_container', -11.8, 0, 9.8, -8.4, 2.75, 11.8, containerCrimson);
-  addFramedWall('sw_atrium_e', -7.8, 0, 11.4, -7.2, H, 14.8, wallConcrete, glowCrimson);
-  b.addSolid('sw_portal_hdr', -7.8, 3.1, 7.4, -7.2, H, 11.4, steelDark, 'reinforced_steel', false);
+  addFramedWall('sw_atrium_e', -7.8, 0, 11.4, -7.2, H, 14.8, wallCharlie, glowCrimson);
+  b.addSolid('sw_portal_hdr', -7.8, 3.1, 7.5, -7.2, H, 11.4, steelDark, 'reinforced_steel', false);
+  addJambColumn('sw_portal_col_n', -7.5, 7.5, H);
   b.addSoftWall({
     id: 'kb_soft_charlie_nw',
     position: new Vector3(-11.4, 0, 7.5),
@@ -368,15 +430,16 @@ export function buildKillboxMazeMap(
     height: 3.0,
     yawRad: 0,
   });
-  b.addSolid('sw_soft_hdr', -12.9, 3.0, 7.25, -9.9, H, 7.75, steelDark, 'reinforced_steel', false);
-  addFramedWall('sw_soft_flank_w', -15.2, 0, 7.2, -12.9, H, 7.8, wallConcrete);
+  b.addSolid('sw_soft_hdr', -12.9, 3.0, 7.25, -9.75, H, 7.75, steelDark, 'reinforced_steel', false);
+  addJambColumn('sw_soft_col_e', -9.75, 7.5, H);
+  addFramedWall('sw_soft_flank_w', -15.2, 0, 7.2, -12.9, H, 7.8, wallCharlie, glowCrimson);
   addSectorSign('charlie_main', -12.8, 3.35, 14.74, Math.PI, 'SECTOR C // ARMORY', 'WEST LOOP  <-->  ATRIUM', '#ef4444');
 
   // --- SE QUADRANT: DELTA // SERVER CORE (Teal LEDs + Server Bays + Glass Observation) ---
-  addFramedWall('se_outer_s', 10.4, 0, 14.8, 15.4, H, 15.4, wallConcrete, glowTeal);
-  addFramedWall('se_outer_e', 14.8, 0, 10.4, 15.4, H, 14.8, wallConcrete, glowTeal);
+  addFramedWall('se_outer_s', 10.4, 0, 14.8, 15.4, H, 15.4, wallDelta, glowTeal);
+  addFramedWall('se_outer_e', 14.8, 0, 10.4, 15.4, H, 14.8, wallDelta, glowTeal);
   addShippingContainer('se_server_container', 8.4, 0, 9.8, 11.8, 2.75, 12.0, containerTeal);
-  addFramedWall('se_atrium_w', 7.2, 0, 11.4, 7.8, H, 14.8, wallConcrete, glowTeal);
+  addFramedWall('se_atrium_w', 7.2, 0, 11.4, 7.8, H, 14.8, wallDelta, glowTeal);
   b.addGlassPartition({
     id: 'kb_glass_delta',
     position: new Vector3(7.5, 1.55, 9.5),
@@ -384,8 +447,9 @@ export function buildKillboxMazeMap(
     height: 2.3,
     yawRad: Math.PI * 0.5,
   });
-  b.addSolid('se_glass_header', 7.2, 2.72, 7.6, 7.8, H, 11.4, steelDark, 'reinforced_steel', false);
-  b.addSolid('se_glass_sill', 7.2, 0, 7.6, 7.8, 0.42, 11.4, steelDark, 'concrete', true);
+  b.addSolid('se_glass_header', 7.2, 2.72, 7.5, 7.8, H, 11.4, steelDark, 'reinforced_steel', false);
+  b.addSolid('se_glass_sill', 7.2, 0, 7.5, 7.8, 0.42, 11.4, steelDark, 'concrete', true);
+  addJambColumn('se_glass_col_n', 7.5, 7.5, H);
   b.addSoftWall({
     id: 'kb_soft_delta_ne',
     position: new Vector3(11.4, 0, 7.5),
@@ -393,8 +457,9 @@ export function buildKillboxMazeMap(
     height: 3.0,
     yawRad: 0,
   });
-  b.addSolid('se_soft_hdr', 9.9, 3.0, 7.25, 12.9, H, 7.75, steelDark, 'reinforced_steel', false);
-  addFramedWall('se_soft_flank_e', 12.9, 0, 7.2, 15.2, H, 7.8, wallConcrete);
+  b.addSolid('se_soft_hdr', 9.75, 3.0, 7.25, 12.9, H, 7.75, steelDark, 'reinforced_steel', false);
+  addJambColumn('se_soft_col_w', 9.75, 7.5, H);
+  addFramedWall('se_soft_flank_e', 12.9, 0, 7.2, 15.2, H, 7.8, wallDelta, glowTeal);
   addSectorSign('delta_main', 12.8, 3.35, 14.74, Math.PI, 'SECTOR D // CORE', 'SOUTH LOOP  <-->  ATRIUM', '#14b8a6');
 
   // --- CARDINAL LANE SIGHTLINE BREAKERS (Prevents 40m spawn-to-spawn sniping, forces tight CQB peeks!) ---
@@ -513,7 +578,7 @@ export function buildKillboxMazeMap(
   });
 
   // =========================================================================
-  // 5. EDITED SKETCHFAB TACTICAL PROPS & DYNAMIC HAVOK CLUTTER (Batched!)
+  // 5. EDITED SKETCHFAB TACTICAL PROPS & SECTOR-09 BLAST BARRIERS (ZERO NYPD GRAFFITI!)
   // =========================================================================
   const staticCrates: Array<[number, number, number]> = [
     [-13.5, -13.5, 0.2],
@@ -531,19 +596,30 @@ export function buildKillboxMazeMap(
     b.addStaticSketchfabProp('prop_crate', new Vector3(cx, 0, cz), yaw, 0.95);
   }
 
-  // Tactical Jersey Barriers angled at high-speed loop corners
-  b.addEditedJerseyBarrier('jb_nw', new Vector3(-17.4, 0, -11.8), 0.18, true);
-  b.addEditedJerseyBarrier('jb_ne', new Vector3(17.4, 0, -11.8), -0.18, true);
-  b.addEditedJerseyBarrier('jb_sw', new Vector3(-17.4, 0, 11.8), -0.18, true);
-  b.addEditedJerseyBarrier('jb_se', new Vector3(17.4, 0, 11.8), 0.18, true);
+  // SECTOR-09 Industrial Concrete & Steel Blast Barriers at outer-ring loop corners (fits sci-fi industrial art direction!)
+  for (const [tag, cx, cz] of [
+    ['nw', -17.4, -11.8],
+    ['ne', 17.4, -11.8],
+    ['sw', -17.4, 11.8],
+    ['se', 17.4, 11.8],
+  ] as const) {
+    b.addVaultCover(`sec09_bar_${tag}`, cx - 1.1, 0, cz - 0.36, cx + 1.1, 1.06, cz + 0.36, steelDark, 'z', 'concrete');
+    b.addDeco(`sec09_bar_haz_${tag}`, cx - 1.12, 0.84, cz - 0.39, cx + 1.12, 1.02, cz + 0.39, hazardTrim);
+    b.addDeco(`sec09_bar_base_${tag}`, cx - 1.18, 0, cz - 0.44, cx + 1.18, 0.18, cz + 0.44, wallConcrete);
+  }
 
-  // Shootable pressurized fire extinguishers (rupture into CO2 smoke plumes during gunfights!)
-  b.addClutter('kb_ext_nw', 'extinguisher', new Vector3(-8.4, 0, -14.2), 0);
-  b.addClutter('kb_ext_ne', 'extinguisher', new Vector3(8.4, 0, -14.2), 0);
-  b.addClutter('kb_ext_sw', 'extinguisher', new Vector3(-8.4, 0, 14.2), 0);
-  b.addClutter('kb_ext_se', 'extinguisher', new Vector3(8.4, 0, 14.2), 0);
-  b.addClutter('kb_ext_ctr_n', 'extinguisher', new Vector3(-2.5, 0, -1.6), 0);
-  b.addClutter('kb_ext_ctr_s', 'extinguisher', new Vector3(2.5, 0, 1.6), 0);
+  // Grounded pressurized fire extinguishers on steel plinth pads (rupture into CO2 smoke plumes during gunfights!)
+  for (const [id, ex, ez] of [
+    ['kb_ext_nw', -8.4, -14.2],
+    ['kb_ext_ne', 8.4, -14.2],
+    ['kb_ext_sw', -8.4, 14.2],
+    ['kb_ext_se', 8.4, 14.2],
+    ['kb_ext_ctr_n', -2.5, -1.6],
+    ['kb_ext_ctr_s', 2.5, 1.6],
+  ] as const) {
+    b.addDeco(`${id}_pad`, ex - 0.22, 0, ez - 0.22, ex + 0.22, 0.05, ez + 0.22, steelDark);
+    b.addClutter(id, 'extinguisher', new Vector3(ex, 0.05, ez), 0);
+  }
 
   // Tactical security workbenches with shootable monitors in Cryo & Server Core
   b.addTacticalDeskOrTable('kb_desk_alpha', -13.4, 0, -9.2, 2.0, 0.85, 0.8, steelDark, wallConcrete, 'z');
@@ -552,34 +628,34 @@ export function buildKillboxMazeMap(
   b.addClutter('kb_mon_delta', 'monitor', new Vector3(13.4, 0.85, 9.2), -Math.PI * 0.5);
 
   // =========================================================================
-  // 6. HIGH-CONTRAST CHIAROSCURO CLUSTERED LIGHTING (18 Practical Fixtures)
+  // 6. HIGH-CONTRAST 4-WING COLOR-CODED CLUSTERED LIGHTING (18 Practical Fixtures)
   // =========================================================================
-  addIndustrialLight('kb_l_nw_1', -12.0, H - 0.18, -12.8, true, glowCyan, [0.62, 0.90, 1.0], 3.9, 17.5);
-  addIndustrialLight('kb_l_nw_2', -17.4, H - 0.18, -12.0, false, glowCyan, [0.58, 0.88, 1.0], 3.5, 17.0);
-  addIndustrialLight('kb_l_n_ring', -5.5, H - 0.18, -17.4, true, glowWhite, [0.90, 0.96, 1.0], 3.6, 17.5);
+  addIndustrialLight('kb_l_nw_1', -12.0, H - 0.18, -12.8, true, glowCyan, [0.28, 0.84, 1.0], 4.8, 18.0);
+  addIndustrialLight('kb_l_nw_2', -17.4, H - 0.18, -12.0, false, glowCyan, [0.24, 0.80, 1.0], 4.4, 17.5);
+  addIndustrialLight('kb_l_n_ring', -5.5, H - 0.18, -17.4, true, glowCyan, [0.42, 0.88, 1.0], 4.2, 17.5);
 
-  addIndustrialLight('kb_l_ne_1', 12.0, H - 0.18, -12.8, true, glowAmber, [1.0, 0.76, 0.42], 4.2, 18.0);
-  addIndustrialLight('kb_l_ne_2', 17.4, H - 0.18, -12.0, false, glowAmber, [1.0, 0.72, 0.38], 3.7, 17.0);
-  addIndustrialLight('kb_l_n_ring_e', 5.5, H - 0.18, -17.4, true, glowAmber, [1.0, 0.82, 0.50], 3.6, 17.5);
+  addIndustrialLight('kb_l_ne_1', 12.0, H - 0.18, -12.8, true, glowAmber, [1.0, 0.64, 0.22], 5.0, 18.5);
+  addIndustrialLight('kb_l_ne_2', 17.4, H - 0.18, -12.0, false, glowAmber, [1.0, 0.60, 0.20], 4.5, 17.5);
+  addIndustrialLight('kb_l_n_ring_e', 5.5, H - 0.18, -17.4, true, glowAmber, [1.0, 0.70, 0.30], 4.2, 17.5);
 
-  addIndustrialLight('kb_l_sw_1', -12.0, H - 0.18, 12.8, true, glowCrimson, [1.0, 0.50, 0.44], 3.9, 17.5);
-  addIndustrialLight('kb_l_sw_2', -17.4, H - 0.18, 12.0, false, glowWhite, [0.92, 0.94, 1.0], 3.5, 17.0);
-  addIndustrialLight('kb_l_s_ring_w', -5.5, H - 0.18, 17.4, true, glowCrimson, [1.0, 0.58, 0.48], 3.5, 17.5);
+  addIndustrialLight('kb_l_sw_1', -12.0, H - 0.18, 12.8, true, glowCrimson, [1.0, 0.32, 0.26], 4.8, 18.0);
+  addIndustrialLight('kb_l_sw_2', -17.4, H - 0.18, 12.0, false, glowCrimson, [1.0, 0.38, 0.32], 4.4, 17.5);
+  addIndustrialLight('kb_l_s_ring_w', -5.5, H - 0.18, 17.4, true, glowCrimson, [1.0, 0.42, 0.34], 4.2, 17.5);
 
-  addIndustrialLight('kb_l_se_1', 12.0, H - 0.18, 12.8, true, glowTeal, [0.48, 0.98, 0.86], 3.9, 17.5);
-  addIndustrialLight('kb_l_se_2', 17.4, H - 0.18, 12.0, false, glowTeal, [0.54, 0.96, 0.88], 3.5, 17.0);
-  addIndustrialLight('kb_l_s_ring_e', 5.5, H - 0.18, 17.4, true, glowWhite, [0.88, 0.96, 1.0], 3.6, 17.5);
+  addIndustrialLight('kb_l_se_1', 12.0, H - 0.18, 12.8, true, glowTeal, [0.18, 0.96, 0.78], 4.8, 18.0);
+  addIndustrialLight('kb_l_se_2', 17.4, H - 0.18, 12.0, false, glowTeal, [0.24, 0.94, 0.80], 4.4, 17.5);
+  addIndustrialLight('kb_l_s_ring_e', 5.5, H - 0.18, 17.4, true, glowTeal, [0.34, 0.95, 0.84], 4.2, 17.5);
 
-  addIndustrialLight('kb_l_west_mid', -11.5, H - 0.18, 0.0, false, glowWhite, [0.90, 0.95, 1.0], 3.8, 17.5);
-  addIndustrialLight('kb_l_east_mid', 11.5, H - 0.18, 0.0, false, glowAmber, [1.0, 0.85, 0.62], 3.8, 17.5);
-  addIndustrialLight('kb_l_north_mid', 0.0, H - 0.18, -11.5, true, glowCyan, [0.80, 0.94, 1.0], 3.8, 17.5);
-  addIndustrialLight('kb_l_south_mid', 0.0, H - 0.18, 11.5, true, glowWhite, [0.96, 0.90, 0.84], 3.8, 17.5);
+  addIndustrialLight('kb_l_west_mid', -11.5, H - 0.18, 0.0, false, glowWhite, [0.82, 0.92, 1.0], 3.8, 17.0);
+  addIndustrialLight('kb_l_east_mid', 11.5, H - 0.18, 0.0, false, glowAmber, [1.0, 0.80, 0.50], 3.8, 17.0);
+  addIndustrialLight('kb_l_north_mid', 0.0, H - 0.18, -11.5, true, glowCyan, [0.70, 0.92, 1.0], 3.8, 17.0);
+  addIndustrialLight('kb_l_south_mid', 0.0, H - 0.18, 11.5, true, glowWhite, [0.96, 0.86, 0.76], 3.8, 17.0);
 
   // Atrium skylight bounce pools illuminating the 2F catwalks, central amber container & staircases
   b.addRoomLight({
     id: 'kb_l_atrium_nw',
     position: new Vector3(-3.4, 5.4, -3.4),
-    color: [0.88, 0.94, 1.0],
+    color: [0.84, 0.93, 1.0],
     intensity: 3.6,
     range: 19.0,
     shootableFixture: false,
@@ -587,7 +663,7 @@ export function buildKillboxMazeMap(
   b.addRoomLight({
     id: 'kb_l_atrium_se',
     position: new Vector3(3.4, 5.4, 3.4),
-    color: [1.0, 0.92, 0.80],
+    color: [1.0, 0.90, 0.74],
     intensity: 3.6,
     range: 19.0,
     shootableFixture: false,

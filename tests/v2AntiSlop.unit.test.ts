@@ -145,4 +145,35 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(wepSrc).not.toContain('suppressSprintForFire(');
     expect(wepSrc).not.toContain('this.sprintOutTimer > 0');
   });
+
+  it('enforces Pass 1 Settings, Keybind, Radar, and Uniform-HP invariants', async () => {
+    const { DEFAULT_KEYBINDS, V2_ACTIVE_KEYBIND_ACTIONS } = await import('../src/player/inputSettings');
+    const hudSrc = readFileSync(resolve(ROOT, 'src/ui/rangeHud.ts'), 'utf8');
+
+    // P0-1: Sensitivity slider converts via data-sens-scale rather than dumping raw 0.2..2.5 into rad/px hipSensitivity
+    expect(hudSrc).toContain('data-sens-scale="1"');
+    expect(hudSrc).not.toContain('data-num="hipSensitivity"');
+    // Gate 2 Render Scale bounds 0.5..1.5 and FOV max 105 matching loadPlayerSettings clamp
+    expect(hudSrc).toContain('min="0.5" max="1.5"');
+    expect(hudSrc).toContain('min="70" max="105"');
+    // P0-5: Dynamic rotating radar N indicator (no static DOM .hud-radar-north div)
+    expect(hudSrc).not.toContain('class="hud-radar-north"');
+    expect(hudSrc).toContain("ctx.fillText('N'");
+    // P1-6: No KeyB collision between Gunsmith and Tactical Ping; active V2 keybind list excludes v1 drone/cameras/operators
+    expect(DEFAULT_KEYBINDS.ping).not.toBe('KeyB');
+    expect(V2_ACTIVE_KEYBIND_ACTIONS).not.toContain('drone');
+    expect(V2_ACTIVE_KEYBIND_ACTIONS).not.toContain('cameras');
+    expect(V2_ACTIVE_KEYBIND_ACTIONS).not.toContain('operators');
+
+    // P1-3: Uniform 100 HP across all combatants in both TDM and FFA
+    for (const mode of ['ffa', 'tdm'] as const) {
+      const rm = new TacticalRoundManager({});
+      rm.startMatch(mode);
+      const snap = rm.getSnapshot();
+      for (const slot of snap.roster) {
+        expect(slot.maxHp, `${mode} slot ${slot.slotId} must have uniform 100 maxHp`).toBe(100);
+        expect(slot.hp, `${mode} slot ${slot.slotId} must start at 100 hp`).toBe(100);
+      }
+    }
+  });
 });

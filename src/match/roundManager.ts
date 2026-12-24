@@ -627,12 +627,14 @@ export class TacticalRoundManager {
       ...DEFENDER_IDS.filter((id) => id !== (this.localPlayerTeam === 'defender' ? this.localOperatorId : 'volt')),
     ].slice(0, defCount);
 
+    const useUniformArenaHp = this.mode === 'tdm';
     atkOps.forEach((opId, i) => {
       const slotId = `atk_${i}`;
       const isLocal = this.localPlayerTeam === 'attacker' && slotId === targetLocalSlotId;
       const effectiveOpId = isLocal ? this.localOperatorId : opId;
       const op = OPERATORS[effectiveOpId];
       const st = this.getOrCreateStat(this.getSquadKey('attacker', i));
+      const slotMaxHp = useUniformArenaHp ? 100 : op.maxHp;
       this.roster.push({
         slotId,
         squadMemberName: this.getSquadMemberName('attacker', i, isLocal),
@@ -641,8 +643,8 @@ export class TacticalRoundManager {
         callsign: op.callsign,
         isLocalPlayer: isLocal,
         alive: true,
-        hp: op.maxHp,
-        maxHp: op.maxHp,
+        hp: slotMaxHp,
+        maxHp: slotMaxHp,
         kills: st.kills,
         deaths: st.deaths,
         assists: st.assists,
@@ -655,6 +657,7 @@ export class TacticalRoundManager {
       const effectiveOpId = isLocal ? this.localOperatorId : opId;
       const op = OPERATORS[effectiveOpId];
       const st = this.getOrCreateStat(this.getSquadKey('defender', i));
+      const slotMaxHp = useUniformArenaHp ? 100 : op.maxHp;
       this.roster.push({
         slotId,
         squadMemberName: this.getSquadMemberName('defender', i, isLocal),
@@ -663,8 +666,8 @@ export class TacticalRoundManager {
         callsign: op.callsign,
         isLocalPlayer: isLocal,
         alive: true,
-        hp: op.maxHp,
-        maxHp: op.maxHp,
+        hp: slotMaxHp,
+        maxHp: slotMaxHp,
         kills: st.kills,
         deaths: st.deaths,
         assists: st.assists,

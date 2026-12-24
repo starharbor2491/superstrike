@@ -149,30 +149,47 @@ export class TacticalOperatorRig {
           }
           if (m.material instanceof PBRMaterial) {
             m.material.usePhysicalLightFalloff = false;
-            m.material.environmentIntensity = 0.72;
+            m.material.environmentIntensity = 0.58;
+            const mlow = m.material.name.toLowerCase();
+            const isGoggle = mlow.includes('goggle') || mlow.includes('nvg') || mlow.includes('eye') || mlow.includes('visor');
+            const isPouch = mlow.includes('pouch') || mlow.includes('patch');
+            const isFace = mlow.includes('face') || mlow.includes('mask');
+            const isArmor =
+              mlow.includes('helmet') ||
+              mlow.includes('boot') ||
+              mlow.includes('vest') ||
+              mlow.includes('armor') ||
+              mlow.includes('lambert');
+            // Clamp matte tactical gear so overhead lights never blow out white plastic hotspots on helmets!
+            if (!isGoggle) {
+              m.material.roughness = Math.max(0.74, m.material.roughness ?? 0.78);
+              m.material.metallic = Math.min(0.14, m.material.metallic ?? 0.08);
+              m.material.specularIntensity = 0.22;
+            }
             if (opts.team === 'attacker') {
-              const mlow = m.material.name.toLowerCase();
-              const isGoggle = mlow.includes('goggle') || mlow.includes('nvg') || mlow.includes('eye');
-              const isPouch = mlow.includes('pouch') || mlow.includes('patch');
-              const isFace = mlow.includes('face') || mlow.includes('mask');
-              const isArmor =
-                mlow.includes('helmet') ||
-                mlow.includes('boot') ||
-                mlow.includes('vest') ||
-                mlow.includes('armor') ||
-                mlow.includes('lambert');
               if (isGoggle) {
                 m.material.albedoColor = new Color3(0.45, 0.95, 1.0);
-                m.material.emissiveColor = new Color3(0.06, 0.24, 0.28);
+                m.material.emissiveColor = new Color3(0.18, 0.62, 0.78);
               } else if (isPouch) {
-                m.material.albedoColor = new Color3(1.0, 0.96, 0.88);
+                m.material.albedoColor = new Color3(0.95, 0.92, 0.84);
               } else if (isFace) {
-                m.material.albedoColor = new Color3(0.95, 0.92, 0.88);
+                m.material.albedoColor = new Color3(0.92, 0.88, 0.84);
               } else if (isArmor) {
-                m.material.albedoColor = new Color3(0.76, 0.80, 0.86);
+                m.material.albedoColor = new Color3(0.68, 0.76, 0.86);
               } else {
-                // Readable GIGN / CTU Tactical Cobalt-Navy BDU (Blender pixels already re-authored!)
-                m.material.albedoColor = new Color3(0.84, 0.94, 1.0);
+                // Readable CTU Cobalt-Navy BDU with subtle cyan shoulder/vest pop
+                m.material.albedoColor = new Color3(0.72, 0.86, 1.0);
+              }
+            } else {
+              // High-visibility hostile crimson-ember visor & slate-charcoal contrast so enemies pop against grey walls
+              if (isGoggle) {
+                m.material.albedoColor = new Color3(1.0, 0.42, 0.28);
+                m.material.emissiveColor = new Color3(0.75, 0.22, 0.12);
+              } else if (isPouch) {
+                m.material.albedoColor = new Color3(0.94, 0.56, 0.36);
+                m.material.emissiveColor = new Color3(0.10, 0.03, 0.015);
+              } else if (isArmor) {
+                m.material.albedoColor = new Color3(0.44, 0.42, 0.44);
               }
             }
             if (opts.accentTint && !m.material.albedoTexture) {

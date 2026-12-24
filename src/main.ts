@@ -601,14 +601,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   scene.detachControl();
   // Day-1 coordinate invariant: right-handed glTF coordinate system globally
   scene.useRightHandedSystem = true;
-  const skyColor = new Color4(0.14, 0.20, 0.30, 1.0);
+  const skyColor = new Color4(0.10, 0.15, 0.23, 1.0);
   scene.clearColor = skyColor;
 
   setBootSplashProgress(24, 'STARTING HAVOK PHYSICS...');
   await initHavokPhysics(scene);
 
-  // Self-hosted procedural PBR IBL environment cubemap (zero external CDN .env requests)
-  const iblTex = createProceduralTacticalIbl(scene, 0.78);
+  // Self-hosted procedural PBR IBL environment cubemap (balanced so colored quadrant lights pop!)
+  const iblTex = createProceduralTacticalIbl(scene, 0.56);
 
   // Preload core tactical GLBs in parallel with AudioEngineV2 initialization; defer secondary weapons & map-specific props
   const assets = new TacticalAssetRegistry(scene);
@@ -675,10 +675,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   );
   weapon.setPreferences(settings.toggleAds, settings.screenShakeStrength);
 
-  // High-contrast clustered interior lighting + directional shadows + dynamic muzzle flash light
+  // Respect map lighting metadata cleanly on initial boot (zero flat ambient wash over colored maze wings!)
+  scene.clearColor = range.skyColor.clone();
   const lightingRig = createTacticalLightingRig(scene, range.lightSpecs, {
-    sunIntensity: 3.1,
-    hemiIntensity: 0.56,
+    sunDirection: range.sunDirection,
+    sunColor: range.sunColor,
+    sunIntensity: range.sunIntensity,
+    hemiIntensity: range.hemiIntensity,
   });
   for (const caster of range.shadowCasters) {
     lightingRig.addShadowCaster(caster);
@@ -3966,9 +3969,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);
 
-    // Update 3D Gunsmith smooth camera orbit/focus OR live 3D cinematic lobby sweep over KILLBOX // SECTOR-09!
+    // Update 3D Gunsmith smooth camera orbit/focus & projected 3D callout pins OR live 3D cinematic lobby sweep over KILLBOX!
     if (hud.isGunsmithOpen()) {
       gunsmithShowcase.update(dtSec);
+      hud.updateGunsmithCallouts(
+        gunsmithShowcase.getProjectedAttachmentNodes(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight),
+      );
     } else if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
       menuCameraActive = true;
       menuDriftSec += dtSec;
@@ -3976,14 +3982,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const swayY = Math.cos(menuDriftSec * 0.19) * 0.10;
       const q = fps.camera.rotationQuaternion;
       if (range.mapId === 'killbox_maze') {
-        // Unobstructed elevated hero framing across the illuminated two-level KILLBOX skylight atrium & colored quadrants
-        const camX = -3.65 + swayX * 0.65;
-        const camY = 4.35 + swayY;
-        const camZ = 4.85 + Math.cos(menuDriftSec * 0.17) * 0.22;
+        // Elevated unobstructed SW Atrium overlook vista framing the 2-level skylight arena, stairs & color-coded sectors
+        const camX = -4.4 + swayX * 0.45;
+        const camY = 3.85 + swayY * 0.35;
+        const camZ = 4.9 + Math.cos(menuDriftSec * 0.17) * 0.18;
         fps.camera.position.set(camX, camY, camZ);
-        const dx = 0.6 - camX;
+        const dx = 3.8 - camX;
         const dy = 1.35 - camY;
-        const dz = -2.5 - camZ;
+        const dz = -4.6 - camZ;
         const yaw = Math.atan2(-dx, -dz);
         const pitch = Math.atan2(dy, Math.hypot(dx, dz));
         if (q) {

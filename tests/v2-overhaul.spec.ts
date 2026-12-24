@@ -126,7 +126,25 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     await page.waitForTimeout(200);
     await page.locator('[data-val="holo"]').hover();
     await page.waitForTimeout(250);
+    // Verify 3D projected COD-style attachment callout pins are visible and interactive
+    const calloutCount = await page.locator('.gs-callout-pin').count();
+    expect(calloutCount, 'Gunsmith must render 4 3D-projected attachment callout pins').toBe(4);
     await page.screenshot({ path: resolve(SHOTS_DIR, '03_gunsmith_gold_acog_orbit.png') });
+
+    // Verify Settings screen: fixed human-scale Hipfire Sensitivity (1.00), 0.5-1.5 Render Scale, and clean V2-only Keybinds
+    await page.locator('[data-tab="settings"]').click();
+    await page.waitForTimeout(250);
+    await assertZeroLeftBorderCards('Settings Controls');
+    const sensVal = await page.locator('[data-sens-scale="1"]').inputValue();
+    expect(parseFloat(sensVal)).toBeCloseTo(1.0, 1);
+    await page.locator('[data-stab="keybinds"]').click();
+    await page.waitForTimeout(200);
+    const kbText = await page.locator('#ui-root').innerText();
+    expect(kbText).not.toMatch(/Deploy \/ View Drone|CCTV Observation|Operator Roster/i);
+    expect(kbText).toContain('GUNSMITH LOADOUT');
+    await page.locator('[data-stab="controls"]').click();
+    await page.waitForTimeout(180);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '13_settings_controls.png') });
 
     // Return to Lobby Play tab, then click DEPLOY into Free-For-All!
     await page.locator('[data-tab="play"]').click();
@@ -263,7 +281,7 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
       if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
         api.requestInstantRespawn();
       }
-      api.teleportFoot(-3.2, 0.05, 5.2, -0.58, -0.02);
+      api.teleportFoot(-4.8, 0.05, 5.0, -0.32, -0.02);
       api.setLoadout({
         weaponId: 'm4_cqb',
         optic: 'acog_2_5x',

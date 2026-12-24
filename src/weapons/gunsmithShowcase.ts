@@ -6,7 +6,8 @@ import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Viewport } from '@babylonjs/core/Maths/math.viewport';
 import { PointLight } from '@babylonjs/core/Lights/pointLight';
 import type { Material } from '@babylonjs/core/Materials/material';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
@@ -20,17 +21,31 @@ import {
   WEAPON_CAMOS,
   WEAPONS,
   type WeaponCamoSpec,
+  type WeaponId,
   type WeaponLoadout,
 } from './weaponData';
 
 export type GunsmithFocusSlot = 'overview' | 'optic' | 'barrel' | 'grip' | 'camo';
 
+export interface GunsmithProjectedNode {
+  slot: 'optic' | 'barrel' | 'grip' | 'camo';
+  label: string;
+  screenX: number;
+  screenY: number;
+}
+
+const NATIVE_FOREGRIP_WEAPONS: ReadonlySet<WeaponId> = new Set([
+  'vector_45',
+  'mp7_sd',
+  'm870_breach',
+  'super_shorty',
+]);
+
 /**
  * Dedicated 3D Call-of-Duty-style Interactive Gunsmith Workbench Showcase.
- * Renders the player's actual edited GLB weapon + optic + muzzle + underbarrel + live camo
- * floating cleanly above a brushed-steel armory bench at a dedicated isolated showcase stage
- * (`y = -32m` below the arena so world geometry never interferes) with dedicated 3-point studio
- * lighting, smooth mouse-drag 360-degree inspection, and scroll-wheel zoom.
+ * Renders the player's actual edited GLB weapon + sculpted optic + muzzle + underbarrel + live camo
+ * centered cleanly in the open right-hand stage window (zero stats-panel occlusion!) above a dark
+ * brushed-steel armory gun wall with 3-point studio lighting and live 3D-to-2D attachment callouts.
  */
 export class GunsmithShowcaseRig {
   public readonly camera: FreeCamera;
@@ -49,16 +64,26 @@ export class GunsmithShowcaseRig {
   private camoTex: DynamicTexture | null = null;
   private active = false;
 
-  private orbitYaw = 0.28;
-  private orbitPitch = 0.14;
-  private orbitDist = 1.04;
-  private targetYaw = 0.28;
-  private targetPitch = 0.14;
-  private targetDist = 1.04;
+  // Live 3D socket refs for projecting COD-style floating attachment callout pins!
+  private activeOpticSocket: TransformNode | null = null;
+  private activeMuzzleSocket: TransformNode | null = null;
+  private activeGripSocket: TransformNode | null = null;
+
+  private orbitYaw = 0.24;
+  private orbitPitch = 0.11;
+  private orbitDist = 1.24;
+  private targetYaw = 0.24;
+  private targetPitch = 0.11;
+  private targetDist = 1.24;
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
   private pulseTimer = 0;
+  private readonly projViewport = new Viewport(0, 0, 1280, 720);
+  private readonly projIdentity = Matrix.Identity();
+  private readonly projVp = Matrix.Identity();
+  private readonly projWorld = new Vector3();
+  private readonly projScreen = new Vector3();
 
   constructor(scene: Scene, assetRegistry?: TacticalAssetRegistry, initialLoadout?: WeaponLoadout) {
     this.scene = scene;
@@ -69,15 +94,15 @@ export class GunsmithShowcaseRig {
 
     this.turntable = new TransformNode('gunsmith_turntable', scene);
     this.turntable.parent = this.stageRoot;
-    this.turntable.position.set(0, 0.34, 0);
+    this.turntable.position.set(0.14, 0.36, 0);
 
     this.weaponMount = new TransformNode('gunsmith_weapon_mount', scene);
     this.weaponMount.parent = this.turntable;
 
-    this.camera = new FreeCamera('gunsmith_showcase_cam', this.stageOrigin.add(new Vector3(0.45, 0.52, 1.02)), scene);
+    this.camera = new FreeCamera('gunsmith_showcase_cam', this.stageOrigin.add(new Vector3(0.45, 0.52, 1.24)), scene);
     this.camera.minZ = 0.04;
     this.camera.maxZ = 40;
-    this.camera.fov = (42 * Math.PI) / 180;
+    this.camera.fov = (40 * Math.PI) / 180;
 
     this.buildArmoryBenchStage();
     if (initialLoadout) {
@@ -88,35 +113,36 @@ export class GunsmithShowcaseRig {
 
   private buildArmoryBenchStage(): void {
     const benchMat = new PBRMaterial('gs_bench_mat', this.scene);
-    benchMat.albedoColor = new Color3(0.09, 0.11, 0.14);
-    benchMat.roughness = 0.34;
-    benchMat.metallic = 0.68;
+    benchMat.albedoColor = new Color3(0.065, 0.082, 0.105);
+    benchMat.roughness = 0.44;
+    benchMat.metallic = 0.58;
     benchMat.usePhysicalLightFalloff = false;
-    benchMat.environmentIntensity = 0.9;
+    benchMat.environmentIntensity = 0.65;
 
     const wallMat = new PBRMaterial('gs_wall_mat', this.scene);
-    wallMat.albedoColor = new Color3(0.032, 0.042, 0.058);
-    wallMat.roughness = 0.72;
-    wallMat.metallic = 0.24;
+    wallMat.albedoColor = new Color3(0.028, 0.036, 0.050);
+    wallMat.roughness = 0.78;
+    wallMat.metallic = 0.18;
     wallMat.usePhysicalLightFalloff = false;
-    wallMat.environmentIntensity = 0.45;
+    wallMat.environmentIntensity = 0.32;
 
     const slatMat = new PBRMaterial('gs_slat_mat', this.scene);
-    slatMat.albedoColor = new Color3(0.06, 0.075, 0.10);
-    slatMat.roughness = 0.48;
-    slatMat.metallic = 0.52;
+    slatMat.albedoColor = new Color3(0.052, 0.064, 0.084);
+    slatMat.roughness = 0.54;
+    slatMat.metallic = 0.48;
     slatMat.usePhysicalLightFalloff = false;
-    slatMat.environmentIntensity = 0.55;
+    slatMat.environmentIntensity = 0.45;
+
+    const pillarMat = new PBRMaterial('gs_pillar_mat', this.scene);
+    pillarMat.albedoColor = new Color3(0.040, 0.050, 0.068);
+    pillarMat.roughness = 0.50;
+    pillarMat.metallic = 0.60;
+    pillarMat.usePhysicalLightFalloff = false;
 
     const stripMat = new StandardMaterial('gs_strip_glow', this.scene);
-    stripMat.emissiveColor = new Color3(0.55, 1.55, 2.35);
+    stripMat.emissiveColor = new Color3(0.42, 1.15, 1.85);
     stripMat.diffuseColor = Color3.Black();
     stripMat.disableLighting = true;
-
-    const amberStripMat = new StandardMaterial('gs_amber_glow', this.scene);
-    amberStripMat.emissiveColor = new Color3(2.15, 1.35, 0.38);
-    amberStripMat.diffuseColor = Color3.Black();
-    amberStripMat.disableLighting = true;
 
     const addStageBox = (
       name: string,
@@ -136,19 +162,19 @@ export class GunsmithShowcaseRig {
       this.stageMeshes.push(m);
     };
 
-    // Moody obsidian-slate armory bench + slatted tactical backwall (zero protruding stand sticks!)
-    addStageBox('table', 5.8, 0.14, 2.8, 0, -0.07, 0, benchMat);
-    addStageBox('pegboard_back', 7.8, 4.8, 0.16, 0, 1.6, -1.55, wallMat);
+    // Moody Call-of-Duty Armory Gun Wall: dark slate bench, vertical structural ribs, slatted tactical bays (ZERO floating yellow bar!)
+    addStageBox('table', 6.4, 0.14, 3.0, 0, -0.07, 0, benchMat);
+    addStageBox('table_mat', 1.48, 0.012, 0.56, 0.08, 0.006, 0, slatMat);
+    addStageBox('pegboard_back', 8.4, 5.2, 0.16, 0, 1.6, -1.60, wallMat);
     addStageBox('floor_drop', 9.0, 0.12, 9.0, 0, -1.0, 0, wallMat);
-    for (let i = 0; i < 6; i++) {
-      addStageBox(`peg_rail_${i}`, 6.8, 0.024, 0.025, 0, 0.22 + i * 0.34, -1.46, slatMat);
+    for (let i = 0; i < 7; i++) {
+      addStageBox(`peg_rail_${i}`, 7.2, 0.022, 0.022, 0, 0.18 + i * 0.30, -1.50, slatMat);
     }
-    // Crisp cyan overhead studio softbox bar & recessed amber bench accent line
-    addStageBox('led_top', 2.4, 0.032, 0.05, 0, 1.46, -0.25, stripMat);
-    addStageBox('led_bench_edge', 1.65, 0.012, 0.02, 0, 0.008, -0.58, amberStripMat);
-
-    // Sleek low-profile chamfered magnetic plinth pad flush on bench top
-    addStageBox('stand_base', 0.68, 0.016, 0.24, 0, 0.008, 0, slatMat);
+    for (const px of [-2.2, -0.95, 0.45, 1.85]) {
+      addStageBox(`armory_rib_${px}`, 0.12, 4.4, 0.14, px, 1.5, -1.46, pillarMat);
+    }
+    // Overhead diffused studio canopy strip
+    addStageBox('led_top', 2.2, 0.026, 0.045, 0.08, 1.54, -0.25, stripMat);
 
     // Focused 3-point COD-style Armory Studio Lighting (strictly disabled outside Gunsmith!)
     const addStudioLight = (
@@ -163,14 +189,14 @@ export class GunsmithShowcaseRig {
       light.parent = this.stageRoot;
       light.diffuse = color;
       light.specular = color;
-      light.range = 10;
+      light.range = 8.5;
       light.intensity = 0;
       light.setEnabled(false);
       this.stageLights.push({ light, activeIntensity: intensity });
     };
-    addStudioLight('key', 0.85, 1.25, 1.35, new Color3(0.96, 0.98, 1.0), 3.3);
-    addStudioLight('rim', -1.25, 0.95, -0.85, new Color3(1.0, 0.78, 0.42), 2.7);
-    addStudioLight('fill', -0.95, 0.42, 1.25, new Color3(0.68, 0.86, 1.0), 1.8);
+    addStudioLight('key', 0.90, 1.30, 1.40, new Color3(0.95, 0.98, 1.0), 2.75);
+    addStudioLight('rim', -1.25, 1.02, -0.82, new Color3(1.0, 0.80, 0.48), 2.25);
+    addStudioLight('fill', -0.90, 0.46, 1.32, new Color3(0.68, 0.86, 1.0), 1.45);
   }
 
   public setActive(active: boolean): void {
@@ -181,12 +207,12 @@ export class GunsmithShowcaseRig {
       entry.light.intensity = active ? entry.activeIntensity : 0;
     }
     if (active) {
-      this.targetYaw = 0.26;
-      this.targetPitch = 0.12;
-      this.targetDist = 1.06;
-      this.orbitYaw = 0.26;
-      this.orbitPitch = 0.12;
-      this.orbitDist = 1.06;
+      this.targetYaw = 0.24;
+      this.targetPitch = 0.11;
+      this.targetDist = 1.24;
+      this.orbitYaw = 0.24;
+      this.orbitPitch = 0.11;
+      this.orbitDist = 1.24;
       this.updateCamera();
     } else {
       this.dragging = false;
@@ -209,6 +235,55 @@ export class GunsmithShowcaseRig {
     return count;
   }
 
+  /** Projects live 3D weapon attachment sockets onto 2D screen coordinates for COD-style callout pins. */
+  public getProjectedAttachmentNodes(viewportW: number, viewportH: number): GunsmithProjectedNode[] {
+    if (!this.active || viewportW <= 0 || viewportH <= 0) return [];
+    this.projViewport.x = 0;
+    this.projViewport.y = 0;
+    this.projViewport.width = viewportW;
+    this.projViewport.height = viewportH;
+    this.camera.getViewMatrix().multiplyToRef(this.camera.getProjectionMatrix(), this.projVp);
+
+    const out: GunsmithProjectedNode[] = [];
+    const projectNode = (
+      slot: GunsmithProjectedNode['slot'],
+      label: string,
+      absPos: Vector3,
+      ox: number,
+      oy: number,
+      oz: number,
+    ): void => {
+      this.projWorld.set(absPos.x + ox, absPos.y + oy, absPos.z + oz);
+      Vector3.ProjectToRef(
+        this.projWorld,
+        this.projIdentity,
+        this.projVp,
+        this.projViewport,
+        this.projScreen,
+      );
+      if (
+        Number.isFinite(this.projScreen.x) &&
+        Number.isFinite(this.projScreen.y) &&
+        this.projScreen.z >= 0 &&
+        this.projScreen.z <= 1
+      ) {
+        out.push({ slot, label, screenX: this.projScreen.x, screenY: this.projScreen.y });
+      }
+    };
+
+    if (this.activeOpticSocket && !this.activeOpticSocket.isDisposed()) {
+      projectNode('optic', 'OPTIC', this.activeOpticSocket.getAbsolutePosition(), 0, 0.075, 0);
+    }
+    if (this.activeMuzzleSocket && !this.activeMuzzleSocket.isDisposed()) {
+      projectNode('barrel', 'MUZZLE', this.activeMuzzleSocket.getAbsolutePosition(), 0, 0.045, 0);
+    }
+    if (this.activeGripSocket && !this.activeGripSocket.isDisposed()) {
+      projectNode('grip', 'UNDERBARREL', this.activeGripSocket.getAbsolutePosition(), 0, -0.055, 0);
+    }
+    projectNode('camo', 'FINISH', this.weaponMount.getAbsolutePosition(), 0.24, -0.04, 0);
+    return out;
+  }
+
   public setLoadout(loadout: WeaponLoadout): void {
     this.rebuildPreview(loadout);
   }
@@ -216,12 +291,12 @@ export class GunsmithShowcaseRig {
   public orbitBy(dx: number, dy: number): void {
     if (!this.active) return;
     this.targetYaw -= dx * 0.009;
-    this.targetPitch = Math.max(-0.45, Math.min(0.65, this.targetPitch + dy * 0.007));
+    this.targetPitch = Math.max(-0.42, Math.min(0.62, this.targetPitch + dy * 0.007));
   }
 
   public zoomBy(deltaY: number): void {
     if (!this.active) return;
-    this.targetDist = Math.max(0.58, Math.min(1.52, this.targetDist + deltaY * 0.0008));
+    this.targetDist = Math.max(0.76, Math.min(1.68, this.targetDist + deltaY * 0.0008));
   }
 
   public onPointerDown(clientX: number, clientY: number): void {
@@ -251,25 +326,29 @@ export class GunsmithShowcaseRig {
   public focusSlot(slot: GunsmithFocusSlot): void {
     this.pulseTimer = 0.35;
     if (slot === 'optic') {
-      this.targetYaw = 0.18;
-      this.targetPitch = 0.18;
-      this.targetDist = 0.80;
+      this.targetYaw = 0.16;
+      this.targetPitch = 0.14;
+      this.targetDist = 1.18;
     } else if (slot === 'barrel') {
-      this.targetYaw = 0.56;
+      this.targetYaw = 0.40;
       this.targetPitch = 0.09;
-      this.targetDist = 0.90;
+      this.targetDist = 1.24;
     } else if (slot === 'grip') {
-      this.targetYaw = -0.32;
-      this.targetPitch = -0.05;
-      this.targetDist = 0.90;
+      this.targetYaw = -0.24;
+      this.targetPitch = -0.04;
+      this.targetDist = 1.22;
     } else {
-      this.targetYaw = 0.26;
-      this.targetPitch = 0.12;
-      this.targetDist = 1.06;
+      this.targetYaw = 0.24;
+      this.targetPitch = 0.11;
+      this.targetDist = 1.28;
     }
   }
 
   private clearPreview(): void {
+    this.activeOpticSocket = null;
+    this.activeMuzzleSocket = null;
+    this.activeGripSocket = null;
+
     for (const m of this.proceduralMeshes) {
       if (!m.isDisposed()) m.dispose(false, false);
     }
@@ -280,7 +359,6 @@ export class GunsmithShowcaseRig {
     }
     this.activeInsts.length = 0;
 
-    // Dispose ONLY our owned procedural/cloned materials WITHOUT touching shared AssetContainer textures!
     for (const mat of this.ownedMaterials) {
       mat.dispose(false, false);
     }
@@ -297,10 +375,8 @@ export class GunsmithShowcaseRig {
     const optic = OPTICS[loadout.optic];
     const barrel = BARRELS[loadout.barrel];
     const camo = WEAPON_CAMOS[loadout.camo ?? 'matte_black'] ?? WEAPON_CAMOS.matte_black;
-    const customCamo = camo.id !== 'matte_black';
-    if (customCamo) {
-      this.camoTex = this.createCamoTexture(camo);
-    }
+    const isMatteBlack = camo.id === 'matte_black';
+    this.camoTex = this.createCamoTexture(camo);
 
     // Use cloneMaterials=true, doNotInstantiate=true so Mesh clones support live independent camo finishes!
     const inst =
@@ -310,14 +386,47 @@ export class GunsmithShowcaseRig {
     let muzzleSocket: TransformNode | null = null;
     let gripSocket: TransformNode | null = null;
 
+    // Sleek dark anodized gunmetal attachment material
+    const attMat = new PBRMaterial('gs_att_mat', this.scene);
+    attMat.albedoColor = new Color3(0.085, 0.095, 0.115);
+    attMat.roughness = 0.36;
+    attMat.metallic = 0.72;
+    attMat.usePhysicalLightFalloff = false;
+    attMat.environmentIntensity = 0.95;
+    this.ownedMaterials.push(attMat);
+
+    const polymerMat = new PBRMaterial('gs_poly_mat', this.scene);
+    polymerMat.albedoColor = new Color3(0.11, 0.118, 0.13);
+    polymerMat.roughness = 0.72;
+    polymerMat.metallic = 0.16;
+    polymerMat.usePhysicalLightFalloff = false;
+    polymerMat.environmentIntensity = 0.72;
+    this.ownedMaterials.push(polymerMat);
+
+    const glassTintMat = new PBRMaterial('gs_glass_tint', this.scene);
+    glassTintMat.albedoColor = new Color3(0.10, 0.18, 0.24);
+    glassTintMat.roughness = 0.08;
+    glassTintMat.metallic = 0.25;
+    glassTintMat.alpha = 0.34;
+    glassTintMat.usePhysicalLightFalloff = false;
+    this.ownedMaterials.push(glassTintMat);
+
+    const addPart = (mesh: AbstractMesh, parent: TransformNode, mat: Material): void => {
+      mesh.parent = parent;
+      mesh.material = mat;
+      mesh.isPickable = false;
+      this.proceduralMeshes.push(mesh);
+    };
+
     if (inst && inst.rootNodes.length > 0) {
       this.activeInsts.push(inst);
       const glbRoot = inst.rootNodes[0] as TransformNode;
       glbRoot.parent = this.weaponMount;
       glbRoot.position.set(0, 0, 0);
-      // Display profile facing cleanly left-to-right across the Gunsmith bench
+      // Display profile facing cleanly left-to-right across the Gunsmith bench, scaled to fit 100% inside viewport!
       glbRoot.rotation.set(0, Math.PI * 0.5, 0);
-      glbRoot.scaling.set(1.36, 1.36, 1.36);
+      const fitScale = spec.weaponClass === 'sidearm' ? 1.34 : 1.08;
+      glbRoot.scaling.set(fitScale, fitScale, fitScale);
 
       for (const m of glbRoot.getChildMeshes(false)) {
         m.isPickable = false;
@@ -327,17 +436,27 @@ export class GunsmithShowcaseRig {
           }
           m.material.usePhysicalLightFalloff = false;
           const mLow = m.material.name.toLowerCase();
-          if (customCamo && !mLow.includes('chrome') && !mLow.includes('glass') && !mLow.includes('lens')) {
-            m.material.albedoTexture = this.camoTex;
-            m.material.albedoColor = new Color3(1, 1, 1);
-            m.material.metallicTexture = null;
-            m.material.roughness = camo.roughness;
-            m.material.metallic = camo.metallic;
-            m.material.environmentIntensity = camo.metallic > 0.7 ? 1.55 : 1.15;
-            m.material.directIntensity = 1.35;
-          } else {
-            m.material.environmentIntensity = 1.2;
-            m.material.directIntensity = 1.25;
+          const skipCamo = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
+          if (!skipCamo) {
+            if (isMatteBlack) {
+              // True Spec-Ops Matte Black gunmetal finish across receiver, mag, grip & stock (zero tan wicker!)
+              m.material.albedoTexture = this.camoTex;
+              m.material.albedoColor = new Color3(1, 1, 1);
+              m.material.metallicTexture = null;
+              m.material.roughness = 0.42;
+              m.material.metallic = 0.62;
+              m.material.environmentIntensity = 0.88;
+              m.material.directIntensity = 1.08;
+            } else {
+              m.material.albedoTexture = this.camoTex;
+              m.material.albedoColor = new Color3(1, 1, 1);
+              m.material.metallicTexture = null;
+              m.material.roughness = camo.roughness;
+              m.material.metallic = camo.metallic;
+              // Clamp gold/metallic env intensity so HDR bloom stays refined (zero white blobs!)
+              m.material.environmentIntensity = camo.metallic > 0.7 ? 0.92 : 0.88;
+              m.material.directIntensity = 1.05;
+            }
           }
         }
       }
@@ -346,6 +465,13 @@ export class GunsmithShowcaseRig {
         if (lower.includes('optic_rail_socket')) opticSocket = n;
         else if (lower.includes('muzzle_socket')) muzzleSocket = n;
         else if (lower.includes('underbarrel_socket')) gripSocket = n;
+      }
+
+      // Seal the small open trigger-well gap on M4-CQB profile view with a sleek dark anodized lower receiver core
+      if (loadout.weaponId === 'm4_cqb') {
+        const lowerCore = MeshBuilder.CreateBox('gs_m4_lower_core', { width: 0.028, height: 0.044, depth: 0.11 }, this.scene);
+        lowerCore.position.set(0, -0.020, -0.020);
+        addPart(lowerCore, glbRoot, attMat);
       }
     } else {
       const body = MeshBuilder.CreateBox('gs_fallback_body', { width: 0.06, height: 0.11, depth: spec.modelDimensions.receiverLen }, this.scene);
@@ -361,92 +487,115 @@ export class GunsmithShowcaseRig {
       this.proceduralMeshes.push(body);
     }
 
-    // Sleek dark anodized gunmetal attachment material
-    const attMat = new PBRMaterial('gs_att_mat', this.scene);
-    attMat.albedoColor = new Color3(0.085, 0.095, 0.115);
-    attMat.roughness = 0.34;
-    attMat.metallic = 0.72;
-    attMat.usePhysicalLightFalloff = false;
-    attMat.environmentIntensity = 1.15;
-    this.ownedMaterials.push(attMat);
-
-    const polymerMat = new PBRMaterial('gs_poly_mat', this.scene);
-    polymerMat.albedoColor = new Color3(0.11, 0.115, 0.125);
-    polymerMat.roughness = 0.76;
-    polymerMat.metallic = 0.12;
-    polymerMat.usePhysicalLightFalloff = false;
-    this.ownedMaterials.push(polymerMat);
-
-    const addPart = (mesh: AbstractMesh, parent: TransformNode, mat: Material): void => {
-      mesh.parent = parent;
-      mesh.material = mat;
-      mesh.isPickable = false;
-      this.proceduralMeshes.push(mesh);
-    };
+    this.activeOpticSocket = opticSocket;
+    this.activeMuzzleSocket = muzzleSocket;
+    this.activeGripSocket = gripSocket;
 
     if (opticSocket && optic.id !== 'iron') {
       const retColor = RETICLE_COLORS[loadout.reticleColor ?? 'red'] ?? RETICLE_COLORS.red;
-      const lensMat = new StandardMaterial('gs_optic_lens', this.scene);
-      lensMat.emissiveColor = new Color3(...retColor.hdrRgb);
-      lensMat.diffuseColor = Color3.Black();
-      lensMat.disableLighting = true;
-      this.ownedMaterials.push(lensMat);
+      const dotMat = new StandardMaterial('gs_optic_dot', this.scene);
+      dotMat.emissiveColor = new Color3(
+        retColor.hdrRgb[0] * 0.65,
+        retColor.hdrRgb[1] * 0.65,
+        retColor.hdrRgb[2] * 0.65,
+      );
+      dotMat.diffuseColor = Color3.Black();
+      dotMat.disableLighting = true;
+      this.ownedMaterials.push(dotMat);
 
       // Machined QD rail riser clamp
-      const riser = MeshBuilder.CreateBox('gs_optic_riser', { width: 0.024, height: 0.011, depth: 0.056 }, this.scene);
-      riser.position.set(0, 0.006, 0);
+      const riser = MeshBuilder.CreateBox('gs_optic_riser', { width: 0.022, height: 0.009, depth: 0.056 }, this.scene);
+      riser.position.set(0, 0.0045, -0.002);
       addPart(riser, opticSocket, attMat);
 
       if (optic.id === 'acog_2_5x' || optic.id === 'scope_1_5x' || optic.id === 'red_dot') {
         const isBig = optic.id !== 'red_dot';
-        const tubeLen = optic.id === 'acog_2_5x' ? 0.135 : optic.id === 'scope_1_5x' ? 0.115 : 0.064;
-        const tubeDia = isBig ? 0.036 : 0.028;
-        const tube = MeshBuilder.CreateCylinder('gs_scope_tube', { height: tubeLen, diameter: tubeDia, tessellation: 18 }, this.scene);
+        const tubeLen = optic.id === 'acog_2_5x' ? 0.132 : optic.id === 'scope_1_5x' ? 0.112 : 0.058;
+        const tubeDia = isBig ? 0.032 : 0.026;
+        // Saddle post connecting rail clamp to scope tube
+        const post = MeshBuilder.CreateBox('gs_scope_post', { width: 0.016, height: 0.015, depth: 0.044 }, this.scene);
+        post.position.set(0, 0.014, -0.004);
+        addPart(post, opticSocket, polymerMat);
+
+        const tube = MeshBuilder.CreateCylinder('gs_scope_tube', { height: tubeLen, diameter: tubeDia, tessellation: 20 }, this.scene);
         tube.rotation.x = Math.PI * 0.5;
-        tube.position.set(0, 0.028, -0.006);
+        tube.position.set(0, 0.030, -0.008);
         addPart(tube, opticSocket, attMat);
 
-        // Objective bell + eyepiece rings
-        const bell = MeshBuilder.CreateCylinder('gs_scope_bell', { height: 0.028, diameterTop: tubeDia * 1.18, diameterBottom: tubeDia, tessellation: 18 }, this.scene);
+        // Flared objective bell (front) + beveled eyepiece collar (rear)
+        const bell = MeshBuilder.CreateCylinder('gs_scope_bell', { height: 0.032, diameterTop: tubeDia * 1.24, diameterBottom: tubeDia, tessellation: 20 }, this.scene);
         bell.rotation.x = Math.PI * 0.5;
-        bell.position.set(0, 0.028, -0.006 - tubeLen * 0.45);
+        bell.position.set(0, 0.030, -0.008 - tubeLen * 0.48);
         addPart(bell, opticSocket, attMat);
 
-        const turret = MeshBuilder.CreateCylinder('gs_scope_turret', { height: 0.010, diameter: 0.012, tessellation: 12 }, this.scene);
-        turret.position.set(0, 0.028 + tubeDia * 0.5 + 0.004, -0.004);
-        addPart(turret, opticSocket, attMat);
+        const eyeRing = MeshBuilder.CreateCylinder('gs_scope_eye_ring', { height: 0.020, diameter: tubeDia * 1.12, tessellation: 20 }, this.scene);
+        eyeRing.rotation.x = Math.PI * 0.5;
+        eyeRing.position.set(0, 0.030, -0.008 + tubeLen * 0.44);
+        addPart(eyeRing, opticSocket, polymerMat);
 
-        // Glowing illuminated lens ring at rear ocular
-        const lens = MeshBuilder.CreateCylinder('gs_scope_lens', { height: 0.003, diameter: tubeDia * 0.72, tessellation: 16 }, this.scene);
-        lens.rotation.x = Math.PI * 0.5;
-        lens.position.set(0, 0.028, -0.006 + tubeLen * 0.5 + 0.001);
-        addPart(lens, opticSocket, lensMat);
+        // Dual elevation + windage adjustment turrets
+        const topTurret = MeshBuilder.CreateCylinder('gs_scope_turret_top', { height: 0.010, diameter: 0.012, tessellation: 12 }, this.scene);
+        topTurret.position.set(0, 0.030 + tubeDia * 0.5 + 0.004, -0.006);
+        addPart(topTurret, opticSocket, polymerMat);
+
+        const sideTurret = MeshBuilder.CreateCylinder('gs_scope_turret_side', { height: 0.010, diameter: 0.011, tessellation: 12 }, this.scene);
+        sideTurret.rotation.z = Math.PI * 0.5;
+        sideTurret.position.set(tubeDia * 0.5 + 0.004, 0.030, -0.006);
+        addPart(sideTurret, opticSocket, polymerMat);
+
+        // Realistic dark coated glass ocular + tiny subtle illuminated reticle center (NO neon glowing plug!)
+        const glass = MeshBuilder.CreateCylinder('gs_scope_glass', { height: 0.002, diameter: tubeDia * 0.88, tessellation: 18 }, this.scene);
+        glass.rotation.x = Math.PI * 0.5;
+        glass.position.set(0, 0.030, -0.008 + tubeLen * 0.50);
+        addPart(glass, opticSocket, glassTintMat);
+
+        const pip = MeshBuilder.CreateSphere('gs_scope_ret_pip', { diameter: 0.0042, segments: 8 }, this.scene);
+        pip.position.set(0, 0.030, -0.008 + tubeLen * 0.51);
+        addPart(pip, opticSocket, dotMat);
       } else {
-        // Sculpted open-window EOTech Holo / Reflex hood (thin frame, NEVER a grey brick!)
-        const hoodD = optic.id === 'holo' ? 0.064 : 0.044;
-        const hoodW = 0.032;
-        const hoodH = 0.030;
-        const deck = MeshBuilder.CreateBox('gs_holo_deck', { width: hoodW, height: 0.008, depth: hoodD }, this.scene);
-        deck.position.set(0, 0.012, 0);
-        addPart(deck, opticSocket, attMat);
-        for (const sx of [-1, 1]) {
-          const wall = MeshBuilder.CreateBox(`gs_holo_wall_${sx}`, { width: 0.004, height: hoodH, depth: hoodD * 0.65 }, this.scene);
-          wall.position.set(sx * (hoodW * 0.5 - 0.002), 0.016 + hoodH * 0.5, 0);
-          addPart(wall, opticSocket, attMat);
+        // Sculpted open-frame EOTech EXPS3 Holo / Reflex (thin outer armor hood + forward battery housing + open sight window!)
+        const isHolo = optic.id === 'holo';
+        const deckD = isHolo ? 0.068 : 0.044;
+        const hoodW = 0.030;
+        const hoodH = isHolo ? 0.028 : 0.024;
+        const hoodD = isHolo ? 0.026 : 0.014;
+
+        // Low-profile anti-glare base deck
+        const deck = MeshBuilder.CreateBox('gs_holo_deck', { width: hoodW, height: 0.007, depth: deckD }, this.scene);
+        deck.position.set(0, 0.011, -0.004);
+        addPart(deck, opticSocket, polymerMat);
+
+        // Forward transverse CR123 battery compartment (signature EOTech silhouette!)
+        if (isHolo) {
+          const batt = MeshBuilder.CreateCylinder('gs_holo_batt', { height: hoodW + 0.004, diameter: 0.016, tessellation: 14 }, this.scene);
+          batt.rotation.z = Math.PI * 0.5;
+          batt.position.set(0, 0.018, -0.026);
+          addPart(batt, opticSocket, attMat);
         }
-        const roof = MeshBuilder.CreateBox('gs_holo_roof', { width: hoodW, height: 0.004, depth: hoodD * 0.65 }, this.scene);
-        roof.position.set(0, 0.016 + hoodH, 0);
+
+        // Thin U-shaped open sight arch (clearly open see-through aperture from side & 3/4 angles!)
+        for (const sx of [-1, 1]) {
+          const pillar = MeshBuilder.CreateBox(`gs_holo_pillar_${sx}`, { width: 0.0032, height: hoodH, depth: hoodD }, this.scene);
+          pillar.position.set(sx * (hoodW * 0.5 - 0.0016), 0.014 + hoodH * 0.5, 0.008);
+          addPart(pillar, opticSocket, attMat);
+        }
+        const roof = MeshBuilder.CreateBox('gs_holo_roof', { width: hoodW, height: 0.0034, depth: hoodD }, this.scene);
+        roof.position.set(0, 0.014 + hoodH, 0.008);
         addPart(roof, opticSocket, attMat);
 
-        const dot = MeshBuilder.CreateSphere('gs_holo_dot', { diameter: 0.0055, segments: 8 }, this.scene);
-        dot.position.set(0, 0.030, 0);
-        addPart(dot, opticSocket, lensMat);
+        const glass = MeshBuilder.CreateBox('gs_holo_glass', { width: hoodW - 0.007, height: hoodH - 0.004, depth: 0.0018 }, this.scene);
+        glass.position.set(0, 0.014 + hoodH * 0.5, 0.008);
+        addPart(glass, opticSocket, glassTintMat);
+
+        const dot = MeshBuilder.CreateSphere('gs_holo_dot', { diameter: 0.0042, segments: 8 }, this.scene);
+        dot.position.set(0, 0.014 + hoodH * 0.5, 0.009);
+        addPart(dot, opticSocket, dotMat);
       }
     }
 
     if (muzzleSocket && barrel.id !== 'standard') {
       const len = barrel.suppressor ? 0.145 : 0.056;
-      const dia = barrel.suppressor ? 0.034 : 0.024;
+      const dia = barrel.suppressor ? 0.032 : 0.023;
       const muz = MeshBuilder.CreateCylinder('gs_muzzle_dev', { height: len, diameter: dia, tessellation: 16 }, this.scene);
       muz.rotation.x = Math.PI * 0.5;
       muz.position.set(0, 0, -len * 0.46);
@@ -458,8 +607,9 @@ export class GunsmithShowcaseRig {
       addPart(collar, muzzleSocket, polymerMat);
     }
 
-    if (gripSocket && loadout.grip !== 'none') {
-      // Seat rail clamp cleanly into the handguard bottom rail (zero gap!)
+    // Never spawn duplicate vertical grip on weapons that already have a native molded foregrip/pump!
+    const hasNativeGrip = NATIVE_FOREGRIP_WEAPONS.has(loadout.weaponId);
+    if (gripSocket && loadout.grip !== 'none' && !hasNativeGrip) {
       const clamp = MeshBuilder.CreateBox('gs_grip_clamp', { width: 0.024, height: 0.014, depth: 0.042 }, this.scene);
       clamp.position.set(0, 0.015, 0);
       addPart(clamp, gripSocket, attMat);
@@ -467,12 +617,12 @@ export class GunsmithShowcaseRig {
       if (loadout.grip === 'vertical_grip') {
         const shaft = MeshBuilder.CreateCylinder('gs_vgrip_shaft', { diameterTop: 0.023, diameterBottom: 0.020, height: 0.064, tessellation: 14 }, this.scene);
         shaft.position.set(0, -0.018, 0);
-        addPart(shaft, gripSocket, attMat);
+        addPart(shaft, gripSocket, polymerMat);
       } else {
         const angled = MeshBuilder.CreateBox('gs_agrip_body', { width: 0.024, height: 0.020, depth: 0.088 }, this.scene);
         angled.rotation.x = 0.24;
         angled.position.set(0, 0.002, 0);
-        addPart(angled, gripSocket, attMat);
+        addPart(angled, gripSocket, polymerMat);
       }
     }
 
@@ -487,7 +637,13 @@ export class GunsmithShowcaseRig {
     ctx.fillStyle = toCss(camo.baseRgb);
     ctx.fillRect(0, 0, 256, 256);
     const acc = toCss(camo.accentRgb);
-    if (camo.pattern === 'digital') {
+    if (camo.pattern === 'solid') {
+      // Subtle machined Cerakote anodized grain for Spec-Ops Black & Desert FDE
+      for (let y = 0; y < 256; y += 3) {
+        ctx.fillStyle = y % 6 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(0, y, 256, 1);
+      }
+    } else if (camo.pattern === 'digital') {
       for (let i = 0; i < 160; i++) {
         ctx.fillStyle = i % 2 === 0 ? acc : 'rgba(255,255,255,0.12)';
         ctx.fillRect(((i * 53) % 32) * 8, ((i * 37) % 32) * 8, (1 + (i % 4)) * 8, (1 + (i % 3)) * 8);
@@ -520,7 +676,7 @@ export class GunsmithShowcaseRig {
       }
     } else if (camo.pattern === 'brushed') {
       for (let y = 0; y < 256; y += 2) {
-        ctx.fillStyle = y % 4 === 0 ? 'rgba(255,245,200,0.18)' : 'rgba(60,42,10,0.12)';
+        ctx.fillStyle = y % 4 === 0 ? 'rgba(255,240,185,0.14)' : 'rgba(60,42,10,0.12)';
         ctx.fillRect(0, y, 256, 1);
       }
     }
@@ -531,7 +687,7 @@ export class GunsmithShowcaseRig {
   public update(dt: number): void {
     if (!this.active) return;
     if (!this.dragging) {
-      this.targetYaw += dt * 0.14;
+      this.targetYaw += dt * 0.12;
     }
     const k = Math.min(1, dt * 8.5);
     this.orbitYaw += (this.targetYaw - this.orbitYaw) * k;
@@ -540,18 +696,18 @@ export class GunsmithShowcaseRig {
 
     if (this.pulseTimer > 0) {
       this.pulseTimer = Math.max(0, this.pulseTimer - dt);
-      const bump = 1 + Math.sin((this.pulseTimer / 0.35) * Math.PI) * 0.045;
+      const bump = 1 + Math.sin((this.pulseTimer / 0.35) * Math.PI) * 0.04;
       this.weaponMount.scaling.set(bump, bump, bump);
     } else {
       this.weaponMount.scaling.set(1, 1, 1);
     }
-    this.weaponMount.position.y = Math.sin(performance.now() * 0.0018) * 0.008;
+    this.weaponMount.position.y = Math.sin(performance.now() * 0.0018) * 0.006;
     this.updateCamera();
   }
 
   private updateCamera(): void {
-    // Shift look target slightly left (-X) so the weapon sits dead-center in the clear band right of the left stats panel!
-    const target = this.stageOrigin.add(new Vector3(-0.10, 0.30, 0));
+    // Frame weapon squarely in the open center-right zone (zero overlap with left stats panel or bottom rack!)
+    const target = this.stageOrigin.add(new Vector3(-0.18, 0.30, 0));
     const cosP = Math.cos(this.orbitPitch);
     this.camera.position.set(
       target.x + Math.sin(this.orbitYaw) * cosP * this.orbitDist,

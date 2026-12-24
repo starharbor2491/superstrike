@@ -97,10 +97,10 @@ export const WEAPON_CAMOS: Record<WeaponCamoId, WeaponCamoSpec> = {
     id: 'gold_titanium',
     name: 'GOLD TITANIUM',
     swatchHex: '#d4a12a',
-    baseRgb: [0.85, 0.66, 0.24],
-    accentRgb: [0.48, 0.36, 0.12],
-    roughness: 0.22,
-    metallic: 0.94,
+    baseRgb: [0.78, 0.61, 0.22],
+    accentRgb: [0.46, 0.34, 0.11],
+    roughness: 0.34,
+    metallic: 0.84,
     pattern: 'brushed',
   },
 };
@@ -290,7 +290,7 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     housingHeight: 0.038,
     housingWidth: 0.038,
     eyeReliefOffsetZ: 0.036,
-    adsYOffset: 0.068,
+    adsYOffset: 0.081,
   },
   acog_2_5x: {
     id: 'acog_2_5x',
@@ -301,7 +301,7 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     housingHeight: 0.038,
     housingWidth: 0.038,
     eyeReliefOffsetZ: 0.060,
-    adsYOffset: 0.072,
+    adsYOffset: 0.088,
   },
 };
 

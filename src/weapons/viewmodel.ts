@@ -315,9 +315,9 @@ export class FirstPersonViewmodel {
             mat.metallicTexture = null;
             mat.roughness = camoSpec.roughness;
             mat.metallic = camoSpec.metallic;
-            mat.environmentIntensity = camoSpec.metallic > 0.7 ? 1.15 : 0.78;
-            mat.directIntensity = 1.08;
-            mat.specularIntensity = camoSpec.metallic > 0.5 ? 0.78 : 0.45;
+            mat.environmentIntensity = camoSpec.metallic > 0.7 ? 0.88 : 0.78;
+            mat.directIntensity = 1.02;
+            mat.specularIntensity = camoSpec.metallic > 0.5 ? 0.62 : 0.45;
           } else {
             mat.environmentIntensity = isWalnutOrPolymer
               ? 0.52
@@ -484,8 +484,8 @@ export class FirstPersonViewmodel {
 
     const isPumpShotgun = loadout.weaponId === 'm870_breach' || loadout.weaponId === 'super_shorty';
     if (loadout.grip === 'vertical_grip') {
-      if ((loadout.weaponId === 'mp7_sd' || isPumpShotgun) && leftGripSocketPos) {
-        // MP7A2 has an integrated folding foregrip and pump shotguns use the sculpted pump forend —
+      if ((loadout.weaponId === 'mp7_sd' || loadout.weaponId === 'vector_45' || isPumpShotgun) && leftGripSocketPos) {
+        // MP7A2 and Vector .45 have integrated foregrips and pump shotguns use sculpted pump forends —
         // wrap support hand directly on the native weapon grip with zero extra hanging cylinder.
         leftHandGripPos = leftGripSocketPos.clone();
       } else if (!isPumpShotgun) {
@@ -549,11 +549,12 @@ export class FirstPersonViewmodel {
         if (m.material instanceof PBRMaterial) {
           m.material.usePhysicalLightFalloff = false;
           const isSleeve = m.material.name.includes('CombatSleeve');
-          m.material.environmentIntensity = isSleeve ? 0.50 : 0.72;
-          m.material.directIntensity = isSleeve ? 1.05 : 1.02;
+          m.material.environmentIntensity = isSleeve ? 0.34 : 0.68;
+          m.material.directIntensity = isSleeve ? 0.86 : 0.96;
           if (isSleeve) {
-            m.material.roughness = 0.88;
-            m.material.metallic = 0.02;
+            m.material.roughness = 0.94;
+            m.material.metallic = 0.0;
+            m.material.specularIntensity = 0.14;
             // Preserve Blender's newly authored MultiCam ripstop BaseColor + Normal map!
             if (!m.material.albedoTexture && this.sleeveTex) {
               m.material.albedoTexture = this.sleeveTex;

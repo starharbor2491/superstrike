@@ -20,6 +20,7 @@ import type { HitReport, WeaponHudSnapshot } from '../weapons/weaponController';
 import type { FpsControllerState } from '../player/fpsController';
 import {
   KEYBIND_LABELS,
+  V2_ACTIVE_KEYBIND_ACTIONS,
   cloneDefaultSettings,
   formatKeyCodeLabel,
   type KeybindAction,
@@ -43,7 +44,7 @@ import type {
   P2pSessionSnapshot,
   P2pTransportMode,
 } from '../net/p2pSession';
-import type { GunsmithFocusSlot } from '../weapons/gunsmithShowcase';
+import type { GunsmithFocusSlot, GunsmithProjectedNode } from '../weapons/gunsmithShowcase';
 
 export type SettingsTabId = 'controls' | 'display' | 'keybinds';
 export type ShellTabId = 'play' | 'gunsmith' | 'lobby' | 'settings';
@@ -177,6 +178,65 @@ const STAT_META: Array<{ key: keyof GunsmithStatBars; label: string }> = [
 
 const COMPASS_TICK_PX = 32; // 15 degrees per tick
 
+// Pre-allocated static KILLBOX // SECTOR-09 architectural radar footprints (zero per-frame allocations)
+const RADAR_QUADRANTS: ReadonlyArray<{ rect: readonly [number, number, number, number]; fill: string }> = [
+  { rect: [-19.6, -19.6, -7.5, -7.5], fill: 'rgba(56, 189, 248, 0.14)' }, // NW Alpha Cryo
+  { rect: [7.5, -19.6, 19.6, -7.5], fill: 'rgba(245, 158, 11, 0.14)' }, // NE Bravo Foundry
+  { rect: [-19.6, 7.5, -7.5, 19.6], fill: 'rgba(244, 63, 94, 0.14)' }, // SW Charlie Armory
+  { rect: [7.5, 7.5, 19.6, 19.6], fill: 'rgba(20, 184, 166, 0.14)' }, // SE Delta Core
+  { rect: [-7.5, -7.5, 7.5, 7.5], fill: 'rgba(226, 236, 248, 0.16)' }, // Central Atrium
+];
+
+const RADAR_CONTAINERS: ReadonlyArray<{ rect: readonly [number, number, number, number]; fill: string }> = [
+  { rect: [-11.8, -11.8, -8.4, -9.8], fill: 'rgba(56, 189, 248, 0.48)' },
+  { rect: [8.4, -12.0, 11.8, -9.8], fill: 'rgba(245, 158, 11, 0.50)' },
+  { rect: [-11.8, 9.8, -8.4, 11.8], fill: 'rgba(244, 63, 94, 0.48)' },
+  { rect: [8.4, 9.8, 11.8, 12.0], fill: 'rgba(20, 184, 166, 0.48)' },
+  { rect: [-2.1, -1.25, 2.1, 1.25], fill: 'rgba(245, 184, 61, 0.54)' },
+];
+
+const RADAR_WALLS: ReadonlyArray<readonly [number, number, number, number]> = [
+  // NW Alpha L-walls
+  [-15.4, -15.4, -10.4, -14.8],
+  [-15.4, -14.8, -14.8, -10.4],
+  [-7.8, -14.8, -7.2, -11.4],
+  [-15.2, -7.8, -12.9, -7.2],
+  // NE Bravo L-walls
+  [10.4, -15.4, 15.4, -14.8],
+  [14.8, -14.8, 15.4, -10.4],
+  [7.2, -14.8, 7.8, -11.4],
+  [12.9, -7.8, 15.2, -7.2],
+  // SW Charlie L-walls
+  [-15.4, 14.8, -10.4, 15.4],
+  [-15.4, 10.4, -14.8, 14.8],
+  [-7.8, 11.4, -7.2, 14.8],
+  [-15.2, 7.2, -12.9, 7.8],
+  // SE Delta L-walls
+  [10.4, 14.8, 15.4, 15.4],
+  [14.8, 10.4, 15.4, 14.8],
+  [7.2, 11.4, 7.8, 14.8],
+  [12.9, 7.2, 15.2, 7.8],
+  // Cardinal sightline baffles + corner pillars
+  [-1.8, -15.6, 1.8, -14.6],
+  [-1.8, 14.6, 1.8, 15.6],
+  [-15.6, -1.8, -14.6, 1.8],
+  [14.6, -1.8, 15.6, 1.8],
+  [-17.95, -17.95, -17.05, -17.05],
+  [17.05, -17.95, 17.95, -17.05],
+  [-17.95, 17.05, -17.05, 17.95],
+  [17.05, 17.05, 17.95, 17.95],
+];
+
+const RADAR_CATWALKS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [-7.2, -7.2, -5.0, -0.6],
+  [-5.0, -7.2, 5.0, -5.2],
+  [5.0, 0.6, 7.2, 7.2],
+  [-5.0, 5.2, 5.0, 7.2],
+  [-1.2, -5.2, 1.2, 5.2],
+  [-7.0, -0.6, -5.15, 4.8],
+  [5.15, -4.8, 7.0, 0.6],
+];
+
 function formatClock(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
   const mins = Math.floor(s / 60);
@@ -290,6 +350,7 @@ export class RangeHud {
   private hitmarkerEl!: HTMLElement;
   private scorePopupsEl!: HTMLElement;
   private damageArcsEl!: HTMLElement;
+  private scopeVignetteEl!: HTMLElement;
   private lowHpVignetteEl!: HTMLElement;
   private centerPromptEl!: HTMLElement;
   private iffLayerEl!: HTMLElement;
@@ -310,6 +371,7 @@ export class RangeHud {
   private loadingEl!: HTMLElement;
   private loadingTitleEl!: HTMLElement;
   private loadingSubEl!: HTMLElement;
+  private readonly gsCalloutPins = new Map<'optic' | 'barrel' | 'grip' | 'camo', HTMLButtonElement>();
 
   // Timers & Diffing Caches (zero DOM thrashing per frame)
   private hitmarkerTimer = 0;
@@ -362,14 +424,14 @@ export class RangeHud {
   private buildInGameHudDom(): void {
     this.hudRoot.innerHTML = `
       <div class="hud-live-layer" id="hud-live-layer">
+        <div class="hud-scope-vignette" id="hud-scope-vignette"></div>
         <div class="hud-low-hp-vignette" id="hud-low-hp-vignette"></div>
         <div class="hud-iff-layer" id="hud-iff-layer"></div>
 
-        <!-- Top-Left: COD Square Tactical Radar -->
+        <!-- Top-Left: COD Square Tactical Radar (dynamic rotating N indicator rendered on canvas!) -->
         <div class="hud-radar-cluster">
           <div class="hud-radar-frame">
             <canvas class="hud-radar-canvas" id="hud-radar-canvas" width="172" height="172"></canvas>
-            <div class="hud-radar-north">N</div>
           </div>
           <div class="hud-sector-callout">
             <span class="hud-sector-floor" id="hud-sector-floor">1F</span>
@@ -495,6 +557,7 @@ export class RangeHud {
     this.hitmarkerEl = this.hudRoot.querySelector('#hud-hitmarker')!;
     this.scorePopupsEl = this.hudRoot.querySelector('#hud-score-popups')!;
     this.damageArcsEl = this.hudRoot.querySelector('#hud-damage-arcs')!;
+    this.scopeVignetteEl = this.hudRoot.querySelector('#hud-scope-vignette')!;
     this.lowHpVignetteEl = this.hudRoot.querySelector('#hud-low-hp-vignette')!;
     this.centerPromptEl = this.hudRoot.querySelector('#hud-center-prompt')!;
     this.iffLayerEl = this.hudRoot.querySelector('#hud-iff-layer')!;
@@ -617,6 +680,9 @@ export class RangeHud {
 
   private openShellTab(tab: ShellTabId): void {
     const wasGunsmith = this.shellOpen && this.shellTab === 'gunsmith';
+    if (tab !== 'gunsmith') {
+      this.gsCalloutPins.clear();
+    }
     this.shellOpen = true;
     this.shellTab = tab;
     this.previewLoadout = null;
@@ -803,29 +869,97 @@ export class RangeHud {
   // DEDICATED 3D INTERACTIVE GUNSMITH (MWIII STYLE)
   // =========================================================================
 
+  private compactSlotValue(slot: GunsmithSlotCategory, active: WeaponLoadout): string {
+    if (slot === 'weapon') return WEAPONS[active.weaponId].name;
+    if (slot === 'optic') {
+      const map: Record<OpticId, string> = {
+        iron: 'IRON SIGHTS',
+        red_dot: 'RED DOT',
+        reflex: 'REFLEX 1X',
+        holo: 'HOLO 1X',
+        scope_1_5x: '1.5X SCOPE',
+        acog_2_5x: '2.5X ACOG',
+      };
+      return map[active.optic] ?? OPTICS[active.optic].name;
+    }
+    if (slot === 'barrel') {
+      const map: Record<BarrelId, string> = {
+        standard: 'STANDARD',
+        suppressor: 'SUPPRESSOR',
+        flash_hider: 'FLASH HIDER',
+        compensator: 'COMPENSATOR',
+        muzzle_brake: 'MUZZLE BRAKE',
+      };
+      return map[active.barrel] ?? BARRELS[active.barrel].name;
+    }
+    if (slot === 'grip') {
+      const map: Record<GripId, string> = {
+        none: 'NONE',
+        vertical_grip: 'VERTICAL',
+        angled_grip: 'ANGLED',
+      };
+      return map[active.grip] ?? GRIPS[active.grip].name;
+    }
+    if (slot === 'camo') {
+      const cid: WeaponCamoId = active.camo ?? 'matte_black';
+      const map: Record<WeaponCamoId, string> = {
+        matte_black: 'SPEC-OPS BLK',
+        desert_fde: 'DESERT FDE',
+        olive_drab: 'OLIVE DRAB',
+        arctic_digital: 'ARCTIC DIGI',
+        crimson_carbon: 'CRIMSON CRB',
+        cobalt_hex: 'COBALT HEX',
+        gold_titanium: 'GOLD TITAN',
+      };
+      return map[cid] ?? WEAPON_CAMOS[cid].name;
+    }
+    const rid: ReticleColorId = active.reticleColor ?? 'red';
+    const map: Record<ReticleColorId, string> = {
+      red: 'CRIMSON',
+      green: 'EMERALD',
+      cyan: 'ICE CYAN',
+      amber: 'AMBER',
+    };
+    return map[rid] ?? RETICLE_COLORS[rid].name;
+  }
+
   private renderGunsmithView(): void {
     const active = this.loadout;
-    const spec = WEAPONS[active.weaponId];
-    const camoId: WeaponCamoId = active.camo ?? 'matte_black';
-    const retId: ReticleColorId = active.reticleColor ?? 'red';
-
     const slots: Array<{ id: GunsmithSlotCategory; key: string; val: string }> = [
-      { id: 'weapon', key: 'FIREARM', val: spec.name },
-      { id: 'optic', key: 'OPTIC', val: OPTICS[active.optic].name },
-      { id: 'barrel', key: 'MUZZLE', val: BARRELS[active.barrel].name },
-      { id: 'grip', key: 'UNDERBARREL', val: GRIPS[active.grip].name },
-      { id: 'camo', key: 'FINISH / CAMO', val: WEAPON_CAMOS[camoId].name },
-      { id: 'reticle', key: 'RETICLE', val: RETICLE_COLORS[retId].name },
+      { id: 'weapon', key: 'FIREARM', val: this.compactSlotValue('weapon', active) },
+      { id: 'optic', key: 'OPTIC', val: this.compactSlotValue('optic', active) },
+      { id: 'barrel', key: 'MUZZLE', val: this.compactSlotValue('barrel', active) },
+      { id: 'grip', key: 'UNDERBARREL', val: this.compactSlotValue('grip', active) },
+      { id: 'camo', key: 'FINISH', val: this.compactSlotValue('camo', active) },
+      { id: 'reticle', key: 'RETICLE', val: this.compactSlotValue('reticle', active) },
     ];
+
+    const trayMeta: Record<GunsmithSlotCategory, { label: string; count: number }> = {
+      weapon: { label: 'FIREARMS', count: WEAPON_IDS.length },
+      optic: { label: 'OPTICS', count: OPTIC_IDS.length },
+      barrel: { label: 'MUZZLES', count: BARREL_IDS.length },
+      grip: { label: 'UNDERBARRELS', count: GRIP_IDS.length },
+      camo: { label: 'WEAPON FINISHES', count: CAMO_IDS.length },
+      reticle: { label: 'RETICLE COLORS', count: RETICLE_IDS.length },
+    };
+    const meta = trayMeta[this.activeGunsmithSlot];
 
     this.shellContentEl.innerHTML = `
       <div class="gunsmith-body">
+        <div class="gs-callout-layer" id="gs-callout-layer"></div>
         <div class="gunsmith-top-row">
           <div class="gs-stats-panel" id="gs-stats-panel"></div>
           <div class="gs-orbit-hint">DRAG TO ROTATE 360° · SCROLL TO ZOOM</div>
         </div>
 
         <div class="gs-bottom-rack">
+          <div class="gs-tray-header">
+            <span class="gs-tray-count">${meta.count} ${meta.label} · CLICK TO EQUIP · HOVER TO COMPARE</span>
+            <div class="gs-tray-nav">
+              <button type="button" class="gs-tray-arrow" id="gs-tray-prev" aria-label="Scroll left">&lsaquo;</button>
+              <button type="button" class="gs-tray-arrow" id="gs-tray-next" aria-label="Scroll right">&rsaquo;</button>
+            </div>
+          </div>
           <div class="gs-option-tray" id="gs-option-tray"></div>
           <div class="gs-slot-rail">
             <div class="gs-slots-group">
@@ -847,8 +981,44 @@ export class RangeHud {
       </div>
     `;
 
+    // Create 4 persistent clickable 3D callout pins (repositioned in-place per frame — zero DOM churn!)
+    this.gsCalloutPins.clear();
+    const calloutLayer = this.shellContentEl.querySelector<HTMLElement>('#gs-callout-layer');
+    if (calloutLayer) {
+      const pinDefs: Array<{ slot: 'optic' | 'barrel' | 'grip' | 'camo'; label: string }> = [
+        { slot: 'optic', label: `OPTIC · ${this.compactSlotValue('optic', active)}` },
+        { slot: 'barrel', label: `MUZZLE · ${this.compactSlotValue('barrel', active)}` },
+        { slot: 'grip', label: `GRIP · ${this.compactSlotValue('grip', active)}` },
+        { slot: 'camo', label: `FINISH · ${this.compactSlotValue('camo', active)}` },
+      ];
+      for (const p of pinDefs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `gs-callout-pin ${this.activeGunsmithSlot === p.slot ? 'active' : ''}`;
+        btn.dataset.gsPin = p.slot;
+        btn.textContent = p.label;
+        btn.style.display = 'none';
+        btn.addEventListener('click', () => {
+          this.activeGunsmithSlot = p.slot;
+          this.previewLoadout = null;
+          this.callbacks.onGunsmithStateChanged?.(true, toShowcaseFocusSlot(this.activeGunsmithSlot));
+          this.renderGunsmithView();
+        });
+        calloutLayer.appendChild(btn);
+        this.gsCalloutPins.set(p.slot, btn);
+      }
+    }
+
     this.renderGunsmithStatsPanel();
     this.renderGunsmithOptionsTray();
+
+    const trayEl = this.shellContentEl.querySelector<HTMLElement>('#gs-option-tray');
+    this.shellContentEl.querySelector('#gs-tray-prev')?.addEventListener('click', () => {
+      trayEl?.scrollBy({ left: -340, behavior: 'smooth' });
+    });
+    this.shellContentEl.querySelector('#gs-tray-next')?.addEventListener('click', () => {
+      trayEl?.scrollBy({ left: 340, behavior: 'smooth' });
+    });
 
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-gs-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -871,11 +1041,71 @@ export class RangeHud {
     });
   }
 
+  public updateGunsmithCallouts(nodes: GunsmithProjectedNode[]): void {
+    if (!this.isGunsmithOpen() || this.gsCalloutPins.size === 0) return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const minX = 376; // Stay cleanly right of the 304px stats panel
+    const maxX = Math.max(minX + 120, vw - 92);
+    const minY = 112;
+    const maxY = Math.max(minY + 120, vh - 238); // Stay cleanly above bottom option tray
+
+    const offsets: Record<'optic' | 'barrel' | 'grip' | 'camo', [number, number]> = {
+      optic: [0, -34],
+      barrel: [36, -24],
+      grip: [0, 38],
+      camo: [-28, 34],
+    };
+
+    const placed: Array<{ slot: 'optic' | 'barrel' | 'grip' | 'camo'; x: number; y: number }> = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const off = offsets[n.slot];
+      let x = Math.max(minX, Math.min(maxX, n.screenX + off[0]));
+      let y = Math.max(minY, Math.min(maxY, n.screenY + off[1]));
+      // Simple de-collision against already placed pins so callouts never stack
+      for (let j = 0; j < placed.length; j++) {
+        const prev = placed[j];
+        if (Math.abs(x - prev.x) < 130 && Math.abs(y - prev.y) < 30) {
+          y = Math.max(minY, Math.min(maxY, prev.y + (y >= prev.y ? 32 : -32)));
+        }
+      }
+      placed.push({ slot: n.slot, x, y });
+    }
+
+    const seen = new Set<string>();
+    for (let i = 0; i < placed.length; i++) {
+      const p = placed[i];
+      const btn = this.gsCalloutPins.get(p.slot);
+      if (!btn) continue;
+      seen.add(p.slot);
+      const rx = Math.round(p.x);
+      const ry = Math.round(p.y);
+      btn.style.display = 'inline-flex';
+      btn.style.left = `${rx}px`;
+      btn.style.top = `${ry}px`;
+    }
+    this.gsCalloutPins.forEach((btn, slot) => {
+      if (!seen.has(slot)) {
+        btn.style.display = 'none';
+      }
+    });
+  }
+
   private renderGunsmithStatsPanel(): void {
     const panel = this.shellContentEl.querySelector('#gs-stats-panel');
     if (!panel) return;
     const baseStats = computeGunsmithStats(this.loadout);
-    const compareLoadout = this.previewLoadout ?? this.loadout;
+    const p = this.previewLoadout;
+    const isPreviewing =
+      p !== null &&
+      (p.weaponId !== this.loadout.weaponId ||
+        p.optic !== this.loadout.optic ||
+        p.barrel !== this.loadout.barrel ||
+        p.grip !== this.loadout.grip ||
+        p.camo !== this.loadout.camo ||
+        p.reticleColor !== this.loadout.reticleColor);
+    const compareLoadout = isPreviewing && p ? p : this.loadout;
     const nextStats = computeGunsmithStats(compareLoadout);
     const spec = WEAPONS[compareLoadout.weaponId];
 
@@ -901,7 +1131,10 @@ export class RangeHud {
     }).join('');
 
     panel.innerHTML = `
-      <div class="gs-weapon-class">${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM · ${spec.magSize} RND</div>
+      <div class="gs-stats-header-row">
+        <div class="gs-weapon-class">${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM · ${spec.magSize} RND</div>
+        ${isPreviewing ? '<span class="gs-preview-badge">PREVIEWING</span>' : ''}
+      </div>
       <div class="gs-weapon-name">${escapeHtml(spec.name)}</div>
       <div class="gs-weapon-meta">${escapeHtml(OPTICS[compareLoadout.optic].name)} · ${escapeHtml(BARRELS[compareLoadout.barrel].name)} · ${escapeHtml(GRIPS[compareLoadout.grip].name)}</div>
       <div class="gs-stat-list">${rowsHtml}</div>
@@ -1147,17 +1380,19 @@ export class RangeHud {
 
   private renderSettingsView(): void {
     const s = this.settings;
+    const BASE_HIP_RAD_PER_PX = 0.0022;
     let bodyHtml = '';
 
     if (this.settingsTab === 'controls') {
+      const sensScale = Math.max(0.25, Math.min(4.0, s.hipSensitivity / BASE_HIP_RAD_PER_PX));
       bodyHtml = `
         <div class="settings-grid">
           <div class="setting-row">
             <div class="setting-row-top">
               <span class="setting-label">HIPFIRE SENSITIVITY</span>
-              <span class="setting-value">${s.hipSensitivity.toFixed(2)}</span>
+              <span class="setting-value">${sensScale.toFixed(2)}</span>
             </div>
-            <input class="fps-range" type="range" min="0.2" max="2.5" step="0.05" value="${s.hipSensitivity}" data-num="hipSensitivity" />
+            <input class="fps-range" type="range" min="0.25" max="4.0" step="0.05" value="${sensScale.toFixed(2)}" data-sens-scale="1" />
           </div>
           <div class="setting-row">
             <div class="setting-row-top">
@@ -1200,19 +1435,25 @@ export class RangeHud {
               <span class="setting-label">FIELD OF VIEW</span>
               <span class="setting-value">${Math.round(s.fovHorizontalDeg)}°</span>
             </div>
-            <input class="fps-range" type="range" min="70" max="110" step="1" value="${s.fovHorizontalDeg}" data-num="fovHorizontalDeg" />
+            <input class="fps-range" type="range" min="70" max="105" step="1" value="${Math.min(105, Math.max(70, s.fovHorizontalDeg))}" data-num="fovHorizontalDeg" />
           </div>
           <div class="setting-row">
             <div class="setting-row-top">
               <span class="setting-label">RENDER SCALE</span>
               <span class="setting-value">${Math.round(s.renderScale * 100)}%</span>
             </div>
-            <input class="fps-range" type="range" min="0.6" max="1.25" step="0.05" value="${s.renderScale}" data-num="renderScale" />
+            <input class="fps-range" type="range" min="0.5" max="1.5" step="0.05" value="${s.renderScale}" data-num="renderScale" />
           </div>
           <div class="setting-row">
             <div class="setting-row-top">
               <span class="setting-label">DYNAMIC RESOLUTION</span>
               <button type="button" class="fps-toggle-btn ${s.dynamicResolution ? 'on' : ''}" data-bool="dynamicResolution">${s.dynamicResolution ? 'ON' : 'OFF'}</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-top">
+              <span class="setting-label">SHOW FPS / DRAW CALLS</span>
+              <button type="button" class="fps-toggle-btn ${s.showPerformanceOverlay ? 'on' : ''}" data-bool="showPerformanceOverlay">${s.showPerformanceOverlay ? 'ON' : 'OFF'}</button>
             </div>
           </div>
           <div class="setting-row">
@@ -1239,23 +1480,32 @@ export class RangeHud {
         </div>
       `;
     } else {
-      const actions = Object.keys(KEYBIND_LABELS) as KeybindAction[];
       bodyHtml = `
         <div class="settings-grid">
-          ${actions
-            .map((act) => {
-              const listening = this.capturingKeybindAction === act;
-              return `
-                <div class="setting-row">
-                  <div class="setting-row-top">
-                    <span class="setting-label">${escapeHtml(KEYBIND_LABELS[act])}</span>
-                    <button type="button" class="fps-toggle-btn ${listening ? 'on' : ''}" data-kb="${act}">
-                      ${listening ? 'PRESS KEY...' : escapeHtml(formatKeyCodeLabel(s.keybinds[act]))}
-                    </button>
-                  </div>
-                </div>`;
-            })
-            .join('')}
+          ${V2_ACTIVE_KEYBIND_ACTIONS.map((act) => {
+            const listening = this.capturingKeybindAction === act;
+            return `
+              <div class="setting-row">
+                <div class="setting-row-top">
+                  <span class="setting-label">${escapeHtml(KEYBIND_LABELS[act])}</span>
+                  <button type="button" class="fps-toggle-btn ${listening ? 'on' : ''}" data-kb="${act}">
+                    ${listening ? 'PRESS KEY...' : escapeHtml(formatKeyCodeLabel(s.keybinds[act]))}
+                  </button>
+                </div>
+              </div>`;
+          }).join('')}
+          <div class="setting-row">
+            <div class="setting-row-top">
+              <span class="setting-label">Gunsmith Loadout</span>
+              <span class="setting-value">B</span>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-top">
+              <span class="setting-label">Jump / Instant Respawn</span>
+              <span class="setting-value">SPACE</span>
+            </div>
+          </div>
         </div>
       `;
     }
@@ -1283,6 +1533,17 @@ export class RangeHud {
       });
     });
 
+    this.shellContentEl.querySelectorAll<HTMLInputElement>('[data-sens-scale]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const scale = Math.max(0.25, Math.min(4.0, parseFloat(inp.value) || 1.0));
+        const radPerPx = Math.max(0.0005, Math.min(0.01, scale * BASE_HIP_RAD_PER_PX));
+        this.settings = { ...this.settings, hipSensitivity: radPerPx };
+        this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
+        const valEl = inp.parentElement?.querySelector('.setting-value');
+        if (valEl) valEl.textContent = scale.toFixed(2);
+      });
+    });
+
     this.shellContentEl.querySelectorAll<HTMLInputElement>('[data-num]').forEach((inp) => {
       inp.addEventListener('input', () => {
         const key = inp.dataset.num as keyof PlayerSettings;
@@ -1293,7 +1554,6 @@ export class RangeHud {
         if (valEl) {
           if (key === 'fovHorizontalDeg') valEl.textContent = `${Math.round(val)}°`;
           else if (key === 'adsSensitivityMultiplier') valEl.textContent = `${val.toFixed(2)}x`;
-          else if (key === 'hipSensitivity') valEl.textContent = val.toFixed(2);
           else valEl.textContent = `${Math.round(val * 100)}%`;
         }
       });
@@ -1696,29 +1956,36 @@ export class RangeHud {
       }
     }
 
-    // 4. Health, Low-HP Vignette, Stance & Streak
+    // 4. Health, Low-HP Vignette, Magnified Scope Vignette, Stance & Streak
     const localSlot = match?.roster.find((r) => r.isLocalPlayer);
     const hp = Math.max(0, Math.round(localSlot?.hp ?? 100));
     const maxHp = Math.max(1, Math.round(localSlot?.maxHp ?? 100));
     const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
+    const isDeadNow = Boolean(localSlot && !localSlot.alive) || hp <= 0;
     const critical = hp > 0 && hp <= 35;
+
+    this.hudLayerEl.classList.toggle('is-dead-hud', isDeadNow);
 
     this.hpNumEl.textContent = String(hp);
     this.hpNumEl.classList.toggle('critical', critical);
     this.hpFillEl.style.width = `${hpPct.toFixed(1)}%`;
     this.hpFillEl.classList.toggle('critical', critical);
-    const vignetteOp = hp <= 0 ? 0.52 : hp < 55 ? ((55 - hp) / 55) * 0.85 : 0;
+    const vignetteOp = isDeadNow ? 0.42 : hp < 55 ? ((55 - hp) / 55) * 0.85 : 0;
     this.lowHpVignetteEl.style.opacity = vignetteOp.toFixed(2);
+
+    const isMagnified = OPTICS[this.loadout.optic].magnification >= 1.5;
+    const scopeVig = isMagnified && !isDeadNow ? Math.max(0, (weapon.adsAlpha - 0.5) / 0.5) * 0.85 : 0;
+    this.scopeVignetteEl.style.opacity = scopeVig.toFixed(2);
 
     const streak = match?.localStreak ?? 0;
     this.streakChipEl.textContent = streak >= 2 ? `${streak} STREAK` : '';
 
-    const leanLabel = fps.leanDir < 0 ? ' L' : fps.leanDir > 0 ? ' R' : '';
+    const leanPart = fps.leanDir < 0 ? ' · LEAN L' : fps.leanDir > 0 ? ' · LEAN R' : '';
     const stanceLabel = fps.isSliding
       ? 'SLIDE'
       : fps.isSprinting
-        ? `RUN${leanLabel}`
-        : `${fps.stance.toUpperCase()}${leanLabel}`;
+        ? `RUN${leanPart}`
+        : `${fps.stance.toUpperCase()}${leanPart}`;
     const stanceHash = `${fps.stance}:${fps.leanDir}:${fps.isSliding}:${stanceLabel}`;
     if (stanceHash !== this.lastStanceHash) {
       this.lastStanceHash = stanceHash;
@@ -1749,7 +2016,7 @@ export class RangeHud {
     this.slotFragEl.innerHTML = `<span class="hud-keycap">G</span>FRAG ×${fragsLeft}`;
 
     // 7. Dynamic 4-Prong Crosshair (smoothly fades out during ADS)
-    const hideXh = weapon.adsAlpha > 0.45 || (localSlot && !localSlot.alive);
+    const hideXh = weapon.adsAlpha > 0.45 || isDeadNow;
     this.crosshairEl.style.opacity = hideXh ? '0' : (1 - weapon.adsAlpha * 2).toFixed(2);
     const spreadDeg = (weapon.spreadRad * 180) / Math.PI;
     const spreadGap = Math.round(
@@ -1759,7 +2026,7 @@ export class RangeHud {
 
     // 8. Center Prompt (Reload / Click to lock)
     let promptText = '';
-    if (localSlot && !localSlot.alive) {
+    if (isDeadNow) {
       promptText = '';
     } else if (weapon.isReloading) {
       promptText = `RELOADING ${Math.round(weapon.reloadProgress * 100)}%`;
@@ -1800,8 +2067,9 @@ export class RangeHud {
       this.drawTacticalRadar(m4.minimap);
     }
 
-    // 13. Subtle Telemetry Strip
-    if (telemetry) {
+    // 13. Optional Telemetry Strip (only shown when enabled in Settings -> Display & Audio)
+    this.perfStripEl.classList.toggle('visible', this.settings.showPerformanceOverlay);
+    if (telemetry && this.settings.showPerformanceOverlay) {
       this.perfStripEl.textContent = `${Math.round(telemetry.fps)} FPS · ${telemetry.drawCalls} DC`;
     }
 
@@ -1926,8 +2194,8 @@ export class RangeHud {
 
     ctx.clearRect(0, 0, size, size);
 
-    // Subtle radar grid
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+    // Subtle radar crosshair grid
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(half, 0);
@@ -1936,46 +2204,79 @@ export class RangeHud {
     ctx.lineTo(size, half);
     ctx.stroke();
 
-    // Rotate map into player-forward-UP space (right-handed: yaw=0 faces -Z)
+    // Rotate map into player-forward-UP space (right-handed: yaw=0 faces -Z North)
     const cosY = Math.cos(mm.playerYawRad);
     const sinY = Math.sin(mm.playerYawRad);
-    const toRadar = (wx: number, wz: number): [number, number] => {
-      const dx = wx - mm.playerX;
-      const dz = wz - mm.playerZ;
-      // Right vector = (cosY, -sinY), Forward vector = (-sinY, -cosY)
-      const rx = dx * cosY - dz * sinY;
-      const fwd = -dx * sinY - dz * cosY;
-      return [half + rx * scale, half - fwd * scale];
+    const rxOf = (wx: number, wz: number): number =>
+      half + ((wx - mm.playerX) * cosY - (wz - mm.playerZ) * sinY) * scale;
+    const ryOf = (wx: number, wz: number): number =>
+      half - (-(wx - mm.playerX) * sinY - (wz - mm.playerZ) * cosY) * scale;
+
+    const traceRect = (x0: number, z0: number, x1: number, z1: number): void => {
+      ctx.beginPath();
+      ctx.moveTo(rxOf(x0, z0), ryOf(x0, z0));
+      ctx.lineTo(rxOf(x1, z0), ryOf(x1, z0));
+      ctx.lineTo(rxOf(x1, z1), ryOf(x1, z1));
+      ctx.lineTo(rxOf(x0, z1), ryOf(x0, z1));
+      ctx.closePath();
     };
 
-    // Draw maze sectors on active floor
-    for (let i = 0; i < mm.rooms.length; i++) {
-      const r = mm.rooms[i];
-      const sameFloor = r.floor === mm.playerFloor;
-      const p1 = toRadar(r.minX, r.minZ);
-      const p2 = toRadar(r.maxX, r.minZ);
-      const p3 = toRadar(r.maxX, r.maxZ);
-      const p4 = toRadar(r.minX, r.maxZ);
-      ctx.beginPath();
-      ctx.moveTo(p1[0], p1[1]);
-      ctx.lineTo(p2[0], p2[1]);
-      ctx.lineTo(p3[0], p3[1]);
-      ctx.lineTo(p4[0], p4[1]);
-      ctx.closePath();
-      ctx.fillStyle = sameFloor ? 'rgba(210, 224, 240, 0.10)' : 'rgba(210, 224, 240, 0.03)';
+    // 1. Arena playable perimeter slab (`[-20, 20]`)
+    traceRect(-20, -20, 20, 20);
+    ctx.fillStyle = 'rgba(18, 26, 38, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(218, 232, 248, 0.50)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 2. Color-coded quadrant floor zones + bright central atrium
+    for (let i = 0; i < RADAR_QUADRANTS.length; i++) {
+      const q = RADAR_QUADRANTS[i];
+      traceRect(q.rect[0], q.rect[1], q.rect[2], q.rect[3]);
+      ctx.fillStyle = q.fill;
       ctx.fill();
-      ctx.strokeStyle = sameFloor ? 'rgba(210, 224, 240, 0.30)' : 'rgba(210, 224, 240, 0.08)';
-      ctx.lineWidth = sameFloor ? 1.2 : 0.6;
+    }
+
+    // 3. Structural walls, L-corners, cardinal baffles & pillars
+    ctx.fillStyle = 'rgba(226, 236, 248, 0.42)';
+    ctx.strokeStyle = 'rgba(244, 248, 255, 0.56)';
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < RADAR_WALLS.length; i++) {
+      const w = RADAR_WALLS[i];
+      traceRect(w[0], w[1], w[2], w[3]);
+      ctx.fill();
       ctx.stroke();
     }
 
-    // Draw TDM allies (blue dots)
+    // 4. Five tactical shipping containers (sector-tinted solid silhouettes)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < RADAR_CONTAINERS.length; i++) {
+      const c = RADAR_CONTAINERS[i];
+      traceRect(c.rect[0], c.rect[1], c.rect[2], c.rect[3]);
+      ctx.fillStyle = c.fill;
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 5. 2F Steel Catwalk Overlook & Twin Staircases (highlighted brighter when on 2F)
+    const onUpper = mm.playerFloor === '2F';
+    ctx.fillStyle = onUpper ? 'rgba(245, 184, 61, 0.30)' : 'rgba(200, 216, 234, 0.14)';
+    ctx.strokeStyle = onUpper ? 'rgba(245, 184, 61, 0.72)' : 'rgba(200, 216, 234, 0.34)';
+    ctx.lineWidth = onUpper ? 1.2 : 0.8;
+    for (let i = 0; i < RADAR_CATWALKS.length; i++) {
+      const cw = RADAR_CATWALKS[i];
+      traceRect(cw[0], cw[1], cw[2], cw[3]);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 6. Draw TDM allies (blue dots)
     if (mm.mode === 'tdm') {
       for (let i = 0; i < mm.allies.length; i++) {
         const a = mm.allies[i];
-        const [px, py] = toRadar(a.x, a.z);
-        const cx = Math.max(5, Math.min(size - 5, px));
-        const cy = Math.max(5, Math.min(size - 5, py));
+        const cx = Math.max(6, Math.min(size - 6, rxOf(a.x, a.z)));
+        const cy = Math.max(6, Math.min(size - 6, ryOf(a.x, a.z)));
         ctx.fillStyle = '#38bdf8';
         ctx.beginPath();
         ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
@@ -1983,38 +2284,34 @@ export class RangeHud {
       }
     }
 
-    // Draw COD Gunfire Red Radar Blips (pulsing & fading over 2.6s!)
+    // 7. Draw COD Gunfire Red Radar Blips (pulsing & fading over 2.6s!)
     const blips = mm.gunshotBlips ?? [];
     for (let i = 0; i < blips.length; i++) {
       const b = blips[i];
       if (!b.hostile) continue;
       const alpha = Math.max(0, 1 - b.ageSec / Math.max(0.1, b.maxAgeSec));
-      const [px, py] = toRadar(b.x, b.z);
-      const cx = Math.max(6, Math.min(size - 6, px));
-      const cy = Math.max(6, Math.min(size - 6, py));
-      // Outer pulse ring
+      const cx = Math.max(7, Math.min(size - 7, rxOf(b.x, b.z)));
+      const cy = Math.max(7, Math.min(size - 7, ryOf(b.x, b.z)));
       const pulseR = 4.5 + (b.ageSec / b.maxAgeSec) * 6;
       ctx.strokeStyle = `rgba(244, 63, 94, ${(alpha * 0.65).toFixed(2)})`;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
       ctx.stroke();
-      // Core crimson dot
       ctx.fillStyle = `rgba(255, 74, 102, ${alpha.toFixed(2)})`;
       ctx.beginPath();
       ctx.arc(cx, cy, 3.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Player FOV cone
-    ctx.fillStyle = 'rgba(245, 184, 61, 0.16)';
+    // 8. Player FOV cone & gold directional chevron at center
+    ctx.fillStyle = 'rgba(245, 184, 61, 0.18)';
     ctx.beginPath();
     ctx.moveTo(half, half);
     ctx.arc(half, half, 34, -Math.PI * 0.78, -Math.PI * 0.22);
     ctx.closePath();
     ctx.fill();
 
-    // Player directional chevron at center
     ctx.fillStyle = '#f5b83d';
     ctx.beginPath();
     ctx.moveTo(half, half - 6);
@@ -2023,6 +2320,23 @@ export class RangeHud {
     ctx.lineTo(half - 4.5, half + 5);
     ctx.closePath();
     ctx.fill();
+
+    // 9. Dynamic Rotating True-North ('N') Badge gliding cleanly along square radar rim!
+    // World North = (0, -1) -> radar vector (rx = sinY, fwd = cosY) -> screen (half + sinY*R, half - cosY*R)
+    const maxAxis = Math.max(Math.abs(sinY), Math.abs(cosY)) || 1;
+    const rimR = 76;
+    const nx = Math.max(10, Math.min(size - 10, half + (sinY / maxAxis) * rimR));
+    const ny = Math.max(10, Math.min(size - 10, half - (cosY / maxAxis) * rimR));
+    ctx.fillStyle = 'rgba(8, 12, 18, 0.92)';
+    ctx.strokeStyle = 'rgba(245, 184, 61, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(nx - 8, ny - 7, 16, 14);
+    ctx.strokeRect(nx - 8, ny - 7, 16, 14);
+    ctx.fillStyle = '#f5b83d';
+    ctx.font = '800 9.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx, ny + 0.5);
   }
 
   // =========================================================================
@@ -2034,7 +2348,7 @@ export class RangeHud {
     if (hash === this.lastScoreboardHash) return;
     this.lastScoreboardHash = hash;
 
-    const kd = (k: number, d: number): string => (d === 0 ? k.toFixed(1) : (k / d).toFixed(2));
+    const kd = (k: number, d: number): string => (d === 0 ? k.toFixed(2) : (k / d).toFixed(2));
 
     if (match.mode === 'ffa') {
       const sorted = [...match.roster].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
@@ -2053,7 +2367,7 @@ export class RangeHud {
                 (r, idx) => `
               <tr class="${r.isLocalPlayer ? 'is-local' : ''} ${!r.alive ? 'is-dead' : ''}">
                 <td>#${idx + 1}</td>
-                <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}</td>
+                <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
                 <td class="num">${r.kills}</td>
                 <td class="num">${r.deaths}</td>
                 <td class="num">${kd(r.kills, r.deaths)}</td>
@@ -2071,7 +2385,7 @@ export class RangeHud {
           .map(
             (r) => `
           <tr class="${r.isLocalPlayer ? 'is-local' : ''} ${!r.alive ? 'is-dead' : ''}">
-            <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}</td>
+            <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
             <td class="num">${r.kills}</td>
             <td class="num">${r.deaths}</td>
             <td class="num">${kd(r.kills, r.deaths)}</td>
@@ -2116,7 +2430,7 @@ export class RangeHud {
         : match.matchWinner === match.localPlayerTeam;
     const kills = local?.kills ?? 0;
     const deaths = local?.deaths ?? 0;
-    const kdVal = deaths === 0 ? kills.toFixed(1) : (kills / deaths).toFixed(2);
+    const kdVal = deaths === 0 ? kills.toFixed(2) : (kills / deaths).toFixed(2);
     const kicker =
       match.mode === 'ffa'
         ? `FREE-FOR-ALL WINNER: ${match.ffaWinnerCallsign ?? 'YOU'}`
