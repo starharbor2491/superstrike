@@ -697,16 +697,16 @@ export class HumanoidRagdoll {
     const targetPart = opts.hitZone === 'head' ? head : opts.hitZone === 'limb' ? thighL : torso;
 
     this.scratchImp.set(
-      opts.impulseDir.x * opts.impulseStrength,
-      opts.impulseDir.y * opts.impulseStrength + opts.impulseStrength * 0.16,
-      opts.impulseDir.z * opts.impulseStrength,
+      opts.impulseDir.x * opts.impulseStrength * 0.55,
+      Math.min(0, opts.impulseDir.y) * opts.impulseStrength * 0.35 - opts.impulseStrength * 0.14,
+      opts.impulseDir.z * opts.impulseStrength * 0.55,
     );
     targetPart.agg.body.applyImpulse(this.scratchImp, targetPart.mesh.position);
 
     this.scratchImp.set(
-      opts.impulseDir.x * opts.impulseStrength * 0.65,
-      opts.impulseDir.y * opts.impulseStrength * 0.65 + opts.impulseStrength * 0.10,
-      opts.impulseDir.z * opts.impulseStrength * 0.65,
+      opts.impulseDir.x * opts.impulseStrength * 0.40,
+      Math.min(0, opts.impulseDir.y) * opts.impulseStrength * 0.25 - opts.impulseStrength * 0.18,
+      opts.impulseDir.z * opts.impulseStrength * 0.40,
     );
     torso.agg.body.applyImpulse(this.scratchImp, torso.mesh.position);
 

@@ -108,19 +108,6 @@ body {
   display: block;
 }
 
-.hud-radar-north {
-  position: absolute;
-  top: 3px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: rgba(255, 255, 255, 0.72);
-  text-shadow: 0 1px 3px #000;
-}
-
 .hud-sector-callout {
   display: flex;
   align-items: baseline;
@@ -795,13 +782,13 @@ body {
   height: 100%;
 }
 
-/* Subtle Magnified Optic Peripheral Edge Vignette */
+/* Focused Magnified Optic Peripheral Edge Vignette */
 .hud-scope-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(circle 28% at 50% 50%, transparent 62%, rgba(4, 7, 12, 0.56) 100%);
+  background: radial-gradient(circle 26% at 50% 50%, transparent 48%, rgba(4, 7, 12, 0.42) 74%, rgba(2, 4, 8, 0.84) 100%);
   transition: opacity 140ms ease;
 }
 
@@ -1762,19 +1749,51 @@ body {
 
 .fps-modal-panel {
   pointer-events: auto;
-  flex: 1;
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   max-width: 960px;
+  max-height: calc(100vh - 132px);
   width: calc(100% - 72px);
-  margin: 24px auto 32px auto;
-  background: rgba(10, 14, 20, 0.90);
+  margin: auto;
+  background: rgba(10, 14, 20, 0.92);
   border-top: 2px solid var(--fps-gold);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(12px);
-  padding: 24px 28px;
+  padding: 24px 28px 26px 28px;
   overflow-y: auto;
   box-shadow: var(--shadow-elev);
+}
+
+.settings-fixed-footer {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.settings-fixed-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--fps-muted);
+  text-transform: uppercase;
+}
+
+.settings-fixed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(244, 247, 251, 0.88);
+  text-transform: uppercase;
 }
 
 .panel-subtabs {

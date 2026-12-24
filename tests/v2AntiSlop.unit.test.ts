@@ -175,5 +175,14 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
         expect(slot.hp, `${mode} slot ${slot.slotId} must start at 100 hp`).toBe(100);
       }
     }
+
+    // Pass 1 Re-Audit guards (workbench bounds, catwalk clearance, zero static box motes, no dead radar-north CSS)
+    const mazeSrc = readFileSync(resolve(ROOT, 'src/maps/killboxMaze.ts'), 'utf8');
+    const cssSrc = readFileSync(resolve(ROOT, 'src/styles/main.css'), 'utf8');
+    expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_alpha', -13.4, 0, -9.2, 2.0");
+    expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_delta', 13.4, 0, 9.2, 2.0");
+    expect(mazeSrc).toContain("addShippingContainer('atrium_center_box', -2.1, 0, -1.25, 2.1, 2.15, 1.25");
+    expect(mazeSrc).not.toContain('kb_mote_');
+    expect(cssSrc).not.toContain('.hud-radar-north');
   });
 });

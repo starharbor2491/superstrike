@@ -362,6 +362,39 @@ export class FirstPersonViewmodel {
           }
         }
         if (m.getTotalVertices() > 0) {
+          // Standard AAA practice (COD/R6S): flip down the M4 fixed front iron sight post when mounting an optic
+          if (
+            loadout.weaponId === 'm4_cqb' &&
+            optic.id !== 'iron' &&
+            m instanceof Mesh &&
+            m.name.toLowerCase().includes('receiver')
+          ) {
+            m.makeGeometryUnique();
+            const posData = m.getVerticesData('position', true, true);
+            if (posData && posData.length >= 9) {
+              const sx = Math.abs(m.scaling.x) > 1e-4 ? m.scaling.x : 1;
+              const sy = Math.abs(m.scaling.y) > 1e-4 ? m.scaling.y : 1;
+              const sz = Math.abs(m.scaling.z) > 1e-4 ? m.scaling.z : 1;
+              const px = m.position.x;
+              const py = m.position.y;
+              const pz = m.position.z;
+              let modified = false;
+              for (let vi = 0; vi < posData.length; vi += 3) {
+                const wy = posData[vi + 1] * sy + py;
+                const wz = posData[vi + 2] * sz + pz;
+                const wx = posData[vi] * sx + px;
+                // Target only the narrow vertical front A-frame sight post ahead of the optic rail
+                if (wz < -0.14 && wy > 0.030 && Math.abs(wx) < 0.022) {
+                  posData[vi + 1] = (0.029 - py) / sy;
+                  modified = true;
+                }
+              }
+              if (modified) {
+                m.updateVerticesData('position', posData);
+                m.refreshBoundingInfo(true);
+              }
+            }
+          }
           this.viewmodelMeshes.push(m);
         }
       }
@@ -986,7 +1019,7 @@ export class FirstPersonViewmodel {
         'vm_scope_tube',
         {
           shape: profile,
-          tessellation: 32,
+          tessellation: 48,
           sideOrientation: Mesh.DOUBLESIDE,
         },
         this.scene,
@@ -998,7 +1031,7 @@ export class FirstPersonViewmodel {
       const avgOut = (rRearOut + rFrontOut) * 0.5;
       const topTurret = MeshBuilder.CreateCylinder(
         'vm_scope_elev_turret',
-        { diameter: isMicroTubeDot ? 0.0072 : 0.0095, height: 0.0065, tessellation: 12 },
+        { diameter: isMicroTubeDot ? 0.0072 : 0.0095, height: 0.0065, tessellation: 16 },
         this.scene,
       );
       topTurret.position.set(0, centerY + avgOut + 0.0022, -0.005);
@@ -1006,7 +1039,7 @@ export class FirstPersonViewmodel {
 
       const sideTurret = MeshBuilder.CreateCylinder(
         'vm_scope_wind_turret',
-        { diameter: isMicroTubeDot ? 0.0068 : 0.0085, height: 0.006, tessellation: 12 },
+        { diameter: isMicroTubeDot ? 0.0068 : 0.0085, height: 0.006, tessellation: 16 },
         this.scene,
       );
       sideTurret.rotation.z = Math.PI * 0.5;
@@ -1021,7 +1054,7 @@ export class FirstPersonViewmodel {
         fiberMat.disableLighting = true;
         const fiber = MeshBuilder.CreateCylinder(
           'vm_acog_fiber',
-          { diameter: 0.0022, height: 0.024, tessellation: 10 },
+          { diameter: 0.0022, height: 0.024, tessellation: 12 },
           this.scene,
         );
         fiber.rotation.x = Math.PI * 0.5;
@@ -1033,7 +1066,7 @@ export class FirstPersonViewmodel {
       const lensRadius = (rRearIn + rFrontIn) * 0.5 * 0.98;
       const lens = MeshBuilder.CreateDisc(
         'vm_optic_reticle_lens',
-        { radius: lensRadius, tessellation: 32 },
+        { radius: lensRadius, tessellation: 48 },
         this.scene,
       );
       lens.position.set(0, centerY, -0.004);

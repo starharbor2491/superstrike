@@ -573,9 +573,8 @@ export class TacticalOperatorRig {
     const poseGroup = this.downedGroup ?? this.retargetedGroups.get('idle') ?? null;
     this.activeGroup = poseGroup;
     if (poseGroup) {
-      poseGroup.start(false, 1.0, poseGroup.from, poseGroup.to, false);
-      poseGroup.goToFrame(poseGroup.from);
-      poseGroup.pause();
+      // Let Tactical_Downed play out into collapsed floor pose (not frozen standing at frame 0!)
+      poseGroup.start(false, 1.45, poseGroup.from, poseGroup.to, false);
     }
   }
 
@@ -584,9 +583,12 @@ export class TacticalOperatorRig {
     if (!this.ragdollMode || this.ragdollSuspendedForKillcam || this.root.isDisposed()) return;
     Matrix.FromQuaternionToRef(pelvisQuat, this.scratchRagMat);
     Vector3.TransformNormalToRef(this.scratchRagHipLocal, this.scratchRagMat, this.scratchRagHipRotated);
+    // Keep collapsed rig firmly grounded to the local floor deck (prevents rigid mid-air floating planks)
+    const targetY = pelvisPos.y - this.scratchRagHipRotated.y;
+    const groundedY = pelvisPos.y < 2.2 ? Math.min(0.28, Math.max(-0.04, targetY)) : Math.min(3.08, Math.max(2.74, targetY));
     this.root.position.set(
       pelvisPos.x - this.scratchRagHipRotated.x,
-      pelvisPos.y - this.scratchRagHipRotated.y,
+      groundedY,
       pelvisPos.z - this.scratchRagHipRotated.z,
     );
     if (this.root.rotationQuaternion) {

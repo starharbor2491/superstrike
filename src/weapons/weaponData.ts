@@ -290,7 +290,7 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     housingHeight: 0.038,
     housingWidth: 0.038,
     eyeReliefOffsetZ: 0.036,
-    adsYOffset: 0.081,
+    adsYOffset: 0.072,
   },
   acog_2_5x: {
     id: 'acog_2_5x',
@@ -301,7 +301,7 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     housingHeight: 0.038,
     housingWidth: 0.038,
     eyeReliefOffsetZ: 0.060,
-    adsYOffset: 0.088,
+    adsYOffset: 0.073,
   },
 };
 

@@ -3982,13 +3982,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const swayY = Math.cos(menuDriftSec * 0.19) * 0.10;
       const q = fps.camera.rotationQuaternion;
       if (range.mapId === 'killbox_maze') {
-        // Elevated unobstructed SW Atrium overlook vista framing the 2-level skylight arena, stairs & color-coded sectors
-        const camX = -4.4 + swayX * 0.45;
-        const camY = 3.85 + swayY * 0.35;
-        const camZ = 4.9 + Math.cos(menuDriftSec * 0.17) * 0.18;
+        // Sweeping unobstructed atrium overlook cleanly in front of 2F railing, framing full 2-level skylight arena & 4 colored wings
+        const camX = 3.4 + swayX * 0.42;
+        const camY = 3.85 + swayY * 0.25;
+        const camZ = 4.7 + Math.cos(menuDriftSec * 0.17) * 0.16;
         fps.camera.position.set(camX, camY, camZ);
-        const dx = 3.8 - camX;
-        const dy = 1.35 - camY;
+        const dx = -2.8 - camX;
+        const dy = 1.55 - camY;
         const dz = -4.6 - camZ;
         const yaw = Math.atan2(-dx, -dz);
         const pitch = Math.atan2(dy, Math.hypot(dx, dz));
@@ -4120,6 +4120,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
             scratchIffProj.y >= 0.08 &&
             scratchIffProj.y <= 0.90
           ) {
+            const reticleDist = Math.hypot(scratchIffProj.x - 0.5, scratchIffProj.y - 0.5);
             friendlyIffMarkers.push({
               id: b.slotId,
               callsign: b.callsign,
@@ -4128,7 +4129,20 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
               distanceM: Math.round(dist),
               screenX: Math.round(scratchIffProj.x * 1000) / 1000,
               screenY: Math.round(scratchIffProj.y * 1000) / 1000,
+              compact: dist > 15 && reticleDist > 0.14,
             });
+          }
+        }
+        // Sort nearest-first and de-collide overlapping screen-space squad tags so labels never stack
+        friendlyIffMarkers.sort((a, b) => a.distanceM - b.distanceM);
+        for (let i = 0; i < friendlyIffMarkers.length; i++) {
+          const cur = friendlyIffMarkers[i];
+          for (let j = 0; j < i; j++) {
+            const prev = friendlyIffMarkers[j];
+            if (Math.abs(cur.screenX - prev.screenX) < 0.085 && Math.abs(cur.screenY - prev.screenY) < 0.042) {
+              cur.screenY = Math.max(0.08, prev.screenY - 0.044);
+              cur.compact = true;
+            }
           }
         }
       }

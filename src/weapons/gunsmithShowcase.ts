@@ -1,6 +1,7 @@
 import type { Scene } from '@babylonjs/core/scene';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
@@ -386,28 +387,48 @@ export class GunsmithShowcaseRig {
     let muzzleSocket: TransformNode | null = null;
     let gripSocket: TransformNode | null = null;
 
-    // Sleek dark anodized gunmetal attachment material
+    // Sleek dark anodized machined gunmetal & matte charcoal polymer hardware (zero pale grey Lego bricks!)
     const attMat = new PBRMaterial('gs_att_mat', this.scene);
-    attMat.albedoColor = new Color3(0.085, 0.095, 0.115);
-    attMat.roughness = 0.36;
-    attMat.metallic = 0.72;
+    attMat.albedoColor = new Color3(0.068, 0.076, 0.090);
+    attMat.roughness = 0.34;
+    attMat.metallic = 0.78;
     attMat.usePhysicalLightFalloff = false;
-    attMat.environmentIntensity = 0.95;
+    attMat.environmentIntensity = 0.85;
     this.ownedMaterials.push(attMat);
 
     const polymerMat = new PBRMaterial('gs_poly_mat', this.scene);
-    polymerMat.albedoColor = new Color3(0.11, 0.118, 0.13);
+    polymerMat.albedoColor = new Color3(0.044, 0.048, 0.056);
     polymerMat.roughness = 0.72;
-    polymerMat.metallic = 0.16;
+    polymerMat.metallic = 0.14;
+    polymerMat.specularIntensity = 0.34;
     polymerMat.usePhysicalLightFalloff = false;
-    polymerMat.environmentIntensity = 0.72;
+    polymerMat.environmentIntensity = 0.42;
     this.ownedMaterials.push(polymerMat);
 
+    const boreDarkMat = new PBRMaterial('gs_bore_dark', this.scene);
+    boreDarkMat.albedoColor = new Color3(0.015, 0.017, 0.020);
+    boreDarkMat.roughness = 0.92;
+    boreDarkMat.metallic = 0.08;
+    boreDarkMat.usePhysicalLightFalloff = false;
+    boreDarkMat.environmentIntensity = 0.15;
+    this.ownedMaterials.push(boreDarkMat);
+
+    // Active camo material matching the firearm's live finish so M4 lower receiver core blends seamlessly on EVERY camo!
+    const activeCamoMat = new PBRMaterial('gs_active_camo_core', this.scene);
+    activeCamoMat.albedoTexture = this.camoTex;
+    activeCamoMat.albedoColor = new Color3(1, 1, 1);
+    activeCamoMat.roughness = isMatteBlack ? 0.42 : camo.roughness;
+    activeCamoMat.metallic = isMatteBlack ? 0.62 : camo.metallic;
+    activeCamoMat.usePhysicalLightFalloff = false;
+    activeCamoMat.environmentIntensity = !isMatteBlack && camo.metallic > 0.7 ? 0.92 : 0.88;
+    activeCamoMat.directIntensity = isMatteBlack ? 1.08 : 1.05;
+    this.ownedMaterials.push(activeCamoMat);
+
     const glassTintMat = new PBRMaterial('gs_glass_tint', this.scene);
-    glassTintMat.albedoColor = new Color3(0.10, 0.18, 0.24);
-    glassTintMat.roughness = 0.08;
-    glassTintMat.metallic = 0.25;
-    glassTintMat.alpha = 0.34;
+    glassTintMat.albedoColor = new Color3(0.10, 0.24, 0.36);
+    glassTintMat.roughness = 0.06;
+    glassTintMat.metallic = 0.22;
+    glassTintMat.alpha = 0.36;
     glassTintMat.usePhysicalLightFalloff = false;
     this.ownedMaterials.push(glassTintMat);
 
@@ -467,23 +488,17 @@ export class GunsmithShowcaseRig {
         else if (lower.includes('underbarrel_socket')) gripSocket = n;
       }
 
-      // Seal the small open trigger-well gap on M4-CQB profile view with a sleek dark anodized lower receiver core
+      // Seamlessly seal M4-CQB upper magwell core in the ACTIVE weapon camo (recessed cleanly above trigger guard — zero dark hole!)
       if (loadout.weaponId === 'm4_cqb') {
-        const lowerCore = MeshBuilder.CreateBox('gs_m4_lower_core', { width: 0.028, height: 0.044, depth: 0.11 }, this.scene);
-        lowerCore.position.set(0, -0.020, -0.020);
-        addPart(lowerCore, glbRoot, attMat);
+        const lowerCore = MeshBuilder.CreateBox('gs_m4_lower_core', { width: 0.026, height: 0.032, depth: 0.088 }, this.scene);
+        lowerCore.position.set(0, -0.011, -0.018);
+        addPart(lowerCore, glbRoot, activeCamoMat);
       }
     } else {
       const body = MeshBuilder.CreateBox('gs_fallback_body', { width: 0.06, height: 0.11, depth: spec.modelDimensions.receiverLen }, this.scene);
       body.parent = this.weaponMount;
       body.rotation.y = Math.PI * 0.5;
-      const mat = new PBRMaterial('gs_fb_mat', this.scene);
-      mat.albedoColor = new Color3(...camo.baseRgb);
-      mat.roughness = camo.roughness;
-      mat.metallic = camo.metallic;
-      mat.usePhysicalLightFalloff = false;
-      body.material = mat;
-      this.ownedMaterials.push(mat);
+      body.material = activeCamoMat;
       this.proceduralMeshes.push(body);
     }
 
@@ -495,134 +510,254 @@ export class GunsmithShowcaseRig {
       const retColor = RETICLE_COLORS[loadout.reticleColor ?? 'red'] ?? RETICLE_COLORS.red;
       const dotMat = new StandardMaterial('gs_optic_dot', this.scene);
       dotMat.emissiveColor = new Color3(
-        retColor.hdrRgb[0] * 0.65,
-        retColor.hdrRgb[1] * 0.65,
-        retColor.hdrRgb[2] * 0.65,
+        retColor.hdrRgb[0] * 0.72,
+        retColor.hdrRgb[1] * 0.72,
+        retColor.hdrRgb[2] * 0.72,
       );
       dotMat.diffuseColor = Color3.Black();
       dotMat.disableLighting = true;
       this.ownedMaterials.push(dotMat);
 
-      // Machined QD rail riser clamp
-      const riser = MeshBuilder.CreateBox('gs_optic_riser', { width: 0.022, height: 0.009, depth: 0.056 }, this.scene);
-      riser.position.set(0, 0.0045, -0.002);
-      addPart(riser, opticSocket, attMat);
+      // Machined QD Picatinny rail clamp + dual side thumb-bolts
+      const clampLen = optic.id === 'acog_2_5x' || optic.id === 'scope_1_5x' ? 0.056 : 0.044;
+      const riser = MeshBuilder.CreateBox('gs_optic_riser', { width: 0.022, height: 0.008, depth: clampLen }, this.scene);
+      riser.position.set(0, 0.004, -0.002);
+      addPart(riser, opticSocket, polymerMat);
+      for (const bz of [-clampLen * 0.28, clampLen * 0.28]) {
+        const bolt = MeshBuilder.CreateCylinder('gs_optic_bolt', { diameter: 0.0065, height: 0.026, tessellation: 10 }, this.scene);
+        bolt.rotation.z = Math.PI * 0.5;
+        bolt.position.set(0, 0.004, bz - 0.002);
+        addPart(bolt, opticSocket, attMat);
+      }
 
       if (optic.id === 'acog_2_5x' || optic.id === 'scope_1_5x' || optic.id === 'red_dot') {
+        const isAcog = optic.id === 'acog_2_5x';
         const isBig = optic.id !== 'red_dot';
-        const tubeLen = optic.id === 'acog_2_5x' ? 0.132 : optic.id === 'scope_1_5x' ? 0.112 : 0.058;
-        const tubeDia = isBig ? 0.032 : 0.026;
-        // Saddle post connecting rail clamp to scope tube
-        const post = MeshBuilder.CreateBox('gs_scope_post', { width: 0.016, height: 0.015, depth: 0.044 }, this.scene);
-        post.position.set(0, 0.014, -0.004);
-        addPart(post, opticSocket, polymerMat);
+        const yRear = isAcog ? 0.056 : isBig ? 0.048 : 0.026;
+        const yFront = isAcog ? -0.072 : isBig ? -0.060 : -0.030;
+        const rRear = isBig ? 0.0165 : 0.0125;
+        const rMid = isBig ? 0.0138 : 0.0115;
+        const rFront = isAcog ? 0.0205 : isBig ? 0.0185 : 0.0135;
+        const centerY = isBig ? 0.032 : 0.026;
 
-        const tube = MeshBuilder.CreateCylinder('gs_scope_tube', { height: tubeLen, diameter: tubeDia, tessellation: 20 }, this.scene);
-        tube.rotation.x = Math.PI * 0.5;
-        tube.position.set(0, 0.030, -0.008);
-        addPart(tube, opticSocket, attMat);
+        // TA51 chamfered saddle riser (ACOG) or twin machined scope rings (1.5x / Red Dot)
+        if (isAcog) {
+          const post = MeshBuilder.CreateBox('gs_acog_saddle', { width: 0.016, height: 0.014, depth: 0.046 }, this.scene);
+          post.position.set(0, 0.013, -0.004);
+          addPart(post, opticSocket, attMat);
+        } else {
+          for (const rz of isBig ? [-0.022, 0.014] : [-0.008, 0.008]) {
+            const ringPost = MeshBuilder.CreateBox('gs_ring_post', { width: 0.013, height: 0.013, depth: 0.009 }, this.scene);
+            ringPost.position.set(0, 0.012, rz);
+            addPart(ringPost, opticSocket, attMat);
+            const collar = MeshBuilder.CreateTorus('gs_ring_collar', { diameter: rMid * 2 + 0.004, thickness: 0.0036, tessellation: 24 }, this.scene);
+            collar.rotation.x = Math.PI * 0.5;
+            collar.position.set(0, centerY, rz);
+            addPart(collar, opticSocket, polymerMat);
+          }
+        }
 
-        // Flared objective bell (front) + beveled eyepiece collar (rear)
-        const bell = MeshBuilder.CreateCylinder('gs_scope_bell', { height: 0.032, diameterTop: tubeDia * 1.24, diameterBottom: tubeDia, tessellation: 20 }, this.scene);
-        bell.rotation.x = Math.PI * 0.5;
-        bell.position.set(0, 0.030, -0.008 - tubeLen * 0.48);
-        addPart(bell, opticSocket, attMat);
+        // Precision lathe-turned stepped scope housing matching 1P hardware silhouette!
+        const profile = [
+          new Vector3(rRear - 0.0025, yRear, 0),
+          new Vector3(rRear + 0.0014, yRear, 0),
+          new Vector3(rRear + 0.0014, yRear - 0.014, 0),
+          new Vector3(rMid, yRear - 0.020, 0),
+          new Vector3(rMid, yFront + 0.026, 0),
+          new Vector3(rFront, yFront + 0.010, 0),
+          new Vector3(rFront + 0.0012, yFront + 0.008, 0),
+          new Vector3(rFront + 0.0012, yFront, 0),
+          new Vector3(rFront - 0.0025, yFront, 0),
+          new Vector3(rMid - 0.0022, yFront + 0.022, 0),
+          new Vector3(rRear - 0.0025, yRear, 0),
+        ];
+        const scopeTube = MeshBuilder.CreateLathe(
+          'gs_scope_lathe',
+          { shape: profile, tessellation: 36, sideOrientation: Mesh.DOUBLESIDE },
+          this.scene,
+        );
+        scopeTube.rotation.x = Math.PI * 0.5;
+        scopeTube.position.set(0, centerY, -0.004);
+        addPart(scopeTube, opticSocket, attMat);
 
-        const eyeRing = MeshBuilder.CreateCylinder('gs_scope_eye_ring', { height: 0.020, diameter: tubeDia * 1.12, tessellation: 20 }, this.scene);
-        eyeRing.rotation.x = Math.PI * 0.5;
-        eyeRing.position.set(0, 0.030, -0.008 + tubeLen * 0.44);
-        addPart(eyeRing, opticSocket, polymerMat);
-
-        // Dual elevation + windage adjustment turrets
-        const topTurret = MeshBuilder.CreateCylinder('gs_scope_turret_top', { height: 0.010, diameter: 0.012, tessellation: 12 }, this.scene);
-        topTurret.position.set(0, 0.030 + tubeDia * 0.5 + 0.004, -0.006);
+        // Knurled elevation + windage turret caps
+        const topTurret = MeshBuilder.CreateCylinder('gs_scope_turret_top', { height: 0.009, diameter: 0.011, tessellation: 14 }, this.scene);
+        topTurret.position.set(0, centerY + rMid + 0.004, -0.004);
         addPart(topTurret, opticSocket, polymerMat);
 
-        const sideTurret = MeshBuilder.CreateCylinder('gs_scope_turret_side', { height: 0.010, diameter: 0.011, tessellation: 12 }, this.scene);
+        const sideTurret = MeshBuilder.CreateCylinder('gs_scope_turret_side', { height: 0.009, diameter: 0.010, tessellation: 14 }, this.scene);
         sideTurret.rotation.z = Math.PI * 0.5;
-        sideTurret.position.set(tubeDia * 0.5 + 0.004, 0.030, -0.006);
+        sideTurret.position.set(rMid + 0.004, centerY, -0.004);
         addPart(sideTurret, opticSocket, polymerMat);
 
-        // Realistic dark coated glass ocular + tiny subtle illuminated reticle center (NO neon glowing plug!)
-        const glass = MeshBuilder.CreateCylinder('gs_scope_glass', { height: 0.002, diameter: tubeDia * 0.88, tessellation: 18 }, this.scene);
-        glass.rotation.x = Math.PI * 0.5;
-        glass.position.set(0, 0.030, -0.008 + tubeLen * 0.50);
-        addPart(glass, opticSocket, glassTintMat);
+        // Signature ACOG red tritium/fiber-optic collector tube on top spine
+        if (isAcog) {
+          const fiberMat = new StandardMaterial('gs_acog_fiber_mat', this.scene);
+          fiberMat.emissiveColor = new Color3(0.85, 0.14, 0.06);
+          fiberMat.diffuseColor = Color3.Black();
+          fiberMat.disableLighting = true;
+          this.ownedMaterials.push(fiberMat);
+          const fiber = MeshBuilder.CreateCylinder('gs_acog_fiber', { diameter: 0.0032, height: 0.036, tessellation: 12 }, this.scene);
+          fiber.rotation.x = Math.PI * 0.5;
+          fiber.position.set(0, centerY + rMid + 0.003, -0.030);
+          addPart(fiber, opticSocket, fiberMat);
+        }
 
-        const pip = MeshBuilder.CreateSphere('gs_scope_ret_pip', { diameter: 0.0042, segments: 8 }, this.scene);
-        pip.position.set(0, 0.030, -0.008 + tubeLen * 0.51);
-        addPart(pip, opticSocket, dotMat);
+        // Recessed coated front & rear glass lenses
+        const rearGlass = MeshBuilder.CreateDisc('gs_scope_rear_glass', { radius: rRear - 0.0026, tessellation: 24 }, this.scene);
+        rearGlass.position.set(0, centerY, -0.004 + yRear - 0.004);
+        addPart(rearGlass, opticSocket, glassTintMat);
+        const frontGlass = MeshBuilder.CreateDisc('gs_scope_front_glass', { radius: rFront - 0.0026, tessellation: 24 }, this.scene);
+        frontGlass.rotation.y = Math.PI;
+        frontGlass.position.set(0, centerY, -0.004 + yFront + 0.004);
+        addPart(frontGlass, opticSocket, glassTintMat);
       } else {
-        // Sculpted open-frame EOTech EXPS3 Holo / Reflex (thin outer armor hood + forward battery housing + open sight window!)
+        // Sculpted open-window EOTech EXPS3 Holo / Slim Open Reflex (narrow open frame — NEVER a solid grey Lego brick!)
         const isHolo = optic.id === 'holo';
-        const deckD = isHolo ? 0.068 : 0.044;
-        const hoodW = 0.030;
-        const hoodH = isHolo ? 0.028 : 0.024;
-        const hoodD = isHolo ? 0.026 : 0.014;
+        const deckD = isHolo ? 0.066 : 0.042;
+        const hoodW = 0.028;
+        const hoodH = isHolo ? 0.026 : 0.022;
+        const hoodD = isHolo ? 0.015 : 0.008; // Slim side pillars so sight aperture reads open from 3/4 side view!
 
-        // Low-profile anti-glare base deck
-        const deck = MeshBuilder.CreateBox('gs_holo_deck', { width: hoodW, height: 0.007, depth: deckD }, this.scene);
-        deck.position.set(0, 0.011, -0.004);
+        const deck = MeshBuilder.CreateBox('gs_holo_deck', { width: hoodW, height: 0.0065, depth: deckD }, this.scene);
+        deck.position.set(0, 0.0105, -0.004);
         addPart(deck, opticSocket, polymerMat);
 
-        // Forward transverse CR123 battery compartment (signature EOTech silhouette!)
+        // Signature forward transverse CR123 battery compartment on EXPS3 Holo
         if (isHolo) {
-          const batt = MeshBuilder.CreateCylinder('gs_holo_batt', { height: hoodW + 0.004, diameter: 0.016, tessellation: 14 }, this.scene);
+          const batt = MeshBuilder.CreateCylinder('gs_holo_batt', { height: hoodW + 0.004, diameter: 0.0155, tessellation: 16 }, this.scene);
           batt.rotation.z = Math.PI * 0.5;
-          batt.position.set(0, 0.018, -0.026);
+          batt.position.set(0, 0.0175, -0.025);
           addPart(batt, opticSocket, attMat);
+          const cap = MeshBuilder.CreateCylinder('gs_holo_batt_cap', { height: 0.003, diameter: 0.012, tessellation: 12 }, this.scene);
+          cap.rotation.z = Math.PI * 0.5;
+          cap.position.set(hoodW * 0.5 + 0.003, 0.0175, -0.025);
+          addPart(cap, opticSocket, polymerMat);
         }
 
-        // Thin U-shaped open sight arch (clearly open see-through aperture from side & 3/4 angles!)
+        // Open U-frame protective roll-cage hood (thin pillars + top brow + clearly visible blue-tinted glass!)
         for (const sx of [-1, 1]) {
-          const pillar = MeshBuilder.CreateBox(`gs_holo_pillar_${sx}`, { width: 0.0032, height: hoodH, depth: hoodD }, this.scene);
-          pillar.position.set(sx * (hoodW * 0.5 - 0.0016), 0.014 + hoodH * 0.5, 0.008);
+          const pillar = MeshBuilder.CreateBox(`gs_holo_pillar_${sx}`, { width: 0.0026, height: hoodH, depth: hoodD }, this.scene);
+          pillar.position.set(sx * (hoodW * 0.5 - 0.0013), 0.0135 + hoodH * 0.5, 0.010);
           addPart(pillar, opticSocket, attMat);
         }
-        const roof = MeshBuilder.CreateBox('gs_holo_roof', { width: hoodW, height: 0.0034, depth: hoodD }, this.scene);
-        roof.position.set(0, 0.014 + hoodH, 0.008);
+        const roof = MeshBuilder.CreateBox('gs_holo_roof', { width: hoodW, height: 0.0028, depth: hoodD }, this.scene);
+        roof.position.set(0, 0.0135 + hoodH, 0.010);
         addPart(roof, opticSocket, attMat);
 
-        const glass = MeshBuilder.CreateBox('gs_holo_glass', { width: hoodW - 0.007, height: hoodH - 0.004, depth: 0.0018 }, this.scene);
-        glass.position.set(0, 0.014 + hoodH * 0.5, 0.008);
+        const glass = MeshBuilder.CreateBox('gs_holo_glass', { width: hoodW - 0.0055, height: hoodH - 0.0035, depth: 0.0016 }, this.scene);
+        glass.position.set(0, 0.0135 + hoodH * 0.5, 0.010);
         addPart(glass, opticSocket, glassTintMat);
 
-        const dot = MeshBuilder.CreateSphere('gs_holo_dot', { diameter: 0.0042, segments: 8 }, this.scene);
-        dot.position.set(0, 0.014 + hoodH * 0.5, 0.009);
+        const dot = MeshBuilder.CreateSphere('gs_holo_dot', { diameter: 0.0038, segments: 8 }, this.scene);
+        dot.position.set(0, 0.0135 + hoodH * 0.5, 0.011);
         addPart(dot, opticSocket, dotMat);
       }
     }
 
+    // Distinct sculpted muzzle devices (Suppressor, 4-Prong Flash Hider, Ported Compensator, Twin-Baffle Brake)
     if (muzzleSocket && barrel.id !== 'standard') {
-      const len = barrel.suppressor ? 0.145 : 0.056;
-      const dia = barrel.suppressor ? 0.032 : 0.023;
-      const muz = MeshBuilder.CreateCylinder('gs_muzzle_dev', { height: len, diameter: dia, tessellation: 16 }, this.scene);
-      muz.rotation.x = Math.PI * 0.5;
-      muz.position.set(0, 0, -len * 0.46);
-      addPart(muz, muzzleSocket, attMat);
-
-      const collar = MeshBuilder.CreateCylinder('gs_muzzle_collar', { height: 0.016, diameter: dia * 1.14, tessellation: 16 }, this.scene);
+      const collar = MeshBuilder.CreateCylinder('gs_muzzle_collar', { height: 0.012, diameter: 0.0175, tessellation: 16 }, this.scene);
       collar.rotation.x = Math.PI * 0.5;
-      collar.position.set(0, 0, -0.008);
+      collar.position.set(0, 0, -0.006);
       addPart(collar, muzzleSocket, polymerMat);
+
+      if (barrel.suppressor) {
+        // Tapered QD Suppressor can with knurled rear lock ring & dark recessed bore exit
+        const can = MeshBuilder.CreateCylinder('gs_sup_body', { height: 0.136, diameter: 0.028, tessellation: 24 }, this.scene);
+        can.rotation.x = Math.PI * 0.5;
+        can.position.set(0, 0, -0.076);
+        addPart(can, muzzleSocket, attMat);
+
+        const qdBand = MeshBuilder.CreateCylinder('gs_sup_qd', { height: 0.020, diameter: 0.0305, tessellation: 24 }, this.scene);
+        qdBand.rotation.x = Math.PI * 0.5;
+        qdBand.position.set(0, 0, -0.018);
+        addPart(qdBand, muzzleSocket, polymerMat);
+
+        const bore = MeshBuilder.CreateCylinder('gs_sup_bore', { height: 0.004, diameter: 0.011, tessellation: 14 }, this.scene);
+        bore.rotation.x = Math.PI * 0.5;
+        bore.position.set(0, 0, -0.144);
+        addPart(bore, muzzleSocket, boreDarkMat);
+      } else if (barrel.id === 'flash_hider') {
+        // Slim 4-prong open tactical flash hider (zero blunt microphone cap!)
+        const base = MeshBuilder.CreateCylinder('gs_fh_base', { height: 0.014, diameter: 0.0165, tessellation: 14 }, this.scene);
+        base.rotation.x = Math.PI * 0.5;
+        base.position.set(0, 0, -0.016);
+        addPart(base, muzzleSocket, attMat);
+        for (let k = 0; k < 4; k++) {
+          const ang = (k * Math.PI) / 2 + Math.PI * 0.25;
+          const prong = MeshBuilder.CreateBox(`gs_fh_prong_${k}`, { width: 0.0032, height: 0.0032, depth: 0.034 }, this.scene);
+          prong.position.set(Math.cos(ang) * 0.0062, Math.sin(ang) * 0.0062, -0.038);
+          addPart(prong, muzzleSocket, attMat);
+        }
+      } else if (barrel.id === 'compensator') {
+        // Slim faceted rectangular ported compensator with dark recessed gas ports
+        const comp = MeshBuilder.CreateBox('gs_comp_body', { width: 0.018, height: 0.016, depth: 0.044 }, this.scene);
+        comp.position.set(0, 0, -0.032);
+        addPart(comp, muzzleSocket, attMat);
+        for (const pz of [-0.024, -0.038]) {
+          const port = MeshBuilder.CreateBox(`gs_comp_port_${pz}`, { width: 0.0192, height: 0.0072, depth: 0.0075 }, this.scene);
+          port.position.set(0, 0, pz);
+          addPart(port, muzzleSocket, boreDarkMat);
+        }
+      } else {
+        // Aggressive twin-baffle muzzle brake
+        const spine = MeshBuilder.CreateCylinder('gs_brake_spine', { height: 0.046, diameter: 0.014, tessellation: 14 }, this.scene);
+        spine.rotation.x = Math.PI * 0.5;
+        spine.position.set(0, 0, -0.032);
+        addPart(spine, muzzleSocket, attMat);
+        for (const bz of [-0.022, -0.036, -0.050]) {
+          const baffle = MeshBuilder.CreateBox(`gs_brake_baf_${bz}`, { width: 0.024, height: 0.016, depth: 0.0045 }, this.scene);
+          baffle.position.set(0, 0, bz);
+          addPart(baffle, muzzleSocket, attMat);
+        }
+      }
     }
 
-    // Never spawn duplicate vertical grip on weapons that already have a native molded foregrip/pump!
+    // Sculpted underbarrel grips (or sleek side-rail PEQ laser module on weapons with native molded foregrips!)
     const hasNativeGrip = NATIVE_FOREGRIP_WEAPONS.has(loadout.weaponId);
-    if (gripSocket && loadout.grip !== 'none' && !hasNativeGrip) {
-      const clamp = MeshBuilder.CreateBox('gs_grip_clamp', { width: 0.024, height: 0.014, depth: 0.042 }, this.scene);
-      clamp.position.set(0, 0.015, 0);
-      addPart(clamp, gripSocket, attMat);
-
-      if (loadout.grip === 'vertical_grip') {
-        const shaft = MeshBuilder.CreateCylinder('gs_vgrip_shaft', { diameterTop: 0.023, diameterBottom: 0.020, height: 0.064, tessellation: 14 }, this.scene);
-        shaft.position.set(0, -0.018, 0);
-        addPart(shaft, gripSocket, polymerMat);
+    if (gripSocket && loadout.grip !== 'none') {
+      if (hasNativeGrip) {
+        // Side-rail tactical PEQ/laser stabilizer box (gives crisp 3D hardware feedback without duplicate grip!)
+        const peq = MeshBuilder.CreateBox('gs_side_peq', { width: 0.016, height: 0.020, depth: 0.064 }, this.scene);
+        peq.position.set(0.024, 0.032, -0.012);
+        addPart(peq, gripSocket, polymerMat);
+        const peqCap = MeshBuilder.CreateCylinder('gs_side_peq_lens', { diameter: 0.008, height: 0.006, tessellation: 12 }, this.scene);
+        peqCap.rotation.x = Math.PI * 0.5;
+        peqCap.position.set(0.024, 0.034, -0.045);
+        addPart(peqCap, gripSocket, attMat);
       } else {
-        const angled = MeshBuilder.CreateBox('gs_agrip_body', { width: 0.024, height: 0.020, depth: 0.088 }, this.scene);
-        angled.rotation.x = 0.24;
-        angled.position.set(0, 0.002, 0);
-        addPart(angled, gripSocket, polymerMat);
+        const clamp = MeshBuilder.CreateBox('gs_grip_clamp', { width: 0.022, height: 0.012, depth: 0.044 }, this.scene);
+        clamp.position.set(0, 0.014, 0);
+        addPart(clamp, gripSocket, attMat);
+        const bolt = MeshBuilder.CreateCylinder('gs_grip_bolt', { diameter: 0.006, height: 0.026, tessellation: 10 }, this.scene);
+        bolt.rotation.z = Math.PI * 0.5;
+        bolt.position.set(0, 0.014, 0);
+        addPart(bolt, gripSocket, polymerMat);
+
+        if (loadout.grip === 'vertical_grip') {
+          const shaft = MeshBuilder.CreateCylinder('gs_vgrip_shaft', { diameterTop: 0.022, diameterBottom: 0.019, height: 0.068, tessellation: 16 }, this.scene);
+          shaft.position.set(0, -0.022, 0);
+          addPart(shaft, gripSocket, polymerMat);
+          // Tactile grip ribs + knurled bottom cap
+          for (const ry of [-0.008, -0.022, -0.036]) {
+            const rib = MeshBuilder.CreateCylinder(`gs_vgrip_rib_${ry}`, { diameter: 0.0232, height: 0.004, tessellation: 16 }, this.scene);
+            rib.position.set(0, ry, 0);
+            addPart(rib, gripSocket, attMat);
+          }
+          const cap = MeshBuilder.CreateCylinder('gs_vgrip_cap', { diameterTop: 0.020, diameterBottom: 0.017, height: 0.008, tessellation: 16 }, this.scene);
+          cap.position.set(0, -0.056, 0);
+          addPart(cap, gripSocket, attMat);
+        } else {
+          // Magpul AFG ergonomic sloped wedge + front hand-stop lip
+          const angled = MeshBuilder.CreateBox('gs_agrip_body', { width: 0.022, height: 0.018, depth: 0.092 }, this.scene);
+          angled.rotation.x = 0.24;
+          angled.position.set(0, 0.001, 0);
+          addPart(angled, gripSocket, polymerMat);
+          const stopLip = MeshBuilder.CreateBox('gs_agrip_stop', { width: 0.022, height: 0.022, depth: 0.012 }, this.scene);
+          stopLip.position.set(0, -0.008, -0.044);
+          addPart(stopLip, gripSocket, attMat);
+        }
       }
     }
 

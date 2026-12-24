@@ -99,6 +99,7 @@ export interface FriendlyIffMarker {
   distanceM: number;
   screenX: number;
   screenY: number;
+  compact?: boolean;
 }
 
 export interface ObjectiveHudMarker {
@@ -1494,18 +1495,14 @@ export class RangeHud {
                 </div>
               </div>`;
           }).join('')}
-          <div class="setting-row">
-            <div class="setting-row-top">
-              <span class="setting-label">Gunsmith Loadout</span>
-              <span class="setting-value">B</span>
-            </div>
-          </div>
-          <div class="setting-row">
-            <div class="setting-row-top">
-              <span class="setting-label">Jump / Instant Respawn</span>
-              <span class="setting-value">SPACE</span>
-            </div>
-          </div>
+        </div>
+        <div class="settings-fixed-footer">
+          <span class="settings-fixed-label">FIXED SHORTCUTS</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">B</span>GUNSMITH LOADOUT</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">SPACE</span>JUMP / INSTANT RESPAWN</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">1 / 2</span>PRIMARY / SIDEARM</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">G</span>FRAG GRENADE</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">ESC</span>PAUSE MENU</span>
         </div>
       `;
     }
@@ -2168,7 +2165,7 @@ export class RangeHud {
   }
 
   private updateFriendlyIff(markers: FriendlyIffMarker[]): void {
-    const hash = markers.map((m) => `${m.id}:${m.screenX}:${m.screenY}`).join('|');
+    const hash = markers.map((m) => `${m.id}:${m.screenX}:${m.screenY}:${m.compact ? 1 : 0}`).join('|');
     if (hash === this.lastIffHash) return;
     this.lastIffHash = hash;
     if (markers.length === 0) {
@@ -2178,8 +2175,8 @@ export class RangeHud {
     this.iffLayerEl.innerHTML = markers
       .map(
         (m) => `
-        <div class="iff-pip" style="left:${(m.screenX * 100).toFixed(2)}%;top:${(m.screenY * 100).toFixed(2)}%;">
-          <span class="iff-name">${escapeHtml(m.callsign)}</span>
+        <div class="iff-pip ${m.compact ? 'compact' : ''}" style="left:${(m.screenX * 100).toFixed(2)}%;top:${(m.screenY * 100).toFixed(2)}%;opacity:${m.compact ? '0.68' : '0.96'};">
+          ${m.compact ? '' : `<span class="iff-name">${escapeHtml(m.callsign)}</span>`}
           <span class="iff-diamond"></span>
         </div>`,
       )

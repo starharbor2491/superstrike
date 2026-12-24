@@ -269,8 +269,15 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
       api.teleportFoot(0, 0.05, 6.8, 0, -0.02);
     });
     // Advance live FFA combat 3.5 seconds so 9 rival bots patrol, spot each other, shoot, and light up the COD radar!
-    await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(3.5));
-    await page.waitForTimeout(400);
+    await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      await api.advanceSimSeconds(3.5);
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      api.teleportFoot(0, 0.05, 6.8, 0, -0.02);
+    });
+    await page.waitForTimeout(300);
     const ffaBots = await page.evaluate(() => window.__SUPERSTRIKE__!.getBotTelemetry());
     expect(ffaBots.totalBots).toBe(9);
     await page.screenshot({ path: resolve(SHOTS_DIR, '07_ffa_live_combat_radar.png') });
@@ -281,7 +288,6 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
       if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
         api.requestInstantRespawn();
       }
-      api.teleportFoot(-4.8, 0.05, 5.0, -0.32, -0.02);
       api.setLoadout({
         weaponId: 'm4_cqb',
         optic: 'acog_2_5x',
@@ -290,10 +296,18 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
         camo: 'cobalt_hex',
         reticleColor: 'cyan',
       });
+      api.teleportFoot(-4.8, 0.05, 5.0, -0.32, -0.02);
       api.setAds(true);
       await api.advanceSimSeconds(0.45);
+      // If a roaming bot scored a headshot during the 450ms ADS settle, respawn & re-hold ADS cleanly!
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+        api.teleportFoot(-4.8, 0.05, 5.0, -0.32, -0.02);
+        api.setAds(true);
+        await api.advanceSimSeconds(0.35);
+      }
     });
-    await page.waitForTimeout(220);
+    await page.waitForTimeout(160);
     await page.screenshot({ path: resolve(SHOTS_DIR, '08_ads_acog_cyan_reticle.png') });
     await page.evaluate(async () => {
       window.__SUPERSTRIKE__!.setAds(false);

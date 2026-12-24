@@ -180,19 +180,18 @@ export function forgeMultiChannelPbrMaterial(
         rough = (0.48 - wearMask * 0.20 + (1 - rib) * 0.14 + (fbmCoarse - 0.5) * 0.10) * roughScale;
         metal = Math.min(0.92, 0.38 + wearMask * 0.48);
       } else if (kind === 'brushed_metal_trim') {
-        // Heavy dark structural steel I-beams & trim with crisp brushed sheen & subtle bolt rivets
-        const brushed = tileableFbm(u * 2.0, v * 4.0, 8, 2, seed + 71);
-        const edgeWear = (v < 0.06 || v > 0.94) ? 0.35 : 0;
-        const rivetD = Math.hypot(((u * 10) % 1) - 0.5, v - 0.5);
-        const rivet = rivetD < 0.065 ? 1 - rivetD / 0.065 : 0;
-        const shade = 0.80 + brushed * 0.26 + edgeWear * 0.22 + rivet * 0.14;
+        // Fine flat anisotropic brushed gunmetal steel (zero lumpy bubbles or crinkled foil!)
+        const streak = tileableFbm(u * 2.0, v * 18.0, 12, 2, seed + 71);
+        const fineGrain = hash2D(px, Math.floor(py * 0.25), seed + 79);
+        const seam = (v < 0.035 || v > 0.965) ? 0.16 : 0;
+        const shade = 0.88 + (streak - 0.5) * 0.12 + (fineGrain - 0.5) * 0.05 + seam;
         r = br * shade;
         g = bg * shade;
         b = bb * shade;
-        h = 0.48 + brushed * 0.12 + rivet * 0.38;
-        ao = 0.92 - (rivetD > 0.065 && rivetD < 0.10 ? 0.28 : 0);
-        rough = (0.36 + (1 - brushed) * 0.20 - edgeWear * 0.10) * roughScale;
-        metal = Math.min(0.94, 0.74 + edgeWear * 0.14);
+        h = 0.50 + (streak - 0.5) * 0.06 + (fineGrain - 0.5) * 0.03;
+        ao = 0.92 - (v < 0.02 || v > 0.98 ? 0.14 : 0);
+        rough = (0.54 + (1 - streak) * 0.14 - seam * 0.12) * roughScale;
+        metal = Math.min(0.76, 0.58 + seam * 0.12);
       } else if (kind === 'diamond_plate') {
         // Fine industrial tread-plate steel (~4cm raised diamond lugs for realistic catwalks & stairs)
         const freq = 28;
