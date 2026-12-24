@@ -357,3 +357,6 @@
 ## V2.1-UPDATE-2 — Four Continuous-Loop Arenas, Upgraded Killbox, 4-Map Lobby/P2P & Per-Map Radar (2026-12-24)
 - **Summary:** Built 3 new continuous-loop FFA/TDM maps (`cargo_yard`, `helios_vault`, `sandstorm_souk`) and upgraded `killbox_maze` with Thin-Instanced CC-BY Sketchfab environment props, 12–14 shearable 3D voxel concrete volumes per map, upright double-face wall sign UVs, 4-map Play & Custom P2P Lobby selector with live 3D map switching, per-map rotating tactical radars, and boosted Havok dynamic clutter impulses.
 - **Gate Results:** 55/55 GLBs PASS | `tsc` PASS | 61/61 unit tests PASS | 24.91 MB `dist/` PASS | 12/12 calibrated 4-map visual grid shots inspected (`0` errors, `0` warnings, `0` NaN, `151–174` live DC, `cpuP99 <= 3.0ms`).
+
+## V2.1-UPDATE-2-REMEDIATION — Wall Sign Text-Fit P1 Fix & Final Certification Prep (2026-12-24)
+- **Summary:** Fixed Final Critic 1's sole P1 finding (`createWallStencilSignMaterial` dynamic font-size fitting + `maxWidth = 464` eliminating text clipping on all 18 architectural signs across Killbox, Cargo Yard, Helios Vault, and Mirage) plus P2 avatar headroom/rim contrast & Mirage Lobby subtitle shadow polish. Final Critic 2 already certified **`VERDICT: PASS` (`0` P0, `0` P1)**.

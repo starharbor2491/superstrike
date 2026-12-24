@@ -1202,8 +1202,8 @@ body {
   margin: 4px 0 0 0;
   font-size: 13.5px;
   line-height: 1.48;
-  color: rgba(235, 241, 248, 0.92);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.96);
+  color: rgba(244, 247, 252, 0.96);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.95);
 }
 
 .lobby-bottom-row {

@@ -447,15 +447,27 @@ export function createWallStencilSignMaterial(
     ctx.fillRect(gx, gy, 10, 4);
   }
 
-  ctx.fillStyle = '#eef3f9';
-  ctx.font = '900 58px "Arial Narrow", "Roboto Condensed", Impact, sans-serif';
+  const maxTextW = 464;
+  const fitFont = (text: string, weight: number, startPx: number, minPx: number, family: string): string => {
+    let px = startPx;
+    ctx.font = `${weight} ${px}px ${family}`;
+    while (px > minPx && ctx.measureText(text).width > maxTextW) {
+      px -= 2;
+      ctx.font = `${weight} ${px}px ${family}`;
+    }
+    return ctx.font;
+  };
+
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 256, 82);
+
+  ctx.fillStyle = '#eef3f9';
+  fitFont(title, 900, 56, 26, '"Arial Narrow", "Roboto Condensed", Impact, sans-serif');
+  ctx.fillText(title, 256, 80, maxTextW);
 
   ctx.fillStyle = accentHex;
-  ctx.font = '700 28px "Arial Narrow", "Roboto Condensed", sans-serif';
-  ctx.fillText(subtitle, 256, 138);
+  fitFont(subtitle, 700, 26, 15, '"Arial Narrow", "Roboto Condensed", sans-serif');
+  ctx.fillText(subtitle, 256, 138, maxTextW);
 
   tex.update(false);
 

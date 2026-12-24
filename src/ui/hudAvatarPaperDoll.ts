@@ -65,7 +65,7 @@ export class HudAvatarPaperDoll {
   private smoothDropY = 0;
   private smoothTargetY = 0.90;
   private smoothCamY = 1.04;
-  private smoothCamDist = 2.86;
+  private smoothCamDist = 3.02;
   private smoothCamAzimuth = 0.34;
   private prevPlayerYaw = 0;
   private hasPrevYaw = false;
@@ -115,17 +115,17 @@ export class HudAvatarPaperDoll {
 
     // Dedicated scoped portrait studio lights (includedOnlyMeshes -> zero bleed into main world!)
     this.keyLight = new DirectionalLight('hud_avatar_key', new Vector3(-0.38, -0.45, 0.81).normalize(), scene);
-    this.keyLight.intensity = 3.15;
+    this.keyLight.intensity = 3.25;
     this.keyLight.diffuse = new Color3(1.0, 0.99, 0.96);
     this.keyLight.specular = new Color3(0.85, 0.88, 0.94);
 
     this.fillLight = new HemisphericLight('hud_avatar_fill', new Vector3(0.25, 1.0, -0.45), scene);
-    this.fillLight.intensity = 1.75;
+    this.fillLight.intensity = 1.85;
     this.fillLight.diffuse = new Color3(0.88, 0.93, 1.0);
-    this.fillLight.groundColor = new Color3(0.36, 0.42, 0.50);
+    this.fillLight.groundColor = new Color3(0.38, 0.44, 0.52);
 
     this.rimLight = new PointLight('hud_avatar_rim', STAGE_ORIGIN.add(new Vector3(-1.65, 1.55, 1.45)), scene);
-    this.rimLight.intensity = 6.4;
+    this.rimLight.intensity = 7.6;
     this.rimLight.range = 9.0;
     this.rimLight.diffuse = new Color3(0.42, 0.86, 1.0);
 
@@ -404,7 +404,7 @@ export class HudAvatarPaperDoll {
     // Orbits cleanly to a 3/4 side profile while prone so horizontal prone silhouette & rifle read unmistakably.
     const desiredTargetY = isProne ? 0.42 : 0.90;
     const desiredCamY = isProne ? 0.88 : 1.04;
-    const desiredDist = isProne ? 2.68 : 2.86;
+    const desiredDist = isProne ? 2.75 : 3.02;
     const desiredAzimuth = isProne ? 0.88 : 0.34;
     this.smoothTargetY += (desiredTargetY - this.smoothTargetY) * k;
     this.smoothCamY += (desiredCamY - this.smoothCamY) * k;
