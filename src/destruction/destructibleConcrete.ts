@@ -484,7 +484,10 @@ export class DestructibleConcreteVolume {
       const u1 = (b.x1 + this.width * 0.5) * uvScale;
       const v0 = b.y0 * uvScale;
       const v1 = b.y1 * uvScale;
-      appendExtrudedBox(buf, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, u0, v0, u1, v1);
+      // Offset w by +0.18 so +Y/-Y horizontal ledges never land directly on the dark v=0 formwork seam line
+      const w0 = (b.z0 + this.depth * 0.5) * uvScale + 0.18;
+      const w1 = (b.z1 + this.depth * 0.5) * uvScale + 0.18;
+      appendExtrudedBox(buf, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, u0, v0, u1, v1, w0, w1);
     }
 
     applyBoxBuffersToMesh(buf, this.mesh);

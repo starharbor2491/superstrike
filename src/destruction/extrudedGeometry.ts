@@ -40,6 +40,8 @@ export function appendExtrudedBox(
   v0 = 0,
   u1 = 1,
   v1 = 1,
+  w0 = 0,
+  w1 = 0.08,
 ): void {
   const pos = buf.positions;
   const nrm = buf.normals;
@@ -65,28 +67,28 @@ export function appendExtrudedBox(
   // +X face (right, outward normal +X)
   pos.push(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1);
   nrm.push(1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0);
-  uvs.push(0, v0, 0.08, v0, 0.08, v1, 0, v1);
+  uvs.push(w1, v0, w0, v0, w0, v1, w1, v1);
   idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
   base += 4;
 
   // -X face (left, outward normal -X)
   pos.push(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0);
   nrm.push(-1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0);
-  uvs.push(0, v0, 0.08, v0, 0.08, v1, 0, v1);
+  uvs.push(w0, v0, w1, v0, w1, v1, w0, v1);
   idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
   base += 4;
 
   // +Y face (top, outward normal +Y)
   pos.push(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0);
   nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
-  uvs.push(u0, 0, u1, 0, u1, 0.08, u0, 0.08);
+  uvs.push(u0, w1, u1, w1, u1, w0, u0, w0);
   idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
   base += 4;
 
   // -Y face (bottom, outward normal -Y)
   pos.push(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
   nrm.push(0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0);
-  uvs.push(u0, 0, u1, 0, u1, 0.08, u0, 0.08);
+  uvs.push(u0, w0, u1, w0, u1, w1, u0, w1);
   idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
 }
 

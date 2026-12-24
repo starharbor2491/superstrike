@@ -2065,6 +2065,10 @@ export class RangeHud {
     return this.avatarSlotEl;
   }
 
+  public setStanceTagVisible(visible: boolean): void {
+    this.stanceTagEl.style.visibility = visible ? 'visible' : 'hidden';
+  }
+
   public isSoloPauseModalOpen(): boolean {
     return this.pauseMenuOpen || (this.shellOpen && this.gunsmithOpenedMidMatch);
   }

@@ -1192,6 +1192,10 @@ export class TacticalBotManager {
     return oldest;
   }
 
+  public getActiveRagdolls(): HumanoidRagdoll[] {
+    return this.activeRagdolls.filter((r) => r.isActive());
+  }
+
   /**
    * Main per-frame AI simulation tick (zero-GC hot path, <= 2 NavMesh repaths/frame, staggered 8 Hz perception).
    */

@@ -314,6 +314,7 @@ export class WeaponController {
     // Scroll wheel ONLY controls variable-zoom optics while aiming down sights (NEVER swaps firearms!)
     this.onWheelBound = (e: WheelEvent) => {
       if (!this.inputEnabled || Math.abs(e.deltaY) < 2) return;
+      if (!this.adsWanted) return;
       if (this.adsAlpha < 0.25) return;
       const now = performance.now();
       if (now - this.lastWheelZoomMs < 48) return;

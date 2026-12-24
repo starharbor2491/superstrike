@@ -402,7 +402,7 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     opticalCenterY: 0.0501,
     ocularZ: 0.1325,
     eyeReliefM: 0.066,
-    reticleRadius: 0.0130,
+    reticleRadius: 0.0098,
   },
   sniper_4_10x: {
     id: 'sniper_4_10x',
@@ -422,7 +422,7 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     opticalCenterY: 0.0341,
     ocularZ: 0.1575,
     eyeReliefM: 0.062,
-    reticleRadius: 0.0110,
+    reticleRadius: 0.0086,
   },
 };
 

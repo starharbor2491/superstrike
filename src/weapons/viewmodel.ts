@@ -278,11 +278,11 @@ export class FirstPersonViewmodel {
     // Class-tuned COD/R6S/CS2 hipfire framing (knives raised & pulled inward so full gloved grip clears the MELEE HUD!)
     if (isMelee) {
       if (spec.meleeKind === 'hatchet') {
-        this.hipPos.set(0.105, -0.140, -0.325);
+        this.hipPos.set(0.114, -0.072, -0.335);
       } else if (spec.meleeKind === 'karambit') {
         this.hipPos.set(0.088, -0.056, -0.265);
       } else if (spec.meleeKind === 'bayonet') {
-        this.hipPos.set(0.094, -0.062, -0.285);
+        this.hipPos.set(0.098, -0.068, -0.295);
       } else {
         this.hipPos.set(0.090, -0.058, -0.275);
       }
@@ -344,6 +344,9 @@ export class FirstPersonViewmodel {
       this.camoTex = this.createWeaponCamoTexture(camoSpec);
     }
 
+    const melee1pScale =
+      isMelee && (spec.meleeKind === 'bayonet' || spec.meleeKind === 'hatchet') ? 0.76 : 1.0;
+
     if (inst && inst.rootNodes.length > 0) {
       this.usingEditedGlb = true;
       this.activeInstantiations.push(inst);
@@ -351,6 +354,9 @@ export class FirstPersonViewmodel {
       const glbRoot = inst.rootNodes[0] as TransformNode;
       glbRoot.parent = this.weaponPivot;
       glbRoot.position.set(0, 0, 0);
+      if (melee1pScale !== 1.0) {
+        glbRoot.scaling.set(melee1pScale, melee1pScale, melee1pScale);
+      }
 
       const isAk = loadout.weaponId === 'ak_tac';
       const isShotgun = spec.weaponClass === 'shotgun';
@@ -798,14 +804,19 @@ export class FirstPersonViewmodel {
           rightPivot.scaling.set(0.88, 0.88, 0.88);
         } else if (isMelee) {
           const isHatchet = spec.meleeKind === 'hatchet';
+          const isBayonet = spec.meleeKind === 'bayonet';
+          const isKarambit = spec.meleeKind === 'karambit';
+          const sx = rightFinalPos.x * melee1pScale;
+          const sy = rightFinalPos.y * melee1pScale;
+          const sz = rightFinalPos.z * melee1pScale;
           rightPivot.position.set(
-            rightFinalPos.x + (isHatchet ? 0.004 : 0.005),
-            rightFinalPos.y + (isHatchet ? -0.006 : -0.004),
-            rightFinalPos.z + (isHatchet ? 0.016 : 0.014),
+            sx + (isHatchet ? 0.004 : isBayonet ? 0.008 : 0.004),
+            sy + (isHatchet ? -0.006 : isBayonet ? -0.008 : -0.004),
+            sz + (isHatchet ? 0.014 : isBayonet ? 0.056 : isKarambit ? 0.002 : 0.014),
           );
           rightPivot.rotation.set(
-            isHatchet ? 0.14 : 0.05,
-            isHatchet ? 0.16 : 0.14,
+            isHatchet ? 0.14 : isBayonet ? 0.04 : 0.05,
+            isHatchet ? 0.16 : isBayonet ? 0.12 : 0.14,
             isHatchet ? -0.10 : -0.06,
           );
           rightPivot.scaling.set(armScale * 0.96, armScale * 0.92, armScale * 0.96);
@@ -1873,6 +1884,12 @@ export class FirstPersonViewmodel {
     // 100% crystal-clear unobstructed glass — ZERO translucent smudge rings around optic edges!
     const cx = 128;
     const cy = 128;
+    if (!invertY) {
+      // Strictly clip all circular scope duplex bars inside the clear optical bore aperture (0px bezel bleed!)
+      ctx.beginPath();
+      ctx.arc(cx, cy, 120, 0, Math.PI * 2);
+      ctx.clip();
+    }
     const retColorHex = this.currentLoadout.reticleColor
       ? RETICLE_COLORS[this.currentLoadout.reticleColor]?.hex ?? optic.reticleColor
       : optic.reticleColor;

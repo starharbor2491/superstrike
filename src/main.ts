@@ -1194,6 +1194,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           refreshed = true;
         }
       }
+      if (hudAvatarPaperDoll.refreshWeaponIfFallback(weaponId)) {
+        refreshed = true;
+      }
       if (refreshed) {
         lightingRig.enforceClusteredMaterialCompatibility();
         fg.refreshObjectLists();
@@ -3226,7 +3229,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       intact: l.isIntact(),
       lightEnabled: lightingRig.interiorLights.get(l.lightId)?.isEnabled() ?? false,
     })),
-    ragdolls: range.ragdolls.map((r) => {
+    ragdolls: [...range.ragdolls, ...botManager.getActiveRagdolls()].map((r) => {
       const hp = r.getHeadPosition();
       const tp = r.getTorsoPosition();
       return {
@@ -3382,6 +3385,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       })),
     setLoadout: (l) => {
       dismissMainMenuForApi();
+      const wClass = WEAPONS[l.weaponId]?.weaponClass;
+      operatorSelection.activeSlot =
+        wClass === 'melee'
+          ? 'melee'
+          : wClass === 'sidearm' || wClass === 'machine_pistol'
+            ? 'secondary'
+            : 'primary';
       weapon.equipLoadout(l);
       ensureWeaponAssetLoaded(l.weaponId);
       hud.syncLoadout(l);
@@ -4520,6 +4530,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         !killcam.isPlaying() &&
         (matchSnap === undefined || matchSnap.mode === 'sandbox' || roundManager.isLocalPlayerAlive()) &&
         !isMagnifiedScopeBlackout;
+      hud.setStanceTagVisible(!isMagnifiedScopeBlackout);
       hudAvatarPaperDoll.update(
         dtSec,
         curFpsState,

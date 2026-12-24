@@ -51,6 +51,7 @@ export class HudAvatarPaperDoll {
   private rig: TacticalOperatorRig | null = null;
   private currentTeam: OperatorTeam = 'attacker';
   private currentWeaponId: WeaponId | null = null;
+  private weaponUsingFallback = false;
   private weaponInst: InstantiatedEntries | null = null;
   private weaponMeshes: AbstractMesh[] = [];
   private activeMeshes: AbstractMesh[] = [];
@@ -63,8 +64,9 @@ export class HudAvatarPaperDoll {
   private smoothYawTwist = 0;
   private smoothDropY = 0;
   private smoothTargetY = 0.90;
-  private smoothCamY = 1.06;
-  private smoothCamDist = 3.45;
+  private smoothCamY = 1.04;
+  private smoothCamDist = 2.86;
+  private smoothCamAzimuth = 0.34;
   private prevPlayerYaw = 0;
   private hasPrevYaw = false;
   private prevShotsFired = 0;
@@ -113,19 +115,19 @@ export class HudAvatarPaperDoll {
 
     // Dedicated scoped portrait studio lights (includedOnlyMeshes -> zero bleed into main world!)
     this.keyLight = new DirectionalLight('hud_avatar_key', new Vector3(-0.38, -0.45, 0.81).normalize(), scene);
-    this.keyLight.intensity = 2.45;
+    this.keyLight.intensity = 3.15;
     this.keyLight.diffuse = new Color3(1.0, 0.99, 0.96);
-    this.keyLight.specular = new Color3(0.8, 0.84, 0.90);
+    this.keyLight.specular = new Color3(0.85, 0.88, 0.94);
 
     this.fillLight = new HemisphericLight('hud_avatar_fill', new Vector3(0.25, 1.0, -0.45), scene);
-    this.fillLight.intensity = 1.35;
-    this.fillLight.diffuse = new Color3(0.84, 0.91, 1.0);
-    this.fillLight.groundColor = new Color3(0.28, 0.34, 0.42);
+    this.fillLight.intensity = 1.75;
+    this.fillLight.diffuse = new Color3(0.88, 0.93, 1.0);
+    this.fillLight.groundColor = new Color3(0.36, 0.42, 0.50);
 
     this.rimLight = new PointLight('hud_avatar_rim', STAGE_ORIGIN.add(new Vector3(-1.65, 1.55, 1.45)), scene);
-    this.rimLight.intensity = 5.2;
+    this.rimLight.intensity = 6.4;
     this.rimLight.range = 9.0;
-    this.rimLight.diffuse = new Color3(0.38, 0.84, 1.0);
+    this.rimLight.diffuse = new Color3(0.42, 0.86, 1.0);
 
     this.spawnOperatorRig(this.currentTeam);
     this.setWeapon(opts?.initialWeaponId ?? 'm4_cqb');
@@ -154,7 +156,7 @@ export class HudAvatarPaperDoll {
       m.alwaysSelectAsActiveMesh = true;
     }
     this.rimLight.diffuse =
-      team === 'attacker' ? new Color3(0.30, 0.78, 1.0) : new Color3(1.0, 0.56, 0.26);
+      team === 'attacker' ? new Color3(0.36, 0.84, 1.0) : new Color3(1.0, 0.60, 0.30);
     this.rebuildActiveMeshList();
   }
 
@@ -165,9 +167,24 @@ export class HudAvatarPaperDoll {
     this.onMeshesChanged?.();
   }
 
-  public setWeapon(weaponId: WeaponId): void {
-    if (weaponId === this.currentWeaponId && this.weaponInst) return;
+  public refreshWeaponIfFallback(loadedWeaponId?: WeaponId): boolean {
+    if (!this.currentWeaponId) return false;
+    if (loadedWeaponId && loadedWeaponId !== this.currentWeaponId) return false;
+    if (!this.weaponUsingFallback) return false;
+    const rel = `weapons/${this.currentWeaponId}.glb`;
+    if (!this.assets.hasContainer(rel)) return false;
+    this.setWeapon(this.currentWeaponId, true);
+    return true;
+  }
+
+  public setWeapon(weaponId: WeaponId, forceRebuild = false): void {
+    const rel = `weapons/${weaponId}.glb`;
+    const hasReal = this.assets.hasContainer(rel);
+    if (!forceRebuild && weaponId === this.currentWeaponId && this.weaponInst && (!this.weaponUsingFallback || !hasReal)) {
+      return;
+    }
     this.currentWeaponId = weaponId;
+    this.weaponUsingFallback = !hasReal;
 
     // Dispose previous held weapon cleanly
     if (this.weaponInst) {
@@ -178,9 +195,8 @@ export class HudAvatarPaperDoll {
     }
     this.weaponMeshes = [];
 
-    const rel = `weapons/${weaponId}.glb`;
     const fallbackRel = 'weapons/m4_cqb.glb';
-    const targetRel = this.assets.hasContainer(rel) ? rel : fallbackRel;
+    const targetRel = hasReal ? rel : fallbackRel;
     const inst = this.assets.instantiate(targetRel, `hud_avatar_wep_${weaponId}`, false);
     if (inst && inst.rootNodes.length > 0) {
       this.weaponInst = inst;
@@ -301,6 +317,8 @@ export class HudAvatarPaperDoll {
 
     if (weapon.weaponId !== this.currentWeaponId) {
       this.setWeapon(weapon.weaponId);
+    } else if (this.weaponUsingFallback) {
+      this.refreshWeaponIfFallback(weapon.weaponId);
     }
 
     // Detect shot recoil pulse & melee strike swing
@@ -344,16 +362,18 @@ export class HudAvatarPaperDoll {
     this.hasPrevYaw = true;
     this.smoothYawTwist *= Math.exp(-7.5 * dt);
 
-    // Secondary stance kinematics (tactical slide, horizontal prone, jump air lift, lean shoulder cant)
+    // Secondary stance kinematics (tactical slide, horizontal prone, crouch drop, jump air lift, lean shoulder cant)
     const isProne = fps.stance === 'prone';
     const isCrouch = fps.stance === 'crouched';
     const targetPitch = isProne
       ? -1.24
       : fps.isSliding
         ? 0.44
-        : fps.isSprinting
-          ? -0.10
-          : this.recoilPulse * 0.08;
+        : isCrouch
+          ? 0.14
+          : fps.isSprinting
+            ? -0.10
+            : this.recoilPulse * 0.08;
     const targetRoll =
       fps.leanAlpha * -0.16 +
       (fps.isSliding ? 0.14 : 0) +
@@ -361,35 +381,40 @@ export class HudAvatarPaperDoll {
     const targetDropY = isProne
       ? 0.34
       : fps.isSliding
-        ? -0.14
-        : !fps.grounded
-          ? 0.18
-          : 0.0;
+        ? -0.26
+        : isCrouch
+          ? -0.30
+          : !fps.grounded
+            ? 0.18
+            : 0.0;
 
     const k = 1 - Math.exp(-14 * dt);
     this.smoothPitch += (targetPitch - this.smoothPitch) * k;
     this.smoothRoll += (targetRoll - this.smoothRoll) * k;
     this.smoothDropY += (targetDropY - this.smoothDropY) * k;
 
-    this.posePivot.position.set(0, this.smoothDropY, isProne ? 0.45 : 0);
+    this.posePivot.position.set(0, this.smoothDropY, isProne ? 0.42 : 0);
     this.posePivot.rotation.set(
       this.smoothPitch,
       this.smoothYawTwist + Math.sin(this.meleeSwingPhase * Math.PI) * -0.35,
       this.smoothRoll,
     );
 
-    // Keep avatar cleanly framed head-to-boots filling the bottom-left corner slot crisply!
-    const desiredTargetY = isProne ? 0.36 : isCrouch || fps.isSliding ? 0.64 : 0.90;
-    const desiredCamY = isProne ? 1.04 : isCrouch || fps.isSliding ? 0.84 : 1.02;
-    const desiredDist = isProne ? 3.25 : isCrouch || fps.isSliding ? 2.52 : 2.74;
+    // Fixed Minecraft-Bedrock reference camera across standing & crouching (zero head clipping & clear crouch height drop!)
+    // Orbits cleanly to a 3/4 side profile while prone so horizontal prone silhouette & rifle read unmistakably.
+    const desiredTargetY = isProne ? 0.42 : 0.90;
+    const desiredCamY = isProne ? 0.88 : 1.04;
+    const desiredDist = isProne ? 2.68 : 2.86;
+    const desiredAzimuth = isProne ? 0.88 : 0.34;
     this.smoothTargetY += (desiredTargetY - this.smoothTargetY) * k;
     this.smoothCamY += (desiredCamY - this.smoothCamY) * k;
     this.smoothCamDist += (desiredDist - this.smoothCamDist) * k;
+    this.smoothCamAzimuth += (desiredAzimuth - this.smoothCamAzimuth) * k;
 
     this.camera.position.set(
-      STAGE_ORIGIN.x + this.smoothCamDist * 0.34,
+      STAGE_ORIGIN.x + Math.sin(this.smoothCamAzimuth) * this.smoothCamDist,
       STAGE_ORIGIN.y + this.smoothCamY,
-      STAGE_ORIGIN.z - this.smoothCamDist * 0.94,
+      STAGE_ORIGIN.z - Math.cos(this.smoothCamAzimuth) * this.smoothCamDist,
     );
     this.scratchLookAt.set(STAGE_ORIGIN.x, STAGE_ORIGIN.y + this.smoothTargetY, STAGE_ORIGIN.z);
     this.camera.setTarget(this.scratchLookAt);

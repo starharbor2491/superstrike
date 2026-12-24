@@ -455,7 +455,7 @@ body {
   width: 88px;
   height: 122px;
   pointer-events: none;
-  background: radial-gradient(ellipse 72% 24% at 50% 94%, rgba(6, 10, 16, 0.52) 0%, transparent 100%);
+  background: radial-gradient(ellipse 76% 74% at 50% 56%, rgba(8, 13, 22, 0.50) 0%, rgba(8, 13, 22, 0.20) 60%, transparent 100%);
 }
 
 .hud-stance-tag {
@@ -872,7 +872,9 @@ body {
   inset: 0;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(ellipse 68% 68% at 50% 50%, transparent 52%, rgba(210, 20, 42, 0.56) 100%);
+  background: radial-gradient(ellipse 68% 68% at 50% 50%, transparent 52%, rgba(210, 20, 42, 0.50) 100%);
+  -webkit-mask-image: radial-gradient(circle 132px at 78px calc(100% - 88px), transparent 0%, transparent 54%, #000 100%);
+  mask-image: radial-gradient(circle 132px at 78px calc(100% - 88px), transparent 0%, transparent 54%, #000 100%);
   transition: opacity 180ms ease;
 }
 
