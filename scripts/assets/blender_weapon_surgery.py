@@ -101,6 +101,7 @@ def calibrate_pbr_materials(meshes, target_tint=None, aid=""):
                 continue
             seen.add(mat.name)
             mat.use_nodes = True
+            mat.use_backface_culling = False
             bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
             if not bsdf:
                 continue
@@ -135,6 +136,7 @@ def calibrate_pbr_materials(meshes, target_tint=None, aid=""):
 def make_tactical_steel_material(name="MAT_Surgical_Steel"):
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     mat.use_nodes = True
+    mat.use_backface_culling = False
     bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
     if bsdf:
         bsdf.inputs["Base Color"].default_value = (0.19, 0.20, 0.22, 1.0)
@@ -143,9 +145,8 @@ def make_tactical_steel_material(name="MAT_Surgical_Steel"):
     return mat
 
 
-def clean_mesh_geometry(obj, max_polys=12000):
-    """Strip duplicate/loose verts, degenerate faces, fix normals, and decimate bloat."""
-    mesh = obj.data
+def _ensure_outward_winding_and_normals(mesh):
+    """Enforces outward-consistent triangle winding and fresh split/vertex normals on every shell."""
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.00015)
@@ -153,16 +154,69 @@ def clean_mesh_geometry(obj, max_polys=12000):
     if loose:
         bmesh.ops.delete(bm, geom=loose, context="VERTS")
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+
+    # For each connected component that forms a closed shell, guarantee positive signed volume (outward winding)
+    vis = set()
+    for f in bm.faces:
+        if f.index in vis:
+            continue
+        stack = [f]
+        vis.add(f.index)
+        cfaces = []
+        is_closed = True
+        while stack:
+            cf = stack.pop()
+            cfaces.append(cf)
+            for e in cf.edges:
+                if len(e.link_faces) != 2:
+                    is_closed = False
+                for nf in e.link_faces:
+                    if nf.index not in vis:
+                        vis.add(nf.index)
+                        stack.append(nf)
+        if is_closed and len(cfaces) >= 4:
+            ctr = sum((cf.calc_center_median() for cf in cfaces), Vector()) / float(len(cfaces))
+            vol = 0.0
+            for cf in cfaces:
+                v0 = cf.verts[0].co - ctr
+                for k in range(1, len(cf.verts) - 1):
+                    v1 = cf.verts[k].co - ctr
+                    v2 = cf.verts[k + 1].co - ctr
+                    vol += v0.dot(v1.cross(v2)) / 6.0
+            if vol < -1e-9:
+                bmesh.ops.reverse_faces(bm, faces=cfaces)
+
+    bm.normal_update()
     bm.to_mesh(mesh)
     bm.free()
+    # Clear any stale custom split normals from raw Sketchfab exports that could contradict triangle winding!
+    if hasattr(mesh, "has_custom_normals") and mesh.has_custom_normals:
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in bpy.data.objects:
+            if o.data == mesh:
+                o.select_set(True)
+                bpy.context.view_layer.objects.active = o
+                bpy.ops.mesh.customdata_custom_splitnormals_clear()
+                break
+    if hasattr(mesh, "use_auto_smooth"):
+        mesh.use_auto_smooth = True
+        mesh.auto_smooth_angle = math.radians(42.0)
     mesh.update()
 
-    if len(mesh.polygons) > max_polys:
-        ratio = max(0.30, max_polys / float(len(mesh.polygons)))
+
+def clean_mesh_geometry(obj, max_polys=12000):
+    """Strip duplicate/loose verts, degenerate faces, fix outward winding/normals, and decimate bloat."""
+    _ensure_outward_winding_and_normals(obj.data)
+
+    if len(obj.data.polygons) > max_polys:
+        ratio = max(0.30, max_polys / float(len(obj.data.polygons)))
         mod = obj.modifiers.new(name="SurgicalDecimate", type="DECIMATE")
         mod.ratio = ratio
         bpy.context.view_layer.objects.active = obj
         bpy.ops.object.modifier_apply(modifier=mod.name)
+        _ensure_outward_winding_and_normals(obj.data)
 
 
 def bake_world_and_clear_parents(meshes):

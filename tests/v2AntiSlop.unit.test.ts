@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -265,7 +265,6 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
   });
 
   it('locks in all Update 1 Blind Critic P0/P1/P2 remediations (real GLBs, speed mult, [L] keybind, keybind swap, ADS wheel gate, melee stats, leak fix)', async () => {
-    const { CUSTOM_SCULPTED_WEAPONS } = await import('../src/weapons/customWeaponSculpt');
     const mainSrc = readFileSync(resolve(ROOT, 'src/main.ts'), 'utf8');
     const hudSrc = readFileSync(resolve(ROOT, 'src/ui/rangeHud.ts'), 'utf8');
     const gsSrc = readFileSync(resolve(ROOT, 'src/weapons/gunsmithShowcase.ts'), 'utf8');
@@ -276,8 +275,8 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(mainSrc).toContain('gadgets.getMovementSpeedMultiplier() * weapon.getMoveSpeedMultiplier()');
     expect(wepSrc).toContain('public getMoveSpeedMultiplier()');
 
-    // P0-2 & P1-3: All 20 weapons & knives ship as real Blender-surgerized Sketchfab GLBs (zero procedural box-kit sculpts)
-    expect(CUSTOM_SCULPTED_WEAPONS.size).toBe(0);
+    // P0-2 & P1-3: All 20 weapons & knives ship as real Blender-surgerized Sketchfab GLBs (customWeaponSculpt permanently deleted!)
+    expect(existsSync(resolve(ROOT, 'src/weapons/customWeaponSculpt.ts'))).toBe(false);
     for (const wid of ['awm_338', 'barrett_50', 'm249_saw', 'deagle_50', 'knife_karambit', 'knife_bayonet', 'knife_butterfly', 'knife_hatchet']) {
       expect(mainSrc).toContain(`weapons/${wid}.glb`);
     }

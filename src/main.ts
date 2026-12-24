@@ -40,7 +40,6 @@ import {
   type WeaponId,
   type WeaponLoadout,
 } from './weapons/weaponData';
-import { CUSTOM_SCULPTED_WEAPONS } from './weapons/customWeaponSculpt';
 import { GunsmithShowcaseRig, type GunsmithFocusSlot } from './weapons/gunsmithShowcase';
 import { computeBallisticDamage, computeWeaponTtk, stepFireClock } from './weapons/ballisticsMath';
 import { TacticalAudio } from './audio/weaponAudio';
@@ -60,6 +59,7 @@ import {
   type ObjectiveHudMarker,
   type SettingsTabId,
 } from './ui/rangeHud';
+import { HudAvatarPaperDoll } from './ui/hudAvatarPaperDoll';
 import { ExplosivesSystem, type BlastableTarget, type ExplosivesHudState } from './destruction/explosives';
 import { flushRagdollThinInstances, prewarmRagdollResources } from './destruction/ragdoll';
 import {
@@ -134,6 +134,13 @@ export interface DestructionStateSnapshot {
     openness: number;
     walkableBreach: boolean;
     position?: [number, number, number];
+  }>;
+  concreteVolumes: Array<{
+    id: string;
+    intactRatio: number;
+    brokenVoxels: number;
+    rebarVisible: boolean;
+    position: [number, number, number];
   }>;
   barricades: Array<{
     id: string;
@@ -237,6 +244,7 @@ export interface SuperstrikeDebugHandle {
   getWeaponState: () => WeaponHudSnapshot;
   getExplosivesState: () => ExplosivesHudState;
   getDestructionState: () => DestructionStateSnapshot;
+  getAvatarHudState: () => ReturnType<HudAvatarPaperDoll['getTelemetry']>;
   getRecoilState: () => {
     offsetPitchDeg: number;
     offsetYawDeg: number;
@@ -452,6 +460,13 @@ const CORE_BOOT_ASSETS: string[] = [
   'weapons/m4_cqb.glb',
   'weapons/ak_tac.glb',
   'weapons/mp5_k.glb',
+  'weapons/knife_karambit.glb',
+  'optics/optic_holo.glb',
+  'optics/optic_red_dot.glb',
+  'optics/optic_reflex.glb',
+  'optics/optic_acog.glb',
+  'optics/optic_lpvo.glb',
+  'optics/optic_sniper.glb',
   'viewmodel/fp_gloves.glb',
   'operators/op_attacker_base.glb',
   'operators/op_defender_base.glb',
@@ -469,10 +484,13 @@ const CORE_BOOT_ASSETS: string[] = [
   'props/prop_jersey_barrier.glb',
   'props/prop_ceiling_light.glb',
   'props/prop_ceiling_light_fractured.glb',
+  'props/prop_cargo_container.glb',
+  'props/prop_server_rack.glb',
+  'props/prop_oil_drum.glb',
+  'props/prop_pallet_crates.glb',
 ];
 
 const BACKGROUND_ASSETS: string[] = [
-  'weapons/knife_karambit.glb',
   'weapons/awm_338.glb',
   'weapons/barrett_50.glb',
   'weapons/m249_saw.glb',
@@ -489,6 +507,8 @@ const BACKGROUND_ASSETS: string[] = [
   'weapons/p226_tac.glb',
   'weapons/smg11_sec.glb',
   'weapons/super_shorty.glb',
+  'props/prop_sandbags.glb',
+  'props/prop_security_terminal.glb',
   'props/prop_pine_tree.glb',
   'props/prop_pine_tree_snow.glb',
   'props/prop_hedge_bush.glb',
@@ -503,9 +523,7 @@ function getRequiredAssetsForMap(
 ): string[] {
   const list = [...CORE_BOOT_ASSETS];
   for (const wid of extraWeaponIds) {
-    if (!CUSTOM_SCULPTED_WEAPONS.has(wid)) {
-      list.push(`weapons/${wid}.glb`);
-    }
+    list.push(`weapons/${wid}.glb`);
   }
   if (mapId === 'suburban_compound') {
     list.push(
@@ -672,6 +690,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   const viewmodel = new FirstPersonViewmodel(scene, fps.viewmodelCamera, initialLoadout, assets);
   const gunsmithShowcase = new GunsmithShowcaseRig(scene, assets, initialLoadout);
+  const hudAvatarPaperDoll = new HudAvatarPaperDoll(scene, assets, {
+    initialTeam: OPERATORS[operatorSelection.operatorId].team,
+    initialWeaponId: initialLoadout.weaponId,
+    onMeshesChanged: () => fg?.refreshObjectLists(),
+  });
   const gunshotRadarBlips: GunshotRadarBlip[] = [];
   const pushGunshotRadarBlip = (x: number, z: number, hostile: boolean): void => {
     gunshotRadarBlips.push({ x, z, ageSec: 0, maxAgeSec: 2.6, hostile });
@@ -743,6 +766,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     range.killhouse.debris,
     {
       softWalls: range.killhouse.softWalls,
+      concreteVolumes: range.killhouse.concreteVolumes,
       verticalFloors: range.killhouse.verticalFloors,
       ceilingHatches: range.killhouse.ceilingHatches,
       barricades: range.killhouse.barricades,
@@ -860,6 +884,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     range.killhouse.debris,
     {
       softWalls: range.killhouse.softWalls,
+      concreteVolumes: range.killhouse.concreteVolumes,
       verticalFloors: range.killhouse.verticalFloors,
       ceilingHatches: range.killhouse.ceilingHatches,
       barricades: range.killhouse.barricades,
@@ -1031,21 +1056,26 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   lightingRig.enforceClusteredMaterialCompatibility();
 
-  // Dual-pass Babylon.js 9 FrameGraph: Sun PCF Shadows -> World -> Depth-Cleared Viewmodel (+ AEGIS Shield)
+  // Multi-pass Babylon.js 9 FrameGraph: Sun PCF Shadows -> World -> Depth-Cleared Viewmodel -> 3D Corner Avatar HUD
   fg = await createTacticalFrameGraph({
     scene,
     worldCamera: fps.camera,
     viewmodelCamera: fps.viewmodelCamera,
+    avatarHudCamera: hudAvatarPaperDoll.camera,
     shadowLight: lightingRig.sunLight,
     getShadowCasters: () => lightingRig.shadowCasters,
     getWorldMeshes: () =>
       scene.meshes.filter(
-        (m) => m.metadata?.isViewmodel !== true && m.metadata?.isShadowOnlyProxy !== true,
+        (m) =>
+          m.metadata?.isViewmodel !== true &&
+          m.metadata?.isAvatarHud !== true &&
+          m.metadata?.isShadowOnlyProxy !== true,
       ),
     getViewmodelMeshes: () =>
       gadgets.isShieldExtended()
         ? gadgets.getViewmodelMeshes()
         : [...viewmodel.getMeshes(), ...gadgets.getViewmodelMeshes()],
+    getAvatarHudMeshes: () => hudAvatarPaperDoll.getMeshes(),
     clearColor: skyColor,
   });
 
@@ -1143,7 +1173,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   let latestGunsmithPreviewLoadout: WeaponLoadout | null = null;
 
   const ensureWeaponAssetLoaded = (weaponId: WeaponId): void => {
-    if (CUSTOM_SCULPTED_WEAPONS.has(weaponId)) return;
     const rel = `weapons/${weaponId}.glb`;
     if (assets.hasContainer(rel)) return;
     void assets.loadContainer(rel).then((container) => {
@@ -2704,6 +2733,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       refreshCombinedBlastTargets();
       const nextDestructionWorld = {
         softWalls: range.killhouse.softWalls,
+        concreteVolumes: range.killhouse.concreteVolumes,
         verticalFloors: range.killhouse.verticalFloors,
         ceilingHatches: range.killhouse.ceilingHatches,
         barricades: range.killhouse.barricades,
@@ -3148,6 +3178,17 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         position: [Number(p.x.toFixed(2)), Number(p.y.toFixed(2)), Number(p.z.toFixed(2))],
       };
     }),
+    concreteVolumes: (range.killhouse.concreteVolumes ?? []).map((cv) => ({
+      id: cv.id,
+      intactRatio: cv.getIntactRatio(),
+      brokenVoxels: cv.getBrokenCount(),
+      rebarVisible: cv.rebarMesh.isVisible,
+      position: [
+        Number(cv.root.position.x.toFixed(2)),
+        Number(cv.root.position.y.toFixed(2)),
+        Number(cv.root.position.z.toFixed(2)),
+      ],
+    })),
     barricades: range.killhouse.barricades.map((b) => ({
       id: b.id,
       intactSegments: b.getIntactSegmentCount(),
@@ -3314,6 +3355,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     getWeaponState: () => weapon.getHudSnapshot(),
     getExplosivesState: () => explosives.getHudState(),
     getDestructionState,
+    getAvatarHudState: () => hudAvatarPaperDoll.getTelemetry(),
     getRecoilState: () => weapon.getRecoilSnapshot(),
     getLastHit: () => weapon.getLastHit(),
     getActiveShellCasingCount: () => casings.getActiveCount(),
@@ -4437,10 +4479,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         activeMinimap = minimapDataScratch;
       }
 
+      const curWeaponSnap = weapon.getHudSnapshot();
       hud.update(
         dtSec,
         curFpsState,
-        weapon.getHudSnapshot(),
+        curWeaponSnap,
         snap,
         explosives.getHudState(),
         {
@@ -4457,6 +4500,33 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           objectiveMarkers: objectiveHudMarkers,
           minimap: activeMinimap,
         },
+      );
+
+      // Sync live 3D corner operator avatar HUD (hides cleanly at 0 draw calls during menus, scoreboard, death, or sniper scope!)
+      const activeTeam =
+        matchSnap && matchSnap.mode !== 'sandbox'
+          ? matchSnap.localPlayerTeam
+          : OPERATORS[operatorSelection.operatorId].team;
+      hudAvatarPaperDoll.setTeam(activeTeam);
+      const isMagnifiedScopeBlackout =
+        !curWeaponSnap.isMeleeWeapon &&
+        curWeaponSnap.adsAlpha > 0.55 &&
+        curWeaponSnap.opticMagnification >= 2.4;
+      const showAvatarHud =
+        !hud.isAnyModalOpen() &&
+        !hud.isScoreboardOpen() &&
+        !isModalMatchPhase() &&
+        intel.getMode() === 'fps' &&
+        !killcam.isPlaying() &&
+        (matchSnap === undefined || matchSnap.mode === 'sandbox' || roundManager.isLocalPlayerAlive()) &&
+        !isMagnifiedScopeBlackout;
+      hudAvatarPaperDoll.update(
+        dtSec,
+        curFpsState,
+        curWeaponSnap,
+        hud.getAvatarSlotElement(),
+        canvas,
+        showAvatarHud,
       );
     } catch (err) {
       if (!loggedHudError) {

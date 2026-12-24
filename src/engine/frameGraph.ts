@@ -22,6 +22,7 @@ export interface TacticalFrameGraphOptions {
   scene: Scene;
   worldCamera: Camera;
   viewmodelCamera?: Camera;
+  avatarHudCamera?: Camera;
   shadowLight?: IShadowLight;
   shadowMapSize?: number;
   getShadowCasters?: () => AbstractMesh[];
@@ -29,6 +30,7 @@ export interface TacticalFrameGraphOptions {
   msaaSamples?: number;
   getWorldMeshes?: () => AbstractMesh[];
   getViewmodelMeshes?: () => AbstractMesh[];
+  getAvatarHudMeshes?: () => AbstractMesh[];
   getParticleSystems?: () => IParticleSystem[];
 }
 
@@ -51,9 +53,10 @@ export interface TacticalFrameGraphHandle {
  *   1. PCF Directional Shadow Map (`2048px`)
  *   2. Linear HDR World Pass (`HALF_FLOAT` when supported) + Clustered Indoor Lights
  *   3. Depth-Isolated First-Person Viewmodel Pass (dedicated `viewmodelDepth` RTT — zero wall clipping)
- *   4. True Linear HDR Bloom (`FrameGraphBloomTask` — emissive fluorescents, optics, tracers, muzzle flash)
- *   5. ACES Filmic Tone Mapping + Contrast + Subtle Vignette + Dithering (`FrameGraphImageProcessingTask`)
- *   6. Edge Anti-Aliasing (`FrameGraphFXAATask`) -> Backbuffer presentation
+ *   4. Depth-Isolated Live 3D Corner Operator Avatar HUD Pass (dedicated `avatarHudDepth` + corner viewport)
+ *   5. True Linear HDR Bloom (`FrameGraphBloomTask` — emissive fluorescents, optics, tracers, muzzle flash)
+ *   6. ACES Filmic Tone Mapping + Contrast + Subtle Vignette + Dithering (`FrameGraphImageProcessingTask`)
+ *   7. Edge Anti-Aliasing (`FrameGraphFXAATask`) -> Backbuffer presentation
  */
 export async function createTacticalFrameGraph(
   options: TacticalFrameGraphOptions,
@@ -62,6 +65,7 @@ export async function createTacticalFrameGraph(
     scene,
     worldCamera,
     viewmodelCamera,
+    avatarHudCamera,
     shadowLight,
     shadowMapSize = 2048,
     getShadowCasters,
@@ -69,6 +73,7 @@ export async function createTacticalFrameGraph(
     msaaSamples = 1,
     getWorldMeshes,
     getViewmodelMeshes,
+    getAvatarHudMeshes,
     getParticleSystems,
   } = options;
 
@@ -112,6 +117,11 @@ export async function createTacticalFrameGraph(
     particleSystems: [],
   };
 
+  const avatarHudList: FrameGraphObjectList = {
+    meshes: filterAlive(getAvatarHudMeshes ? getAvatarHudMeshes() : []),
+    particleSystems: [],
+  };
+
   const shadowList: FrameGraphObjectList = {
     meshes: filterAlive(getShadowCasters ? getShadowCasters() : []),
     particleSystems: [],
@@ -124,6 +134,8 @@ export async function createTacticalFrameGraph(
     renderWorldTask: FrameGraphObjectRendererTask;
     renderViewmodelTask: FrameGraphObjectRendererTask | null;
     clearViewmodelDepthTask: FrameGraphClearTextureTask | null;
+    renderAvatarHudTask: FrameGraphObjectRendererTask | null;
+    clearAvatarHudDepthTask: FrameGraphClearTextureTask | null;
   }
 
   const buildFreshGraph = async (): Promise<BuiltGraphState> => {
@@ -201,6 +213,28 @@ export async function createTacticalFrameGraph(
       fg.addTask(clearViewmodelDepthTask);
     }
 
+    let clearAvatarHudDepthTask: FrameGraphClearTextureTask | null = null;
+    if (avatarHudCamera) {
+      const avatarHudDepthTexture = fg.textureManager.createRenderTargetTexture('avatarHudDepth', {
+        size: { width: 100, height: 100 },
+        sizeIsPercentage: true,
+        options: {
+          createMipMaps: false,
+          types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
+          formats: [Constants.TEXTUREFORMAT_DEPTH24_STENCIL8],
+          samples: msaaSamples,
+          useSRGBBuffers: [false],
+          labels: ['avatarHudDepth'],
+        },
+      });
+      clearAvatarHudDepthTask = new FrameGraphClearTextureTask('clearAvatarHudDepth', fg);
+      clearAvatarHudDepthTask.clearColor = false;
+      clearAvatarHudDepthTask.clearDepth = true;
+      clearAvatarHudDepthTask.clearStencil = true;
+      clearAvatarHudDepthTask.depthTexture = avatarHudDepthTexture;
+      fg.addTask(clearAvatarHudDepthTask);
+    }
+
     const renderWorldTask = new FrameGraphObjectRendererTask('renderWorld', fg, scene, {
       enableClusteredLights: true,
     });
@@ -228,6 +262,20 @@ export async function createTacticalFrameGraph(
       fg.addTask(renderViewmodelTask);
 
       postInputHandle = renderViewmodelTask.outputTexture;
+    }
+
+    let renderAvatarHudTask: FrameGraphObjectRendererTask | null = null;
+    if (avatarHudCamera && clearAvatarHudDepthTask) {
+      renderAvatarHudTask = new FrameGraphObjectRendererTask('renderAvatarHud', fg, scene);
+      renderAvatarHudTask.isMainObjectRenderer = false;
+      renderAvatarHudTask.targetTexture = postInputHandle;
+      renderAvatarHudTask.depthTexture = clearAvatarHudDepthTask.outputDepthTexture;
+      renderAvatarHudTask.camera = avatarHudCamera;
+      renderAvatarHudTask.objectList = avatarHudList;
+      renderAvatarHudTask.disableShadows = true;
+      fg.addTask(renderAvatarHudTask);
+
+      postInputHandle = renderAvatarHudTask.outputTexture;
     }
 
     // Linear HDR Bloom on bright practical lights, hazard strobes, tracers, optics & muzzle flashes
@@ -297,6 +345,8 @@ export async function createTacticalFrameGraph(
       renderWorldTask,
       renderViewmodelTask,
       clearViewmodelDepthTask,
+      renderAvatarHudTask,
+      clearAvatarHudDepthTask,
     };
   };
 
@@ -349,6 +399,9 @@ export async function createTacticalFrameGraph(
     worldList.particleSystems = getParticleSystems ? getParticleSystems() : scene.particleSystems;
     if (getViewmodelMeshes) {
       viewmodelList.meshes = currentViewmodelCamera ? filterAlive(getViewmodelMeshes()) : [];
+    }
+    if (getAvatarHudMeshes) {
+      avatarHudList.meshes = filterAlive(getAvatarHudMeshes());
     }
     if (getShadowCasters) {
       shadowList.meshes = filterAlive(getShadowCasters());

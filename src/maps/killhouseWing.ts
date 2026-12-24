@@ -19,6 +19,7 @@ import { DestructionDebrisPool } from '../destruction/debrisPool';
 import { SoftWallPanel } from '../destruction/softWall';
 import { CeilingHatch, VerticalFloorPanel } from '../destruction/verticalFloor';
 import { DoorBarricade } from '../destruction/barricade';
+import type { DestructibleConcreteVolume } from '../destruction/destructibleConcrete';
 import {
   DynamicClutterProp,
   ShatterableGlassPane,
@@ -33,6 +34,7 @@ import { applyWorldBoxUvs } from './mapBuilderKit';
 export interface KillhouseWing {
   debris: DestructionDebrisPool;
   softWalls: SoftWallPanel[];
+  concreteVolumes?: DestructibleConcreteVolume[];
   verticalFloors: VerticalFloorPanel[];
   ceilingHatches: CeilingHatch[];
   barricades: DoorBarricade[];

@@ -496,52 +496,137 @@ export function buildKillboxMazeMap(
   addFramedWall('se_soft_flank_e', 12.9, 0, 7.2, 15.2, H, 7.8, wallDelta, glowTeal);
   addSectorSign('delta_main', 13.45, 3.08, 14.74, Math.PI, 'SECTOR D // CORE', 'SOUTH LOOP  <-->  ATRIUM', '#14b8a6');
 
-  // --- CARDINAL LANE SIGHTLINE BREAKERS (Prevents 40m spawn-to-spawn sniping, forces tight CQB peeks!) ---
-  addFramedWall('baffle_north_mid', -1.8, 0, -15.6, 1.8, 3.2, -14.6, wallConcrete, glowWhite);
-  addFramedWall('baffle_south_mid', -1.8, 0, 14.6, 1.8, 3.2, 15.6, wallConcrete, glowWhite);
-  addFramedWall('baffle_west_mid', -15.6, 0, -1.8, -14.6, 3.2, 1.8, wallConcrete, glowWhite);
-  addFramedWall('baffle_east_mid', 14.6, 0, -1.8, 15.6, 3.2, 1.8, wallConcrete, glowWhite);
+  // --- CARDINAL LANE SIGHTLINE BREAKERS (Shearable 3D Voxel Reinforced Concrete with exposed steel rebar!) ---
+  b.addDestructibleConcrete({
+    id: 'baffle_north_mid',
+    x0: -1.8,
+    y0: 0,
+    z0: -15.6,
+    x1: 1.8,
+    y1: 3.1,
+    z1: -14.6,
+    material: wallConcrete,
+    voxelSizeM: 0.24,
+    voxelHp: 105,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addDestructibleConcrete({
+    id: 'baffle_south_mid',
+    x0: -1.8,
+    y0: 0,
+    z0: 14.6,
+    x1: 1.8,
+    y1: 3.1,
+    z1: 15.6,
+    material: wallConcrete,
+    voxelSizeM: 0.24,
+    voxelHp: 105,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addDestructibleConcrete({
+    id: 'baffle_west_mid',
+    x0: -15.6,
+    y0: 0,
+    z0: -1.8,
+    x1: -14.6,
+    y1: 3.1,
+    z1: 1.8,
+    material: wallConcrete,
+    voxelSizeM: 0.24,
+    voxelHp: 105,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addDestructibleConcrete({
+    id: 'baffle_east_mid',
+    x0: 14.6,
+    y0: 0,
+    z0: -1.8,
+    x1: 15.6,
+    y1: 3.1,
+    z1: 1.8,
+    material: wallConcrete,
+    voxelSizeM: 0.24,
+    voxelHp: 105,
+    includeRebar: true,
+    castShadow: true,
+  });
 
-  // Corner concrete cover pillars in Outer Ring (0.9m wide -> 1.75m sprint-slide lanes on BOTH sides!)
+  // Corner reinforced concrete cover pillars in Outer Ring — sustained fire shears off edges & exposes steel rebar!
   for (const [cx, cz, tag] of [
     [-17.5, -17.5, 'nw'],
     [17.5, -17.5, 'ne'],
     [-17.5, 17.5, 'sw'],
     [17.5, 17.5, 'se'],
   ] as const) {
-    b.addSolid(`corner_pillar_${tag}`, cx - 0.45, 0, cz - 0.45, cx + 0.45, H, cz + 0.45, steelDark, 'concrete', true);
-    b.addDeco(`corner_haz_${tag}`, cx - 0.48, 0.9, cz - 0.48, cx + 0.48, 1.15, cz + 0.48, hazardTrim);
+    b.addDestructibleConcrete({
+      id: `corner_pillar_${tag}`,
+      x0: cx - 0.45,
+      y0: 0,
+      z0: cz - 0.45,
+      x1: cx + 0.45,
+      y1: H,
+      z1: cz + 0.45,
+      material: wallConcrete,
+      voxelSizeM: 0.22,
+      voxelHp: 95,
+      solidTopAnchorFromY: 3.7,
+      includeRebar: true,
+      castShadow: true,
+    });
+    // Floor-level hazard curb collar (never floats even if pillar mid-section is sheared away!)
+    b.addDeco(`corner_curb_${tag}`, cx - 0.50, 0.0, cz - 0.50, cx + 0.50, 0.09, cz + 0.50, hazardTrim);
   }
 
-  // Mid-lane tactical waist-high cover blocks (vaultable & crouch-peekable!)
-  const midCovers: Array<[string, number, number, number, number]> = [
-    ['cov_n_w', -5.4, -17.3, 1.8, 0.65],
-    ['cov_n_e', 5.4, -17.3, 1.8, 0.65],
-    ['cov_s_w', -5.4, 17.3, 1.8, 0.65],
-    ['cov_s_e', 5.4, 17.3, 1.8, 0.65],
-    ['cov_w_n', -17.3, -5.4, 0.65, 1.8],
-    ['cov_w_s', -17.3, 5.4, 0.65, 1.8],
-    ['cov_e_n', 17.3, -5.4, 0.65, 1.8],
-    ['cov_e_s', 17.3, 5.4, 0.65, 1.8],
-    ['cov_lane_n', 0, -10.8, 2.4, 0.72],
-    ['cov_lane_s', 0, 10.8, 2.4, 0.72],
-    ['cov_lane_w', -10.8, 0, 0.72, 2.4],
-    ['cov_lane_e', 10.8, 0, 0.72, 2.4],
+  // Mid-lane tactical waist-high cover blocks (outer ring static + 4 inner cardinal lane barriers shearable voxel concrete!)
+  const midCovers: Array<[string, number, number, number, number, boolean]> = [
+    ['cov_n_w', -5.4, -17.3, 1.8, 0.65, false],
+    ['cov_n_e', 5.4, -17.3, 1.8, 0.65, false],
+    ['cov_s_w', -5.4, 17.3, 1.8, 0.65, false],
+    ['cov_s_e', 5.4, 17.3, 1.8, 0.65, false],
+    ['cov_w_n', -17.3, -5.4, 0.65, 1.8, false],
+    ['cov_w_s', -17.3, 5.4, 0.65, 1.8, false],
+    ['cov_e_n', 17.3, -5.4, 0.65, 1.8, false],
+    ['cov_e_s', 17.3, 5.4, 0.65, 1.8, false],
+    ['cov_lane_n', 0, -10.8, 2.4, 0.72, true],
+    ['cov_lane_s', 0, 10.8, 2.4, 0.72, true],
+    ['cov_lane_w', -10.8, 0, 0.72, 2.4, true],
+    ['cov_lane_e', 10.8, 0, 0.72, 2.4, true],
   ];
-  for (const [id, cx, cz, sx, sz] of midCovers) {
-    b.addVaultCover(
-      id,
-      cx - sx * 0.5,
-      0,
-      cz - sz * 0.5,
-      cx + sx * 0.5,
-      1.12,
-      cz + sz * 0.5,
-      wallConcrete,
-      sx > sz ? 'z' : 'x',
-      'concrete',
-    );
-    b.addDeco(`${id}_cap`, cx - sx * 0.52, 1.06, cz - sz * 0.52, cx + sx * 0.52, 1.16, cz + sz * 0.52, steelDark);
+  for (const [id, cx, cz, sx, sz, destructible] of midCovers) {
+    if (destructible) {
+      b.addDestructibleConcrete({
+        id,
+        x0: cx - sx * 0.5,
+        y0: 0,
+        z0: cz - sz * 0.5,
+        x1: cx + sx * 0.5,
+        y1: 1.12,
+        z1: cz + sz * 0.5,
+        material: wallConcrete,
+        voxelSizeM: 0.20,
+        voxelHp: 90,
+        includeRebar: true,
+        castShadow: true,
+        vaultAxis: sx > sz ? 'z' : 'x',
+      });
+    } else {
+      b.addVaultCover(
+        id,
+        cx - sx * 0.5,
+        0,
+        cz - sz * 0.5,
+        cx + sx * 0.5,
+        1.12,
+        cz + sz * 0.5,
+        wallConcrete,
+        sx > sz ? 'z' : 'x',
+        'concrete',
+      );
+      b.addDeco(`${id}_cap`, cx - sx * 0.52, 1.06, cz - sz * 0.52, cx + sx * 0.52, 1.16, cz + sz * 0.52, steelDark);
+    }
   }
 
   // =========================================================================
@@ -549,10 +634,36 @@ export function buildKillboxMazeMap(
   // =========================================================================
   // Height 2.15m leaves a crisp 45cm structural daylight gap cleanly below the 2F center bridge (`y = 2.62..2.80m`)!
   addShippingContainer('atrium_center_box', -2.1, 0, -1.25, 2.1, 2.15, 1.25, containerAmber);
-  b.addSolid('atrium_cov_n', -2.6, 0, -4.4, 0.8, 1.18, -3.7, wallConcrete, 'concrete', true);
-  b.addDeco('atrium_cov_n_cap', -2.64, 1.12, -4.44, 0.84, 1.22, -3.66, hazardTrim);
-  b.addSolid('atrium_cov_s', -0.8, 0, 3.7, 2.6, 1.18, 4.4, wallConcrete, 'concrete', true);
-  b.addDeco('atrium_cov_s_cap', -0.84, 1.12, 3.66, 2.64, 1.22, 4.44, hazardTrim);
+  b.addDestructibleConcrete({
+    id: 'atrium_cov_n',
+    x0: -2.6,
+    y0: 0,
+    z0: -4.4,
+    x1: 0.8,
+    y1: 1.18,
+    z1: -3.7,
+    material: wallConcrete,
+    voxelSizeM: 0.20,
+    voxelHp: 90,
+    includeRebar: true,
+    castShadow: true,
+    vaultAxis: 'z',
+  });
+  b.addDestructibleConcrete({
+    id: 'atrium_cov_s',
+    x0: -0.8,
+    y0: 0,
+    z0: 3.7,
+    x1: 2.6,
+    y1: 1.18,
+    z1: 4.4,
+    material: wallConcrete,
+    voxelSizeM: 0.20,
+    voxelHp: 90,
+    includeRebar: true,
+    castShadow: true,
+    vaultAxis: 'z',
+  });
 
   // 2F Overlook Steel Catwalk (`y = 2.80m`) with dark gunmetal undersides, C-channel side fascias & top-only diamond plate!
   const CAT_Y = 2.8;

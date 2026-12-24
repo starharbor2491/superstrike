@@ -10,7 +10,8 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
-    "verify:dist": "node scripts/verify-dist.mjs"
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "verify:models": "node scripts/assets/audit_models.mjs"
   },
   "dependencies": {
     "@babylonjs/addons": "9.40.0",

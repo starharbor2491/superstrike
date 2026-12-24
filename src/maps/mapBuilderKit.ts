@@ -25,6 +25,10 @@ import { SoftWallPanel } from '../destruction/softWall';
 import { CeilingHatch, VerticalFloorPanel } from '../destruction/verticalFloor';
 import { DoorBarricade } from '../destruction/barricade';
 import {
+  DestructibleConcreteVolume,
+  type DestructibleConcreteOptions,
+} from '../destruction/destructibleConcrete';
+import {
   DynamicClutterProp,
   ShatterableGlassPane,
   ShootableCctvProp,
@@ -82,7 +86,13 @@ export type StaticSketchfabPropId =
   | 'prop_hedge_bush'
   | 'prop_swat_bearcat'
   | 'prop_embassy_fountain'
-  | 'prop_tactical_sofa';
+  | 'prop_tactical_sofa'
+  | 'prop_cargo_container'
+  | 'prop_server_rack'
+  | 'prop_oil_drum'
+  | 'prop_pallet_crates'
+  | 'prop_sandbags'
+  | 'prop_security_terminal';
 
 /**
  * Shared high-performance architectural CQB map builder.
@@ -119,6 +129,7 @@ export class CqbMapBuilder {
   private readonly shadowCasters: AbstractMesh[] = [];
 
   public readonly softWalls: SoftWallPanel[] = [];
+  public readonly concreteVolumes: DestructibleConcreteVolume[] = [];
   public readonly verticalFloors: VerticalFloorPanel[] = [];
   public readonly ceilingHatches: CeilingHatch[] = [];
   public readonly barricades: DoorBarricade[] = [];
@@ -701,6 +712,56 @@ export class CqbMapBuilder {
     return sw;
   }
 
+  /**
+   * Adds a true 3D voxel-destructible concrete pillar or cover barrier with exposed internal steel rebar.
+   * Sustained gunfire chips & shears off corners/edges chunk-by-chunk with ZERO magical full collapse!
+   */
+  public addDestructibleConcrete(
+    opts: Omit<DestructibleConcreteOptions, 'id'> & {
+      id: string;
+      castShadow?: boolean;
+      vaultAxis?: 'x' | 'z';
+      includeInNav?: boolean;
+    },
+  ): DestructibleConcreteVolume {
+    const vol = new DestructibleConcreteVolume(this.scene, this.debris, opts);
+    this.concreteVolumes.push(vol);
+    if (opts.castShadow !== false) {
+      this.shadowCasters.push(vol.mesh);
+    }
+    if (opts.includeInNav !== false) {
+      // Static invisible NavMesh footprint proxy (0 draw calls, non-pickable) so AI navigates around pillars cleanly
+      const w = Math.abs(opts.x1 - opts.x0);
+      const h = Math.abs(opts.y1 - opts.y0);
+      const d = Math.abs(opts.z1 - opts.z0);
+      const navBox = MeshBuilder.CreateBox(`${this.mapId}_${opts.id}_nav`, { width: w, height: h, depth: d }, this.scene);
+      navBox.position.set((opts.x0 + opts.x1) * 0.5, (opts.y0 + opts.y1) * 0.5, (opts.z0 + opts.z1) * 0.5);
+      navBox.isVisible = false;
+      navBox.isPickable = false;
+      navBox.checkCollisions = false;
+      navBox.computeWorldMatrix(true);
+      this.disposableMeshes.push(navBox);
+      this.navSourceMeshes.push(navBox);
+    }
+    if (opts.vaultAxis) {
+      const cx = (opts.x0 + opts.x1) * 0.5;
+      const cz = (opts.z0 + opts.z1) * 0.5;
+      const w = Math.abs(opts.x1 - opts.x0);
+      const d = Math.abs(opts.z1 - opts.z0);
+      const normal = opts.vaultAxis === 'x' ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1);
+      this.vaultZones.push({
+        id: `${this.mapId}_vox_${opts.id}`,
+        center: new Vector3(cx, opts.y1, cz),
+        normal,
+        halfWidth: Math.max(0.45, (opts.vaultAxis === 'x' ? d : w) * 0.45),
+        depth: Math.max(0.35, opts.vaultAxis === 'x' ? w : d),
+        topY: opts.y1,
+        floorY: opts.y0,
+      });
+    }
+    return vol;
+  }
+
   /** Adds a plank-by-plank destructible Door/Window Barricade and wires its acoustic portal. */
   public addBarricade(opts: {
     id: string;
@@ -934,6 +995,12 @@ export class CqbMapBuilder {
       prop_swat_bearcat: 0.0,
       prop_embassy_fountain: 0.0,
       prop_tactical_sofa: 0.0,
+      prop_cargo_container: 0.0,
+      prop_server_rack: 0.0,
+      prop_oil_drum: 0.0,
+      prop_pallet_crates: 0.0,
+      prop_sandbags: 0.0,
+      prop_security_terminal: 0.0,
     };
     const aoSizeMap: Record<Exclude<StaticSketchfabPropId, 'prop_jersey_barrier'>, [number, number]> = {
       prop_extinguisher: [0.82, 0.82],
@@ -946,6 +1013,12 @@ export class CqbMapBuilder {
       prop_swat_bearcat: [3.2, 6.8],
       prop_embassy_fountain: [8.0, 8.0],
       prop_tactical_sofa: [3.35, 1.65],
+      prop_cargo_container: [5.4, 3.0],
+      prop_server_rack: [1.25, 1.45],
+      prop_oil_drum: [0.92, 0.92],
+      prop_pallet_crates: [1.65, 1.55],
+      prop_sandbags: [2.55, 1.15],
+      prop_security_terminal: [1.75, 1.25],
     };
     const centerPos = new Vector3(floorPos.x, floorPos.y + halfHeightMap[assetId] * scale, floorPos.z);
     let bucket = this.staticPropInstances.get(assetId);
@@ -967,6 +1040,215 @@ export class CqbMapBuilder {
       ao.rotation.y = yawRad;
       this.staticAoQuads.push(ao);
     }
+  }
+
+  /**
+   * Places a Thin-Instanced Blender-surgerized CC-BY Sketchfab Shipping Container (`4.8m x 2.55m x 2.4m`)
+   * with oriented static Havok hull collider, NavMesh footprint, and grounded Contact AO (1 draw call for ALL containers!).
+   */
+  public addSketchfabCargoContainer(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+  ): void {
+    this.addStaticSketchfabProp('prop_cargo_container', new Vector3(cx, floorY, cz), yawRad, scale, true);
+    const colH = 2.55 * scale;
+    const col = MeshBuilder.CreateBox(
+      `${this.mapId}_${name}_col`,
+      { width: 4.8 * scale, height: colH, depth: 2.4 * scale },
+      this.scene,
+    );
+    col.position.set(cx, floorY + colH * 0.5, cz);
+    col.rotation.y = yawRad;
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true, surfaceMaterial: 'reinforced_steel' as SurfaceMaterialId };
+    col.computeWorldMatrix(true);
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.88 }, this.scene);
+    agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    this.aggregates.push(agg);
+    this.disposableMeshes.push(col);
+    this.navSourceMeshes.push(col);
+  }
+
+  /** Places a Thin-Instanced CC-BY Sketchfab Datacenter Server Rack (`0.85m x 2.15m x 1.05m`) with Havok collider & NavMesh. */
+  public addSketchfabServerRack(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+  ): void {
+    this.addStaticSketchfabProp('prop_server_rack', new Vector3(cx, floorY, cz), yawRad, scale, true);
+    const colH = 2.15 * scale;
+    const col = MeshBuilder.CreateBox(
+      `${this.mapId}_${name}_col`,
+      { width: 0.85 * scale, height: colH, depth: 1.05 * scale },
+      this.scene,
+    );
+    col.position.set(cx, floorY + colH * 0.5, cz);
+    col.rotation.y = yawRad;
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true, surfaceMaterial: 'thin_metal' as SurfaceMaterialId };
+    col.computeWorldMatrix(true);
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
+    agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    this.aggregates.push(agg);
+    this.disposableMeshes.push(col);
+    this.navSourceMeshes.push(col);
+  }
+
+  /** Places a Thin-Instanced CC-BY Sketchfab Sandbag Bunker Barrier (`2.1m x 1.02m x 0.72m`) with vaultable Havok cover! */
+  public addSketchfabSandbags(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+    addVault = true,
+  ): void {
+    this.addStaticSketchfabProp('prop_sandbags', new Vector3(cx, floorY, cz), yawRad, scale, true);
+    const colH = 1.02 * scale;
+    const col = MeshBuilder.CreateBox(
+      `${this.mapId}_${name}_col`,
+      { width: 2.1 * scale, height: colH, depth: 0.72 * scale },
+      this.scene,
+    );
+    col.position.set(cx, floorY + colH * 0.5, cz);
+    col.rotation.y = yawRad;
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true, surfaceMaterial: 'concrete' as SurfaceMaterialId };
+    col.computeWorldMatrix(true);
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.90 }, this.scene);
+    agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    this.aggregates.push(agg);
+    this.disposableMeshes.push(col);
+    this.navSourceMeshes.push(col);
+    if (addVault) {
+      const normal = new Vector3(Math.sin(yawRad), 0, Math.cos(yawRad));
+      this.vaultZones.push({
+        id: `${this.mapId}_sb_${name}`,
+        center: new Vector3(cx, floorY + colH, cz),
+        normal,
+        halfWidth: 0.95 * scale,
+        depth: 0.72 * scale,
+        topY: floorY + colH,
+        floorY,
+      });
+    }
+  }
+
+  /** Places a Thin-Instanced CC-BY Sketchfab Wooden Pallet & Supply Crate Stack (`1.25m x 0.95m x 1.15m`) with vaultable cover! */
+  public addSketchfabPalletCrates(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+    addVault = true,
+  ): void {
+    this.addStaticSketchfabProp('prop_pallet_crates', new Vector3(cx, floorY, cz), yawRad, scale, true);
+    const colH = 0.95 * scale;
+    const col = MeshBuilder.CreateBox(
+      `${this.mapId}_${name}_col`,
+      { width: 1.25 * scale, height: colH, depth: 1.15 * scale },
+      this.scene,
+    );
+    col.position.set(cx, floorY + colH * 0.5, cz);
+    col.rotation.y = yawRad;
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true, surfaceMaterial: 'wood_barricade' as SurfaceMaterialId };
+    col.computeWorldMatrix(true);
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
+    agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    this.aggregates.push(agg);
+    this.disposableMeshes.push(col);
+    this.navSourceMeshes.push(col);
+    if (addVault) {
+      const normal = new Vector3(Math.sin(yawRad), 0, Math.cos(yawRad));
+      this.vaultZones.push({
+        id: `${this.mapId}_pc_${name}`,
+        center: new Vector3(cx, floorY + colH, cz),
+        normal,
+        halfWidth: 0.58 * scale,
+        depth: 1.15 * scale,
+        topY: floorY + colH,
+        floorY,
+      });
+    }
+  }
+
+  /** Places a Thin-Instanced CC-BY Sketchfab Ribbed Steel Oil Drum (`0.60m dia x 0.90m H`) with Havok collider. */
+  public addSketchfabOilDrum(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+  ): void {
+    this.addStaticSketchfabProp('prop_oil_drum', new Vector3(cx, floorY, cz), yawRad, scale, true);
+    const colH = 0.90 * scale;
+    const col = MeshBuilder.CreateBox(
+      `${this.mapId}_${name}_col`,
+      { width: 0.60 * scale, height: colH, depth: 0.60 * scale },
+      this.scene,
+    );
+    col.position.set(cx, floorY + colH * 0.5, cz);
+    col.rotation.y = yawRad;
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true, surfaceMaterial: 'thin_metal' as SurfaceMaterialId };
+    col.computeWorldMatrix(true);
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.82 }, this.scene);
+    agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    this.aggregates.push(agg);
+    this.disposableMeshes.push(col);
+    this.navSourceMeshes.push(col);
+  }
+
+  /** Places a Thin-Instanced CC-BY Sketchfab High-Tech Security Terminal (`1.35m x 1.30m x 0.85m`) with Havok collider. */
+  public addSketchfabSecurityTerminal(
+    name: string,
+    cx: number,
+    floorY: number,
+    cz: number,
+    yawRad = 0,
+    scale = 1.0,
+  ): void {
+    this.addStaticSketchfabProp('prop_security_terminal', new Vector3(cx, floorY, cz), yawRad, scale, true);
+    const colH = 1.30 * scale;
+    const col = MeshBuilder.CreateBox(
+      `${this.mapId}_${name}_col`,
+      { width: 1.35 * scale, height: colH, depth: 0.85 * scale },
+      this.scene,
+    );
+    col.position.set(cx, floorY + colH * 0.5, cz);
+    col.rotation.y = yawRad;
+    col.isVisible = false;
+    col.isPickable = true;
+    col.checkCollisions = true;
+    col.metadata = { isWorldCollider: true, surfaceMaterial: 'thin_metal' as SurfaceMaterialId };
+    col.computeWorldMatrix(true);
+    const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
+    agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    this.aggregates.push(agg);
+    this.disposableMeshes.push(col);
+    this.navSourceMeshes.push(col);
   }
 
   /**
@@ -2651,7 +2933,11 @@ export class CqbMapBuilder {
           if (
             (isTree && !isAlphaFoliage) ||
             (assetId === 'prop_swat_bearcat' && !cm.name.includes('Glass')) ||
-            (assetId === 'prop_embassy_fountain' && cm.name.includes('Marble'))
+            (assetId === 'prop_embassy_fountain' && cm.name.includes('Marble')) ||
+            assetId === 'prop_cargo_container' ||
+            assetId === 'prop_server_rack' ||
+            assetId === 'prop_sandbags' ||
+            assetId === 'prop_pallet_crates'
           ) {
             this.shadowCasters.push(cm);
           }
@@ -2927,6 +3213,7 @@ export class CqbMapBuilder {
     const killhouse: KillhouseWing = {
       debris: this.debris,
       softWalls: this.softWalls,
+      concreteVolumes: this.concreteVolumes,
       verticalFloors: this.verticalFloors,
       ceilingHatches: this.ceilingHatches,
       barricades: this.barricades,
@@ -2971,6 +3258,7 @@ export class CqbMapBuilder {
         defuserGroup.setEnabled(false);
         this.debris.clearAll();
         for (const sw of this.softWalls) sw.reset();
+        for (const cv of this.concreteVolumes) cv.reset();
         for (const vf of this.verticalFloors) vf.reset();
         for (const ch of this.ceilingHatches) ch.reset();
         for (const b of this.barricades) b.reset();
@@ -2985,6 +3273,9 @@ export class CqbMapBuilder {
         for (let i = 0; i < this.softWalls.length; i++) {
           this.softWalls[i].flushPendingCollider();
         }
+        for (let i = 0; i < this.concreteVolumes.length; i++) {
+          this.concreteVolumes[i].flushPendingCollider();
+        }
         this.debris.update(dt, cameraPos);
         if (cameraPos) {
           for (let i = 0; i < this.shootableLights.length; i++) {
@@ -2998,6 +3289,7 @@ export class CqbMapBuilder {
       dispose: () => {
         this.debris.dispose();
         for (const sw of this.softWalls) sw.dispose();
+        for (const cv of this.concreteVolumes) cv.dispose();
         for (const vf of this.verticalFloors) vf.dispose();
         for (const ch of this.ceilingHatches) ch.dispose();
         for (const b of this.barricades) b.dispose();

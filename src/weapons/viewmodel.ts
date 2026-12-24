@@ -21,10 +21,6 @@ import {
   type OpticSpec,
 } from './weaponData';
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
-import {
-  buildCustomSculptedWeapon,
-  CUSTOM_SCULPTED_WEAPONS,
-} from './customWeaponSculpt';
 
 export interface ViewmodelAnimInput {
   dt: number;
@@ -107,6 +103,16 @@ export class FirstPersonViewmodel {
   private muzzleFlashMesh: AbstractMesh | null = null;
   private muzzleFlashTimer = 0;
   private opticReticleMat: StandardMaterial | null = null;
+  private opticReticleMesh: AbstractMesh | null = null;
+  private opticGlbRoot: TransformNode | null = null;
+  private opticGlbBaseScale = 1.0;
+  private opticOcularZ = 0;
+  private opticOpticalCenterY = 0;
+  private opticAdsRelay = false;
+  private opticAdsXyBoost = 1.0;
+  private opticAdsMinZRatio = 0.05;
+  private readonly nonOpticBodyMeshes: AbstractMesh[] = [];
+  private bodyHiddenForScope = false;
   private opticThrowLever: TransformNode | null = null;
   private balisongHandleL: TransformNode | null = null;
   private balisongHandleR: TransformNode | null = null;
@@ -206,6 +212,16 @@ export class FirstPersonViewmodel {
   public rebuildWeapon(loadout: WeaponLoadout): void {
     this.currentLoadout = { ...loadout };
     this.opticReticleMat = null;
+    this.opticReticleMesh = null;
+    this.opticGlbRoot = null;
+    this.opticGlbBaseScale = 1.0;
+    this.opticOcularZ = 0;
+    this.opticOpticalCenterY = 0;
+    this.opticAdsRelay = false;
+    this.opticAdsXyBoost = 1.0;
+    this.opticAdsMinZRatio = 0.05;
+    this.nonOpticBodyMeshes.length = 0;
+    this.bodyHiddenForScope = false;
     this.opticThrowLever = null;
     this.balisongHandleL = null;
     this.balisongHandleR = null;
@@ -262,7 +278,7 @@ export class FirstPersonViewmodel {
     // Class-tuned COD/R6S/CS2 hipfire framing (knives raised & pulled inward so full gloved grip clears the MELEE HUD!)
     if (isMelee) {
       if (spec.meleeKind === 'hatchet') {
-        this.hipPos.set(0.105, -0.095, -0.305);
+        this.hipPos.set(0.105, -0.140, -0.325);
       } else if (spec.meleeKind === 'karambit') {
         this.hipPos.set(0.088, -0.056, -0.265);
       } else if (spec.meleeKind === 'bayonet') {
@@ -314,11 +330,8 @@ export class FirstPersonViewmodel {
       return mesh;
     };
 
-    const useCustomSculpt = CUSTOM_SCULPTED_WEAPONS.has(loadout.weaponId);
     const weaponRel = `weapons/${loadout.weaponId}.glb`;
-    const inst = useCustomSculpt
-      ? null
-      : (this.assetRegistry?.instantiate(weaponRel, `vm_${loadout.weaponId}`, true, true) ?? null);
+    const inst = this.assetRegistry?.instantiate(weaponRel, `vm_${loadout.weaponId}`, true, true) ?? null;
 
     let rightGripSocketPos: Vector3 | null = null;
     let leftGripSocketPos: Vector3 | null = null;
@@ -331,63 +344,7 @@ export class FirstPersonViewmodel {
       this.camoTex = this.createWeaponCamoTexture(camoSpec);
     }
 
-    if (useCustomSculpt) {
-      this.usingEditedGlb = true;
-      const bodyMat = this.makePbr(
-        `vm_sculpt_rec_${loadout.weaponId}`,
-        customCamoActive ? [1, 1, 1] : spec.modelDimensions.bodyColor,
-        customCamoActive ? camoSpec.roughness : 0.44,
-        customCamoActive ? camoSpec.metallic : 0.56,
-      );
-      bodyMat.albedoTexture = customCamoActive ? this.camoTex : this.gunmetalTex;
-      const accentMat = this.makePbr(
-        `vm_sculpt_acc_${loadout.weaponId}`,
-        spec.modelDimensions.accentColor,
-        0.58,
-        0.24,
-      );
-      accentMat.albedoTexture = this.gunmetalTex;
-      const bladeMat = this.makePbr(
-        `vm_sculpt_blade_${loadout.weaponId}`,
-        customCamoActive ? [1, 1, 1] : [0.68, 0.72, 0.78],
-        customCamoActive ? Math.max(0.22, camoSpec.roughness * 0.75) : 0.22,
-        customCamoActive ? Math.max(0.55, camoSpec.metallic) : 0.90,
-      );
-      bladeMat.albedoTexture = customCamoActive ? this.camoTex : this.gunmetalTex;
-      bladeMat.environmentIntensity = 1.05;
-      const brassMat = this.makePbr(`vm_sculpt_brass_${loadout.weaponId}`, [0.78, 0.62, 0.24], 0.28, 0.88);
-      this.clonedWeaponMaterials.push(bodyMat, accentMat, bladeMat, brassMat);
-
-      const sockets = buildCustomSculptedWeapon(
-        this.scene,
-        loadout.weaponId,
-        this.weaponPivot,
-        {
-          receiverMat: bodyMat,
-          steelMat,
-          polymerMat: opticBodyMat,
-          accentMat,
-          bladeMat,
-          brassMat,
-        },
-        (mesh, targetParent, mat) => {
-          mesh.material = mat;
-          addPart(mesh, targetParent);
-        },
-      );
-      this.boltCarrier = sockets.boltCarrier;
-      this.chargingHandle = sockets.chargingHandle;
-      this.magazine = sockets.magazine;
-      this.trigger = sockets.trigger;
-      this.muzzleSocket = sockets.muzzleSocket;
-      this.ejectionPort = sockets.ejectionPort;
-      this.opticRailSocket = sockets.opticRailSocket;
-      this.underbarrelSocket = sockets.underbarrelSocket;
-      rightGripSocketPos = sockets.rightHandGripPos;
-      leftGripSocketPos = sockets.leftHandGripPos;
-      this.balisongHandleL = sockets.balisongHandleL ?? null;
-      this.balisongHandleR = sockets.balisongHandleR ?? null;
-    } else if (inst && inst.rootNodes.length > 0) {
+    if (inst && inst.rootNodes.length > 0) {
       this.usingEditedGlb = true;
       this.activeInstantiations.push(inst);
 
@@ -569,17 +526,33 @@ export class FirstPersonViewmodel {
     this.chRestPos.copyFrom(this.chargingHandle.position);
     this.triggerRestPos.copyFrom(this.trigger.position);
 
-    // Align ADS Y strictly to the optic's optical centerline above opticRailSocket (< 1px parallax!)
-    const opticOpticalY = this.opticRailSocket.position.y + (optic.adsYOffset - 0.036);
+    // Align ADS Y strictly to the optic's exact Blender-measured optical bore centerline (< 1px parallax!)
+    const hasGlbOptic = Boolean(optic.glbRel && this.assetRegistry?.hasContainer(optic.glbRel));
+    const opticScale = optic.glbScale ?? 1.0;
+    const adsRelayXyBoost =
+      hasGlbOptic && optic.id === 'sniper_4_10x'
+        ? 1.24
+        : hasGlbOptic && (optic.id === 'lpvo_1_6x' || optic.id === 'scope_1_5x')
+          ? 1.14
+          : hasGlbOptic && optic.id === 'acog_2_5x'
+            ? 1.12
+            : 1.0;
+    const localOpticalY =
+      hasGlbOptic && optic.opticalCenterY !== undefined
+        ? optic.opticalCenterY * (opticScale * adsRelayXyBoost) - 0.001
+        : optic.adsYOffset - 0.036;
+    const opticOpticalY = this.opticRailSocket.position.y + localOpticalY;
     const opticXOffset = this.opticRailSocket.position.x;
-    // Sidearms are held at arm's length (~0.41m) instead of cheek-welded at 0.27m so the rear slide never crowds the screen!
-    const extraReliefZ =
-      spec.weaponClass === 'sidearm'
-        ? -0.145
-        : loadout.weaponId === 'm4_cqb' && optic.id === 'holo'
-          ? -0.006
-          : 0.0;
-    this.adsPos.set(-opticXOffset, -opticOpticalY, -0.27 + optic.eyeReliefOffsetZ + extraReliefZ);
+    // Dynamic per-weapon/per-optic eye relief anchored to ocular lens Z so EVERY firearm + scope has zero clipping!
+    const sidearmExtraRelief = spec.weaponClass === 'sidearm' ? -0.115 : 0.0;
+    let adsZ = -0.27 + optic.eyeReliefOffsetZ + (spec.weaponClass === 'sidearm' ? -0.145 : 0.0);
+    if (hasGlbOptic && optic.ocularZ !== undefined && optic.eyeReliefM !== undefined) {
+      const desiredOcularWorldZ = -(optic.eyeReliefM - sidearmExtraRelief);
+      adsZ = desiredOcularWorldZ - this.opticRailSocket.position.z - optic.ocularZ * opticScale;
+      // Keep weapon pivot safely forward of camera near plane while achieving exact eye relief on long scopes
+      adsZ = Math.max(-0.46, Math.min(-0.04, adsZ));
+    }
+    this.adsPos.set(-opticXOffset, -opticOpticalY, adsZ);
 
     // Mount sculpted swappable 1P muzzle devices (merged into <= 2 draw calls, matching Gunsmith hardware!)
     if (!isMelee && safeBarrelId !== 'standard') {
@@ -893,6 +866,17 @@ export class FirstPersonViewmodel {
         this.buildConnectedLimb('vm_left_arm', leftHandGripPos, leftElbowPos, 0.048, sleeveMat, cuffMat, addPart);
       }
     }
+
+    for (let i = 0; i < this.viewmodelMeshes.length; i++) {
+      const m = this.viewmodelMeshes[i];
+      if (
+        m.metadata?.opticAssetId === undefined &&
+        m !== this.opticReticleMesh &&
+        m !== this.muzzleFlashMesh
+      ) {
+        this.nonOpticBodyMeshes.push(m);
+      }
+    }
   }
 
   private buildProceduralFallbackBody(
@@ -1092,6 +1076,103 @@ export class FirstPersonViewmodel {
       frontTip.material = glow;
       addPart(frontTip, this.opticRailSocket);
       return;
+    }
+
+    // Mount real Blender-surgerized CC-BY Sketchfab tactical optic GLB directly onto optic_rail_socket!
+    if (optic.glbRel && this.assetRegistry?.hasContainer(optic.glbRel)) {
+      const optInst = this.assetRegistry.instantiate(optic.glbRel, `vm_opt_${optic.id}`, false, true);
+      if (optInst && optInst.rootNodes.length > 0) {
+        this.activeInstantiations.push(optInst);
+        const optRoot = optInst.rootNodes[0] as TransformNode;
+        const optScale = optic.glbScale ?? 1.0;
+        const isMagnifiedGlb =
+          optic.id === 'scope_1_5x' ||
+          optic.id === 'acog_2_5x' ||
+          optic.id === 'lpvo_1_6x' ||
+          optic.id === 'sniper_4_10x';
+        optRoot.parent = this.opticRailSocket;
+        // Seat 1mm firmly onto rail top so there is ZERO floating air gap from any angle!
+        optRoot.position.set(0, -0.001, 0);
+        optRoot.rotationQuaternion = null;
+        optRoot.rotation.set(0, 0, 0);
+        optRoot.scaling.set(optScale, optScale, optScale);
+        for (const om of optRoot.getChildMeshes(false)) {
+          om.isPickable = false;
+          om.checkCollisions = false;
+          om.metadata = { isViewmodel: true, isWorldCollider: false, opticAssetId: optic.id };
+          if (om.material instanceof PBRMaterial) {
+            om.material.usePhysicalLightFalloff = false;
+            if (isMagnifiedGlb) {
+              // Anti-reflective anodized tactical tube finish prevents mirror glare on narrow ADS ocular rim
+              om.material.environmentIntensity = 0.42;
+              om.material.directIntensity = 0.86;
+              om.material.specularIntensity = 0.24;
+            } else {
+              om.material.environmentIntensity = 0.72;
+              om.material.directIntensity = 1.04;
+            }
+          }
+          if (om.getTotalVertices() > 0) {
+            this.viewmodelMeshes.push(om);
+          }
+        }
+
+        // Track GLB optic root & optical relay params so magnified tubes stay 100% full-length in hipfire
+        // and smoothly relay into a crystal-clear wide circular sight picture during ADS (ZERO pinhole tunnel!)
+        this.opticGlbRoot = optRoot;
+        this.opticGlbBaseScale = optScale;
+        this.opticOcularZ = optic.ocularZ ?? 0.04;
+        this.opticOpticalCenterY = optic.opticalCenterY ?? 0.030;
+        this.opticAdsRelay = isMagnifiedGlb;
+        this.opticAdsXyBoost =
+          optic.id === 'sniper_4_10x'
+            ? 1.24
+            : optic.id === 'lpvo_1_6x' || optic.id === 'scope_1_5x'
+              ? 1.14
+              : optic.id === 'acog_2_5x'
+                ? 1.12
+                : 1.0;
+        this.opticAdsMinZRatio =
+          optic.id === 'sniper_4_10x'
+            ? 0.042
+            : optic.id === 'lpvo_1_6x'
+              ? 0.045
+              : 0.055;
+
+        // Crisp illuminated reticle centered strictly on the Blender-measured optical bore centerline (ZERO edge smudge!)
+        const exactCenterY = (optic.opticalCenterY ?? 0.030) * optScale - 0.001;
+        const retRadius = (optic.reticleRadius ?? 0.014) * optScale;
+        const isRectWindow = optic.id === 'holo' || optic.id === 'reflex';
+        const isVariableScope = optic.id === 'lpvo_1_6x' || optic.id === 'sniper_4_10x';
+        const lens = isRectWindow
+          ? MeshBuilder.CreatePlane(
+              'vm_optic_reticle_lens',
+              { width: retRadius * 2.0, height: retRadius * 2.0 },
+              this.scene,
+            )
+          : MeshBuilder.CreateDisc(
+              'vm_optic_reticle_lens',
+              { radius: retRadius, tessellation: 48 },
+              this.scene,
+            );
+        // Place reticle cleanly inside the hollow bore slightly forward of the ocular eyepiece
+        const ocularScaled = (optic.ocularZ ?? 0.04) * optScale;
+        const retZ = isRectWindow ? 0.0 : isVariableScope ? ocularScaled - 0.0035 : ocularScaled * 0.25;
+        lens.position.set(0, exactCenterY, retZ);
+        const reticleTex = this.createReticleTexture(optic, isRectWindow);
+        const lensMat = new StandardMaterial('vm_optic_reticle_mat', this.scene);
+        lensMat.emissiveTexture = reticleTex;
+        lensMat.opacityTexture = reticleTex;
+        lensMat.diffuseColor = Color3.Black();
+        lensMat.specularColor = Color3.Black();
+        lensMat.disableLighting = true;
+        lensMat.backFaceCulling = false;
+        lensMat.alpha = 0.0; // Hidden in hipfire so ZERO faint disc floats in scope; ramps smoothly to 1.0 in ADS!
+        this.opticReticleMat = lensMat;
+        lens.material = lensMat;
+        this.opticReticleMesh = addPart(lens, this.opticRailSocket);
+        return;
+      }
     }
 
     // Batch static optic housing pieces by material (steel vs rubberized body vs ultra-matte anti-glare deck) into <= 3 draw calls!
@@ -1789,15 +1870,7 @@ export class FirstPersonViewmodel {
     ctx.save();
     ctx.scale(2, 2); // Draw cleanly in 256x256 logical space at 2x retina pixel sharpness!
 
-    // Crystal-clear anti-reflective multi-coated sapphire glass (zero diagonal haze across center target!)
-    const rimGrad = ctx.createRadialGradient(128, 128, 76, 128, 128, 128);
-    rimGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.0)');
-    rimGrad.addColorStop(0.80, 'rgba(0, 0, 0, 0.0)');
-    rimGrad.addColorStop(0.92, 'rgba(20, 62, 98, 0.08)');
-    rimGrad.addColorStop(1.0, 'rgba(4, 10, 18, 0.42)');
-    ctx.fillStyle = rimGrad;
-    ctx.fillRect(0, 0, 256, 256);
-
+    // 100% crystal-clear unobstructed glass — ZERO translucent smudge rings around optic edges!
     const cx = 128;
     const cy = 128;
     const retColorHex = this.currentLoadout.reticleColor
@@ -2230,7 +2303,35 @@ export class FirstPersonViewmodel {
     }
 
     if (this.opticReticleMat) {
-      this.opticReticleMat.alpha = 0.14 + 0.86 * Math.min(1, input.adsAlpha * 2.2);
+      this.opticReticleMat.alpha = Math.min(1, Math.max(0, (input.adsAlpha - 0.15) * 1.45));
+    }
+
+    if (this.opticGlbRoot && this.opticAdsRelay) {
+      // Optical lens relay: 100% realistic full-length riflescope in hipfire -> thin wide crystal-clear sight picture in ADS!
+      const t = adsAlpha * adsAlpha * (3 - 2 * adsAlpha);
+      const zRatio = 1.0 - t * (1.0 - this.opticAdsMinZRatio);
+      const xyMult = 1.0 + t * (this.opticAdsXyBoost - 1.0);
+      const sXY = this.opticGlbBaseScale * xyMult;
+      const sZ = this.opticGlbBaseScale * zRatio;
+      this.opticGlbRoot.scaling.set(sXY, sXY, sZ);
+      // Anchor rear ocular rim at exact eyeReliefM while front objective smoothly relays rearward
+      this.opticGlbRoot.position.z = this.opticOcularZ * this.opticGlbBaseScale * (1.0 - zRatio);
+      if (this.opticReticleMesh) {
+        this.opticReticleMesh.position.y = this.opticOpticalCenterY * sXY - 0.001;
+        this.opticReticleMesh.position.z = this.opticOcularZ * this.opticGlbBaseScale - 0.0035;
+        this.opticReticleMesh.scaling.set(xyMult, xyMult, 1);
+      }
+    }
+
+    const hideBodyForScope = this.opticAdsRelay && adsAlpha > 0.80;
+    if (hideBodyForScope !== this.bodyHiddenForScope) {
+      this.bodyHiddenForScope = hideBodyForScope;
+      for (let i = 0; i < this.nonOpticBodyMeshes.length; i++) {
+        const m = this.nonOpticBodyMeshes[i];
+        if (!m.isDisposed()) {
+          m.setEnabled(!hideBodyForScope);
+        }
+      }
     }
 
     this.weaponPivot.position.set(posX, posY, posZ);

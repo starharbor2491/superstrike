@@ -311,8 +311,12 @@ export class DoorBarricade {
   private evaluateAndRebuild(): void {
     const intact = this.getIntactSegmentCount();
     const total = PLANK_COLS * PLANK_ROWS;
-    if (intact <= 4) {
-      this.collapse();
+    if (intact === 0) {
+      this.collapsed = true;
+      this.vaultable = false;
+      this.openness = 1.0;
+      this.rebuildVisualAndCollider();
+      this.onStateChange?.(this.id, 1.0, true, false);
       return;
     }
 

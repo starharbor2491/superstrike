@@ -85,4 +85,32 @@ describe('M2 Ballistic Material Penetration & Greedy Cellular Merger', () => {
     }
     expect(Array.from(recon)).toEqual(Array.from(grid));
   });
+
+  it('3D greedy vertical slice merging preserves intact corners while isolating sheared voxel cutouts', () => {
+    // Simulate a 4x6x4 concrete pillar with a 2x2x2 corner cutout sheared off on rows y=1..2
+    const nx = 4;
+    const ny = 6;
+    const nz = 4;
+    const hp = new Uint8Array(nx * ny * nz).fill(95);
+    // Shear off one corner (ix=0..1, iy=1..2, iz=0..1) while leaving top/bottom/opposite corners untouched
+    let broken = 0;
+    for (let iy = 1; iy <= 2; iy++) {
+      for (let iz = 0; iz <= 1; iz++) {
+        for (let ix = 0; ix <= 1; ix++) {
+          hp[(iy * nz + iz) * nx + ix] = 0;
+          broken++;
+        }
+      }
+    }
+    expect(broken).toBe(8);
+    // Verify slice y=0 merges to 1 full rectangle, while slice y=1 merges into 2 exact L-shaped non-overlapping rects
+    const slice0 = hp.slice(0, nx * nz).map((v) => (v > 0 ? 1 : 0));
+    const slice1 = hp.slice(nx * nz, 2 * nx * nz).map((v) => (v > 0 ? 1 : 0));
+    expect(greedyMergeGrid(slice0, nx, nz).length).toBe(1);
+    const rects1 = greedyMergeGrid(slice1, nx, nz);
+    expect(rects1.length).toBe(2);
+    const coveredCells = rects1.reduce((acc, r) => acc + r.w * r.h, 0);
+    expect(coveredCells).toBe(nx * nz - 4);
+  });
 });
+

@@ -275,24 +275,6 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function renderStanceSvg(stance: string, leanDir: number, isSliding: boolean): string {
-  const tilt =
-    isSliding
-      ? 'transform="rotate(-24 16 24)"'
-      : leanDir < 0
-        ? 'transform="rotate(-12 16 26)"'
-        : leanDir > 0
-          ? 'transform="rotate(12 16 26)"'
-          : '';
-  if (stance === 'prone') {
-    return `<svg viewBox="0 0 32 32" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="25" cy="19" r="2.8" fill="currentColor" stroke="none"/><path d="M5 23h17l3-3M9 23l-4 2M18 22l4 2"/></svg>`;
-  }
-  if (stance === 'crouched' || stance === 'crouch' || isSliding) {
-    return `<svg viewBox="0 0 32 32" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g ${tilt}><circle cx="16" cy="10" r="3" fill="currentColor" stroke="none"/><path d="M16 14l-1 6 5 3-1 5M15 20l-4 4 1 4M12 16h8"/></g></svg>`;
-  }
-  return `<svg viewBox="0 0 32 32" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><g ${tilt}><circle cx="16" cy="6.5" r="3.1" fill="currentColor" stroke="none"/><path d="M16 10.5v9.5l-3.5 9M16 20l3.5 9M11 14l5-1 5 1"/></g></svg>`;
-}
-
 function toShowcaseFocusSlot(slot: GunsmithSlotCategory): GunsmithFocusSlot {
   if (slot === 'optic' || slot === 'reticle') return 'optic';
   if (slot === 'barrel') return 'barrel';
@@ -359,7 +341,7 @@ export class RangeHud {
   private killfeedEl!: HTMLElement;
   private perfStripEl!: HTMLElement;
   private scoreBarsEl!: HTMLElement;
-  private stanceSvgEl!: HTMLElement;
+  private avatarSlotEl!: HTMLElement;
   private stanceTagEl!: HTMLElement;
   private hpNumEl!: HTMLElement;
   private hpFillEl!: HTMLElement;
@@ -529,12 +511,12 @@ export class RangeHud {
           </div>
         </div>
 
-        <!-- Bottom-Left: Borderless Health & Match Score Progress -->
+        <!-- Bottom-Left: Live 3D Corner Operator Avatar + Borderless Health & Match Score Progress -->
         <div class="hud-bottom-left">
           <div class="hud-score-bars" id="hud-score-bars"></div>
           <div class="hud-hp-row">
             <div class="hud-stance-wrap">
-              <div id="hud-stance-svg"></div>
+              <div class="hud-avatar-slot" id="hud-avatar-slot"></div>
               <div class="hud-stance-tag" id="hud-stance-tag">STAND</div>
             </div>
             <div class="hud-hp-block">
@@ -583,7 +565,7 @@ export class RangeHud {
     this.killfeedEl = this.hudRoot.querySelector('#hud-killfeed')!;
     this.perfStripEl = this.hudRoot.querySelector('#hud-perf-strip')!;
     this.scoreBarsEl = this.hudRoot.querySelector('#hud-score-bars')!;
-    this.stanceSvgEl = this.hudRoot.querySelector('#hud-stance-svg')!;
+    this.avatarSlotEl = this.hudRoot.querySelector('#hud-avatar-slot')!;
     this.stanceTagEl = this.hudRoot.querySelector('#hud-stance-tag')!;
     this.hpNumEl = this.hudRoot.querySelector('#hud-hp-num')!;
     this.hpFillEl = this.hudRoot.querySelector('#hud-hp-fill')!;
@@ -2075,6 +2057,14 @@ export class RangeHud {
     return this.shellOpen || this.pauseMenuOpen || this.loadingEl.classList.contains('open');
   }
 
+  public isScoreboardOpen(): boolean {
+    return this.scoreboardOpen;
+  }
+
+  public getAvatarSlotElement(): HTMLElement {
+    return this.avatarSlotEl;
+  }
+
   public isSoloPauseModalOpen(): boolean {
     return this.pauseMenuOpen || (this.shellOpen && this.gunsmithOpenedMidMatch);
   }
@@ -2284,7 +2274,6 @@ export class RangeHud {
     const stanceHash = `${fps.stance}:${fps.leanDir}:${fps.isSliding}:${fps.isSprinting}:${stanceLabel}`;
     if (stanceHash !== this.lastStanceHash) {
       this.lastStanceHash = stanceHash;
-      this.stanceSvgEl.innerHTML = renderStanceSvg(fps.stance, fps.leanDir, fps.isSliding);
       this.stanceTagEl.textContent = stanceLabel;
       this.stanceTagEl.classList.toggle('sprinting', fps.isSprinting || fps.isSliding);
     }

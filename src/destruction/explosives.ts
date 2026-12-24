@@ -19,6 +19,7 @@ import type { DestructionDebrisPool } from './debrisPool';
 import type { SoftWallPanel } from './softWall';
 import type { VerticalFloorPanel, CeilingHatch } from './verticalFloor';
 import type { DoorBarricade } from './barricade';
+import type { DestructibleConcreteVolume } from './destructibleConcrete';
 import type { DynamicClutterProp, ShatterableGlassPane, ShootableLightFixture } from './worldPhysics';
 import type { HumanoidRagdoll } from './ragdoll';
 
@@ -31,6 +32,7 @@ export interface BlastableTarget {
 
 export interface DestructionWorldRefs {
   softWalls: SoftWallPanel[];
+  concreteVolumes?: DestructibleConcreteVolume[];
   verticalFloors: VerticalFloorPanel[];
   ceilingHatches: CeilingHatch[];
   barricades: DoorBarricade[];
@@ -734,6 +736,13 @@ export class ExplosivesSystem {
       if (wall === skipSoftWall) continue;
       if (wall.applyBlast(origin, breachRadius, 300, piercesReinforcement)) {
         if (!affected.softWallIds.includes(wall.id)) affected.softWallIds.push(wall.id);
+      }
+    }
+
+    // 1b. Destructible 3D voxel concrete pillars & cover barriers (localized crater, zero full-collapse)
+    if (this.world.concreteVolumes) {
+      for (const cv of this.world.concreteVolumes) {
+        cv.applyBlast(origin, radius, piercesReinforcement ? 175 : 135);
       }
     }
 

@@ -7,7 +7,7 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 
-export type DebrisKind = 'drywall' | 'wood' | 'glass' | 'spark';
+export type DebrisKind = 'drywall' | 'wood' | 'glass' | 'spark' | 'concrete';
 
 interface DebrisSlot {
   active: boolean;
@@ -202,6 +202,12 @@ export class DestructionDebrisPool {
     sparkMat.emissiveColor = new Color3(1.0, 0.76, 0.26);
     sparkMat.disableLighting = true;
 
+    const concreteMat = new PBRMaterial('debris_concrete_mat', scene);
+    concreteMat.albedoColor = new Color3(0.46, 0.48, 0.51);
+    concreteMat.roughness = 0.94;
+    concreteMat.metallic = 0.03;
+    concreteMat.usePhysicalLightFalloff = false;
+
     // Jagged beveled triangular shard mesh for realistic shattered glass (replaces flat square cards!)
     const glassShard = MeshBuilder.CreateCylinder(
       'debris_glass_pool',
@@ -215,6 +221,15 @@ export class DestructionDebrisPool {
     );
     glassShard.scaling.set(1.0, 1.0, 0.24);
     glassShard.bakeCurrentTransformIntoVertices();
+
+    // Angular fractured concrete rubble chunk mesh (chiseled low-poly stone fragment)
+    const concreteChunk = MeshBuilder.CreatePolyhedron(
+      'debris_concrete_pool',
+      { type: 1, size: 0.036 },
+      scene,
+    );
+    concreteChunk.scaling.set(1.15, 0.82, 0.96);
+    concreteChunk.bakeCurrentTransformIntoVertices();
 
     this.channels = {
       drywall: this.createChannel(
@@ -240,6 +255,12 @@ export class DestructionDebrisPool {
         sparkMat,
         -9.5,
         0.48,
+      ),
+      concrete: this.createChannel(
+        concreteChunk,
+        concreteMat,
+        -14.2,
+        0.20,
       ),
     };
 

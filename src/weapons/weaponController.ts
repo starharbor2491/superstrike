@@ -39,6 +39,7 @@ import type { TacticalAudio } from '../audio/weaponAudio';
 import { resolvePenetrationStep, type SurfaceMaterialId } from '../destruction/materials';
 import type { SoftWallPanel } from '../destruction/softWall';
 import type { DoorBarricade } from '../destruction/barricade';
+import type { DestructibleConcreteVolume } from '../destruction/destructibleConcrete';
 import type { CeilingHatch, VerticalFloorPanel } from '../destruction/verticalFloor';
 import type {
   DynamicClutterProp,
@@ -184,6 +185,7 @@ export class WeaponController {
   private readonly visitedMeshIds = new Set<number>();
   private readonly hitTargetIds = new Set<string>();
   private readonly touchedSoftWalls = new Set<SoftWallPanel>();
+  private readonly touchedConcrete = new Set<DestructibleConcreteVolume>();
   private readonly touchedFloors = new Set<VerticalFloorPanel>();
   private readonly touchedBarricades = new Set<DoorBarricade>();
 
@@ -676,6 +678,21 @@ export class WeaponController {
       }
       this.audio.playMetalRicochet();
       return { hit: true, kind: 'reinforced_blocked', detail: softWall.id };
+    }
+
+    const concreteVol = meta.destructibleConcrete as DestructibleConcreteVolume | undefined;
+    if (concreteVol) {
+      const chipDmg = strikeMode === 'heavy' ? 54 : 34;
+      const res = concreteVol.applyBallisticDamage(point, normal, chipDmg, 0.22);
+      if (res.brokenVoxels > 0) {
+        this.clearBulletImpactsInSphere(point, 0.32);
+        this.audio.playDrywallBreak();
+        this.addTrauma(0.10);
+      } else {
+        this.spawnBulletImpact(point, normal);
+        this.audio.playMetalRicochet();
+      }
+      return { hit: true, kind: 'concrete', detail: concreteVol.id };
     }
 
     const barricade = meta.barricade as DoorBarricade | undefined;
@@ -1211,6 +1228,7 @@ export class WeaponController {
             : 18;
 
     this.touchedSoftWalls.clear();
+    this.touchedConcrete.clear();
     this.touchedFloors.clear();
     const queuedDestructionImpacts: Array<{
       kind:
@@ -1533,6 +1551,44 @@ export class WeaponController {
             continue;
           }
 
+          // Case 8b: Shearable 3D Voxel Reinforced Concrete Pillars & Cover Barriers (tougher than wood; zero full-collapse!)
+          const concreteVol = meta.destructibleConcrete as DestructibleConcreteVolume | undefined;
+          if (concreteVol) {
+            if (!this.touchedConcrete.has(concreteVol)) {
+              concreteVol.beginBatch();
+              this.touchedConcrete.add(concreteVol);
+            }
+            const concreteChipDmg =
+              spec.id === 'barrett_50'
+                ? 95
+                : spec.weaponClass === 'sniper'
+                  ? 72
+                  : spec.weaponClass === 'dmr' || spec.id === 'deagle_50'
+                    ? 42
+                    : spec.weaponClass === 'assault_rifle' || spec.weaponClass === 'lmg'
+                      ? 34
+                      : isShotgun
+                        ? 16
+                        : 24;
+            const concreteRadius =
+              spec.id === 'barrett_50'
+                ? 0.25
+                : spec.weaponClass === 'sniper'
+                  ? 0.22
+                  : isShotgun
+                    ? 0.19
+                    : 0.17;
+            const res = concreteVol.applyBallisticDamage(point, normal, concreteChipDmg, concreteRadius);
+            if (res.brokenVoxels > 0) {
+              this.clearBulletImpactsInSphere(point, 0.30);
+              if (p === 0) this.audio.playDrywallBreak();
+            } else {
+              this.spawnBulletImpact(point, normal);
+            }
+            this.onWorldSurfaceHit?.(mesh, point, normal, this.scratchDir, spec);
+            break;
+          }
+
           // Case 9: Static architectural surfaces (indestructible concrete/brick/steel joists or calibration board)
           this.spawnBulletImpact(point, normal);
           this.onWorldSurfaceHit?.(mesh, point, normal, this.scratchDir, spec);
@@ -1565,6 +1621,7 @@ export class WeaponController {
 
     // Flush batched geometry + Havok collider rebuilds ONCE per touched destructible
     for (const sw of this.touchedSoftWalls) sw.flushBatch();
+    for (const cv of this.touchedConcrete) cv.flushBatch();
     for (const vf of this.touchedFloors) vf.flushBatch();
     for (const bar of this.touchedBarricades) bar.flushBatch();
 

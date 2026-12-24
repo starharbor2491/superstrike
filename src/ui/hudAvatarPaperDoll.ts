@@ -1,0 +1,444 @@
+import type { Scene } from '@babylonjs/core/scene';
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { Viewport } from '@babylonjs/core/Maths/math.viewport';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
+import { PointLight } from '@babylonjs/core/Lights/pointLight';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
+
+import type { TacticalAssetRegistry } from '../engine/assetLoader';
+import {
+  TacticalOperatorRig,
+  type OperatorAnimState,
+  type OperatorTeam,
+} from '../operators/operatorRig';
+import { WEAPONS, type WeaponId } from '../weapons/weaponData';
+import type { FpsControllerState } from '../player/fpsController';
+import type { WeaponHudSnapshot } from '../weapons/weaponController';
+
+const STAGE_ORIGIN = new Vector3(0, -92, 0);
+const DEFAULT_CAM_OFFSET = new Vector3(1.16, 1.06, -3.45);
+const DEFAULT_TARGET_OFFSET = new Vector3(0, 0.90, 0);
+
+/**
+ * Live 3D Corner Operator Avatar HUD (Minecraft Bedrock Paper-Doll style):
+ * Renders the player's actual rigged 3D tactical operator (`TacticalOperatorRig`) holding
+ * their currently equipped Sketchfab weapon or knife inside a depth-isolated FrameGraph
+ * corner viewport locked pixel-perfectly to `#hud-avatar-slot` in the bottom-left HUD.
+ *
+ * Mirrors standing, crouching, prone, sprinting, sliding, Q/E leaning, jumping, ADS,
+ * weapon swaps, melee swings, gunshot recoil kicks, and turn inertia at 60Hz with zero GC.
+ * Returns `[]` when hidden (Lobby / Gunsmith / Scoreboard / Scope Blackout / Death) -> 0 draw calls!
+ */
+export class HudAvatarPaperDoll {
+  public readonly camera: FreeCamera;
+
+  private readonly scene: Scene;
+  private readonly assets: TacticalAssetRegistry;
+  private readonly stageRoot: TransformNode;
+  private readonly posePivot: TransformNode;
+  private readonly weaponHolder: TransformNode;
+  private readonly keyLight: DirectionalLight;
+  private readonly fillLight: HemisphericLight;
+  private readonly rimLight: PointLight;
+
+  private rig: TacticalOperatorRig | null = null;
+  private currentTeam: OperatorTeam = 'attacker';
+  private currentWeaponId: WeaponId | null = null;
+  private weaponInst: InstantiatedEntries | null = null;
+  private weaponMeshes: AbstractMesh[] = [];
+  private activeMeshes: AbstractMesh[] = [];
+  private visible = false;
+  private dirtyMeshList = false;
+
+  // Smooth procedural secondary motion state (zero-GC)
+  private smoothRoll = 0;
+  private smoothPitch = 0;
+  private smoothYawTwist = 0;
+  private smoothDropY = 0;
+  private smoothTargetY = 0.90;
+  private smoothCamY = 1.06;
+  private smoothCamDist = 3.45;
+  private prevPlayerYaw = 0;
+  private hasPrevYaw = false;
+  private prevShotsFired = 0;
+  private recoilPulse = 0;
+  private meleeSwingPhase = 0;
+  private lastViewportSyncMs = 0;
+
+  private readonly scratchMat = Matrix.Identity();
+  private readonly scratchScale = new Vector3();
+  private readonly scratchQuat = Quaternion.Identity();
+  private readonly scratchPos = new Vector3();
+  private readonly scratchLookAt = new Vector3();
+
+  private onMeshesChanged?: () => void;
+
+  constructor(
+    scene: Scene,
+    assets: TacticalAssetRegistry,
+    opts?: { initialTeam?: OperatorTeam; initialWeaponId?: WeaponId; onMeshesChanged?: () => void },
+  ) {
+    this.scene = scene;
+    this.assets = assets;
+    this.currentTeam = opts?.initialTeam ?? 'attacker';
+
+    this.stageRoot = new TransformNode('hud_avatar_stage_root', scene);
+    this.stageRoot.position.copyFrom(STAGE_ORIGIN);
+
+    this.posePivot = new TransformNode('hud_avatar_pose_pivot', scene);
+    this.posePivot.parent = this.stageRoot;
+    this.posePivot.position.set(0, 0, 0);
+
+    this.weaponHolder = new TransformNode('hud_avatar_weapon_holder', scene);
+    this.weaponHolder.rotationQuaternion = Quaternion.Identity();
+
+    // Dedicated portrait camera with crisp 32 deg vertical FOV (zero fish-eye distortion!)
+    this.camera = new FreeCamera(
+      'hud_avatar_camera',
+      STAGE_ORIGIN.add(DEFAULT_CAM_OFFSET),
+      scene,
+    );
+    this.camera.minZ = 0.15;
+    this.camera.maxZ = 20;
+    this.camera.fov = 0.56;
+    this.camera.viewport = new Viewport(0.016, 0.042, 0.072, 0.168);
+    this.camera.setTarget(STAGE_ORIGIN.add(DEFAULT_TARGET_OFFSET));
+
+    // Dedicated scoped portrait studio lights (includedOnlyMeshes -> zero bleed into main world!)
+    this.keyLight = new DirectionalLight('hud_avatar_key', new Vector3(-0.38, -0.45, 0.81).normalize(), scene);
+    this.keyLight.intensity = 2.45;
+    this.keyLight.diffuse = new Color3(1.0, 0.99, 0.96);
+    this.keyLight.specular = new Color3(0.8, 0.84, 0.90);
+
+    this.fillLight = new HemisphericLight('hud_avatar_fill', new Vector3(0.25, 1.0, -0.45), scene);
+    this.fillLight.intensity = 1.35;
+    this.fillLight.diffuse = new Color3(0.84, 0.91, 1.0);
+    this.fillLight.groundColor = new Color3(0.28, 0.34, 0.42);
+
+    this.rimLight = new PointLight('hud_avatar_rim', STAGE_ORIGIN.add(new Vector3(-1.65, 1.55, 1.45)), scene);
+    this.rimLight.intensity = 5.2;
+    this.rimLight.range = 9.0;
+    this.rimLight.diffuse = new Color3(0.38, 0.84, 1.0);
+
+    this.spawnOperatorRig(this.currentTeam);
+    this.setWeapon(opts?.initialWeaponId ?? 'm4_cqb');
+    this.setVisible(false);
+    // Attach mesh-change notifier only after initial setup so caller FrameGraph handles are safe from TDZ
+    this.onMeshesChanged = opts?.onMeshesChanged;
+  }
+
+  private spawnOperatorRig(team: OperatorTeam): void {
+    if (this.rig) {
+      this.rig.dispose();
+      this.rig = null;
+    }
+    this.currentTeam = team;
+    this.rig = new TacticalOperatorRig(this.scene, this.assets, {
+      id: `hud_paperdoll_${team}`,
+      team,
+      parent: this.posePivot,
+      initialState: 'idle',
+      externalWeaponManaged: true,
+    });
+    for (const m of this.rig.meshes) {
+      m.metadata = { ...(m.metadata ?? {}), isAvatarHud: true, isViewmodel: false, isWorldCollider: false };
+      m.isPickable = false;
+      m.checkCollisions = false;
+      m.alwaysSelectAsActiveMesh = true;
+    }
+    this.rimLight.diffuse =
+      team === 'attacker' ? new Color3(0.30, 0.78, 1.0) : new Color3(1.0, 0.56, 0.26);
+    this.rebuildActiveMeshList();
+  }
+
+  public setTeam(team: OperatorTeam): void {
+    if (team === this.currentTeam && this.rig) return;
+    this.spawnOperatorRig(team);
+    this.applyVisibility();
+    this.onMeshesChanged?.();
+  }
+
+  public setWeapon(weaponId: WeaponId): void {
+    if (weaponId === this.currentWeaponId && this.weaponInst) return;
+    this.currentWeaponId = weaponId;
+
+    // Dispose previous held weapon cleanly
+    if (this.weaponInst) {
+      for (const n of this.weaponInst.rootNodes) {
+        if (!n.isDisposed()) n.dispose();
+      }
+      this.weaponInst = null;
+    }
+    this.weaponMeshes = [];
+
+    const rel = `weapons/${weaponId}.glb`;
+    const fallbackRel = 'weapons/m4_cqb.glb';
+    const targetRel = this.assets.hasContainer(rel) ? rel : fallbackRel;
+    const inst = this.assets.instantiate(targetRel, `hud_avatar_wep_${weaponId}`, false);
+    if (inst && inst.rootNodes.length > 0) {
+      this.weaponInst = inst;
+      const wRoot = inst.rootNodes[0] as TransformNode;
+      wRoot.parent = this.weaponHolder;
+      const spec = WEAPONS[weaponId];
+      const isMelee = spec?.weaponClass === 'melee';
+      const isPistol = spec?.weaponClass === 'sidearm' || spec?.weaponClass === 'machine_pistol';
+      const sc = isMelee ? 1.38 : isPistol ? 1.15 : 1.16;
+      wRoot.scaling.set(sc, sc, sc);
+      wRoot.position.set(0, 0, 0);
+      wRoot.rotationQuaternion = null;
+      wRoot.rotation.set(0, 0, 0);
+
+      for (const wm of wRoot.getChildMeshes(false)) {
+        if (wm.getTotalVertices() <= 0) continue;
+        const low = wm.name.toLowerCase();
+        if (!isMelee && (low.includes('trigger') || low.includes('bolt') || low.includes('charging'))) {
+          wm.setEnabled(false);
+          continue;
+        }
+        wm.isPickable = false;
+        wm.checkCollisions = false;
+        wm.alwaysSelectAsActiveMesh = true;
+        wm.metadata = { isAvatarHud: true, isViewmodel: false, isWorldCollider: false };
+        if (wm instanceof Mesh) {
+          wm.receiveShadows = false;
+        }
+        if (wm.material instanceof PBRMaterial) {
+          wm.material.usePhysicalLightFalloff = false;
+        }
+        this.weaponMeshes.push(wm);
+      }
+    }
+
+    this.rebuildActiveMeshList();
+    this.applyVisibility();
+    this.onMeshesChanged?.();
+  }
+
+  private rebuildActiveMeshList(): void {
+    const all: AbstractMesh[] = [];
+    if (this.rig) {
+      for (const m of this.rig.meshes) {
+        if (!m.isDisposed()) all.push(m);
+      }
+    }
+    for (const wm of this.weaponMeshes) {
+      if (!wm.isDisposed()) all.push(wm);
+    }
+    this.activeMeshes = all;
+    this.keyLight.includedOnlyMeshes = all;
+    this.fillLight.includedOnlyMeshes = all;
+    this.rimLight.includedOnlyMeshes = all;
+    this.dirtyMeshList = true;
+  }
+
+  private applyVisibility(): void {
+    this.stageRoot.setEnabled(this.visible);
+    this.weaponHolder.setEnabled(this.visible);
+    this.rig?.setVisible(this.visible);
+    for (let i = 0; i < this.weaponMeshes.length; i++) {
+      const wm = this.weaponMeshes[i];
+      if (!wm.isDisposed()) wm.setEnabled(this.visible);
+    }
+  }
+
+  public setVisible(show: boolean): void {
+    if (this.visible === show && !this.dirtyMeshList) return;
+    this.visible = show;
+    this.dirtyMeshList = false;
+    this.applyVisibility();
+    this.onMeshesChanged?.();
+  }
+
+  public isVisible(): boolean {
+    return this.visible;
+  }
+
+  public getMeshes(): AbstractMesh[] {
+    return this.visible ? this.activeMeshes : [];
+  }
+
+  /** Locks the 3D corner viewport pixel-perfectly onto the `#hud-avatar-slot` DOM box across all aspect ratios! */
+  public syncViewportToElement(slotEl: HTMLElement | null, canvas: HTMLCanvasElement): void {
+    if (!slotEl) return;
+    const now = performance.now();
+    if (now - this.lastViewportSyncMs < 180) return;
+    this.lastViewportSyncMs = now;
+
+    const cRect = canvas.getBoundingClientRect();
+    const sRect = slotEl.getBoundingClientRect();
+    if (cRect.width <= 10 || cRect.height <= 10 || sRect.width <= 4 || sRect.height <= 4) return;
+
+    const x = Math.max(0, Math.min(0.95, (sRect.left - cRect.left) / cRect.width));
+    const y = Math.max(0, Math.min(0.95, (cRect.bottom - sRect.bottom) / cRect.height));
+    const w = Math.max(0.03, Math.min(0.35, sRect.width / cRect.width));
+    const h = Math.max(0.05, Math.min(0.45, sRect.height / cRect.height));
+    this.camera.viewport.x = x;
+    this.camera.viewport.y = y;
+    this.camera.viewport.width = w;
+    this.camera.viewport.height = h;
+  }
+
+  /** Updates live 3D operator pose, animation state, held weapon transform, and camera framing at 60Hz (zero GC). */
+  public update(
+    dt: number,
+    fps: FpsControllerState,
+    weapon: WeaponHudSnapshot,
+    slotEl: HTMLElement | null,
+    canvas: HTMLCanvasElement,
+    shouldShow: boolean,
+  ): void {
+    this.setVisible(shouldShow);
+    if (!this.visible || !this.rig) return;
+
+    this.syncViewportToElement(slotEl, canvas);
+
+    if (weapon.weaponId !== this.currentWeaponId) {
+      this.setWeapon(weapon.weaponId);
+    }
+
+    // Detect shot recoil pulse & melee strike swing
+    if (weapon.shotsFiredTotal > this.prevShotsFired) {
+      this.recoilPulse = Math.min(1, this.recoilPulse + 0.65);
+    }
+    this.prevShotsFired = weapon.shotsFiredTotal;
+    this.recoilPulse *= Math.exp(-14 * dt);
+
+    if (weapon.isMeleeing) {
+      this.meleeSwingPhase = Math.min(1, this.meleeSwingPhase + dt * 5.2);
+    } else {
+      this.meleeSwingPhase *= Math.exp(-12 * dt);
+    }
+
+    // Choose retargeted skeletal clip mirroring player state
+    let targetState: OperatorAnimState = 'idle';
+    if (fps.isSliding || fps.stance === 'crouched' || fps.stance === 'prone') {
+      targetState = 'crouch';
+    } else if (fps.leanDir < 0) {
+      targetState = 'lean_left';
+    } else if (fps.leanDir > 0) {
+      targetState = 'lean_right';
+    } else if (fps.isSprinting) {
+      targetState = 'sprint';
+    } else if (weapon.adsAlpha > 0.35) {
+      targetState = 'ads';
+    } else if (fps.isMoving) {
+      targetState = 'walk';
+    }
+    this.rig.playState(targetState);
+
+    // Subtle Minecraft-Bedrock turn inertia: avatar briefly turns into camera yaw sweeps then settles back to 3/4 view!
+    if (this.hasPrevYaw) {
+      let dyaw = fps.yawRad - this.prevPlayerYaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      this.smoothYawTwist = Math.max(-0.42, Math.min(0.42, this.smoothYawTwist + dyaw * 0.45));
+    }
+    this.prevPlayerYaw = fps.yawRad;
+    this.hasPrevYaw = true;
+    this.smoothYawTwist *= Math.exp(-7.5 * dt);
+
+    // Secondary stance kinematics (tactical slide, horizontal prone, jump air lift, lean shoulder cant)
+    const isProne = fps.stance === 'prone';
+    const isCrouch = fps.stance === 'crouched';
+    const targetPitch = isProne
+      ? -1.24
+      : fps.isSliding
+        ? 0.44
+        : fps.isSprinting
+          ? -0.10
+          : this.recoilPulse * 0.08;
+    const targetRoll =
+      fps.leanAlpha * -0.16 +
+      (fps.isSliding ? 0.14 : 0) +
+      Math.sin(this.meleeSwingPhase * Math.PI) * 0.22;
+    const targetDropY = isProne
+      ? 0.34
+      : fps.isSliding
+        ? -0.14
+        : !fps.grounded
+          ? 0.18
+          : 0.0;
+
+    const k = 1 - Math.exp(-14 * dt);
+    this.smoothPitch += (targetPitch - this.smoothPitch) * k;
+    this.smoothRoll += (targetRoll - this.smoothRoll) * k;
+    this.smoothDropY += (targetDropY - this.smoothDropY) * k;
+
+    this.posePivot.position.set(0, this.smoothDropY, isProne ? 0.45 : 0);
+    this.posePivot.rotation.set(
+      this.smoothPitch,
+      this.smoothYawTwist + Math.sin(this.meleeSwingPhase * Math.PI) * -0.35,
+      this.smoothRoll,
+    );
+
+    // Keep avatar cleanly framed head-to-boots filling the bottom-left corner slot crisply!
+    const desiredTargetY = isProne ? 0.36 : isCrouch || fps.isSliding ? 0.64 : 0.90;
+    const desiredCamY = isProne ? 1.04 : isCrouch || fps.isSliding ? 0.84 : 1.02;
+    const desiredDist = isProne ? 3.25 : isCrouch || fps.isSliding ? 2.52 : 2.74;
+    this.smoothTargetY += (desiredTargetY - this.smoothTargetY) * k;
+    this.smoothCamY += (desiredCamY - this.smoothCamY) * k;
+    this.smoothCamDist += (desiredDist - this.smoothCamDist) * k;
+
+    this.camera.position.set(
+      STAGE_ORIGIN.x + this.smoothCamDist * 0.34,
+      STAGE_ORIGIN.y + this.smoothCamY,
+      STAGE_ORIGIN.z - this.smoothCamDist * 0.94,
+    );
+    this.scratchLookAt.set(STAGE_ORIGIN.x, STAGE_ORIGIN.y + this.smoothTargetY, STAGE_ORIGIN.z);
+    this.camera.setTarget(this.scratchLookAt);
+
+    // Sync held weapon or tactical knife seamlessly to the operator's live animated hands!
+    if (this.weaponInst && this.rig.computeWeaponWorldMatrixToRef(this.scratchMat)) {
+      this.scratchMat.decompose(this.scratchScale, this.scratchQuat, this.scratchPos);
+      this.weaponHolder.position.copyFrom(this.scratchPos);
+      if (this.weaponHolder.rotationQuaternion) {
+        this.weaponHolder.rotationQuaternion.copyFrom(this.scratchQuat);
+      }
+      // Subtle kickback impulse on firing
+      if (this.recoilPulse > 0.01) {
+        this.weaponHolder.position.z += this.recoilPulse * 0.04;
+        this.weaponHolder.position.y += this.recoilPulse * 0.015;
+      }
+    }
+  }
+
+  public getTelemetry() {
+    return {
+      visible: this.visible,
+      team: this.currentTeam,
+      weaponId: this.currentWeaponId,
+      meshCount: this.activeMeshes.length,
+      viewport: {
+        x: Number(this.camera.viewport.x.toFixed(3)),
+        y: Number(this.camera.viewport.y.toFixed(3)),
+        width: Number(this.camera.viewport.width.toFixed(3)),
+        height: Number(this.camera.viewport.height.toFixed(3)),
+      },
+    };
+  }
+
+  public dispose(): void {
+    this.rig?.dispose();
+    this.rig = null;
+    if (this.weaponInst) {
+      for (const n of this.weaponInst.rootNodes) {
+        if (!n.isDisposed()) n.dispose();
+      }
+      this.weaponInst = null;
+    }
+    this.weaponHolder.dispose();
+    this.posePivot.dispose();
+    this.stageRoot.dispose();
+    this.keyLight.dispose();
+    this.fillLight.dispose();
+    this.rimLight.dispose();
+    this.camera.dispose();
+  }
+}

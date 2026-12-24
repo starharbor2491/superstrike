@@ -43,7 +43,7 @@ interface StudSegment {
 }
 
 const STUD_COUNT = 6;
-const STUD_SEGMENTS = 3;
+const STUD_SEGMENTS = 6;
 const COLLIDER_COLS = 8;
 const COLLIDER_ROWS = 10;
 const SCRATCH_BOX_CENTER = new Vector3();

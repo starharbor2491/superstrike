@@ -438,8 +438,8 @@ body {
 
 .hud-hp-row {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-end;
+  gap: 10px;
 }
 
 .hud-stance-wrap {
@@ -448,7 +448,14 @@ body {
   align-items: center;
   gap: 2px;
   color: rgba(244, 247, 251, 0.9);
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.9));
+  pointer-events: none;
+}
+
+.hud-avatar-slot {
+  width: 88px;
+  height: 122px;
+  pointer-events: none;
+  background: radial-gradient(ellipse 72% 24% at 50% 94%, rgba(6, 10, 16, 0.52) 0%, transparent 100%);
 }
 
 .hud-stance-tag {
@@ -456,9 +463,10 @@ body {
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.12em;
-  color: rgba(244, 247, 251, 0.72);
+  color: rgba(244, 247, 251, 0.82);
   text-shadow: var(--shadow-hud);
   transition: color 0.12s ease;
+  white-space: nowrap;
 }
 
 .hud-stance-tag.sprinting {
@@ -801,17 +809,17 @@ body {
   height: 100%;
 }
 
-/* Focused Magnified Optic Peripheral Edge Vignette (spec-valid radial-gradient, driven 1:1 by per-frame adsAlpha!) */
+/* Crisp optical peripheral focus — zero muddy translucent edge ring around 3D scope housing! */
 .hud-scope-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(circle at 50% 50%, transparent 21%, rgba(4, 7, 12, 0.56) 33%, rgba(2, 4, 8, 0.90) 62%, rgba(1, 2, 5, 0.96) 100%);
+  background: radial-gradient(circle at 50% 50%, transparent 48%, rgba(2, 4, 8, 0.28) 78%, rgba(1, 2, 5, 0.52) 100%);
 }
 
 .hud-scope-vignette.sniper-blackout {
-  background: radial-gradient(circle at 50% 50%, transparent 22%, rgba(2, 4, 8, 0.78) 28%, rgba(1, 2, 4, 0.97) 38%, rgba(0, 1, 2, 0.99) 100%);
+  background: radial-gradient(circle at 50% 50%, transparent 32%, rgba(2, 4, 8, 0.45) 56%, rgba(1, 2, 4, 0.78) 100%);
 }
 
 /* Variable-Zoom Scope Magnification Telemetry (MWIII / BF2042 Optic Ring Readout — cleanly outside right scope edge!) */
