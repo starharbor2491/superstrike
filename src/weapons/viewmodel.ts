@@ -225,8 +225,23 @@ export class FirstPersonViewmodel {
     }
 
     const spec = WEAPONS[loadout.weaponId];
-    const optic = OPTICS[loadout.optic];
-    const barrel = BARRELS[loadout.barrel];
+    const safeOpticId = spec.allowedOptics.includes(loadout.optic)
+      ? loadout.optic
+      : spec.defaultAttachments.optic;
+    const safeBarrelId = spec.allowedBarrels.includes(loadout.barrel)
+      ? loadout.barrel
+      : spec.defaultAttachments.barrel;
+    const safeGripId = spec.allowedGrips.includes(loadout.grip)
+      ? loadout.grip
+      : spec.defaultAttachments.grip;
+    const optic = OPTICS[safeOpticId];
+    const barrel = BARRELS[safeBarrelId];
+    this.currentLoadout = {
+      ...loadout,
+      optic: safeOpticId,
+      barrel: safeBarrelId,
+      grip: safeGripId,
+    };
 
     // Class-tuned COD/R6S hipfire framing: weapon angled naturally toward bottom-right with BOTH gloved hands & diagonal forearms visible!
     if (spec.weaponClass === 'sidearm') {
@@ -362,35 +377,36 @@ export class FirstPersonViewmodel {
           }
         }
         if (m.getTotalVertices() > 0) {
-          // Standard AAA practice (COD/R6S): flip down the M4 fixed front iron sight post when mounting an optic
-          if (
-            loadout.weaponId === 'm4_cqb' &&
-            optic.id !== 'iron' &&
-            m instanceof Mesh &&
-            m.name.toLowerCase().includes('receiver')
-          ) {
-            m.makeGeometryUnique();
-            const posData = m.getVerticesData('position', true, true);
-            if (posData && posData.length >= 9) {
-              const sx = Math.abs(m.scaling.x) > 1e-4 ? m.scaling.x : 1;
-              const sy = Math.abs(m.scaling.y) > 1e-4 ? m.scaling.y : 1;
-              const sz = Math.abs(m.scaling.z) > 1e-4 ? m.scaling.z : 1;
-              const px = m.position.x;
-              const py = m.position.y;
-              const pz = m.position.z;
+          // Standard AAA practice (COD/R6S): flip down M4 fixed front A-frame iron sight post in exact weaponPivot space!
+          // NOTE: m4_cqb.glb uses KHR_mesh_quantization (Int16 normalized), so we MUST call setVerticesData with Float32Array!
+          if (loadout.weaponId === 'm4_cqb' && optic.id !== 'iron' && m instanceof Mesh) {
+            this.weaponPivot.computeWorldMatrix(true);
+            m.computeWorldMatrix(true);
+            const pivotInv = this.weaponPivot.getWorldMatrix().clone().invert();
+            const toPivot = m.getWorldMatrix().multiply(pivotInv);
+            const toLocal = toPivot.clone().invert();
+            const rawPos = m.getVerticesData('position', true, true);
+            if (rawPos && rawPos.length >= 9) {
+              const floatPos = new Float32Array(rawPos);
+              const tmpLocal = new Vector3();
+              const tmpPivot = new Vector3();
               let modified = false;
-              for (let vi = 0; vi < posData.length; vi += 3) {
-                const wy = posData[vi + 1] * sy + py;
-                const wz = posData[vi + 2] * sz + pz;
-                const wx = posData[vi] * sx + px;
-                // Target only the narrow vertical front A-frame sight post ahead of the optic rail
-                if (wz < -0.14 && wy > 0.030 && Math.abs(wx) < 0.022) {
-                  posData[vi + 1] = (0.029 - py) / sy;
+              for (let vi = 0; vi < floatPos.length; vi += 3) {
+                tmpLocal.set(floatPos[vi], floatPos[vi + 1], floatPos[vi + 2]);
+                Vector3.TransformCoordinatesToRef(tmpLocal, toPivot, tmpPivot);
+                // Fold any forward sight/rail geometry ahead of optic (`z < -0.14`) down cleanly below ACOG objective rim
+                if (tmpPivot.z < -0.14 && tmpPivot.y > 0.022 && Math.abs(tmpPivot.x) < 0.032) {
+                  tmpPivot.y = 0.020;
+                  Vector3.TransformCoordinatesToRef(tmpPivot, toLocal, tmpLocal);
+                  floatPos[vi] = tmpLocal.x;
+                  floatPos[vi + 1] = tmpLocal.y;
+                  floatPos[vi + 2] = tmpLocal.z;
                   modified = true;
                 }
               }
               if (modified) {
-                m.updateVerticesData('position', posData);
+                m.makeGeometryUnique();
+                m.setVerticesData('position', floatPos, false);
                 m.refreshBoundingInfo(true);
               }
             }
@@ -439,6 +455,20 @@ export class FirstPersonViewmodel {
       const lgNode = findOptionalSocket('left_hand_grip');
       if (rgNode) rightGripSocketPos = rgNode.position.clone();
       if (lgNode) leftGripSocketPos = lgNode.position.clone();
+
+      // Reinforce M4 forward barrel profile concentrically while staying cleanly below ACOG objective sightline
+      if (loadout.weaponId === 'm4_cqb') {
+        const bY = this.muzzleSocket ? Math.min(this.muzzleSocket.position.y, 0.019) : 0.019;
+        const barrelShroud = MeshBuilder.CreateCylinder(
+          'vm_m4_heavy_barrel',
+          { diameter: 0.0135, height: 0.19, tessellation: 14 },
+          this.scene,
+        );
+        barrelShroud.rotation.x = Math.PI * 0.5;
+        barrelShroud.position.set(0, bY, -0.39);
+        barrelShroud.material = opticBodyMat;
+        addPart(barrelShroud, glbRoot);
+      }
     } else {
       this.usingEditedGlb = false;
       this.buildProceduralFallbackBody(loadout, steelMat, addPart);
@@ -462,21 +492,110 @@ export class FirstPersonViewmodel {
           : 0.0;
     this.adsPos.set(-opticXOffset, -opticOpticalY, -0.27 + optic.eyeReliefOffsetZ + extraReliefZ);
 
-    // Mount swappable barrel attachment onto muzzle_socket
-    if (loadout.barrel !== 'standard') {
-      const attMesh = MeshBuilder.CreateCylinder(
-        `vm_barrel_${loadout.barrel}`,
-        {
-          diameter: barrel.suppressor ? 0.032 : 0.022,
-          height: Math.max(0.045, barrel.lengthOffset + 0.02),
-          tessellation: 14,
-        },
+    // Mount sculpted swappable 1P muzzle devices (merged into <= 2 draw calls, matching Gunsmith hardware!)
+    if (safeBarrelId !== 'standard') {
+      const mParts: Mesh[] = [];
+      const collar = MeshBuilder.CreateCylinder(
+        'vm_muzzle_collar',
+        { height: 0.012, diameter: 0.0175, tessellation: 14 },
         this.scene,
       );
-      attMesh.rotation.x = Math.PI * 0.5;
-      attMesh.position.set(0, 0, -Math.max(0.02, barrel.lengthOffset * 0.45));
-      attMesh.material = barrel.suppressor ? opticBodyMat : steelMat;
-      addPart(attMesh, this.muzzleSocket);
+      collar.rotation.x = Math.PI * 0.5;
+      collar.position.set(0, 0, -0.006);
+      mParts.push(collar);
+
+      if (barrel.suppressor) {
+        const can = MeshBuilder.CreateCylinder(
+          'vm_sup_can',
+          { height: Math.max(0.115, barrel.lengthOffset), diameter: 0.028, tessellation: 20 },
+          this.scene,
+        );
+        can.rotation.x = Math.PI * 0.5;
+        can.position.set(0, 0, -Math.max(0.064, barrel.lengthOffset * 0.55));
+        mParts.push(can);
+
+        const qdBand = MeshBuilder.CreateCylinder(
+          'vm_sup_qd',
+          { height: 0.018, diameter: 0.0305, tessellation: 20 },
+          this.scene,
+        );
+        qdBand.rotation.x = Math.PI * 0.5;
+        qdBand.position.set(0, 0, -0.018);
+        mParts.push(qdBand);
+
+        const bore = MeshBuilder.CreateCylinder(
+          'vm_sup_bore',
+          { height: 0.004, diameter: 0.011, tessellation: 12 },
+          this.scene,
+        );
+        bore.rotation.x = Math.PI * 0.5;
+        bore.position.set(0, 0, -Math.max(0.122, barrel.lengthOffset + 0.008));
+        bore.material = opticAntiGlareMat;
+        addPart(bore, this.muzzleSocket);
+      } else if (safeBarrelId === 'flash_hider') {
+        const base = MeshBuilder.CreateCylinder(
+          'vm_fh_base',
+          { height: 0.014, diameter: 0.0165, tessellation: 14 },
+          this.scene,
+        );
+        base.rotation.x = Math.PI * 0.5;
+        base.position.set(0, 0, -0.016);
+        mParts.push(base);
+        for (let k = 0; k < 4; k++) {
+          const ang = (k * Math.PI) / 2 + Math.PI * 0.25;
+          const prong = MeshBuilder.CreateBox(
+            `vm_fh_prong_${k}`,
+            { width: 0.0030, height: 0.0030, depth: 0.032 },
+            this.scene,
+          );
+          prong.position.set(Math.cos(ang) * 0.0060, Math.sin(ang) * 0.0060, -0.036);
+          mParts.push(prong);
+        }
+      } else if (safeBarrelId === 'compensator') {
+        const comp = MeshBuilder.CreateBox(
+          'vm_comp_body',
+          { width: 0.018, height: 0.016, depth: 0.042 },
+          this.scene,
+        );
+        comp.position.set(0, 0, -0.030);
+        mParts.push(comp);
+        for (const pz of [-0.022, -0.036]) {
+          const port = MeshBuilder.CreateBox(
+            `vm_comp_port_${pz}`,
+            { width: 0.0190, height: 0.0070, depth: 0.0072 },
+            this.scene,
+          );
+          port.position.set(0, 0, pz);
+          port.material = opticAntiGlareMat;
+          addPart(port, this.muzzleSocket);
+        }
+      } else {
+        const spine = MeshBuilder.CreateCylinder(
+          'vm_brake_spine',
+          { height: 0.044, diameter: 0.014, tessellation: 14 },
+          this.scene,
+        );
+        spine.rotation.x = Math.PI * 0.5;
+        spine.position.set(0, 0, -0.030);
+        mParts.push(spine);
+        for (const bz of [-0.020, -0.034, -0.048]) {
+          const baf = MeshBuilder.CreateBox(
+            `vm_brake_baf_${bz}`,
+            { width: 0.023, height: 0.0155, depth: 0.0044 },
+            this.scene,
+          );
+          baf.position.set(0, 0, bz);
+          mParts.push(baf);
+        }
+      }
+
+      for (const mp of mParts) mp.bakeCurrentTransformIntoVertices();
+      const mergedMuzzle = Mesh.MergeMeshes(mParts, true, true, undefined, false, false);
+      if (mergedMuzzle) {
+        mergedMuzzle.name = `vm_barrel_${safeBarrelId}`;
+        mergedMuzzle.material = barrel.suppressor ? opticBodyMat : steelMat;
+        addPart(mergedMuzzle, this.muzzleSocket);
+      }
     }
 
     // Volumetric multi-fin star muzzle flash (merged into 1 draw call, additive blending)
@@ -516,7 +635,7 @@ export class FirstPersonViewmodel {
       leftGripSocketPos?.clone() ?? new Vector3(-0.002, underPos.y - 0.004, underPos.z);
 
     const isPumpShotgun = loadout.weaponId === 'm870_breach' || loadout.weaponId === 'super_shorty';
-    if (loadout.grip === 'vertical_grip') {
+    if (safeGripId === 'vertical_grip') {
       if ((loadout.weaponId === 'mp7_sd' || loadout.weaponId === 'vector_45' || isPumpShotgun) && leftGripSocketPos) {
         // MP7A2 and Vector .45 have integrated foregrips and pump shotguns use sculpted pump forends —
         // wrap support hand directly on the native weapon grip with zero extra hanging cylinder.
@@ -549,7 +668,7 @@ export class FirstPersonViewmodel {
         // High tactical grip snug against the handguard so glove wraps the shaft cleanly with zero protruding stump
         leftHandGripPos = new Vector3(0.0, underPos.y - 0.020, underPos.z + 0.004);
       }
-    } else if (loadout.grip === 'angled_grip' && !isPumpShotgun) {
+    } else if (safeGripId === 'angled_grip' && !isPumpShotgun) {
       const agrip = MeshBuilder.CreateBox(
         'vm_angled_grip',
         { width: 0.022, height: 0.016, depth: 0.078 },
@@ -582,14 +701,14 @@ export class FirstPersonViewmodel {
         if (m.material instanceof PBRMaterial) {
           m.material.usePhysicalLightFalloff = false;
           const isSleeve = m.material.name.includes('CombatSleeve');
-          m.material.environmentIntensity = isSleeve ? 0.34 : 0.68;
-          m.material.directIntensity = isSleeve ? 0.86 : 0.96;
+          m.material.environmentIntensity = isSleeve ? 0.62 : 0.78;
+          m.material.directIntensity = isSleeve ? 1.18 : 1.06;
           if (isSleeve) {
-            m.material.roughness = 0.94;
+            m.material.roughness = 0.86;
             m.material.metallic = 0.0;
-            m.material.specularIntensity = 0.14;
-            // Preserve Blender's newly authored MultiCam ripstop BaseColor + Normal map!
-            if (!m.material.albedoTexture && this.sleeveTex) {
+            m.material.specularIntensity = 0.18;
+            m.material.albedoColor = new Color3(0.95, 0.96, 0.92);
+            if (this.sleeveTex) {
               m.material.albedoTexture = this.sleeveTex;
             }
           }
@@ -604,7 +723,7 @@ export class FirstPersonViewmodel {
       const gloveNodes = [glovesRoot, ...glovesRoot.getChildTransformNodes(false)];
       const rightPivot = gloveNodes.find((n) => n.name.includes('right_arm_pivot'));
       const leftPivot = gloveNodes.find((n) => n.name.includes('left_arm_pivot'));
-      const armScale = spec.weaponClass === 'sidearm' ? 0.86 : 0.94;
+      const armScale = spec.weaponClass === 'sidearm' ? 0.86 : 0.93;
 
       if (rightPivot) {
         rightPivot.rotationQuaternion = null;
@@ -621,16 +740,16 @@ export class FirstPersonViewmodel {
           rightPivot.rotation.set(0.22, 0.36, -0.18);
           rightPivot.scaling.set(0.88, 0.88, 0.88);
         } else {
-          // Seat firing hand slightly higher/forward on pistol grip so gloved knuckles, fingers & wrist cuff show clearly!
-          rightFinalPos.y += spec.weaponClass === 'sidearm' ? 0.004 : 0.015;
-          rightFinalPos.z -= spec.weaponClass === 'sidearm' ? 0.0 : 0.015;
+          // Seat firing hand tightly flush on pistol grip & trigger guard with continuous natural wrist-to-edge line
+          rightFinalPos.y += spec.weaponClass === 'sidearm' ? 0.004 : 0.011;
+          rightFinalPos.z -= spec.weaponClass === 'sidearm' ? 0.0 : 0.013;
           rightPivot.position.copyFrom(rightFinalPos);
           rightPivot.rotation.set(
-            spec.weaponClass === 'sidearm' ? -0.02 : -0.02,
-            spec.weaponClass === 'sidearm' ? -0.04 : 0.04,
-            0.02,
+            spec.weaponClass === 'sidearm' ? -0.02 : 0.01,
+            spec.weaponClass === 'sidearm' ? -0.04 : 0.06,
+            spec.weaponClass === 'sidearm' ? 0.02 : -0.02,
           );
-          rightPivot.scaling.set(armScale, armScale, armScale);
+          rightPivot.scaling.set(armScale, armScale * 0.94, armScale);
         }
       }
       if (leftPivot) {
@@ -642,13 +761,13 @@ export class FirstPersonViewmodel {
           leftFinalPos.z += 0.014;
         }
         leftPivot.position.copyFrom(leftFinalPos);
-        // Keep natural Blender diagonal elbow angle (NEVER pitch vertically down into a pole!)
+        // Tuck support forearm anatomically inward & slightly flatter along Y (zero straight cone silhouette!)
         leftPivot.rotation.set(
-          spec.weaponClass === 'sidearm' ? 0.02 : 0.04,
-          spec.weaponClass === 'sidearm' ? -0.02 : 0.04,
-          spec.weaponClass === 'sidearm' ? 0.02 : 0.05,
+          spec.weaponClass === 'sidearm' ? 0.02 : 0.06,
+          spec.weaponClass === 'sidearm' ? -0.02 : 0.09,
+          spec.weaponClass === 'sidearm' ? 0.02 : 0.08,
         );
-        leftPivot.scaling.set(armScale, armScale, armScale);
+        leftPivot.scaling.set(armScale * 0.96, armScale * 0.86, armScale);
       }
     } else {
       this.hasEditedGloves = false;
@@ -951,38 +1070,39 @@ export class FirstPersonViewmodel {
     const isMicroTubeDot = optic.id === 'red_dot';
 
     if (isMagnifiedTube || isMicroTubeDot) {
-      const rRearIn =
-        optic.id === 'acog_2_5x' ? 0.0188 : optic.id === 'scope_1_5x' ? 0.0185 : 0.0132;
-      const rRearOut = rRearIn + (isMicroTubeDot ? 0.0024 : 0.0019);
-      const rFrontIn =
-        optic.id === 'acog_2_5x' ? 0.0218 : optic.id === 'scope_1_5x' ? 0.0218 : 0.0144;
-      const rFrontOut = rFrontIn + (isMicroTubeDot ? 0.0024 : 0.0021);
-      const yRear = isMicroTubeDot ? 0.018 : 0.024;
-      const yFront = optic.id === 'acog_2_5x' ? -0.042 : optic.id === 'scope_1_5x' ? -0.034 : -0.020;
+      const isAcog = optic.id === 'acog_2_5x';
+      const rRearIn = isAcog ? 0.0172 : optic.id === 'scope_1_5x' ? 0.0170 : 0.0132;
+      const rRearOut = rRearIn + (isMicroTubeDot ? 0.0022 : 0.0018);
+      const rMidOut = isMicroTubeDot ? rRearOut - 0.0004 : rRearIn + 0.0014;
+      const rFrontIn = isAcog ? 0.0206 : optic.id === 'scope_1_5x' ? 0.0196 : 0.0144;
+      const rFrontOut = rFrontIn + (isMicroTubeDot ? 0.0022 : 0.0020);
+      // Sleek 11cm tapered ACOG / 9.4cm 1.5x scope silhouette (zero squat coffee-can cylinder!)
+      const yRear = isAcog ? 0.036 : optic.id === 'scope_1_5x' ? 0.032 : 0.018;
+      const yFront = isAcog ? -0.072 : optic.id === 'scope_1_5x' ? -0.060 : -0.022;
 
-      const clampH = mountQdRailClamp(isMicroTubeDot ? 0.032 : 0.052, 0.021);
+      const clampH = mountQdRailClamp(isMicroTubeDot ? 0.032 : 0.056, 0.021);
       const tubeBottomY = centerY - rRearOut;
       const postH = Math.max(0.004, tubeBottomY - clampH + 0.003);
 
-      if (optic.id === 'acog_2_5x') {
+      if (isAcog) {
         const riserBody = MeshBuilder.CreateBox(
           'vm_acog_ta51_riser',
-          { width: 0.019, height: Math.max(0.003, postH - 0.001), depth: 0.046 },
+          { width: 0.018, height: Math.max(0.003, postH - 0.001), depth: 0.050 },
           this.scene,
         );
-        riserBody.position.set(0, clampH + Math.max(0.003, postH - 0.001) * 0.5, -0.004);
+        riserBody.position.set(0, clampH + Math.max(0.003, postH - 0.001) * 0.5, -0.006);
         bodyParts.push(riserBody);
 
         // Seat TA51 saddle strictly BELOW outer tube bottom so zero geometry ever protrudes into the sight picture!
         const cradle = MeshBuilder.CreateBox(
           'vm_acog_cradle',
-          { width: 0.022, height: 0.0052, depth: 0.046 },
+          { width: 0.021, height: 0.0048, depth: 0.050 },
           this.scene,
         );
-        cradle.position.set(0, tubeBottomY - 0.0032, -0.004);
+        cradle.position.set(0, tubeBottomY - 0.0032, -0.006);
         steelParts.push(cradle);
       } else {
-        const ringZs = isMicroTubeDot ? [-0.008, 0.006] : [-0.020, 0.010];
+        const ringZs = isMicroTubeDot ? [-0.008, 0.006] : [-0.024, 0.010];
         for (const rz of ringZs) {
           const post = MeshBuilder.CreateBox(
             'vm_scope_ring_post',
@@ -992,10 +1112,10 @@ export class FirstPersonViewmodel {
           post.position.set(0, clampH + postH * 0.5 - 0.001, rz);
           steelParts.push(post);
 
-          const collarR = (rRearOut + rFrontOut) * 0.5 + 0.0012;
+          const collarR = rMidOut + 0.0014;
           const collar = MeshBuilder.CreateTorus(
             'vm_scope_ring_collar',
-            { diameter: collarR * 2, thickness: 0.0032, tessellation: 24 },
+            { diameter: collarR * 2, thickness: 0.0030, tessellation: 24 },
             this.scene,
           );
           collar.rotation.x = Math.PI * 0.5;
@@ -1004,17 +1124,31 @@ export class FirstPersonViewmodel {
         }
       }
 
-      const profile = [
-        new Vector3(rRearIn, yRear, 0),
-        new Vector3(rRearOut + 0.0012, yRear, 0),
-        new Vector3(rRearOut + 0.0012, yRear - 0.006, 0),
-        new Vector3(rRearOut, yRear - 0.007, 0),
-        new Vector3(rFrontOut, yFront + 0.006, 0),
-        new Vector3(rFrontOut + 0.0010, yFront + 0.005, 0),
-        new Vector3(rFrontOut + 0.0010, yFront, 0),
-        new Vector3(rFrontIn, yFront, 0),
-        new Vector3(rRearIn, yRear, 0),
-      ];
+      // Stepped eyepiece bell -> sleek waisted tube -> flared objective bell (wide-open circular inner bore!)
+      const profile = isMicroTubeDot
+        ? [
+            new Vector3(rRearIn, yRear, 0),
+            new Vector3(rRearOut + 0.0010, yRear, 0),
+            new Vector3(rRearOut + 0.0010, yRear - 0.005, 0),
+            new Vector3(rRearOut, yRear - 0.006, 0),
+            new Vector3(rFrontOut, yFront + 0.005, 0),
+            new Vector3(rFrontOut + 0.0010, yFront + 0.004, 0),
+            new Vector3(rFrontOut + 0.0010, yFront, 0),
+            new Vector3(rFrontIn, yFront, 0),
+            new Vector3(rRearIn, yRear, 0),
+          ]
+        : [
+            new Vector3(rRearIn, yRear, 0),
+            new Vector3(rRearOut + 0.0012, yRear, 0),
+            new Vector3(rRearOut + 0.0012, yRear - 0.012, 0),
+            new Vector3(rMidOut, yRear - 0.018, 0),
+            new Vector3(rMidOut, yFront + 0.024, 0),
+            new Vector3(rFrontOut, yFront + 0.010, 0),
+            new Vector3(rFrontOut + 0.0010, yFront + 0.008, 0),
+            new Vector3(rFrontOut + 0.0010, yFront, 0),
+            new Vector3(rFrontIn, yFront, 0),
+            new Vector3(rRearIn, yRear, 0),
+          ];
       const scopeTube = MeshBuilder.CreateLathe(
         'vm_scope_tube',
         {
@@ -1025,51 +1159,50 @@ export class FirstPersonViewmodel {
         this.scene,
       );
       scopeTube.rotation.x = Math.PI * 0.5;
-      scopeTube.position.set(0, centerY, 0);
+      scopeTube.position.set(0, centerY, -0.004);
       bodyParts.push(scopeTube);
 
-      const avgOut = (rRearOut + rFrontOut) * 0.5;
       const topTurret = MeshBuilder.CreateCylinder(
         'vm_scope_elev_turret',
-        { diameter: isMicroTubeDot ? 0.0072 : 0.0095, height: 0.0065, tessellation: 16 },
+        { diameter: isMicroTubeDot ? 0.0072 : 0.0092, height: 0.0065, tessellation: 16 },
         this.scene,
       );
-      topTurret.position.set(0, centerY + avgOut + 0.0022, -0.005);
+      topTurret.position.set(0, centerY + rMidOut + 0.0024, -0.008);
       steelParts.push(topTurret);
 
       const sideTurret = MeshBuilder.CreateCylinder(
         'vm_scope_wind_turret',
-        { diameter: isMicroTubeDot ? 0.0068 : 0.0085, height: 0.006, tessellation: 16 },
+        { diameter: isMicroTubeDot ? 0.0068 : 0.0082, height: 0.006, tessellation: 16 },
         this.scene,
       );
       sideTurret.rotation.z = Math.PI * 0.5;
-      sideTurret.position.set(avgOut + 0.002, centerY, -0.005);
+      sideTurret.position.set(rMidOut + 0.0022, centerY, -0.008);
       steelParts.push(sideTurret);
 
       flushOpticBatches();
 
-      if (optic.id === 'acog_2_5x') {
+      if (isAcog) {
         const fiberMat = new StandardMaterial('vm_acog_fiber_mat', this.scene);
-        fiberMat.emissiveColor = new Color3(0.42, 0.08, 0.04);
+        fiberMat.emissiveColor = new Color3(0.46, 0.09, 0.04);
         fiberMat.disableLighting = true;
         const fiber = MeshBuilder.CreateCylinder(
           'vm_acog_fiber',
-          { diameter: 0.0022, height: 0.024, tessellation: 12 },
+          { diameter: 0.0024, height: 0.032, tessellation: 12 },
           this.scene,
         );
         fiber.rotation.x = Math.PI * 0.5;
-        fiber.position.set(0, centerY + avgOut + 0.0012, -0.024);
+        fiber.position.set(0, centerY + rMidOut + 0.0014, -0.032);
         fiber.material = fiberMat;
         addPart(fiber, this.opticRailSocket);
       }
 
-      const lensRadius = (rRearIn + rFrontIn) * 0.5 * 0.98;
+      const lensRadius = rRearIn * 0.99;
       const lens = MeshBuilder.CreateDisc(
         'vm_optic_reticle_lens',
         { radius: lensRadius, tessellation: 48 },
         this.scene,
       );
-      lens.position.set(0, centerY, -0.004);
+      lens.position.set(0, centerY, -0.006);
       const reticleTex = this.createReticleTexture(optic, false);
       const lensMat = new StandardMaterial('vm_optic_reticle_mat', this.scene);
       lensMat.emissiveTexture = reticleTex;
@@ -1462,12 +1595,13 @@ export class FirstPersonViewmodel {
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, 256, 256);
 
-    const glassGrad = ctx.createLinearGradient(0, 0, 256, 256);
-    glassGrad.addColorStop(0.0, 'rgba(64, 158, 210, 0.16)');
-    glassGrad.addColorStop(0.45, 'rgba(28, 76, 112, 0.08)');
-    glassGrad.addColorStop(0.55, 'rgba(128, 210, 245, 0.14)');
-    glassGrad.addColorStop(1.0, 'rgba(24, 62, 92, 0.10)');
-    ctx.fillStyle = glassGrad;
+    // Crystal-clear anti-reflective multi-coated sapphire glass (zero diagonal haze across center target!)
+    const rimGrad = ctx.createRadialGradient(128, 128, 72, 128, 128, 128);
+    rimGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.0)');
+    rimGrad.addColorStop(0.76, 'rgba(0, 0, 0, 0.0)');
+    rimGrad.addColorStop(0.90, 'rgba(34, 96, 142, 0.055)');
+    rimGrad.addColorStop(1.0, 'rgba(10, 22, 34, 0.16)');
+    ctx.fillStyle = rimGrad;
     ctx.fillRect(0, 0, 256, 256);
 
     const cx = 128;

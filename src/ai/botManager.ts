@@ -271,6 +271,7 @@ export class TacticalBotManager {
     rootNode.computeWorldMatrix(true);
 
     const byMat = new Map<unknown, Mesh[]>();
+    const clonedMatMap = new Map<PBRMaterial, PBRMaterial>();
     const allKeptRaw: Mesh[] = [];
     const children = rootNode.getChildMeshes(false);
     for (const cm of children) {
@@ -281,7 +282,28 @@ export class TacticalBotManager {
       cm.computeWorldMatrix(true);
       cm.setParent(null);
       if (cm.material instanceof PBRMaterial) {
-        cm.material.usePhysicalLightFalloff = false;
+        let cloned = clonedMatMap.get(cm.material);
+        if (!cloned) {
+          cloned = cm.material.clone(`ai_thin_mat_${tag}_${clonedMatMap.size}`);
+          cloned.usePhysicalLightFalloff = false;
+          cloned.roughness = Math.min(0.40, cloned.roughness ?? 0.38);
+          cloned.metallic = Math.max(0.44, Math.min(0.66, cloned.metallic ?? 0.56));
+          cloned.environmentIntensity = 1.25;
+          cloned.directIntensity = 1.45;
+          // Preserve >= 1.0 albedoColor on textured GLBs (never darken textures with <1 multiplier!)
+          if (!cloned.albedoTexture) {
+            const c = cloned.albedoColor;
+            cloned.albedoColor = new Color3(
+              Math.max(0.42, c.r * 1.45),
+              Math.max(0.45, c.g * 1.48),
+              Math.max(0.50, c.b * 1.52),
+            );
+          } else {
+            cloned.albedoColor = new Color3(1.18, 1.22, 1.28);
+          }
+          clonedMatMap.set(cm.material, cloned);
+        }
+        cm.material = cloned;
       }
       const key = cm.material ?? '__none__';
       let list = byMat.get(key);

@@ -121,20 +121,39 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     await page.mouse.up();
     await page.waitForTimeout(350);
 
-    // Hover an option on optic slot to show green/red live delta stat bars
+    // Hover an option on optic slot to show green/red live delta stat bars + live 3D hover preview
     await page.locator('[data-gs-slot="optic"]').click();
     await page.waitForTimeout(200);
     await page.locator('[data-val="holo"]').hover();
     await page.waitForTimeout(250);
     // Verify 3D projected COD-style attachment callout pins are visible and interactive
     const calloutCount = await page.locator('.gs-callout-pin').count();
-    expect(calloutCount, 'Gunsmith must render 4 3D-projected attachment callout pins').toBe(4);
+    expect(calloutCount, 'Gunsmith must render 4 3D-projected attachment callout pins on rifles').toBe(4);
     await page.screenshot({ path: resolve(SHOTS_DIR, '03_gunsmith_gold_acog_orbit.png') });
 
-    // Verify Settings screen: fixed human-scale Hipfire Sensitivity (1.00), 0.5-1.5 Render Scale, and clean V2-only Keybinds
+    // Verify per-weapon attachment enforcement: P226 sidearm forbids ACOG and disables Underbarrel rail!
+    await page.locator('[data-gs-slot="weapon"]').click();
+    await page.waitForTimeout(180);
+    await page.locator('[data-val="p226_tac"]').click();
+    await page.waitForTimeout(220);
+    const p226GripDisabled = await page.locator('[data-gs-slot="grip"]').isDisabled();
+    expect(p226GripDisabled, 'P226 sidearm must disable Underbarrel slot').toBe(true);
+    expect(await page.locator('.gs-callout-pin').count(), 'P226 must hide grip callout pin (3 pins)').toBe(3);
+    await page.locator('[data-gs-slot="optic"]').click();
+    await page.waitForTimeout(180);
+    expect(await page.locator('[data-val="acog_2_5x"]').count(), 'P226 must not offer 2.5x ACOG').toBe(0);
+    expect(await page.locator('#gs-option-tray [data-val]').count(), 'P226 offers only compatible optics').toBeLessThanOrEqual(2);
+    // Switch back to M4A1 CQB before deploying
+    await page.locator('[data-gs-slot="weapon"]').click();
+    await page.waitForTimeout(180);
+    await page.locator('[data-val="m4_cqb"]').click();
+    await page.waitForTimeout(220);
+
+    // Verify Settings screen: fixed human-scale Hipfire Sensitivity (1.00), 0.5-1.5 Render Scale, Back to Lobby, and clean V2-only Keybinds
     await page.locator('[data-tab="settings"]').click();
     await page.waitForTimeout(250);
     await assertZeroLeftBorderCards('Settings Controls');
+    expect(await page.locator('#btn-panel-back-lobby').isVisible(), 'Settings shows Back to Lobby button').toBe(true);
     const sensVal = await page.locator('[data-sens-scale="1"]').inputValue();
     expect(parseFloat(sensVal)).toBeCloseTo(1.0, 1);
     await page.locator('[data-stab="keybinds"]').click();
@@ -146,8 +165,8 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     await page.waitForTimeout(180);
     await page.screenshot({ path: resolve(SHOTS_DIR, '13_settings_controls.png') });
 
-    // Return to Lobby Play tab, then click DEPLOY into Free-For-All!
-    await page.locator('[data-tab="play"]').click();
+    // Return to Lobby Play tab via Back to Lobby button, then click DEPLOY into Free-For-All!
+    await page.locator('#btn-panel-back-lobby').click();
     await page.waitForTimeout(250);
     await page.locator('#btn-deploy-now').click();
     await page.waitForFunction(
@@ -282,7 +301,7 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     expect(ffaBots.totalBots).toBe(9);
     await page.screenshot({ path: resolve(SHOTS_DIR, '07_ffa_live_combat_radar.png') });
 
-    // ADS with 2.5x ACOG + Cyan Reticle looking down sunlit Atrium
+    // ADS with 2.5x ACOG + Cyan Reticle looking down sunlit Atrium (verify valid radial-gradient vignette!)
     await page.evaluate(async () => {
       const api = window.__SUPERSTRIKE__!;
       if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
@@ -299,25 +318,42 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
       api.teleportFoot(-4.8, 0.05, 5.0, -0.32, -0.02);
       api.setAds(true);
       await api.advanceSimSeconds(0.45);
-      // If a roaming bot scored a headshot during the 450ms ADS settle, respawn & re-hold ADS cleanly!
       if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
         api.requestInstantRespawn();
         api.teleportFoot(-4.8, 0.05, 5.0, -0.32, -0.02);
         api.setAds(true);
         await api.advanceSimSeconds(0.35);
       }
+      // Guarantee at least 2 live render/HUD frames execute after fixed-step simulation on SwiftShader
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
     });
-    await page.waitForTimeout(160);
+    const scopeVigStyle = await page.evaluate(() => {
+      const el = document.querySelector('#hud-scope-vignette') as HTMLElement | null;
+      const cs = el ? window.getComputedStyle(el) : null;
+      return { bg: cs?.backgroundImage ?? 'none', op: parseFloat(cs?.opacity ?? '0') };
+    });
+    expect(scopeVigStyle.bg, 'ACOG scope vignette must have spec-valid radial-gradient').toContain('radial-gradient');
+    expect(scopeVigStyle.op, 'ACOG scope vignette must be visible during ADS').toBeGreaterThan(0.5);
     await page.screenshot({ path: resolve(SHOTS_DIR, '08_ads_acog_cyan_reticle.png') });
     await page.evaluate(async () => {
       window.__SUPERSTRIKE__!.setAds(false);
       await window.__SUPERSTRIKE__!.advanceSimSeconds(0.25);
     });
 
-    // TAB FFA Scoreboard
+    // TAB FFA Scoreboard (verify Death Card & Killfeed stay cleanly hidden behind TAB Scoreboard even if KIA!)
     await page.evaluate(() => window.__SUPERSTRIKE__!.setScoreboardOpen(true));
     await page.waitForTimeout(200);
     await assertZeroLeftBorderCards('FFA TAB Scoreboard');
+    const sbOverlayCheck = await page.evaluate(() => {
+      const dc = document.querySelector('#hud-death-card') as HTMLElement | null;
+      const kf = document.querySelector('#hud-killfeed') as HTMLElement | null;
+      return {
+        dcDisplay: dc ? window.getComputedStyle(dc).display : 'none',
+        kfDisplay: kf ? window.getComputedStyle(kf).display : 'none',
+      };
+    });
+    expect(sbOverlayCheck.dcDisplay, 'Death card must stay hidden while TAB Scoreboard is open').toBe('none');
+    expect(sbOverlayCheck.kfDisplay, 'Killfeed must stay hidden while TAB Scoreboard is open').toBe('none');
     await page.screenshot({ path: resolve(SHOTS_DIR, '09_tab_scoreboard_ffa.png') });
     await page.evaluate(() => window.__SUPERSTRIKE__!.setScoreboardOpen(false));
 
@@ -330,6 +366,16 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     await page.waitForTimeout(220);
     await assertZeroLeftBorderCards('Death / Instant Respawn Card');
     await page.screenshot({ path: resolve(SHOTS_DIR, '11_death_instant_respawn.png') });
+
+    // Confirm TAB while explicitly dead ALSO suppresses the Death Card cleanly!
+    await page.evaluate(() => window.__SUPERSTRIKE__!.setScoreboardOpen(true));
+    await page.waitForTimeout(100);
+    const deadTabDc = await page.evaluate(() => {
+      const dc = document.querySelector('#hud-death-card') as HTMLElement | null;
+      return dc ? window.getComputedStyle(dc).display : 'none';
+    });
+    expect(deadTabDc, 'TAB while dead must cleanly suppress Death Card').toBe('none');
+    await page.evaluate(() => window.__SUPERSTRIKE__!.setScoreboardOpen(false));
 
     const respawned = await page.evaluate(() => window.__SUPERSTRIKE__!.requestInstantRespawn());
     expect(respawned).toBe(true);

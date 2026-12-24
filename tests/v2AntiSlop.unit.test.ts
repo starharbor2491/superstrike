@@ -178,11 +178,23 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
 
     // Pass 1 Re-Audit guards (workbench bounds, catwalk clearance, zero static box motes, no dead radar-north CSS)
     const mazeSrc = readFileSync(resolve(ROOT, 'src/maps/killboxMaze.ts'), 'utf8');
+    const kitSrc = readFileSync(resolve(ROOT, 'src/maps/mapBuilderKit.ts'), 'utf8');
     const cssSrc = readFileSync(resolve(ROOT, 'src/styles/main.css'), 'utf8');
     expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_alpha', -13.4, 0, -9.2, 2.0");
     expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_delta', 13.4, 0, 9.2, 2.0");
     expect(mazeSrc).toContain("addShippingContainer('atrium_center_box', -2.1, 0, -1.25, 2.1, 2.15, 1.25");
     expect(mazeSrc).not.toContain('kb_mote_');
     expect(cssSrc).not.toContain('.hud-radar-north');
+
+    // Pass 1 Re-Audit #2 guards (staircase stringers, valid scope vignette CSS, per-weapon Gunsmith filtering, scoreboard isolation)
+    expect(cssSrc).not.toMatch(/radial-gradient\(\s*circle\s+\d+%/i);
+    expect(cssSrc).toContain('.hud-live-layer.is-scoreboard-open .hud-death-card');
+    expect(hudSrc).toContain('this.getAllowedForActiveWeapon()');
+    expect(hudSrc).toContain("this.hudLayerEl.classList.toggle('is-scoreboard-open'");
+    expect(kitSrc).toContain('this.addBucketMesh(soffit, railMat)');
+    expect(kitSrc).toContain('applyWorldBoxUvs(soffit');
+    expect(WEAPONS.p226_tac.allowedOptics).not.toContain('acog_2_5x');
+    expect(WEAPONS.p226_tac.allowedGrips).toEqual(['none']);
+    expect(WEAPONS.vector_45.allowedGrips).toEqual(['vertical_grip']);
   });
 });

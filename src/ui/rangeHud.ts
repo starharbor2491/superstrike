@@ -61,6 +61,7 @@ export interface GunshotRadarBlip {
 export interface RangeHudCallbacks {
   onRequestLock: () => void;
   onSelectLoadout: (loadout: WeaponLoadout) => void;
+  onPreviewLoadout?: (loadout: WeaponLoadout | null) => void;
   onChangeSettings: (settings: PlayerSettings) => void;
   onChangeDummyArmor: (hp: 100 | 110 | 125) => void;
   onDrawerToggle: (open: boolean) => void;
@@ -687,6 +688,7 @@ export class RangeHud {
     this.shellOpen = true;
     this.shellTab = tab;
     this.previewLoadout = null;
+    this.callbacks.onPreviewLoadout?.(null);
     this.shellEl.classList.add('open');
     this.shellEl.classList.toggle('gunsmith-mode', tab === 'gunsmith');
     this.renderShell();
@@ -707,6 +709,7 @@ export class RangeHud {
     this.pauseEl.classList.remove('open');
     this.scoreboardOpen = false;
     this.scoreboardEl.classList.remove('open');
+    this.hudLayerEl.classList.remove('is-scoreboard-open');
     this.openShellTab('gunsmith');
   }
 
@@ -714,6 +717,7 @@ export class RangeHud {
     const wasMidMatch = this.gunsmithOpenedMidMatch;
     this.gunsmithOpenedMidMatch = false;
     this.previewLoadout = null;
+    this.callbacks.onPreviewLoadout?.(null);
     if (wasMidMatch) {
       this.shellOpen = false;
       this.shellEl.classList.remove('open', 'gunsmith-mode');
@@ -752,7 +756,8 @@ export class RangeHud {
 
     const rightEl = this.uiRoot.querySelector('#fps-topbar-right')!;
     if (this.gunsmithOpenedMidMatch) {
-      rightEl.innerHTML = `<button type="button" class="fps-back-match-btn" id="btn-back-to-match">RESUME MATCH [B]</button>`;
+      const resumeKey = this.shellTab === 'settings' ? 'ESC' : 'B';
+      rightEl.innerHTML = `<button type="button" class="fps-back-match-btn" id="btn-back-to-match">RESUME MATCH [${resumeKey}]</button>`;
       rightEl.querySelector('#btn-back-to-match')?.addEventListener('click', () => {
         this.closeGunsmithAndResume();
       });
@@ -894,6 +899,10 @@ export class RangeHud {
       return map[active.barrel] ?? BARRELS[active.barrel].name;
     }
     if (slot === 'grip') {
+      const spec = WEAPONS[active.weaponId];
+      if (spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none') {
+        return 'N/A';
+      }
       const map: Record<GripId, string> = {
         none: 'NONE',
         vertical_grip: 'VERTICAL',
@@ -904,13 +913,13 @@ export class RangeHud {
     if (slot === 'camo') {
       const cid: WeaponCamoId = active.camo ?? 'matte_black';
       const map: Record<WeaponCamoId, string> = {
-        matte_black: 'SPEC-OPS BLK',
+        matte_black: 'SPEC-OPS BLACK',
         desert_fde: 'DESERT FDE',
         olive_drab: 'OLIVE DRAB',
-        arctic_digital: 'ARCTIC DIGI',
-        crimson_carbon: 'CRIMSON CRB',
+        arctic_digital: 'ARCTIC DIGITAL',
+        crimson_carbon: 'CRIMSON CARBON',
         cobalt_hex: 'COBALT HEX',
-        gold_titanium: 'GOLD TITAN',
+        gold_titanium: 'GOLD TITANIUM',
       };
       return map[cid] ?? WEAPON_CAMOS[cid].name;
     }
@@ -924,22 +933,46 @@ export class RangeHud {
     return map[rid] ?? RETICLE_COLORS[rid].name;
   }
 
+  private getAllowedForActiveWeapon(): {
+    optics: OpticId[];
+    barrels: BarrelId[];
+    grips: GripId[];
+    hasUnderbarrelRail: boolean;
+  } {
+    const spec = WEAPONS[this.loadout.weaponId];
+    const optics = OPTIC_IDS.filter((id) => spec.allowedOptics.includes(id));
+    const barrels = BARREL_IDS.filter((id) => spec.allowedBarrels.includes(id));
+    const grips = GRIP_IDS.filter((id) => spec.allowedGrips.includes(id));
+    const hasUnderbarrelRail = !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
+    return { optics, barrels, grips, hasUnderbarrelRail };
+  }
+
   private renderGunsmithView(): void {
     const active = this.loadout;
-    const slots: Array<{ id: GunsmithSlotCategory; key: string; val: string }> = [
+    const allowed = this.getAllowedForActiveWeapon();
+    if (!allowed.hasUnderbarrelRail && this.activeGunsmithSlot === 'grip') {
+      this.activeGunsmithSlot = 'weapon';
+    }
+
+    const slots: Array<{ id: GunsmithSlotCategory; key: string; val: string; disabled?: boolean }> = [
       { id: 'weapon', key: 'FIREARM', val: this.compactSlotValue('weapon', active) },
       { id: 'optic', key: 'OPTIC', val: this.compactSlotValue('optic', active) },
       { id: 'barrel', key: 'MUZZLE', val: this.compactSlotValue('barrel', active) },
-      { id: 'grip', key: 'UNDERBARREL', val: this.compactSlotValue('grip', active) },
+      {
+        id: 'grip',
+        key: 'UNDERBARREL',
+        val: this.compactSlotValue('grip', active),
+        disabled: !allowed.hasUnderbarrelRail,
+      },
       { id: 'camo', key: 'FINISH', val: this.compactSlotValue('camo', active) },
       { id: 'reticle', key: 'RETICLE', val: this.compactSlotValue('reticle', active) },
     ];
 
     const trayMeta: Record<GunsmithSlotCategory, { label: string; count: number }> = {
       weapon: { label: 'FIREARMS', count: WEAPON_IDS.length },
-      optic: { label: 'OPTICS', count: OPTIC_IDS.length },
-      barrel: { label: 'MUZZLES', count: BARREL_IDS.length },
-      grip: { label: 'UNDERBARRELS', count: GRIP_IDS.length },
+      optic: { label: 'COMPATIBLE OPTICS', count: allowed.optics.length },
+      barrel: { label: 'COMPATIBLE MUZZLES', count: allowed.barrels.length },
+      grip: { label: 'COMPATIBLE UNDERBARRELS', count: allowed.grips.length },
       camo: { label: 'WEAPON FINISHES', count: CAMO_IDS.length },
       reticle: { label: 'RETICLE COLORS', count: RETICLE_IDS.length },
     };
@@ -967,7 +1000,7 @@ export class RangeHud {
               ${slots
                 .map(
                   (s) => `
-                  <button type="button" class="gs-slot-btn ${this.activeGunsmithSlot === s.id ? 'active' : ''}" data-gs-slot="${s.id}">
+                  <button type="button" class="gs-slot-btn ${this.activeGunsmithSlot === s.id ? 'active' : ''} ${s.disabled ? 'disabled' : ''}" data-gs-slot="${s.id}" ${s.disabled ? 'disabled' : ''}>
                     <span class="gs-slot-key">${s.key}</span>
                     <span class="gs-slot-val">${escapeHtml(s.val)}</span>
                   </button>`,
@@ -982,14 +1015,16 @@ export class RangeHud {
       </div>
     `;
 
-    // Create 4 persistent clickable 3D callout pins (repositioned in-place per frame — zero DOM churn!)
+    // Create persistent clickable 3D callout pins (repositioned in-place per frame — zero DOM churn!)
     this.gsCalloutPins.clear();
     const calloutLayer = this.shellContentEl.querySelector<HTMLElement>('#gs-callout-layer');
     if (calloutLayer) {
       const pinDefs: Array<{ slot: 'optic' | 'barrel' | 'grip' | 'camo'; label: string }> = [
         { slot: 'optic', label: `OPTIC · ${this.compactSlotValue('optic', active)}` },
         { slot: 'barrel', label: `MUZZLE · ${this.compactSlotValue('barrel', active)}` },
-        { slot: 'grip', label: `GRIP · ${this.compactSlotValue('grip', active)}` },
+        ...(allowed.hasUnderbarrelRail
+          ? [{ slot: 'grip' as const, label: `GRIP · ${this.compactSlotValue('grip', active)}` }]
+          : []),
         { slot: 'camo', label: `FINISH · ${this.compactSlotValue('camo', active)}` },
       ];
       for (const p of pinDefs) {
@@ -1002,6 +1037,7 @@ export class RangeHud {
         btn.addEventListener('click', () => {
           this.activeGunsmithSlot = p.slot;
           this.previewLoadout = null;
+          this.callbacks.onPreviewLoadout?.(null);
           this.callbacks.onGunsmithStateChanged?.(true, toShowcaseFocusSlot(this.activeGunsmithSlot));
           this.renderGunsmithView();
         });
@@ -1023,8 +1059,10 @@ export class RangeHud {
 
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-gs-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.disabled) return;
         this.activeGunsmithSlot = btn.dataset.gsSlot as GunsmithSlotCategory;
         this.previewLoadout = null;
+        this.callbacks.onPreviewLoadout?.(null);
         this.callbacks.onGunsmithStateChanged?.(
           true,
           toShowcaseFocusSlot(this.activeGunsmithSlot),
@@ -1051,24 +1089,26 @@ export class RangeHud {
     const minY = 112;
     const maxY = Math.max(minY + 120, vh - 238); // Stay cleanly above bottom option tray
 
+    // Muzzle points LEFT (-X) on screen -> push barrel callout outward-left (-48, -26) so it NEVER collides with OPTIC!
     const offsets: Record<'optic' | 'barrel' | 'grip' | 'camo', [number, number]> = {
-      optic: [0, -34],
-      barrel: [36, -24],
-      grip: [0, 38],
-      camo: [-28, 34],
+      optic: [8, -42],
+      barrel: [-48, -26],
+      grip: [-10, 44],
+      camo: [26, 36],
     };
 
     const placed: Array<{ slot: 'optic' | 'barrel' | 'grip' | 'camo'; x: number; y: number }> = [];
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
+      if (!this.gsCalloutPins.has(n.slot)) continue;
       const off = offsets[n.slot];
       let x = Math.max(minX, Math.min(maxX, n.screenX + off[0]));
       let y = Math.max(minY, Math.min(maxY, n.screenY + off[1]));
       // Simple de-collision against already placed pins so callouts never stack
       for (let j = 0; j < placed.length; j++) {
         const prev = placed[j];
-        if (Math.abs(x - prev.x) < 130 && Math.abs(y - prev.y) < 30) {
-          y = Math.max(minY, Math.min(maxY, prev.y + (y >= prev.y ? 32 : -32)));
+        if (Math.abs(x - prev.x) < 146 && Math.abs(y - prev.y) < 32) {
+          y = Math.max(minY, Math.min(maxY, prev.y + (y >= prev.y ? 34 : -34)));
         }
       }
       placed.push({ slot: n.slot, x, y });
@@ -1131,13 +1171,16 @@ export class RangeHud {
         </div>`;
     }).join('');
 
+    const hasRail = !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
+    const gripMeta = hasRail ? ` · ${escapeHtml(GRIPS[compareLoadout.grip].name)}` : '';
+
     panel.innerHTML = `
       <div class="gs-stats-header-row">
         <div class="gs-weapon-class">${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM · ${spec.magSize} RND</div>
         ${isPreviewing ? '<span class="gs-preview-badge">PREVIEWING</span>' : ''}
       </div>
       <div class="gs-weapon-name">${escapeHtml(spec.name)}</div>
-      <div class="gs-weapon-meta">${escapeHtml(OPTICS[compareLoadout.optic].name)} · ${escapeHtml(BARRELS[compareLoadout.barrel].name)} · ${escapeHtml(GRIPS[compareLoadout.grip].name)}</div>
+      <div class="gs-weapon-meta">${escapeHtml(OPTICS[compareLoadout.optic].name)} · ${escapeHtml(BARRELS[compareLoadout.barrel].name)}${gripMeta}</div>
       <div class="gs-stat-list">${rowsHtml}</div>
     `;
   }
@@ -1147,6 +1190,7 @@ export class RangeHud {
     if (!tray) return;
 
     const slot = this.activeGunsmithSlot;
+    const allowed = this.getAllowedForActiveWeapon();
     let html = '';
 
     if (slot === 'weapon') {
@@ -1161,7 +1205,7 @@ export class RangeHud {
           </button>`;
       }).join('');
     } else if (slot === 'optic') {
-      html = OPTIC_IDS.map((oid) => {
+      html = allowed.optics.map((oid) => {
         const o = OPTICS[oid];
         const eq = this.loadout.optic === oid;
         return `
@@ -1172,7 +1216,7 @@ export class RangeHud {
           </button>`;
       }).join('');
     } else if (slot === 'barrel') {
-      html = BARREL_IDS.map((bid) => {
+      html = allowed.barrels.map((bid) => {
         const b = BARRELS[bid];
         const eq = this.loadout.barrel === bid;
         return `
@@ -1183,7 +1227,7 @@ export class RangeHud {
           </button>`;
       }).join('');
     } else if (slot === 'grip') {
-      html = GRIP_IDS.map((gid) => {
+      html = allowed.grips.map((gid) => {
         const g = GRIPS[gid];
         const eq = this.loadout.grip === gid;
         return `
@@ -1243,17 +1287,21 @@ export class RangeHud {
     tray.querySelectorAll<HTMLButtonElement>('[data-val]').forEach((btn) => {
       const val = btn.dataset.val!;
       btn.addEventListener('mouseenter', () => {
-        this.previewLoadout = buildCandidate(val);
+        const cand = buildCandidate(val);
+        this.previewLoadout = cand;
         this.renderGunsmithStatsPanel();
+        this.callbacks.onPreviewLoadout?.({ ...cand });
       });
       btn.addEventListener('mouseleave', () => {
         this.previewLoadout = null;
         this.renderGunsmithStatsPanel();
+        this.callbacks.onPreviewLoadout?.(null);
       });
       btn.addEventListener('click', () => {
         const next = buildCandidate(val);
         this.loadout = next;
         this.previewLoadout = null;
+        this.callbacks.onPreviewLoadout?.(null);
         this.callbacks.onSelectLoadout({ ...next });
         this.renderGunsmithView();
       });
@@ -1329,12 +1377,19 @@ export class RangeHud {
     this.shellContentEl.innerHTML = `
       <div class="fps-modal-panel">
         <div class="sb-header">
-          <div class="sb-title">CUSTOM P2P LOBBY</div>
-          <div class="sb-subtitle">KILLBOX // SECTOR-09 · SERVERLESS WEBRTC</div>
+          <div>
+            <div class="sb-title">CUSTOM P2P LOBBY</div>
+            <div class="sb-subtitle">KILLBOX // SECTOR-09 · SERVERLESS WEBRTC</div>
+          </div>
+          ${!this.gunsmithOpenedMidMatch ? `<button type="button" class="fps-toggle-btn" id="btn-panel-back-lobby">&larr; BACK TO LOBBY</button>` : ''}
         </div>
         ${bodyHtml}
       </div>
     `;
+
+    this.shellContentEl.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
+      this.openShellTab('play');
+    });
 
     const codeInput = this.shellContentEl.querySelector<HTMLInputElement>('#p2p-code-input');
     codeInput?.addEventListener('input', () => {
@@ -1511,7 +1566,10 @@ export class RangeHud {
       <div class="fps-modal-panel">
         <div class="sb-header">
           <div class="sb-title">SETTINGS</div>
-          <button type="button" class="fps-toggle-btn" id="btn-reset-settings">RESET DEFAULTS</button>
+          <div class="sb-header-actions">
+            <button type="button" class="fps-toggle-btn" id="btn-reset-settings">RESET DEFAULTS</button>
+            ${!this.gunsmithOpenedMidMatch ? `<button type="button" class="fps-toggle-btn" id="btn-panel-back-lobby">&larr; BACK TO LOBBY</button>` : ''}
+          </div>
         </div>
         <div class="panel-subtabs">
           <button type="button" class="panel-subtab ${this.settingsTab === 'controls' ? 'active' : ''}" data-stab="controls">CONTROLS</button>
@@ -1521,6 +1579,11 @@ export class RangeHud {
         ${bodyHtml}
       </div>
     `;
+
+    this.shellContentEl.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
+      this.capturingKeybindAction = null;
+      this.openShellTab('play');
+    });
 
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-stab]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1735,9 +1798,12 @@ export class RangeHud {
     this.gunsmithOpenedMidMatch = false;
     this.pauseMenuOpen = false;
     this.scoreboardOpen = false;
+    this.previewLoadout = null;
+    this.callbacks.onPreviewLoadout?.(null);
     this.shellEl.classList.remove('open', 'gunsmith-mode');
     this.pauseEl.classList.remove('open');
     this.scoreboardEl.classList.remove('open');
+    this.hudLayerEl.classList.remove('is-scoreboard-open');
     this.victoryEl.classList.remove('open');
     if (wasGunsmith) {
       this.callbacks.onGunsmithStateChanged?.(false, 'overview');
@@ -1763,6 +1829,7 @@ export class RangeHud {
   public setScoreboardOpen(open: boolean): void {
     this.scoreboardOpen = open;
     this.scoreboardEl.classList.toggle('open', open);
+    this.hudLayerEl.classList.toggle('is-scoreboard-open', open);
     if (open && this.latestMatchSnap) {
       this.renderScoreboard(this.latestMatchSnap);
     }
@@ -1962,6 +2029,7 @@ export class RangeHud {
     const critical = hp > 0 && hp <= 35;
 
     this.hudLayerEl.classList.toggle('is-dead-hud', isDeadNow);
+    this.hudLayerEl.classList.toggle('is-scoreboard-open', this.scoreboardOpen);
 
     this.hpNumEl.textContent = String(hp);
     this.hpNumEl.classList.toggle('critical', critical);
@@ -1970,8 +2038,8 @@ export class RangeHud {
     const vignetteOp = isDeadNow ? 0.42 : hp < 55 ? ((55 - hp) / 55) * 0.85 : 0;
     this.lowHpVignetteEl.style.opacity = vignetteOp.toFixed(2);
 
-    const isMagnified = OPTICS[this.loadout.optic].magnification >= 1.5;
-    const scopeVig = isMagnified && !isDeadNow ? Math.max(0, (weapon.adsAlpha - 0.5) / 0.5) * 0.85 : 0;
+    const isMagnified = weapon.opticMagnification >= 1.5;
+    const scopeVig = isMagnified && !isDeadNow ? Math.max(0, (weapon.adsAlpha - 0.5) / 0.5) * 0.88 : 0;
     this.scopeVignetteEl.style.opacity = scopeVig.toFixed(2);
 
     const streak = match?.localStreak ?? 0;

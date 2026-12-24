@@ -289,7 +289,7 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     reticleStyle: 'cross_1_5',
     housingHeight: 0.038,
     housingWidth: 0.038,
-    eyeReliefOffsetZ: 0.036,
+    eyeReliefOffsetZ: 0.056,
     adsYOffset: 0.072,
   },
   acog_2_5x: {
@@ -300,8 +300,8 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     reticleStyle: 'acog_chevron',
     housingHeight: 0.038,
     housingWidth: 0.038,
-    eyeReliefOffsetZ: 0.060,
-    adsYOffset: 0.073,
+    eyeReliefOffsetZ: 0.088,
+    adsYOffset: 0.076,
   },
 };
 
@@ -639,7 +639,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     destructionRadius: 0.07,
     allowedOptics: CQB_OPTICS,
     allowedBarrels: ALL_BARRELS,
-    allowedGrips: ALL_GRIPS,
+    allowedGrips: ['vertical_grip'],
     defaultAttachments: { optic: 'holo', barrel: 'compensator', grip: 'vertical_grip' },
     modelDimensions: {
       receiverLen: 0.32,

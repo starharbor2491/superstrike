@@ -381,46 +381,45 @@ export class CqbMapBuilder {
     this.disposableMeshes.push(ramp);
     this.navSourceMeshes.push(ramp);
 
-    // 1b. Deep continuous structural sloped soffit slab + twin full-depth side stringer beams
-    // Completely encloses every step riser/underside so stairs NEVER show floating sawtooth teeth!
+    // 1b. Flush structural sloped steel soffit slab + twin side carriage stringers (uses dark railMat + world UVs -> ZERO stretched treads or protruding wedges!)
     const soffit = MeshBuilder.CreateBox(
       `${this.mapId}_${name}_soffit`,
       {
-        width: alongX ? slopeLen + 0.08 : width,
-        height: 0.44,
-        depth: alongX ? width : slopeLen + 0.08,
+        width: alongX ? slopeLen - 0.04 : width - 0.04,
+        height: 0.16,
+        depth: alongX ? width - 0.04 : slopeLen - 0.04,
       },
       this.scene,
     );
-    soffit.position.set(cx, cy - 0.14, cz);
+    applyWorldBoxUvs(soffit, cx, cy - 0.08, cz, 2.2);
+    soffit.position.set(cx, cy - 0.08, cz);
     if (riseAxis === '+x') soffit.rotation.z = angle;
     else if (riseAxis === '-x') soffit.rotation.z = -angle;
     else if (riseAxis === '+z') soffit.rotation.x = -angle;
     else soffit.rotation.x = angle;
-    this.addBucketMesh(soffit, treadMat);
+    this.addBucketMesh(soffit, railMat);
 
-    // Solid side carriage stringer cheeks framing both stair flanks cleanly
-    const stringerT = 0.12;
+    // Sleek dark brushed-steel carriage stringer beams framing both stair flanks flush with the 0.18m catwalk deck
+    const stringerT = 0.09;
     for (const side of ['min', 'max'] as const) {
       const str = MeshBuilder.CreateBox(
         `${this.mapId}_${name}_str_${side}`,
         {
-          width: alongX ? slopeLen + 0.06 : stringerT,
-          height: 0.48,
-          depth: alongX ? stringerT : slopeLen + 0.06,
+          width: alongX ? slopeLen - 0.02 : stringerT,
+          height: 0.22,
+          depth: alongX ? stringerT : slopeLen - 0.02,
         },
         this.scene,
       );
-      if (alongX) {
-        str.position.set(cx, cy - 0.04, side === 'min' ? z0 + stringerT * 0.5 : z1 - stringerT * 0.5);
-      } else {
-        str.position.set(side === 'min' ? x0 + stringerT * 0.5 : x1 - stringerT * 0.5, cy - 0.04, cz);
-      }
+      const sx = alongX ? cx : side === 'min' ? x0 + stringerT * 0.5 : x1 - stringerT * 0.5;
+      const sz = alongX ? (side === 'min' ? z0 + stringerT * 0.5 : z1 - stringerT * 0.5) : cz;
+      applyWorldBoxUvs(str, sx, cy - 0.02, sz, 2.2);
+      str.position.set(sx, cy - 0.02, sz);
       if (riseAxis === '+x') str.rotation.z = angle;
       else if (riseAxis === '-x') str.rotation.z = -angle;
       else if (riseAxis === '+z') str.rotation.x = -angle;
       else str.rotation.x = angle;
-      this.addBucketMesh(str, treadMat);
+      this.addBucketMesh(str, railMat);
     }
 
     // 2. Crisp visual stepped treads seated snugly INSIDE the solid stringers & soffit (0 extra draw calls!)
@@ -433,22 +432,21 @@ export class CqbMapBuilder {
       if (alongX) {
         const sx0 = riseAxis === '+x' ? x0 + i * stepRun : x1 - (i + 1) * stepRun;
         const sx1 = sx0 + stepRun + 0.015;
-        this.addDeco(`${name}_st_${i}`, sx0, botY, z0 + 0.02, sx1, topY, z1 - 0.02, treadMat);
+        this.addDeco(`${name}_st_${i}`, sx0, botY, z0 + 0.06, sx1, topY, z1 - 0.06, treadMat);
       } else {
         const sz0 = riseAxis === '+z' ? z0 + i * stepRun : z1 - (i + 1) * stepRun;
         const sz1 = sz0 + stepRun + 0.015;
-        this.addDeco(`${name}_st_${i}`, x0 + 0.02, botY, sz0, x1 - 0.02, topY, sz1, treadMat);
+        this.addDeco(`${name}_st_${i}`, x0 + 0.06, botY, sz0, x1 - 0.06, topY, sz1, treadMat);
       }
     }
 
-    // 3. Optional architectural handrail posts + top sloped rail cleanly seated on stringers & stopping
-    // 0.16m clear of upper balcony slab edge with vertical newel post (ZERO parapet/fascia clipping!)
+    // 3. Architectural handrail posts + top sloped rail cleanly seated on stringers & anchored right onto upper balcony edge
     if (railSides !== 'none') {
       const drawMin = railSides === 'both' || railSides === 'min';
       const drawMax = railSides === 'both' || railSides === 'max';
       const tStart = 0.04;
-      const tEnd = 0.94;
-      const postFracs = [tStart, 0.34, 0.64, tEnd];
+      const tEnd = 0.99;
+      const postFracs = [tStart, 0.36, 0.68, tEnd];
       for (let p = 0; p < postFracs.length; p++) {
         const t = postFracs[p];
         const py = yLow + t * rise;
@@ -456,12 +454,12 @@ export class CqbMapBuilder {
         const hw = postW * 0.5;
         if (alongX) {
           const px = riseAxis === '+x' ? x0 + t * run : x1 - t * run;
-          if (drawMin) this.addDeco(`${name}_rlA_${p}`, px - hw, py + 0.02, z0 + 0.02, px + hw, py + 0.94, z0 + 0.02 + postW, railMat);
-          if (drawMax) this.addDeco(`${name}_rlB_${p}`, px - hw, py + 0.02, z1 - 0.02 - postW, px + hw, py + 0.94, z1 - 0.02, railMat);
+          if (drawMin) this.addDeco(`${name}_rlA_${p}`, px - hw, py - 0.02, z0 + 0.01, px + hw, py + 0.94, z0 + 0.01 + postW, railMat);
+          if (drawMax) this.addDeco(`${name}_rlB_${p}`, px - hw, py - 0.02, z1 - 0.01 - postW, px + hw, py + 0.94, z1 - 0.01, railMat);
         } else {
           const pz = riseAxis === '+z' ? z0 + t * run : z1 - t * run;
-          if (drawMin) this.addDeco(`${name}_rlA_${p}`, x0 + 0.02, py + 0.02, pz - hw, x0 + 0.02 + postW, py + 0.94, pz + hw, railMat);
-          if (drawMax) this.addDeco(`${name}_rlB_${p}`, x1 - 0.02 - postW, py + 0.02, pz - hw, x1 - 0.02, py + 0.94, pz + hw, railMat);
+          if (drawMin) this.addDeco(`${name}_rlA_${p}`, x0 + 0.01, py - 0.02, pz - hw, x0 + 0.01 + postW, py + 0.94, pz + hw, railMat);
+          if (drawMax) this.addDeco(`${name}_rlB_${p}`, x1 - 0.01 - postW, py - 0.02, pz - hw, x1 - 0.01, py + 0.94, pz + hw, railMat);
         }
       }
       const railSpanFrac = tEnd - tStart;
@@ -476,12 +474,13 @@ export class CqbMapBuilder {
         const bar = MeshBuilder.CreateBox(
           `${this.mapId}_${name}_handrail_${suffix}`,
           {
-            width: alongX ? railLen : 0.07,
-            height: 0.06,
-            depth: alongX ? 0.07 : railLen,
+            width: alongX ? railLen : 0.065,
+            height: 0.055,
+            depth: alongX ? 0.065 : railLen,
           },
           this.scene,
         );
+        applyWorldBoxUvs(bar, rx, ry, rz, 2.2);
         bar.position.set(rx, ry, rz);
         if (riseAxis === '+x') bar.rotation.z = angle;
         else if (riseAxis === '-x') bar.rotation.z = -angle;

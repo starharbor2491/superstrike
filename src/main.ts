@@ -2294,6 +2294,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
     },
+    onPreviewLoadout: (previewLoadout) => {
+      if (!hud.isGunsmithOpen()) return;
+      const target = previewLoadout ?? weapon.getLoadout();
+      gunsmithShowcase.setLoadout(target);
+      ensureWeaponAssetLoaded(target.weaponId);
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+    },
     onGunsmithStateChanged: (open, focusSlot) => {
       gunsmithShowcase.setActive(open);
       if (open) {
@@ -3982,14 +3990,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const swayY = Math.cos(menuDriftSec * 0.19) * 0.10;
       const q = fps.camera.rotationQuaternion;
       if (range.mapId === 'killbox_maze') {
-        // Sweeping unobstructed atrium overlook cleanly in front of 2F railing, framing full 2-level skylight arena & 4 colored wings
-        const camX = 3.4 + swayX * 0.42;
-        const camY = 3.85 + swayY * 0.25;
-        const camZ = 4.7 + Math.cos(menuDriftSec * 0.17) * 0.16;
+        // Unobstructed East Atrium hero vista looking NNW past amber container, 2F open-bar catwalk bridge & sunlit Alpha/Bravo sectors
+        const camX = 4.05 + swayX * 0.35;
+        const camY = 2.05 + swayY * 0.18;
+        const camZ = 5.2 + Math.cos(menuDriftSec * 0.17) * 0.16;
         fps.camera.position.set(camX, camY, camZ);
-        const dx = -2.8 - camX;
-        const dy = 1.55 - camY;
-        const dz = -4.6 - camZ;
+        const dx = 1.1 - camX;
+        const dy = 2.05 - camY;
+        const dz = -7.8 - camZ;
         const yaw = Math.atan2(-dx, -dz);
         const pitch = Math.atan2(dy, Math.hypot(dx, dz));
         if (q) {

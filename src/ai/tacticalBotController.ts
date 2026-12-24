@@ -101,7 +101,7 @@ export class TacticalBotController {
   public wallsReinforced = 0;
 
   public state: BotBehaviorState = 'idle';
-  public animState: OperatorAnimState = 'idle';
+  public animState: OperatorAnimState = 'ads';
   public crouch = false;
   public leanDir: -1 | 0 | 1 = 0;
   public yawRad = 0;
@@ -256,7 +256,7 @@ export class TacticalBotController {
           id: `bot_${this.slotId}`,
           team: this.team,
           parent: this.root,
-          initialState: 'idle',
+          initialState: 'ads',
           externalWeaponManaged: true,
         })
       : null;
@@ -417,7 +417,7 @@ export class TacticalBotController {
     } else if (this.speedMps > 0.25) {
       desiredAnim = 'walk';
     } else {
-      desiredAnim = 'idle';
+      desiredAnim = 'ads';
     }
 
     if (desiredAnim !== this.animState) {
@@ -523,8 +523,8 @@ export class TacticalBotController {
     this.clearPath();
     this.setAliveState(true);
     this.state = 'idle';
-    this.animState = 'idle';
-    this.rig?.playState('idle', true);
+    this.animState = 'ads';
+    this.rig?.playState('ads', true);
     this.syncTransform();
   }
 

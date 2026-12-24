@@ -76,6 +76,7 @@ export interface WeaponHudSnapshot {
   weaponName: string;
   caliber: string;
   opticName: string;
+  opticMagnification: number;
   barrelName: string;
   gripName: string;
   ammoInMag: number;
@@ -1528,6 +1529,7 @@ export class WeaponController {
       weaponName: spec.name,
       caliber: spec.caliber,
       opticName: optic.name,
+      opticMagnification: optic.magnification,
       barrelName: barrel.name,
       gripName: this.loadout.grip.replace('_', ' ').toUpperCase(),
       ammoInMag: this.ammoInMag,

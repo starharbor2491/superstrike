@@ -168,8 +168,9 @@ export class TacticalOperatorRig {
             }
             if (opts.team === 'attacker') {
               if (isGoggle) {
-                m.material.albedoColor = new Color3(0.45, 0.95, 1.0);
-                m.material.emissiveColor = new Color3(0.18, 0.62, 0.78);
+                m.material.albedoColor = new Color3(0.14, 0.24, 0.34);
+                m.material.emissiveColor = new Color3(0.03, 0.12, 0.18);
+                m.material.roughness = 0.44;
               } else if (isPouch) {
                 m.material.albedoColor = new Color3(0.95, 0.92, 0.84);
               } else if (isFace) {
@@ -181,15 +182,17 @@ export class TacticalOperatorRig {
                 m.material.albedoColor = new Color3(0.72, 0.86, 1.0);
               }
             } else {
-              // High-visibility hostile crimson-ember visor & slate-charcoal contrast so enemies pop against grey walls
+              // Grounded matte charcoal & dark gunmetal NVG housing (zero glowing peach duck-bill!)
               if (isGoggle) {
-                m.material.albedoColor = new Color3(1.0, 0.42, 0.28);
-                m.material.emissiveColor = new Color3(0.75, 0.22, 0.12);
+                m.material.albedoColor = new Color3(0.16, 0.16, 0.19);
+                m.material.emissiveColor = new Color3(0.04, 0.015, 0.015);
+                m.material.roughness = 0.48;
+                m.material.metallic = 0.26;
               } else if (isPouch) {
-                m.material.albedoColor = new Color3(0.94, 0.56, 0.36);
-                m.material.emissiveColor = new Color3(0.10, 0.03, 0.015);
+                m.material.albedoColor = new Color3(0.62, 0.44, 0.34);
+                m.material.emissiveColor = new Color3(0.02, 0.008, 0.004);
               } else if (isArmor) {
-                m.material.albedoColor = new Color3(0.44, 0.42, 0.44);
+                m.material.albedoColor = new Color3(0.42, 0.40, 0.42);
               }
             }
             if (opts.accentTint && !m.material.albedoTexture) {

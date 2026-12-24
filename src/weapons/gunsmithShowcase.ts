@@ -69,6 +69,7 @@ export class GunsmithShowcaseRig {
   private activeOpticSocket: TransformNode | null = null;
   private activeMuzzleSocket: TransformNode | null = null;
   private activeGripSocket: TransformNode | null = null;
+  private currentWeaponId: WeaponId = 'm4_cqb';
 
   private orbitYaw = 0.24;
   private orbitPitch = 0.11;
@@ -121,14 +122,14 @@ export class GunsmithShowcaseRig {
     benchMat.environmentIntensity = 0.65;
 
     const wallMat = new PBRMaterial('gs_wall_mat', this.scene);
-    wallMat.albedoColor = new Color3(0.028, 0.036, 0.050);
-    wallMat.roughness = 0.78;
-    wallMat.metallic = 0.18;
+    wallMat.albedoColor = new Color3(0.042, 0.056, 0.078);
+    wallMat.roughness = 0.74;
+    wallMat.metallic = 0.20;
     wallMat.usePhysicalLightFalloff = false;
-    wallMat.environmentIntensity = 0.32;
+    wallMat.environmentIntensity = 0.38;
 
     const slatMat = new PBRMaterial('gs_slat_mat', this.scene);
-    slatMat.albedoColor = new Color3(0.052, 0.064, 0.084);
+    slatMat.albedoColor = new Color3(0.056, 0.070, 0.092);
     slatMat.roughness = 0.54;
     slatMat.metallic = 0.48;
     slatMat.usePhysicalLightFalloff = false;
@@ -163,7 +164,7 @@ export class GunsmithShowcaseRig {
       this.stageMeshes.push(m);
     };
 
-    // Moody Call-of-Duty Armory Gun Wall: dark slate bench, vertical structural ribs, slatted tactical bays (ZERO floating yellow bar!)
+    // Moody Call-of-Duty Armory Gun Wall: clear center silhouette bay (pillars pushed to outer wings!)
     addStageBox('table', 6.4, 0.14, 3.0, 0, -0.07, 0, benchMat);
     addStageBox('table_mat', 1.48, 0.012, 0.56, 0.08, 0.006, 0, slatMat);
     addStageBox('pegboard_back', 8.4, 5.2, 0.16, 0, 1.6, -1.60, wallMat);
@@ -171,13 +172,13 @@ export class GunsmithShowcaseRig {
     for (let i = 0; i < 7; i++) {
       addStageBox(`peg_rail_${i}`, 7.2, 0.022, 0.022, 0, 0.18 + i * 0.30, -1.50, slatMat);
     }
-    for (const px of [-2.2, -0.95, 0.45, 1.85]) {
+    for (const px of [-2.65, -1.68, 1.72, 2.70]) {
       addStageBox(`armory_rib_${px}`, 0.12, 4.4, 0.14, px, 1.5, -1.46, pillarMat);
     }
     // Overhead diffused studio canopy strip
     addStageBox('led_top', 2.2, 0.026, 0.045, 0.08, 1.54, -0.25, stripMat);
 
-    // Focused 3-point COD-style Armory Studio Lighting (strictly disabled outside Gunsmith!)
+    // Focused 4-point COD-style Armory Studio Lighting (strictly disabled outside Gunsmith!)
     const addStudioLight = (
       id: string,
       x: number,
@@ -195,9 +196,11 @@ export class GunsmithShowcaseRig {
       light.setEnabled(false);
       this.stageLights.push({ light, activeIntensity: intensity });
     };
-    addStudioLight('key', 0.90, 1.30, 1.40, new Color3(0.95, 0.98, 1.0), 2.75);
-    addStudioLight('rim', -1.25, 1.02, -0.82, new Color3(1.0, 0.80, 0.48), 2.25);
+    addStudioLight('key', 0.90, 1.30, 1.40, new Color3(0.95, 0.98, 1.0), 2.15);
+    addStudioLight('rim', -1.25, 1.02, -0.82, new Color3(1.0, 0.80, 0.48), 2.05);
     addStudioLight('fill', -0.90, 0.46, 1.32, new Color3(0.68, 0.86, 1.0), 1.45);
+    // Soft cool steel backlight grazing the gun wall behind the firearm so matte-black optics & barrels silhouette cleanly!
+    addStudioLight('wall_wash', 0.14, 0.58, -1.22, new Color3(0.45, 0.68, 0.96), 1.55);
   }
 
   public setActive(active: boolean): void {
@@ -245,6 +248,9 @@ export class GunsmithShowcaseRig {
     this.projViewport.height = viewportH;
     this.camera.getViewMatrix().multiplyToRef(this.camera.getProjectionMatrix(), this.projVp);
 
+    const spec = WEAPONS[this.currentWeaponId];
+    const hasUnderbarrelRail = !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
+
     const out: GunsmithProjectedNode[] = [];
     const projectNode = (
       slot: GunsmithProjectedNode['slot'],
@@ -278,7 +284,7 @@ export class GunsmithShowcaseRig {
     if (this.activeMuzzleSocket && !this.activeMuzzleSocket.isDisposed()) {
       projectNode('barrel', 'MUZZLE', this.activeMuzzleSocket.getAbsolutePosition(), 0, 0.045, 0);
     }
-    if (this.activeGripSocket && !this.activeGripSocket.isDisposed()) {
+    if (hasUnderbarrelRail && this.activeGripSocket && !this.activeGripSocket.isDisposed()) {
       projectNode('grip', 'UNDERBARREL', this.activeGripSocket.getAbsolutePosition(), 0, -0.055, 0);
     }
     projectNode('camo', 'FINISH', this.weaponMount.getAbsolutePosition(), 0.24, -0.04, 0);
@@ -371,10 +377,20 @@ export class GunsmithShowcaseRig {
 
   public rebuildPreview(loadout: WeaponLoadout): void {
     this.clearPreview();
+    this.currentWeaponId = loadout.weaponId;
 
     const spec = WEAPONS[loadout.weaponId];
-    const optic = OPTICS[loadout.optic];
-    const barrel = BARRELS[loadout.barrel];
+    const safeOpticId = spec.allowedOptics.includes(loadout.optic)
+      ? loadout.optic
+      : spec.defaultAttachments.optic;
+    const safeBarrelId = spec.allowedBarrels.includes(loadout.barrel)
+      ? loadout.barrel
+      : spec.defaultAttachments.barrel;
+    const safeGripId = spec.allowedGrips.includes(loadout.grip)
+      ? loadout.grip
+      : spec.defaultAttachments.grip;
+    const optic = OPTICS[safeOpticId];
+    const barrel = BARRELS[safeBarrelId];
     const camo = WEAPON_CAMOS[loadout.camo ?? 'matte_black'] ?? WEAPON_CAMOS.matte_black;
     const isMatteBlack = camo.id === 'matte_black';
     this.camoTex = this.createCamoTexture(camo);
@@ -460,14 +476,14 @@ export class GunsmithShowcaseRig {
           const skipCamo = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
           if (!skipCamo) {
             if (isMatteBlack) {
-              // True Spec-Ops Matte Black gunmetal finish across receiver, mag, grip & stock (zero tan wicker!)
+              // True Spec-Ops Matte Black Cerakote finish (zero white specular hotspot on flat rail deck!)
               m.material.albedoTexture = this.camoTex;
               m.material.albedoColor = new Color3(1, 1, 1);
               m.material.metallicTexture = null;
-              m.material.roughness = 0.42;
-              m.material.metallic = 0.62;
-              m.material.environmentIntensity = 0.88;
-              m.material.directIntensity = 1.08;
+              m.material.roughness = 0.54;
+              m.material.metallic = 0.56;
+              m.material.environmentIntensity = 0.78;
+              m.material.directIntensity = 0.96;
             } else {
               m.material.albedoTexture = this.camoTex;
               m.material.albedoColor = new Color3(1, 1, 1);
@@ -488,11 +504,20 @@ export class GunsmithShowcaseRig {
         else if (lower.includes('underbarrel_socket')) gripSocket = n;
       }
 
-      // Seamlessly seal M4-CQB upper magwell core in the ACTIVE weapon camo (recessed cleanly above trigger guard — zero dark hole!)
+      // Seamlessly seal M4-CQB upper magwell core + concentric heavy-contour barrel jacket aligned to muzzle_socket (y=0.024)!
       if (loadout.weaponId === 'm4_cqb') {
         const lowerCore = MeshBuilder.CreateBox('gs_m4_lower_core', { width: 0.026, height: 0.032, depth: 0.088 }, this.scene);
         lowerCore.position.set(0, -0.011, -0.018);
         addPart(lowerCore, glbRoot, activeCamoMat);
+        // Concentric heavy barrel jacket wrapping the exact M4 barrel axis (`muzzle_socket.y = 0.024`) from handguard to muzzle!
+        const bY = muzzleSocket ? muzzleSocket.position.y : 0.024;
+        const heavyBarrel = MeshBuilder.CreateCylinder('gs_m4_heavy_barrel', { diameter: 0.0155, height: 0.19, tessellation: 16 }, this.scene);
+        heavyBarrel.rotation.x = Math.PI * 0.5;
+        heavyBarrel.position.set(0, bY, -0.39);
+        addPart(heavyBarrel, glbRoot, attMat);
+        const gasBlock = MeshBuilder.CreateBox('gs_m4_gas_block', { width: 0.018, height: 0.020, depth: 0.022 }, this.scene);
+        gasBlock.position.set(0, bY - 0.002, -0.335);
+        addPart(gasBlock, glbRoot, polymerMat);
       }
     } else {
       const body = MeshBuilder.CreateBox('gs_fallback_body', { width: 0.06, height: 0.11, depth: spec.modelDimensions.receiverLen }, this.scene);
@@ -716,7 +741,7 @@ export class GunsmithShowcaseRig {
 
     // Sculpted underbarrel grips (or sleek side-rail PEQ laser module on weapons with native molded foregrips!)
     const hasNativeGrip = NATIVE_FOREGRIP_WEAPONS.has(loadout.weaponId);
-    if (gripSocket && loadout.grip !== 'none') {
+    if (gripSocket && safeGripId !== 'none') {
       if (hasNativeGrip) {
         // Side-rail tactical PEQ/laser stabilizer box (gives crisp 3D hardware feedback without duplicate grip!)
         const peq = MeshBuilder.CreateBox('gs_side_peq', { width: 0.016, height: 0.020, depth: 0.064 }, this.scene);
@@ -735,7 +760,7 @@ export class GunsmithShowcaseRig {
         bolt.position.set(0, 0.014, 0);
         addPart(bolt, gripSocket, polymerMat);
 
-        if (loadout.grip === 'vertical_grip') {
+        if (safeGripId === 'vertical_grip') {
           const shaft = MeshBuilder.CreateCylinder('gs_vgrip_shaft', { diameterTop: 0.022, diameterBottom: 0.019, height: 0.068, tessellation: 16 }, this.scene);
           shaft.position.set(0, -0.022, 0);
           addPart(shaft, gripSocket, polymerMat);
