@@ -59,6 +59,7 @@ export interface FpsControllerState {
   leanDir: -1 | 0 | 1;
   leanAlpha: number;
   isSprinting: boolean;
+  isSliding: boolean;
   isWalking: boolean;
   isMoving: boolean;
   speedHoriz: number;
@@ -83,9 +84,9 @@ const STANCE_SPECS: Record<Stance, { capsuleHeight: number; radius: number; eyeO
 };
 
 const SPEED_TABLE = {
-  1: { walk: 2.1, jog: 3.6, sprint: 5.0, crouch: 2.2, prone: 1.1, ads: 2.0 },
-  2: { walk: 2.3, jog: 4.0, sprint: 5.4, crouch: 2.4, prone: 1.2, ads: 2.2 },
-  3: { walk: 2.5, jog: 4.4, sprint: 5.8, crouch: 2.6, prone: 1.3, ads: 2.4 },
+  1: { walk: 2.4, jog: 4.3, sprint: 6.1, crouch: 2.8, prone: 1.4, ads: 3.1, adsSprint: 4.3 },
+  2: { walk: 2.6, jog: 4.6, sprint: 6.5, crouch: 3.0, prone: 1.5, ads: 3.3, adsSprint: 4.6 },
+  3: { walk: 2.8, jog: 4.9, sprint: 6.9, crouch: 3.2, prone: 1.6, ads: 3.6, adsSprint: 4.9 },
 } as const;
 
 const AXIS_X = new Vector3(1, 0, 0);
@@ -95,6 +96,10 @@ const DOWN_VEC = new Vector3(0, -1, 0);
 const MAX_PITCH = (88 * Math.PI) / 180;
 const LEAN_LATERAL_M = 0.34;
 const LEAN_ROLL_RAD = (12 * Math.PI) / 180;
+const JUMP_IMPULSE_Y = 5.55;
+const COYOTE_TIME_SEC = 0.11;
+const JUMP_BUFFER_SEC = 0.12;
+const SLIDE_DURATION_SEC = 0.54;
 
 export class FpsController {
   public readonly camera: FreeCamera;
@@ -116,6 +121,13 @@ export class FpsController {
   private leanTarget: -1 | 0 | 1 = 0;
   private leanAlpha = 0;
   private currentRollRad = 0;
+
+  // Concurrent athletic movement channels (Jump + Coyote/Buffer + Tactical Slide!)
+  private coyoteTimerSec = 0;
+  private jumpBufferSec = 0;
+  private slideRemainingSec = 0;
+  private slideCooldownSec = 0;
+  private readonly slideDir = new Vector3(0, 0, -1);
 
   private crouchTimestamps: number[] = [];
   private crouchTransitionDuration = 0.16;
@@ -568,10 +580,44 @@ export class FpsController {
   }
 
   public setSyntheticKey(code: string, pressed: boolean): void {
+    const wasPressed = this.keys.has(code);
+    const kb = this.settings.keybinds;
     if (pressed) {
       this.keys.add(code);
+      if (!wasPressed && this.inputEnabled) {
+        if (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed())) {
+          if (this.activeRappel) {
+            this.toggleRappelInvert();
+          } else if (this.tryStartSlide()) {
+            // Initiated tactical sprint-slide
+          } else if (this.settings.toggleCrouch) {
+            this.setStance(this.stance === 'crouched' ? 'standing' : 'crouched');
+          } else {
+            this.setStance('crouched');
+          }
+        } else if (code === kb.prone) {
+          if (this.settings.toggleProne) {
+            this.setStance(this.stance === 'prone' ? 'standing' : 'prone');
+          } else {
+            this.setStance('prone');
+          }
+        } else if (code === 'Space') {
+          if (this.activeRappel || this.findNearestVaultZone() || this.findNearestRappelZone()) {
+            this.tryVaultOrRappel();
+          } else {
+            this.requestJump();
+          }
+        }
+      }
     } else {
       this.keys.delete(code);
+      if (
+        wasPressed &&
+        !this.settings.toggleCrouch &&
+        (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed()))
+      ) {
+        if (this.stance === 'crouched') this.setStance('standing');
+      }
     }
   }
 
@@ -642,6 +688,8 @@ export class FpsController {
     } else if (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed())) {
       if (this.activeRappel) {
         this.toggleRappelInvert();
+      } else if (this.tryStartSlide()) {
+        // Initiated tactical sprint-slide
       } else if (this.settings.toggleCrouch) {
         this.setStance(this.stance === 'crouched' ? 'standing' : 'crouched');
       } else {
@@ -654,12 +702,38 @@ export class FpsController {
         this.setStance('prone');
       }
     } else if (code === 'Space') {
-      if (this.stance !== 'standing' && !this.activeRappel && !this.findNearestVaultZone()) {
-        this.setStance('standing');
-      } else {
+      if (this.activeRappel || this.findNearestVaultZone() || this.findNearestRappelZone()) {
         this.tryVaultOrRappel();
+      } else {
+        this.requestJump();
       }
     }
+  }
+
+  public tryStartSlide(): boolean {
+    if (this.activeRappel || this.isVaulting || this.slideRemainingSec > 0 || this.slideCooldownSec > 0) {
+      return false;
+    }
+    if (!this.wasGrounded || this.stance !== 'standing') return false;
+    const vel = this.characterController.getVelocity();
+    const speedHoriz = Math.hypot(vel.x, vel.z);
+    const kb = this.settings.keybinds;
+    if (!this.keys.has(kb.sprint) || speedHoriz < 4.4) return false;
+    this.slideDir.set(vel.x / speedHoriz, 0, vel.z / speedHoriz);
+    this.slideRemainingSec = SLIDE_DURATION_SEC;
+    this.slideCooldownSec = 0.85;
+    this.applyCapsuleStance('crouched', true);
+    return true;
+  }
+
+  public requestJump(): void {
+    if (this.slideRemainingSec > 0) {
+      this.slideRemainingSec = 0;
+    }
+    if (this.stance !== 'standing') {
+      this.setStance('standing');
+    }
+    this.jumpBufferSec = JUMP_BUFFER_SEC;
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
@@ -957,58 +1031,93 @@ export class FpsController {
     if (this.sprintSuppressedSec > 0) {
       this.sprintSuppressedSec = Math.max(0, this.sprintSuppressedSec - dt);
     }
+    if (this.slideCooldownSec > 0) {
+      this.slideCooldownSec = Math.max(0, this.slideCooldownSec - dt);
+    }
+
     const speeds = SPEED_TABLE[this.speedRating];
+    // Full concurrent omnidirectional sprint: works while leaning, ADSing, and firing!
     const wantsSprint =
       this.sprintSuppressedSec <= 0 &&
       this.keys.has(kb.sprint) &&
-      moveFwd > 0 &&
-      !this.adsActive &&
+      isMoving &&
       this.stance === 'standing';
     const wantsWalk = this.keys.has('AltLeft') && !wantsSprint;
-
-    if (wantsSprint && this.leanTarget !== 0) {
-      this.leanTarget = 0;
-    }
-
-    let maxSpeed: number;
-    if (this.stance === 'prone') {
-      maxSpeed = speeds.prone;
-    } else if (this.stance === 'crouched') {
-      maxSpeed = this.adsActive ? speeds.ads * 0.82 : speeds.crouch;
-    } else if (this.adsActive) {
-      maxSpeed = speeds.ads;
-    } else if (wantsSprint) {
-      maxSpeed = speeds.sprint;
-    } else if (wantsWalk) {
-      maxSpeed = speeds.walk;
-    } else {
-      maxSpeed = speeds.jog;
-    }
-    maxSpeed *= this.externalSpeedMultiplier;
 
     const support = this.characterController.checkSupport(dt, DOWN_VEC);
     const grounded = support.supportedState === CharacterSupportedState.SUPPORTED;
 
+    if (grounded) {
+      this.coyoteTimerSec = COYOTE_TIME_SEC;
+    } else {
+      this.coyoteTimerSec = Math.max(0, this.coyoteTimerSec - dt);
+    }
+    if (this.jumpBufferSec > 0) {
+      this.jumpBufferSec = Math.max(0, this.jumpBufferSec - dt);
+    }
+
     if (grounded && !this.wasGrounded) {
-      const vy = this.characterController.getVelocity().y;
-      if (vy < -2.2) {
-        this.landingDip = Math.min(0.14, -vy * 0.02);
+      const vyPrev = this.characterController.getVelocity().y;
+      if (vyPrev < -2.2) {
+        this.landingDip = Math.min(0.14, -vyPrev * 0.02);
       }
     }
     this.wasGrounded = grounded;
+
+    let targetVx = 0;
+    let targetVz = 0;
+    if (this.slideRemainingSec > 0) {
+      this.slideRemainingSec = Math.max(0, this.slideRemainingSec - dt);
+      const slideT = this.slideRemainingSec / SLIDE_DURATION_SEC;
+      const slideSpeed = (3.4 + slideT * 4.5) * this.externalSpeedMultiplier;
+      targetVx = this.slideDir.x * slideSpeed;
+      targetVz = this.slideDir.z * slideSpeed;
+      if (this.slideRemainingSec === 0) {
+        if (this.stance === 'standing' && this.hasOverheadClearance(STANCE_SPECS.standing.capsuleHeight)) {
+          this.applyCapsuleStance('standing', true);
+        } else {
+          this.stance = 'crouched';
+        }
+      }
+    } else {
+      let maxSpeed: number;
+      if (this.stance === 'prone') {
+        maxSpeed = speeds.prone;
+      } else if (this.stance === 'crouched') {
+        maxSpeed = this.adsActive ? speeds.crouch * 0.88 : speeds.crouch;
+      } else if (wantsSprint && this.adsActive) {
+        maxSpeed = speeds.adsSprint;
+      } else if (wantsSprint) {
+        maxSpeed = speeds.sprint;
+      } else if (this.adsActive) {
+        maxSpeed = speeds.ads;
+      } else if (wantsWalk) {
+        maxSpeed = speeds.walk;
+      } else {
+        maxSpeed = speeds.jog;
+      }
+      maxSpeed *= this.externalSpeedMultiplier;
+      targetVx = isMoving ? this.tmpMove.x * maxSpeed : 0;
+      targetVz = isMoving ? this.tmpMove.z * maxSpeed : 0;
+    }
 
     const currentVel = this.characterController.getVelocity();
     const safeVelX = Number.isFinite(currentVel.x) ? currentVel.x : 0;
     const safeVelY = Number.isFinite(currentVel.y) ? currentVel.y : 0;
     const safeVelZ = Number.isFinite(currentVel.z) ? currentVel.z : 0;
-    const accel = grounded ? 18.0 : 4.0;
+    const accel = this.slideRemainingSec > 0 ? 12.0 : grounded ? 20.0 : 5.5;
     const blend = Math.min(1, accel * dt);
 
-    const targetVx = isMoving ? this.tmpMove.x * maxSpeed : 0;
-    const targetVz = isMoving ? this.tmpMove.z * maxSpeed : 0;
-
     let vy = safeVelY;
-    if (grounded) {
+    if (this.jumpBufferSec > 0 && this.coyoteTimerSec > 0) {
+      vy = JUMP_IMPULSE_Y;
+      this.jumpBufferSec = 0;
+      this.coyoteTimerSec = 0;
+      this.slideRemainingSec = 0;
+      if (this.activeCapsuleStance !== 'standing' && this.hasOverheadClearance(STANCE_SPECS.standing.capsuleHeight)) {
+        this.applyCapsuleStance('standing', true);
+      }
+    } else if (grounded) {
       vy = Math.max(-0.5, vy);
     } else {
       vy = Math.max(-24.0, vy + GRAVITY.y * dt);
@@ -1150,17 +1259,17 @@ export class FpsController {
       this.downedAlpha = 0;
     }
 
-    const standEye = STANCE_SPECS[this.stance].eyeOffset;
+    const standEye = this.slideRemainingSec > 0 ? 0.86 : STANCE_SPECS[this.stance].eyeOffset;
     const targetEye = standEye + (0.42 - standEye) * this.downedAlpha;
     const stanceRate = 1 / Math.max(0.08, this.crouchTransitionDuration);
-    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, stanceRate * 2.8 * dt);
+    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, stanceRate * 3.0 * dt);
 
     // Smooth landing dip decay
     this.landingDip *= Math.exp(-14 * dt);
 
-    // Smooth lean alpha with lateral wall-clearance check (anti-wall-clipping)
-    const leanSpeed = 1 / 0.16;
-    this.leanAlpha += (this.leanTarget - this.leanAlpha) * Math.min(1, leanSpeed * dt * 2.4);
+    // Snappy critically-damped lean transition — works concurrently with sprint, slide, jump, ADS, and firing!
+    const leanSpeed = 1 / 0.13;
+    this.leanAlpha += (this.leanTarget - this.leanAlpha) * Math.min(1, leanSpeed * dt * 2.6);
     if (Math.abs(this.leanAlpha) < 0.002 && this.leanTarget === 0) {
       this.leanAlpha = 0;
     }
@@ -1191,7 +1300,6 @@ export class FpsController {
       this.tmpRight.z * effectiveLeanDist,
     );
 
-    // Inverted rappel roll interpolation & head-down harness hang offset
     const invertTarget = this.rappelInverted ? 1 : 0;
     this.rappelInvertAlpha += (invertTarget - this.rappelInvertAlpha) * Math.min(1, 8 * dt);
     const invertHangDropY = this.activeRappel ? -0.58 * this.rappelInvertAlpha : 0;
@@ -1208,8 +1316,10 @@ export class FpsController {
       -MAX_PITCH,
       Math.min(MAX_PITCH, this.pitchRad + this.recoilPitchRad + this.shakePitchRad + this.downedAlpha * 0.18),
     );
+    const slideTiltRad = this.slideRemainingSec > 0 ? 0.075 : 0;
     this.currentRollRad =
       (effectiveLeanDist / LEAN_LATERAL_M) * LEAN_ROLL_RAD +
+      slideTiltRad +
       this.rappelInvertAlpha * Math.PI +
       this.downedAlpha * 0.26 +
       this.shakeRollRad;
@@ -1222,13 +1332,11 @@ export class FpsController {
     this.qFinal.multiplyInPlace(this.qRoll);
     this.camera.rotationQuaternion!.copyFrom(this.qFinal);
 
-    // Synchronize world FOV with horizontal FOV setting and smooth ADS zoom
     const aspect = this.getViewportAspect();
     const hipVFov = horizontalFovDegToVerticalRad(this.settings.fovHorizontalDeg, aspect);
     const adsVFov = computeAdsVerticalFovRad(hipVFov, this.adsMagnification);
     this.camera.fov = hipVFov + (adsVFov - hipVFov) * this.adsAlpha;
 
-    // Viewmodel camera matches orientation at origin (or follows world camera so world lighting matches!)
     this.viewmodelCamera.position.copyFrom(this.camera.position);
     this.viewmodelCamera.rotationQuaternion!.copyFrom(this.qFinal);
     const vmHipFov = (56 * Math.PI) / 180;
@@ -1237,7 +1345,6 @@ export class FpsController {
   }
 
   public getAimRayToRef(outOrigin: Vector3, outDir: Vector3): void {
-    // Exact center optical axis of the world camera (zero allocation, zero parallax in ADS)
     outOrigin.copyFrom(this.camera.position);
     outDir.set(0, 0, -1);
     outDir.rotateByQuaternionToRef(this.camera.rotationQuaternion!, outDir);
@@ -1258,6 +1365,7 @@ export class FpsController {
     leanDir: 0,
     leanAlpha: 0,
     isSprinting: false,
+    isSliding: false,
     isWalking: false,
     isMoving: false,
     speedHoriz: 0,
@@ -1281,18 +1389,15 @@ export class FpsController {
     const speedHoriz = Math.hypot(vel.x, vel.z);
     const isMoving = speedHoriz > 0.25;
     const kb = this.settings.keybinds;
-    const fwdHeld =
-      this.keys.has(kb.moveForward) ||
-      (this.keys.has('ArrowUp') && this.isArrowFallbackAllowed('ArrowUp'));
+    const isSliding = this.slideRemainingSec > 0;
     const isSprinting =
+      !isSliding &&
       this.sprintSuppressedSec <= 0 &&
       this.keys.has(kb.sprint) &&
-      fwdHeld &&
-      !this.adsActive &&
       this.stance === 'standing' &&
       !this.activeRappel &&
       isMoving;
-    const isWalking = this.keys.has('AltLeft') && !isSprinting && isMoving;
+    const isWalking = this.keys.has('AltLeft') && !isSprinting && !isSliding && isMoving;
 
     this.getFootPositionToRef(this.cachedStateFoot);
     this.cachedStateEye.copyFrom(this.camera.position);
@@ -1302,6 +1407,7 @@ export class FpsController {
     s.leanDir = this.leanTarget;
     s.leanAlpha = Number(this.leanAlpha.toFixed(3));
     s.isSprinting = isSprinting;
+    s.isSliding = isSliding;
     s.isWalking = isWalking;
     s.isMoving = isMoving;
     s.speedHoriz = Number(speedHoriz.toFixed(2));

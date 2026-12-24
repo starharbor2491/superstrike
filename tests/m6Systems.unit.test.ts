@@ -640,11 +640,11 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
     expect(defAfterKill.hp).toBe(0);
     expect(respawnedSlots).toEqual([]);
 
-    hostRm.update(3.4, new Vector3(0, 0, 0), false);
+    hostRm.update(TacticalRoundManager.TDM_RESPAWN_SEC - 0.1, new Vector3(0, 0, 0), false);
     expect(hostRm.getSnapshot().roster.find((r) => r.slotId === 'def_0')!.alive).toBe(false);
     expect(respawnedSlots).toEqual([]);
 
-    // At 3.5s total elapsed, Host respawns def_0 cleanly
+    // At TDM_RESPAWN_SEC total elapsed, Host respawns def_0 cleanly
     hostRm.update(0.15, new Vector3(0, 0, 0), false);
     const defAfterRespawn = hostRm.getSnapshot().roster.find((r) => r.slotId === 'def_0')!;
     expect(defAfterRespawn.alive).toBe(true);
@@ -679,7 +679,9 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
       ],
     });
     expect(clientRm.isLocalPlayerAlive()).toBe(false);
-    expect(clientRm.getSnapshot().localRespawnTimerSec).toBeGreaterThan(3.0);
+    expect(clientRm.getSnapshot().localRespawnTimerSec).toBeGreaterThan(
+      TacticalRoundManager.TDM_RESPAWN_SEC - 0.5,
+    );
     expect(clientRespawnEvents).toBe(0);
 
     clientRm.syncAuthoritativeNetworkState({

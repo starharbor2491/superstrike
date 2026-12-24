@@ -677,16 +677,14 @@ export class WeaponController {
     return this.inputEnabled;
   }
 
-  private tryFireImmediate(wasSprinting: boolean): boolean {
+  private tryFireImmediate(): boolean {
     const spec = WEAPONS[this.loadout.weaponId];
     const fpsState = this.fps.getState();
     const canFire =
       !this.fireBlocked &&
       !this.isReloading &&
       !fpsState.isVaulting &&
-      !wasSprinting &&
       this.meleeElapsed === 0 &&
-      this.sprintOutTimer <= 0 &&
       !(spec.fireMode === 'semi' && this.semiLocked);
 
     if (!canFire) return false;
@@ -733,7 +731,6 @@ export class WeaponController {
 
     this.audio.unlock();
     if (!isLocked && clickedPlayableViewport) {
-      // Lock pointer immediately on mousedown AND honor the player's shot/ADS on click #1!
       this.fps.requestPointerLock();
     }
 
@@ -746,8 +743,7 @@ export class WeaponController {
     }
 
     if (e.button === 0) {
-      const wasSprinting = this.fps.getState().isSprinting;
-      // Reload cancel on trigger pull when at least 1 round remains in mag (R6S/COD standard!)
+      // Instant reload cancel on trigger pull when at least 1 round remains in mag
       if (this.isReloading && this.ammoInMag > 0) {
         this.isReloading = false;
         this.reloadElapsed = 0;
@@ -755,17 +751,13 @@ export class WeaponController {
       this.triggerDown = true;
       this.queuedTriggerPress = true;
       this.inspectElapsed = 0;
-      this.fps.suppressSprintForFire(0.32);
-      this.tryFireImmediate(wasSprinting);
+      this.tryFireImmediate();
     } else if (e.button === 2) {
       e.preventDefault();
       if (this.toggleAds) {
         this.adsWanted = !this.adsWanted;
       } else {
         this.adsWanted = true;
-      }
-      if (this.adsWanted) {
-        this.fps.suppressSprintForFire(0.32);
       }
       this.inspectElapsed = 0;
     }
@@ -801,9 +793,6 @@ export class WeaponController {
       } else {
         this.adsWanted = true;
       }
-      if (this.adsWanted) {
-        this.fps.suppressSprintForFire(0.32);
-      }
       this.inspectElapsed = 0;
     } else if (this.allowInspectOnKeyI && e.code === 'KeyI') {
       this.startInspect();
@@ -821,15 +810,11 @@ export class WeaponController {
     const spec = WEAPONS[this.loadout.weaponId];
     const optic = OPTICS[this.loadout.optic];
 
-    // Evaluate trigger/ADS intent BEFORE sprint-out timer so holding Shift+W+LMB or Shift+W+RMB
-    // immediately breaks sprint instead of deadlocking forever (Karen C1 fix)!
+    // Concurrent multi-action: firing/ADSing NEVER cancels sprint or lean!
     const wantsFire = this.triggerDown || this.queuedTriggerPress;
-    if ((wantsFire || this.adsWanted) && !this.fireBlocked) {
-      this.fps.suppressSprintForFire(0.32);
-      if (wantsFire && this.isReloading && this.ammoInMag > 0) {
-        this.isReloading = false;
-        this.reloadElapsed = 0;
-      }
+    if (wantsFire && !this.fireBlocked && this.isReloading && this.ammoInMag > 0) {
+      this.isReloading = false;
+      this.reloadElapsed = 0;
     }
 
     const fpsState = this.fps.getState();
@@ -845,14 +830,10 @@ export class WeaponController {
       }
     }
 
-    // Sprint-out penalty timer (never resets while player is actively firing or ADSing!)
-    if (fpsState.isSprinting && !wantsFire && !this.adsWanted) {
-      this.sprintOutTimer = spec.sprintOutTime;
-    } else if (this.sprintOutTimer > 0) {
-      this.sprintOutTimer = Math.max(0, this.sprintOutTimer - dt);
-    }
+    // Zero artificial sprint-out lockout — players can fire smoothly out of sprint/slide/lean immediately!
+    this.sprintOutTimer = 0;
 
-    // ADS transition curve (ADS breaks sprint seamlessly — no circular !isSprinting deadlock!)
+    // ADS works concurrently with sprint, lean, jump, and slide
     const canAds =
       !this.fireBlocked &&
       !fpsState.isVaulting &&
@@ -867,11 +848,10 @@ export class WeaponController {
       this.adsAlpha = Math.max(targetAds, this.adsAlpha - adsStep * 1.25);
     }
 
-    // Smooth ease-in-out curve for visual optic presentation
     const easedAds = this.adsAlpha * this.adsAlpha * (3 - 2 * this.adsAlpha);
     this.fps.setAdsState(targetAds > 0.5, easedAds, optic.magnification);
 
-    // Reload timer
+    // Reload timer (works concurrently while sprinting, leaning, sliding, or jumping!)
     if (this.isReloading) {
       this.reloadElapsed += dt;
       const p = this.reloadElapsed / this.reloadDuration;
@@ -903,13 +883,13 @@ export class WeaponController {
       }
     }
 
-    // Hipfire Cone-of-Fire calculation (tightens on crouch/prone, zeros on ADS)
+    // Hipfire Cone-of-Fire calculation (tightens on crouch/prone/slide, zeros on ADS)
     let stanceSpreadMult = 1.0;
-    if (fpsState.stance === 'crouched') stanceSpreadMult = spec.crouchSpreadMult;
+    if (fpsState.isSliding || fpsState.stance === 'crouched') stanceSpreadMult = spec.crouchSpreadMult;
     else if (fpsState.stance === 'prone') stanceSpreadMult = spec.proneSpreadMult;
 
     const moveAdd = fpsState.isMoving
-      ? spec.moveSpreadAddRad * Math.min(1, fpsState.speedHoriz / 4.2)
+      ? spec.moveSpreadAddRad * Math.min(1, fpsState.speedHoriz / 4.6)
       : 0;
     const minSpread = spec.hipSpreadBaseRad * stanceSpreadMult + moveAdd;
     this.hipSpreadRad = Math.max(
@@ -919,13 +899,12 @@ export class WeaponController {
     const activeSpreadRad =
       easedAds >= 0.95 ? 0 : this.hipSpreadRad * (1 - easedAds * 0.96);
 
-    // Scheduled frame-independent fire clock (with tap-click input latch so fast clicks NEVER drop!)
+    // Frame-independent concurrent fire clock (zero sprint-out lockout!)
     const canFire =
       !this.fireBlocked &&
       !this.isReloading &&
       !fpsState.isVaulting &&
       this.meleeElapsed === 0 &&
-      this.sprintOutTimer <= 0 &&
       !(spec.fireMode === 'semi' && this.semiLocked);
 
     if (wantsFire && (this.fireBlocked || this.isReloading || fpsState.isVaulting || this.meleeElapsed > 0)) {
@@ -981,6 +960,9 @@ export class WeaponController {
       dt,
       adsAlpha: easedAds,
       isSprinting: fpsState.isSprinting,
+      isSliding: fpsState.isSliding,
+      isFiring: wantsFire || this.recoilKickZ > 0.008,
+      leanAlpha: fpsState.leanAlpha,
       isMoving: fpsState.isMoving,
       speedHoriz: fpsState.speedHoriz,
       recoilKickZ: this.recoilKickZ,

@@ -5,14 +5,15 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
 import { buildFiringRange } from './firingRange';
+import { buildKillboxMazeMap } from './killboxMaze';
 import { buildSuburbanCompoundMap } from './suburbanCompound';
 import { buildEmbassyVaultMap } from './embassyVault';
 import { buildMountainChaletMap } from './mountainChalet';
 import { MAP_CATALOG, type MapId, type TacticalMapWorld } from './mapTypes';
 
 /**
- * Instantiates any of SUPERSTRIKE's 4 playable environments under the unified
- * `TacticalMapWorld` contract (Firing Range + 3 complete 3-story CQB maps).
+ * Instantiates SUPERSTRIKE's continuous-loop CQB maze arena (`killbox_maze`)
+ * and supporting map environments under the unified `TacticalMapWorld` contract.
  */
 export function buildMapById(
   scene: Scene,
@@ -21,6 +22,8 @@ export function buildMapById(
   initialSitePairIndex = 0,
 ): TacticalMapWorld {
   switch (mapId) {
+    case 'killbox_maze':
+      return buildKillboxMazeMap(scene, assetRegistry, initialSitePairIndex);
     case 'suburban_compound':
       return buildSuburbanCompoundMap(scene, assetRegistry, initialSitePairIndex);
     case 'embassy_vault':

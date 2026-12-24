@@ -13,7 +13,10 @@ import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
 import {
   BARRELS,
   OPTICS,
+  RETICLE_COLORS,
+  WEAPON_CAMOS,
   WEAPONS,
+  type WeaponCamoSpec,
   type WeaponLoadout,
   type OpticSpec,
 } from './weaponData';
@@ -23,6 +26,9 @@ export interface ViewmodelAnimInput {
   dt: number;
   adsAlpha: number;
   isSprinting: boolean;
+  isSliding?: boolean;
+  isFiring?: boolean;
+  leanAlpha?: number;
   isMoving: boolean;
   speedHoriz: number;
   recoilKickZ: number;
@@ -81,6 +87,7 @@ export class FirstPersonViewmodel {
   private readonly scene: Scene;
   private readonly assetRegistry: TacticalAssetRegistry | null;
   private readonly viewmodelMeshes: AbstractMesh[] = [];
+  private readonly clonedWeaponMaterials: PBRMaterial[] = [];
   private readonly activeInstantiations: InstantiatedEntries[] = [];
   private currentLoadout: WeaponLoadout;
   private boltBlowback = 0;
@@ -92,6 +99,7 @@ export class FirstPersonViewmodel {
   private muzzleFlashTimer = 0;
   private opticReticleMat: StandardMaterial | null = null;
   private gunmetalTex: DynamicTexture | null = null;
+  private camoTex: DynamicTexture | null = null;
   private sleeveTex: DynamicTexture | null = null;
 
   // Socket rest poses captured from each Blender-edited GLB so animations work on any weapon geometry
@@ -191,6 +199,14 @@ export class FirstPersonViewmodel {
     }
     this.activeInstantiations.length = 0;
 
+    for (const mat of this.clonedWeaponMaterials) {
+      if (mat.albedoTexture === this.gunmetalTex || mat.albedoTexture === this.sleeveTex || mat.albedoTexture === this.camoTex) {
+        mat.albedoTexture = null;
+      }
+      mat.dispose(false, false);
+    }
+    this.clonedWeaponMaterials.length = 0;
+
     for (const m of this.viewmodelMeshes) {
       if (!m.isDisposed()) {
         if (m.material instanceof PBRMaterial) {
@@ -256,10 +272,18 @@ export class FirstPersonViewmodel {
     };
 
     const weaponRel = `weapons/${loadout.weaponId}.glb`;
-    const inst = this.assetRegistry?.instantiate(weaponRel, `vm_${loadout.weaponId}`, false) ?? null;
+    const inst = this.assetRegistry?.instantiate(weaponRel, `vm_${loadout.weaponId}`, true, true) ?? null;
 
     let rightGripSocketPos: Vector3 | null = null;
     let leftGripSocketPos: Vector3 | null = null;
+
+    this.camoTex?.dispose();
+    this.camoTex = null;
+    const camoSpec = WEAPON_CAMOS[loadout.camo ?? 'matte_black'] ?? WEAPON_CAMOS.matte_black;
+    const customCamoActive = camoSpec.id !== 'matte_black';
+    if (customCamoActive) {
+      this.camoTex = this.createWeaponCamoTexture(camoSpec);
+    }
 
     if (inst && inst.rootNodes.length > 0) {
       this.usingEditedGlb = true;
@@ -269,8 +293,6 @@ export class FirstPersonViewmodel {
       glbRoot.parent = this.weaponPivot;
       glbRoot.position.set(0, 0, 0);
 
-      // Register every GLB weapon mesh into the depth-cleared viewmodel pass,
-      // strictly preserving Blender-authored multi-material PBR maps (BaseColor + ORM + Normal!)
       const isAk = loadout.weaponId === 'ak_tac';
       const isShotgun = spec.weaponClass === 'shotgun';
       const isDarkTactical = spec.weaponClass === 'sidearm' || loadout.weaponId === 'mp7_sd' || loadout.weaponId === 'mp5_k';
@@ -279,50 +301,63 @@ export class FirstPersonViewmodel {
         m.checkCollisions = false;
         m.metadata = { isViewmodel: true, isWorldCollider: false, weaponAssetId: loadout.weaponId };
         if (m.material instanceof PBRMaterial) {
-          m.material.usePhysicalLightFalloff = false;
-          const mLow = m.material.name.toLowerCase();
+          const mat = m.material;
+          this.clonedWeaponMaterials.push(mat);
+          mat.usePhysicalLightFalloff = false;
+          const mLow = mat.name.toLowerCase();
           const isWalnutOrPolymer = mLow.includes('walnut') || mLow.includes('polymer') || mLow.includes('wood');
-          const hasOrmMap = Boolean(m.material.metallicTexture);
-          m.material.environmentIntensity = isWalnutOrPolymer
-            ? 0.50
-            : isDarkTactical
-              ? 0.95
-              : isShotgun
-                ? 0.72
-                : isAk
-                  ? 0.58
-                  : 0.58;
-          m.material.directIntensity = isWalnutOrPolymer ? 1.00 : isDarkTactical ? 1.18 : 1.02;
-          m.material.specularIntensity = isWalnutOrPolymer ? 0.30 : isDarkTactical ? 0.68 : isShotgun ? 0.55 : 0.44;
-          // Never crush or overwrite an authored ORM metallicRoughnessTexture!
-          if (!hasOrmMap && !isWalnutOrPolymer && !mLow.includes('chrome')) {
-            m.material.roughness = Math.max(0.32, Math.min(0.62, m.material.roughness ?? 0.46));
-            m.material.metallic = Math.max(0.24, Math.min(0.76, m.material.metallic ?? 0.54));
-          }
-          if (!m.material.albedoTexture && !mLow.includes('chrome') && this.gunmetalTex) {
-            m.material.albedoTexture = this.gunmetalTex;
-          }
-          if (isDarkTactical) {
-            // Prevent crushed pitch-black gunmetal silhouettes on P226 MK25 and MP7A2 in indoor rooms
-            const c = m.material.albedoColor;
-            const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
-            if (lum < 0.36) {
-              m.material.albedoColor = new Color3(
-                Math.max(0.34, c.r * 1.45),
-                Math.max(0.37, c.g * 1.48),
-                Math.max(0.42, c.b * 1.54),
-              );
+          const isChromeOrGlass = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
+          const hasOrmMap = Boolean(mat.metallicTexture);
+          if (customCamoActive && !isChromeOrGlass) {
+            // Apply live Gunsmith Camo finish onto cloned weapon receiver/handguard/furniture!
+            mat.albedoTexture = this.camoTex;
+            mat.albedoColor = new Color3(1, 1, 1);
+            mat.metallicTexture = null;
+            mat.roughness = camoSpec.roughness;
+            mat.metallic = camoSpec.metallic;
+            mat.environmentIntensity = camoSpec.metallic > 0.7 ? 1.15 : 0.78;
+            mat.directIntensity = 1.08;
+            mat.specularIntensity = camoSpec.metallic > 0.5 ? 0.78 : 0.45;
+          } else {
+            mat.environmentIntensity = isWalnutOrPolymer
+              ? 0.52
+              : isDarkTactical
+                ? 0.96
+                : isShotgun
+                  ? 0.74
+                  : isAk
+                    ? 0.62
+                    : 0.68;
+            mat.directIntensity = isWalnutOrPolymer ? 1.00 : isDarkTactical ? 1.18 : 1.06;
+            mat.specularIntensity = isWalnutOrPolymer ? 0.30 : isDarkTactical ? 0.68 : isShotgun ? 0.55 : 0.48;
+            if (!hasOrmMap && !isWalnutOrPolymer && !mLow.includes('chrome')) {
+              mat.roughness = Math.max(0.32, Math.min(0.62, mat.roughness ?? 0.46));
+              mat.metallic = Math.max(0.24, Math.min(0.76, mat.metallic ?? 0.54));
             }
-          } else if (!m.material.albedoTexture) {
-            const c = m.material.albedoColor;
-            const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
-            if (lum < 0.22) {
-              const boost = 0.26 / Math.max(0.06, lum);
-              m.material.albedoColor = new Color3(
-                Math.min(0.42, Math.max(0.20, c.r * boost)),
-                Math.min(0.44, Math.max(0.22, c.g * boost)),
-                Math.min(0.48, Math.max(0.24, c.b * boost)),
-              );
+            if (!mat.albedoTexture && !mLow.includes('chrome') && this.gunmetalTex) {
+              mat.albedoTexture = this.gunmetalTex;
+            }
+            if (isDarkTactical) {
+              const c = mat.albedoColor;
+              const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+              if (lum < 0.36) {
+                mat.albedoColor = new Color3(
+                  Math.max(0.34, c.r * 1.45),
+                  Math.max(0.37, c.g * 1.48),
+                  Math.max(0.42, c.b * 1.54),
+                );
+              }
+            } else if (!mat.albedoTexture) {
+              const c = mat.albedoColor;
+              const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+              if (lum < 0.22) {
+                const boost = 0.26 / Math.max(0.06, lum);
+                mat.albedoColor = new Color3(
+                  Math.min(0.42, Math.max(0.20, c.r * boost)),
+                  Math.min(0.44, Math.max(0.22, c.g * boost)),
+                  Math.min(0.48, Math.max(0.24, c.b * boost)),
+                );
+              }
             }
           }
         }
@@ -981,15 +1016,15 @@ export class FirstPersonViewmodel {
 
       if (optic.id === 'acog_2_5x') {
         const fiberMat = new StandardMaterial('vm_acog_fiber_mat', this.scene);
-        fiberMat.emissiveColor = new Color3(0.95, 0.28, 0.16);
+        fiberMat.emissiveColor = new Color3(0.42, 0.08, 0.04);
         fiberMat.disableLighting = true;
         const fiber = MeshBuilder.CreateCylinder(
           'vm_acog_fiber',
-          { diameter: 0.0032, height: 0.026, tessellation: 10 },
+          { diameter: 0.0022, height: 0.024, tessellation: 10 },
           this.scene,
         );
         fiber.rotation.x = Math.PI * 0.5;
-        fiber.position.set(0, centerY + avgOut + 0.0026, -0.024);
+        fiber.position.set(0, centerY + avgOut + 0.0012, -0.024);
         fiber.material = fiberMat;
         addPart(fiber, this.opticRailSocket);
       }
@@ -1318,13 +1353,81 @@ export class FirstPersonViewmodel {
     return tex;
   }
 
+  private createWeaponCamoTexture(camo: WeaponCamoSpec): DynamicTexture {
+    const tex = new DynamicTexture(`vm_camo_${camo.id}`, { width: 256, height: 256 }, this.scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const toCss = (rgb: [number, number, number]): string =>
+      `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
+    ctx.fillStyle = toCss(camo.baseRgb);
+    ctx.fillRect(0, 0, 256, 256);
+
+    const acc = toCss(camo.accentRgb);
+    if (camo.pattern === 'digital') {
+      for (let i = 0; i < 180; i++) {
+        const x = ((i * 53) % 32) * 8;
+        const y = ((i * 37) % 32) * 8;
+        const w = (1 + (i % 4)) * 8;
+        const h = (1 + ((i * 3) % 3)) * 8;
+        ctx.fillStyle = i % 3 === 0 ? acc : i % 3 === 1 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.18)';
+        ctx.fillRect(x, y, w, h);
+      }
+    } else if (camo.pattern === 'carbon') {
+      ctx.fillStyle = acc;
+      for (let y = 0; y < 256; y += 8) {
+        for (let x = 0; x < 256; x += 8) {
+          if (((x + y) / 8) % 2 === 0) {
+            ctx.fillRect(x, y, 6, 4);
+          } else {
+            ctx.fillStyle = 'rgba(255,255,255,0.10)';
+            ctx.fillRect(x, y + 4, 5, 3);
+            ctx.fillStyle = acc;
+          }
+        }
+      }
+    } else if (camo.pattern === 'hex') {
+      ctx.strokeStyle = acc;
+      ctx.lineWidth = 2.5;
+      const r = 14;
+      const hStep = r * 1.732;
+      for (let row = -1; row < 14; row++) {
+        for (let col = -1; col < 14; col++) {
+          const cx = col * r * 1.5;
+          const cy = row * hStep + (col % 2 === 0 ? 0 : hStep * 0.5);
+          ctx.beginPath();
+          for (let k = 0; k < 6; k++) {
+            const a = (k * Math.PI) / 3;
+            const px = cx + Math.cos(a) * r;
+            const py = cy + Math.sin(a) * r;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    } else if (camo.pattern === 'brushed') {
+      for (let y = 0; y < 256; y += 2) {
+        ctx.fillStyle = y % 4 === 0 ? 'rgba(255,245,200,0.14)' : 'rgba(60,42,10,0.10)';
+        ctx.fillRect(0, y, 256, 1);
+      }
+    } else {
+      for (let i = 0; i < 240; i++) {
+        const x = (i * 71) % 256;
+        const y = (i * 43) % 256;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(x, y, 8, 2);
+      }
+    }
+    tex.update(false);
+    return tex;
+  }
+
   private createReticleTexture(optic: OpticSpec, invertY: boolean): DynamicTexture {
     const tex = new DynamicTexture(`reticle_${optic.id}`, { width: 256, height: 256 }, this.scene, false);
     tex.hasAlpha = true;
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, 256, 256);
 
-    // Subtle multi-coated anti-reflective cyan optic glass tint + diagonal lens glint
     const glassGrad = ctx.createLinearGradient(0, 0, 256, 256);
     glassGrad.addColorStop(0.0, 'rgba(64, 158, 210, 0.16)');
     glassGrad.addColorStop(0.45, 'rgba(28, 76, 112, 0.08)');
@@ -1335,27 +1438,29 @@ export class FirstPersonViewmodel {
 
     const cx = 128;
     const cy = 128;
-    ctx.strokeStyle = optic.reticleColor;
-    ctx.fillStyle = optic.reticleColor;
+    const retColorHex = this.currentLoadout.reticleColor
+      ? RETICLE_COLORS[this.currentLoadout.reticleColor]?.hex ?? optic.reticleColor
+      : optic.reticleColor;
+    ctx.strokeStyle = retColorHex;
+    ctx.fillStyle = retColorHex;
     ctx.lineWidth = 4;
 
     if (optic.reticleStyle === 'dot') {
-      // Bright illuminated 2-MOA crimson dot + subtle outer optic glow halo (visible cleanly in both hipfire & ADS!)
       const grad = ctx.createRadialGradient(cx, cy, 3, cx, cy, 24);
-      grad.addColorStop(0.0, 'rgba(255, 80, 65, 0.95)');
-      grad.addColorStop(0.42, 'rgba(255, 42, 42, 0.52)');
-      grad.addColorStop(1.0, 'rgba(255, 24, 24, 0.0)');
+      grad.addColorStop(0.0, retColorHex);
+      grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.24)');
+      grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(cx, cy, 24, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ff3838';
+      ctx.fillStyle = retColorHex;
       ctx.beginPath();
       ctx.arc(cx, cy, 8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ffd2c8';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 3.0, 0, Math.PI * 2);
       ctx.fill();
     } else if (optic.reticleStyle === 'triangle') {
       ctx.beginPath();
@@ -1417,7 +1522,7 @@ export class FirstPersonViewmodel {
       }
       ctx.stroke();
 
-      ctx.strokeStyle = optic.reticleColor;
+      ctx.strokeStyle = retColorHex;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(cx - 11, cy + 11);
@@ -1446,11 +1551,22 @@ export class FirstPersonViewmodel {
   }
 
   public update(input: ViewmodelAnimInput): void {
-    const { dt, adsAlpha, isSprinting, isMoving, speedHoriz, reloadProgress, isDryReload, inspectProgress } =
-      input;
+    const {
+      dt,
+      adsAlpha,
+      isSprinting,
+      isSliding = false,
+      isFiring = false,
+      leanAlpha = 0,
+      isMoving,
+      speedHoriz,
+      reloadProgress,
+      isDryReload,
+      inspectProgress,
+    } = input;
 
-    const bobWeight = (isMoving ? Math.min(1, speedHoriz / 4.2) : 0) * (1 - adsAlpha * 0.88);
-    this.bobPhase += dt * (isMoving ? 4.2 + speedHoriz * 1.4 : 1.5);
+    const bobWeight = (isMoving && !isSliding ? Math.min(1, speedHoriz / 4.6) : 0) * (1 - adsAlpha * 0.88);
+    this.bobPhase += dt * (isMoving ? 4.4 + speedHoriz * 1.45 : 1.5);
     const bobX = Math.cos(this.bobPhase) * 0.008 * bobWeight;
     const bobY =
       Math.abs(Math.sin(this.bobPhase)) * -0.009 * bobWeight +
@@ -1460,20 +1576,27 @@ export class FirstPersonViewmodel {
     this.swaySmoothX += (input.swayX * swayGain - this.swaySmoothX) * Math.min(1, 12 * dt);
     this.swaySmoothY += (input.swayY * swayGain - this.swaySmoothY) * Math.min(1, 12 * dt);
 
-    const sprintBlend = isSprinting && reloadProgress === 0 ? 1 - adsAlpha : 0;
+    // MW3 Tac-Stance: when sprinting+firing or sliding, keep barrel level & cant 20deg instead of dipping down!
+    const tacStanceBlend = (isSliding || (isSprinting && isFiring)) && reloadProgress === 0 ? 1 - adsAlpha : 0;
+    const sprintBlend = isSprinting && !isFiring && !isSliding && reloadProgress === 0 ? 1 - adsAlpha : 0;
+
     const baseX = this.hipPos.x + (this.adsPos.x - this.hipPos.x) * adsAlpha;
     const baseY = this.hipPos.y + (this.adsPos.y - this.hipPos.y) * adsAlpha;
     const baseZ = this.hipPos.z + (this.adsPos.z - this.hipPos.z) * adsAlpha;
 
-    let posX = baseX + (this.sprintPos.x - baseX) * sprintBlend + bobX + this.swaySmoothX;
-    let posY = baseY + (this.sprintPos.y - baseY) * sprintBlend + bobY + this.swaySmoothY;
-    let posZ = baseZ + (this.sprintPos.z - baseZ) * sprintBlend + input.recoilKickZ;
+    let posX = baseX + (this.sprintPos.x - baseX) * sprintBlend - tacStanceBlend * 0.048 + bobX + this.swaySmoothX;
+    let posY = baseY + (this.sprintPos.y - baseY) * sprintBlend + tacStanceBlend * 0.014 + bobY + this.swaySmoothY;
+    let posZ = baseZ + (this.sprintPos.z - baseZ) * sprintBlend + tacStanceBlend * 0.025 + input.recoilKickZ;
 
-    // Subtle COD/R6S ready-carry cant in hipfire that levels cleanly to 0 in ADS (preserves <1px sight parallax)
     const hipWeight = (1 - adsAlpha) * (1 - sprintBlend);
-    let rotX = input.recoilKickPitch * (1 - adsAlpha * 0.35) - sprintBlend * 0.24 - this.swaySmoothY * 1.2;
-    let rotY = hipWeight * 0.036 + sprintBlend * 0.42 - this.swaySmoothX * 2.2;
-    let rotZ = hipWeight * -0.022 + sprintBlend * -0.18 + this.swaySmoothX * 1.4;
+    let rotX = input.recoilKickPitch * (1 - adsAlpha * 0.35) - sprintBlend * 0.22 - this.swaySmoothY * 1.2;
+    let rotY = hipWeight * 0.036 + sprintBlend * 0.40 - this.swaySmoothX * 2.2;
+    let rotZ =
+      hipWeight * -0.022 +
+      sprintBlend * -0.18 +
+      tacStanceBlend * 0.36 +
+      leanAlpha * (1 - adsAlpha) * 0.09 +
+      this.swaySmoothX * 1.4;
 
     if (reloadProgress > 0) {
       const tilt = Math.sin(reloadProgress * Math.PI);
@@ -1557,6 +1680,13 @@ export class FirstPersonViewmodel {
       inst.dispose();
     }
     this.activeInstantiations.length = 0;
+    for (const mat of this.clonedWeaponMaterials) {
+      if (mat.albedoTexture === this.gunmetalTex || mat.albedoTexture === this.sleeveTex || mat.albedoTexture === this.camoTex) {
+        mat.albedoTexture = null;
+      }
+      mat.dispose(false, false);
+    }
+    this.clonedWeaponMaterials.length = 0;
     for (const m of this.viewmodelMeshes) {
       if (!m.isDisposed()) {
         m.dispose(false, true);
@@ -1565,6 +1695,8 @@ export class FirstPersonViewmodel {
     this.viewmodelMeshes.length = 0;
     this.gunmetalTex?.dispose();
     this.gunmetalTex = null;
+    this.camoTex?.dispose();
+    this.camoTex = null;
     this.sleeveTex?.dispose();
     this.sleeveTex = null;
     this.weaponPivot.dispose();

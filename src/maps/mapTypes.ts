@@ -15,6 +15,7 @@ import type { BombSiteZone } from '../intel/droneAndCameras';
 import type { PropLodVisualHandle } from '../destruction/propAssetHelper';
 
 export type MapId =
+  | 'killbox_maze'
   | 'firing_range'
   | 'suburban_compound'
   | 'embassy_vault'
@@ -78,6 +79,20 @@ export interface MapMetadata {
 }
 
 export const MAP_CATALOG: Record<MapId, MapMetadata> = {
+  killbox_maze: {
+    id: 'killbox_maze',
+    name: 'KILLBOX // SECTOR-09',
+    subtitle: 'Continuous-Loop Industrial CQB Maze · 2-Level Skylight Atrium',
+    floors: ['1F', '2F'],
+    sitePairs: [{ id: 'kb_core', label: 'Center Atrium & Flanking Loops', floorLabel: '1F' }],
+    defaultCalloutCount: 16,
+    cctvCount: 4,
+    skyColor: [0.04, 0.06, 0.095, 1.0],
+    sunDirection: [-0.46, -0.78, -0.42],
+    sunColor: [1.0, 0.92, 0.80],
+    sunIntensity: 2.65,
+    hemiIntensity: 0.22,
+  },
   firing_range: {
     id: 'firing_range',
     name: 'FIRING RANGE',
@@ -146,12 +161,11 @@ export const MAP_CATALOG: Record<MapId, MapMetadata> = {
 };
 
 export const TACTICAL_MAP_IDS: readonly MapId[] = [
-  'suburban_compound',
-  'embassy_vault',
-  'mountain_chalet',
+  'killbox_maze',
 ] as const;
 
 export const ALL_MAP_IDS: readonly MapId[] = [
+  'killbox_maze',
   'firing_range',
   'suburban_compound',
   'embassy_vault',

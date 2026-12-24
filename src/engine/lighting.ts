@@ -32,6 +32,8 @@ export interface TacticalLightingRig {
   addShadowCaster: (mesh: AbstractMesh) => void;
   disableLightById: (id: string) => boolean;
   restoreAllLights: () => void;
+  triggerMuzzleFlash: (worldPos: Vector3, suppressed?: boolean) => void;
+  updateMuzzleFlash: (dt: number) => void;
   enforceClusteredMaterialCompatibility: () => void;
   rebuildForMap: (
     interiorSpecs: InteriorLightSpec[],
@@ -47,8 +49,8 @@ export interface TacticalLightingRig {
 }
 
 /**
- * Sets up the primary sun directional light, ambient fill, and Babylon.js 9
- * ClusteredLightContainer for multi-room indoor CQB lighting.
+ * Sets up the primary sun directional light, ambient fill, dynamic muzzle-flash light,
+ * and Babylon.js 9 ClusteredLightContainer for multi-room indoor CQB lighting.
  * Shadows are rendered by FrameGraphShadowGeneratorTask using `shadowCasters`.
  */
 export function createTacticalLightingRig(
@@ -64,16 +66,25 @@ export function createTacticalLightingRig(
   const sunDirection = (options?.sunDirection ?? new Vector3(-0.45, -0.82, -0.35)).clone().normalize();
   const sunLight = new DirectionalLight('sun_dir_light', sunDirection, scene);
   sunLight.position = sunDirection.scale(-40);
-  sunLight.diffuse = (options?.sunColor ?? new Color3(1.0, 0.96, 0.89)).clone();
-  sunLight.specular = new Color3(1.0, 0.96, 0.9);
-  sunLight.intensity = options?.sunIntensity ?? 2.05;
+  sunLight.diffuse = (options?.sunColor ?? new Color3(1.0, 0.94, 0.84)).clone();
+  sunLight.specular = new Color3(1.0, 0.95, 0.88);
+  sunLight.intensity = options?.sunIntensity ?? 2.95;
   sunLight.autoCalcShadowZBounds = true;
-  sunLight.shadowOrthoScale = 0.08;
+  sunLight.shadowOrthoScale = 0.06;
 
   const hemiLight = new HemisphericLight('ambient_fill_light', new Vector3(0, 1, 0), scene);
-  hemiLight.diffuse = new Color3(0.68, 0.74, 0.84);
-  hemiLight.groundColor = new Color3(0.14, 0.16, 0.20);
-  hemiLight.intensity = options?.hemiIntensity ?? 0.40;
+  hemiLight.diffuse = new Color3(0.76, 0.86, 1.0);
+  hemiLight.groundColor = new Color3(0.24, 0.27, 0.32);
+  hemiLight.intensity = options?.hemiIntensity ?? 0.52;
+
+  // Dynamic zero-GC muzzle flash light that flares warm orange illumination onto nearby maze walls on fire!
+  const muzzleLight = new PointLight('dynamic_muzzle_flash_light', new Vector3(0, -100, 0), scene);
+  muzzleLight.diffuse = new Color3(1.0, 0.72, 0.34);
+  muzzleLight.specular = new Color3(1.0, 0.82, 0.48);
+  muzzleLight.range = 10.5;
+  muzzleLight.intensity = 0;
+  let muzzleFlashRemaining = 0;
+  let muzzleFlashPeak = 0;
 
   const interiorLights = new Map<string, PointLight | SpotLight>();
   const initialIntensities = new Map<string, number>();
@@ -167,6 +178,20 @@ export function createTacticalLightingRig(
         light.range = initialRanges.get(id) ?? 12.0;
       }
     },
+    triggerMuzzleFlash: (worldPos: Vector3, suppressed = false) => {
+      muzzleLight.position.copyFrom(worldPos);
+      muzzleFlashPeak = suppressed ? 0.85 : 4.2;
+      muzzleFlashRemaining = suppressed ? 0.032 : 0.055;
+      muzzleLight.intensity = muzzleFlashPeak;
+    },
+    updateMuzzleFlash: (dt: number) => {
+      if (muzzleFlashRemaining <= 0) return;
+      muzzleFlashRemaining = Math.max(0, muzzleFlashRemaining - dt);
+      muzzleLight.intensity = muzzleFlashPeak * (muzzleFlashRemaining / 0.055);
+      if (muzzleFlashRemaining === 0) {
+        muzzleLight.intensity = 0;
+      }
+    },
     enforceClusteredMaterialCompatibility,
     rebuildForMap: (nextSpecs, nextOpts) => {
       // Reuse ClusteredLightContainer across map switches so its WebGPU StorageBuffer,
@@ -220,6 +245,7 @@ export function createTacticalLightingRig(
       }
       sunLight.dispose();
       hemiLight.dispose();
+      muzzleLight.dispose();
     },
   };
 

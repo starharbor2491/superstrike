@@ -114,7 +114,7 @@ export class CqbMapBuilder {
   private readonly aggregates: PhysicsAggregate[] = [];
   private readonly disposableMeshes: AbstractMesh[] = [];
   private readonly disposableMats: Array<PBRMaterial | StandardMaterial> = [];
-  private readonly disposableTextures: DynamicTexture[] = [];
+  private readonly disposableTextures: Texture[] = [];
   private readonly navSourceMeshes: Mesh[] = [];
   private readonly shadowCasters: AbstractMesh[] = [];
 
@@ -161,6 +161,28 @@ export class CqbMapBuilder {
     this.mapId = mapId;
     this.assetRegistry = assetRegistry;
     this.debris = new DestructionDebrisPool(scene);
+  }
+
+  public registerMaterial(
+    mat: PBRMaterial | StandardMaterial,
+    textures: Texture[] = [],
+    castShadow = false,
+  ): PBRMaterial | StandardMaterial {
+    if (mat instanceof PBRMaterial) {
+      mat.usePhysicalLightFalloff = false;
+    }
+    this.disposableMats.push(mat);
+    for (const t of textures) {
+      this.disposableTextures.push(t);
+    }
+    if (castShadow) {
+      this.shadowBuckets.add(mat);
+    }
+    return mat;
+  }
+
+  public registerDisposableMesh(mesh: AbstractMesh): void {
+    this.disposableMeshes.push(mesh);
   }
 
   public makeMaterial(
@@ -1133,9 +1155,13 @@ export class CqbMapBuilder {
     this.acousticPortals.push(portal);
   }
 
-  public addSitePair(pair: BombSitePairSpec): void {
+  public addSitePair(pair: BombSitePairSpec, spawnCanisters = true): void {
     const pairIdx = this.sitePairs.length;
     this.sitePairs.push(pair);
+    if (!spawnCanisters) {
+      this.siteCanisterRoots.push({ pairIdx, nodes: [] });
+      return;
+    }
 
     // Shared industrial hazmat chemical bomb canister materials (textured dark tactical steel roll-cage + hazmat drum)
     const steelMat = this.makeMaterial(`${pair.id}_can_steel`, 'metal_trim', '#1f252d', '#101419', 0.40, 0.72, 1.8);

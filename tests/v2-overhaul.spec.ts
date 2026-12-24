@@ -1,0 +1,372 @@
+import { expect, test } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const SHOTS_DIR =
+  process.env.V2_SHOTS_DIR ??
+  '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/dffb1721-bd46-45d0-b5f2-5a3cace01e3e/scratch/v2-audit-shots';
+
+mkdirSync(SHOTS_DIR, { recursive: true });
+
+test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay & FFA/TDM Certification', () => {
+  test('verifies Lobby, 3D Gunsmith, HDR KILLBOX Maze, Concurrent Run+Lean+Shoot+Slide+Jump, FFA & TDM with zero errors and zero left-stripe UI', async ({
+    page,
+  }) => {
+    test.setTimeout(360_000);
+
+    const consoleErrors: string[] = [];
+    const consoleWarnings: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on('console', (msg) => {
+      const t = msg.type();
+      const txt = msg.text();
+      if (t === 'error') consoleErrors.push(txt);
+      else if (t === 'warning') {
+        // Ignore benign SwiftShader software WebGL info warnings if any
+        if (!/swiftshader|software webgl|gpu stall/i.test(txt)) {
+          consoleWarnings.push(txt);
+        }
+      }
+    });
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/?backend=webgl2', { waitUntil: 'domcontentloaded' });
+
+    await page.waitForFunction(() => Boolean(window.__SUPERSTRIKE__?.ready), null, {
+      timeout: 45_000,
+    });
+    await page.waitForTimeout(700);
+
+    // Helper: deterministic DOM check verifying ZERO "rectangle with colored line on left" anywhere!
+    const assertZeroLeftBorderCards = async (screenLabel: string): Promise<void> => {
+      const offenders = await page.evaluate(() => {
+        const bad: string[] = [];
+        const all = document.querySelectorAll<HTMLElement>('#hud-root *, #ui-root *');
+        for (const el of all) {
+          const cs = window.getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) {
+            continue;
+          }
+          const blw = parseFloat(cs.borderLeftWidth || '0');
+          const brw = parseFloat(cs.borderRightWidth || '0');
+          const btw = parseFloat(cs.borderTopWidth || '0');
+          const bbw = parseFloat(cs.borderBottomWidth || '0');
+          if (blw >= 2 && (blw > brw || blw > btw || blw > bbw)) {
+            bad.push(`${el.tagName}.${el.className} (border-left: ${cs.borderLeftWidth} ${cs.borderLeftColor})`);
+          }
+        }
+        return bad;
+      });
+      expect(offenders, `Left-border accent card found on ${screenLabel}`).toEqual([]);
+    };
+
+    // -----------------------------------------------------------------------
+    // 1. MAIN LOBBY OVER LIVE KILLBOX // SECTOR-09 3D BACKDROP
+    // -----------------------------------------------------------------------
+    const mapInfo = await page.evaluate(() => window.__SUPERSTRIKE__!.getMapInfo());
+    expect(mapInfo.mapId).toBe('killbox_maze');
+
+    const lobbyText = await page.locator('#ui-root').innerText();
+    expect(lobbyText).toContain('FREE-FOR-ALL');
+    expect(lobbyText).toContain('TEAM DEATHMATCH');
+    expect(lobbyText).toContain('CUSTOM LOBBY');
+    expect(lobbyText).toContain('GUNSMITH');
+    expect(lobbyText).not.toMatch(/5V5 BOMB|TRAINING GROUNDS|FIRING RANGE|PREP PHASE/i);
+
+    await assertZeroLeftBorderCards('Main Lobby');
+    await page.screenshot({ path: resolve(SHOTS_DIR, '01_lobby_killbox.png') });
+
+    // -----------------------------------------------------------------------
+    // 2. DEDICATED 3D INTERACTIVE GUNSMITH (DEFAULT + GOLD ACOG + ORBIT)
+    // -----------------------------------------------------------------------
+    await page.locator('[data-tab="gunsmith"]').click();
+    await page.waitForTimeout(650);
+    const gsOpen = await page.evaluate(() => window.__SUPERSTRIKE__!.isGunsmithOpen());
+    expect(gsOpen).toBe(true);
+    await assertZeroLeftBorderCards('Gunsmith Default');
+    await page.screenshot({ path: resolve(SHOTS_DIR, '02_gunsmith_default.png') });
+
+    // Customize Optic -> 2.5x ACOG, Barrel -> Suppressor, Grip -> Vertical, Camo -> Gold Titanium, Reticle -> Cyan
+    await page.locator('[data-gs-slot="optic"]').click();
+    await page.waitForTimeout(250);
+    await page.locator('[data-val="acog_2_5x"]').click();
+    await page.waitForTimeout(250);
+
+    await page.locator('[data-gs-slot="barrel"]').click();
+    await page.waitForTimeout(250);
+    await page.locator('[data-val="suppressor"]').click();
+    await page.waitForTimeout(250);
+
+    await page.locator('[data-gs-slot="grip"]').click();
+    await page.waitForTimeout(250);
+    await page.locator('[data-val="vertical_grip"]').click();
+    await page.waitForTimeout(250);
+
+    await page.locator('[data-gs-slot="camo"]').click();
+    await page.waitForTimeout(250);
+    await page.locator('[data-val="gold_titanium"]').click();
+    await page.waitForTimeout(300);
+
+    await page.locator('[data-gs-slot="reticle"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('[data-val="cyan"]').click();
+    await page.waitForTimeout(250);
+
+    // Drag-orbit the 3D weapon showcase on canvas
+    await page.mouse.move(640, 320);
+    await page.mouse.down();
+    await page.mouse.move(790, 290, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+
+    // Hover an option on optic slot to show green/red live delta stat bars
+    await page.locator('[data-gs-slot="optic"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('[data-val="holo"]').hover();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '03_gunsmith_gold_acog_orbit.png') });
+
+    // Return to Lobby Play tab, then click DEPLOY into Free-For-All!
+    await page.locator('[data-tab="play"]').click();
+    await page.waitForTimeout(250);
+    await page.locator('#btn-deploy-now').click();
+    await page.waitForFunction(
+      () => window.__SUPERSTRIKE__!.getMatchState().mode === 'ffa' &&
+            window.__SUPERSTRIKE__!.getMatchState().phase === 'action_phase',
+      null,
+      { timeout: 25_000 },
+    );
+    await page.evaluate(() => window.__SUPERSTRIKE__!.setSuppressEngageHint(true));
+    await page.waitForTimeout(500);
+
+    // -----------------------------------------------------------------------
+    // 3. KILLBOX // SECTOR-09 HDR GRAPHICS & SECTOR SHOWCASE
+    // -----------------------------------------------------------------------
+    // Frame 1: Unobstructed sunlit central skylight atrium vista (zero foreground column)
+    await page.evaluate(() => {
+      const api = window.__SUPERSTRIKE__!;
+      api.teleportFoot(-3.6, 0.05, 4.3, -0.72, -0.04);
+    });
+    await page.waitForTimeout(450);
+    await assertZeroLeftBorderCards('In-Game FFA HUD');
+    await page.screenshot({ path: resolve(SHOTS_DIR, '04_killbox_atrium_graphics.png') });
+
+    // Frame 2: Sweeping north perimeter & color-coded sector corridor (Alpha Cryo -> Bravo Foundry)
+    await page.evaluate(() => {
+      const api = window.__SUPERSTRIKE__!;
+      api.teleportFoot(-9.5, 0.05, -17.2, -1.52, -0.02);
+    });
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '05_killbox_quadrants_cryo_foundry.png') });
+
+    // -----------------------------------------------------------------------
+    // 4. CONCURRENT RUN + LEAN + SHOOT + TACTICAL SLIDE + JUMP PROOF
+    // -----------------------------------------------------------------------
+    await page.evaluate(() => {
+      const api = window.__SUPERSTRIKE__!;
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      // Equip M4 with Holo + Compensator + Crimson Carbon for crisp Tac-Stance fire
+      api.setLoadout({
+        weaponId: 'm4_cqb',
+        optic: 'holo',
+        barrel: 'compensator',
+        grip: 'angled_grip',
+        camo: 'crimson_carbon',
+        reticleColor: 'cyan',
+      });
+      // Open East Outer Loop looking North (clean 28m straightaway for Sprint + Lean + Shoot + Slide)
+      api.teleportFoot(17.4, 0.05, 11.5, 0.0, 0.0);
+    });
+    await page.waitForTimeout(200);
+
+    const beforeAmmo = await page.evaluate(() => window.__SUPERSTRIKE__!.getWeaponState().ammoInMag);
+
+    // Hold Sprint (ShiftLeft) + Forward (KeyW) + Lean Right (setLean(1)) + Fire (setTrigger(true)) SIMULTANEOUSLY!
+    const concurrentState = await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      api.setSyntheticKey('ShiftLeft', true);
+      api.setSyntheticKey('KeyW', true);
+      api.setLean(1);
+      api.setTrigger(true);
+      await api.advanceSimSeconds(0.45);
+      return api.getConcurrentActionState();
+    });
+    await page.waitForTimeout(160);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '06_concurrent_run_lean_shoot.png') });
+
+    const shotsFiredConcurrent = beforeAmmo - concurrentState.ammoInMag;
+    expect(concurrentState.isSprinting, 'Must remain sprinting while leaning & firing').toBe(true);
+    expect(Math.abs(concurrentState.leanAlpha), 'Must remain leaned while sprinting & firing').toBeGreaterThan(0.55);
+    expect(shotsFiredConcurrent, 'Must actively fire bullets while sprinting & leaning').toBeGreaterThanOrEqual(3);
+
+    // Trigger Tactical Sprint-Slide while still sprinting + firing!
+    const slideState = await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+        api.teleportFoot(17.4, 0.05, 11.5, 0.0, 0.0);
+        api.setSyntheticKey('ShiftLeft', true);
+        api.setSyntheticKey('KeyW', true);
+        await api.advanceSimSeconds(0.35);
+      }
+      api.setSyntheticKey('KeyC', true);
+      await api.advanceSimSeconds(0.14);
+      return api.getConcurrentActionState();
+    });
+    expect(slideState.isSliding, 'Pressing Crouch while sprinting must trigger Tactical Slide').toBe(true);
+
+    // Release sprint/slide/trigger & test real vertical Jump (Space)
+    const { preJumpY, midJumpY } = await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      api.setTrigger(false);
+      api.setLean(0);
+      api.setSyntheticKey('KeyC', false);
+      api.setSyntheticKey('ShiftLeft', false);
+      api.setSyntheticKey('KeyW', false);
+      await api.advanceSimSeconds(0.75);
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      api.teleportFoot(17.4, 0.05, 4.0, 0.0, 0.0);
+      await api.advanceSimSeconds(0.15);
+      const startY = api.getPlayerState().footPosition.y;
+      api.setSyntheticKey('Space', true);
+      await api.advanceSimSeconds(0.18);
+      const peakY = api.getPlayerState().footPosition.y;
+      api.setSyntheticKey('Space', false);
+      await api.advanceSimSeconds(0.45);
+      return { preJumpY: startY, midJumpY: peakY };
+    });
+    expect(midJumpY - preJumpY, 'Spacebar must perform a real jump').toBeGreaterThan(0.22);
+
+    // -----------------------------------------------------------------------
+    // 5. LIVE 10-PLAYER FFA COMBAT, GUNFIRE RADAR BLIPS, ADS & TAB SCOREBOARD
+    // -----------------------------------------------------------------------
+    await page.evaluate(() => {
+      const api = window.__SUPERSTRIKE__!;
+      api.teleportFoot(0, 0.05, 6.8, 0, -0.02);
+    });
+    // Advance live FFA combat 3.5 seconds so 9 rival bots patrol, spot each other, shoot, and light up the COD radar!
+    await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(3.5));
+    await page.waitForTimeout(400);
+    const ffaBots = await page.evaluate(() => window.__SUPERSTRIKE__!.getBotTelemetry());
+    expect(ffaBots.totalBots).toBe(9);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '07_ffa_live_combat_radar.png') });
+
+    // ADS with 2.5x ACOG + Cyan Reticle looking down sunlit Atrium
+    await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      api.teleportFoot(-3.2, 0.05, 5.2, -0.58, -0.02);
+      api.setLoadout({
+        weaponId: 'm4_cqb',
+        optic: 'acog_2_5x',
+        barrel: 'flash_hider',
+        grip: 'vertical_grip',
+        camo: 'cobalt_hex',
+        reticleColor: 'cyan',
+      });
+      api.setAds(true);
+      await api.advanceSimSeconds(0.45);
+    });
+    await page.waitForTimeout(220);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '08_ads_acog_cyan_reticle.png') });
+    await page.evaluate(async () => {
+      window.__SUPERSTRIKE__!.setAds(false);
+      await window.__SUPERSTRIKE__!.advanceSimSeconds(0.25);
+    });
+
+    // TAB FFA Scoreboard
+    await page.evaluate(() => window.__SUPERSTRIKE__!.setScoreboardOpen(true));
+    await page.waitForTimeout(200);
+    await assertZeroLeftBorderCards('FFA TAB Scoreboard');
+    await page.screenshot({ path: resolve(SHOTS_DIR, '09_tab_scoreboard_ffa.png') });
+    await page.evaluate(() => window.__SUPERSTRIKE__!.setScoreboardOpen(false));
+
+    // -----------------------------------------------------------------------
+    // 6. DEATH CARD & INSTANT SPACEBAR RESPAWN
+    // -----------------------------------------------------------------------
+    await page.evaluate(() => {
+      window.__SUPERSTRIKE__!.damageLocalPlayerForTest(140, 'VOLT');
+    });
+    await page.waitForTimeout(220);
+    await assertZeroLeftBorderCards('Death / Instant Respawn Card');
+    await page.screenshot({ path: resolve(SHOTS_DIR, '11_death_instant_respawn.png') });
+
+    const respawned = await page.evaluate(() => window.__SUPERSTRIKE__!.requestInstantRespawn());
+    expect(respawned).toBe(true);
+    const aliveAfterRespawn = await page.evaluate(
+      () => window.__SUPERSTRIKE__!.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive,
+    );
+    expect(aliveAfterRespawn).toBe(true);
+
+    // -----------------------------------------------------------------------
+    // 7. MID-MATCH [B] GUNSMITH SWAP
+    // -----------------------------------------------------------------------
+    await page.keyboard.press('KeyB');
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(() => window.__SUPERSTRIKE__!.isGunsmithOpen())).toBe(true);
+    await page.locator('[data-gs-slot="weapon"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('[data-val="vector_45"]').click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '12_gunsmith_midmatch.png') });
+    await page.keyboard.press('KeyB');
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.__SUPERSTRIKE__!.isGunsmithOpen())).toBe(false);
+    expect(await page.evaluate(() => window.__SUPERSTRIKE__!.getWeaponState().weaponId)).toBe('vector_45');
+
+    // -----------------------------------------------------------------------
+    // 8. 5v5 TEAM DEATHMATCH (TDM) MODE VERIFICATION
+    // -----------------------------------------------------------------------
+    await page.evaluate(() => {
+      window.__SUPERSTRIKE__!.startMatch('tdm', { localTeam: 'attacker' });
+    });
+    await page.evaluate(() => window.__SUPERSTRIKE__!.advanceSimSeconds(2.5));
+    await page.waitForTimeout(350);
+    const tdmMatch = await page.evaluate(() => window.__SUPERSTRIKE__!.getMatchState());
+    expect(tdmMatch.mode).toBe('tdm');
+    expect(tdmMatch.tdmTargetKills).toBe(40);
+    await assertZeroLeftBorderCards('TDM 5v5 HUD');
+    await page.screenshot({ path: resolve(SHOTS_DIR, '10_tdm_5v5_combat.png') });
+
+    // -----------------------------------------------------------------------
+    // 9. PERFORMANCE & SAFETY GATE TELEMETRY
+    // -----------------------------------------------------------------------
+    const telem = await page.evaluate(() => window.__SUPERSTRIKE__!.getTelemetry());
+    const dprClamped = await page.evaluate(() => window.__SUPERSTRIKE__!.checkRetinaDprClamp(2));
+
+    const summary = {
+      mapId: mapInfo.mapId,
+      drawCalls: telem.drawCalls,
+      fps: telem.fps,
+      cpuSimP99Ms: telem.cpuSimP99Ms,
+      nanTransformCount: telem.nanTransformCount,
+      dprClampedAt2x: dprClamped,
+      concurrentState,
+      shotsFiredConcurrent,
+      slideTriggered: slideState.isSliding,
+      jumpHeightM: Number((midJumpY - preJumpY).toFixed(3)),
+      ffaBotsTotal: ffaBots.totalBots,
+      ffaBotShots: ffaBots.botShotsFired,
+      ffaBotElims: ffaBots.botEliminationsTotal,
+      consoleErrors,
+      consoleWarnings,
+      pageErrors,
+    };
+    writeFileSync(resolve(SHOTS_DIR, 'v2-telemetry.json'), JSON.stringify(summary, null, 2));
+
+    expect(consoleErrors, 'Zero console errors').toEqual([]);
+    expect(consoleWarnings, 'Zero console warnings').toEqual([]);
+    expect(pageErrors, 'Zero uncaught page errors').toEqual([]);
+    expect(telem.nanTransformCount, 'Zero NaN transforms').toBe(0);
+    expect(dprClamped, 'Retina 2x DPR clamped <= 1.25').toBeLessThanOrEqual(1.25);
+    expect(telem.drawCalls, 'Draw calls strictly <= 220').toBeLessThanOrEqual(220);
+  });
+});

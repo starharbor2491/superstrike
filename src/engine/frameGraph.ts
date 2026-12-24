@@ -6,10 +6,15 @@ import type { IShadowLight } from '@babylonjs/core/Lights/shadowLight';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Constants } from '@babylonjs/core/Engines/constants';
+import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
+import { ThinImageProcessingPostProcess } from '@babylonjs/core/PostProcesses/thinImageProcessingPostProcess';
 import { FrameGraph } from '@babylonjs/core/FrameGraph/frameGraph';
 import { FrameGraphClearTextureTask } from '@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask';
 import { FrameGraphObjectRendererTask } from '@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask';
 import { FrameGraphShadowGeneratorTask } from '@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask';
+import { FrameGraphBloomTask } from '@babylonjs/core/FrameGraph/Tasks/PostProcesses/bloomTask';
+import { FrameGraphImageProcessingTask } from '@babylonjs/core/FrameGraph/Tasks/PostProcesses/imageProcessingTask';
+import { FrameGraphFXAATask } from '@babylonjs/core/FrameGraph/Tasks/PostProcesses/fxaaTask';
 import { FrameGraphCopyToBackbufferColorTask } from '@babylonjs/core/FrameGraph/Tasks/Texture/copyToBackbufferColorTask';
 import type { FrameGraphObjectList } from '@babylonjs/core/FrameGraph/frameGraphObjectList';
 
@@ -30,17 +35,25 @@ export interface TacticalFrameGraphOptions {
 export interface TacticalFrameGraphHandle {
   frameGraph: FrameGraph;
   active: boolean;
+  hdrEnabled: boolean;
+  bloomEnabled: boolean;
   setWorldCamera: (camera: Camera) => void;
   setViewmodelCamera: (camera: Camera | undefined) => void;
   setClearColor: (color: Color4) => void;
+  setDamageVignette: (intensity01: number) => void;
   refreshObjectLists: () => void;
   rebuildAsync: () => Promise<void>;
   dispose: () => void;
 }
 
 /**
- * Builds a Babylon.js 9 Frame Graph pipeline with directional shadow generation,
- * world rendering, and a depth-cleared first-person viewmodel pass.
+ * Builds a studio-grade Babylon.js 9 HDR Frame Graph pipeline:
+ *   1. PCF Directional Shadow Map (`2048px`)
+ *   2. Linear HDR World Pass (`HALF_FLOAT` when supported) + Clustered Indoor Lights
+ *   3. Depth-Isolated First-Person Viewmodel Pass (dedicated `viewmodelDepth` RTT — zero wall clipping)
+ *   4. True Linear HDR Bloom (`FrameGraphBloomTask` — emissive fluorescents, optics, tracers, muzzle flash)
+ *   5. ACES Filmic Tone Mapping + Contrast + Subtle Vignette + Dithering (`FrameGraphImageProcessingTask`)
+ *   6. Edge Anti-Aliasing (`FrameGraphFXAATask`) -> Backbuffer presentation
  */
 export async function createTacticalFrameGraph(
   options: TacticalFrameGraphOptions,
@@ -50,9 +63,9 @@ export async function createTacticalFrameGraph(
     worldCamera,
     viewmodelCamera,
     shadowLight,
-    shadowMapSize = 1024,
+    shadowMapSize = 2048,
     getShadowCasters,
-    clearColor = new Color4(0.06, 0.08, 0.11, 1.0),
+    clearColor = new Color4(0.03, 0.045, 0.07, 1.0),
     msaaSamples = 1,
     getWorldMeshes,
     getViewmodelMeshes,
@@ -62,6 +75,29 @@ export async function createTacticalFrameGraph(
   let currentWorldCamera: Camera = worldCamera;
   let currentViewmodelCamera: Camera | undefined = viewmodelCamera;
   const currentClearColor = clearColor.clone();
+
+  const caps = scene.getEngine().getCaps();
+  const useHalfFloat = Boolean(caps.textureHalfFloatRender && caps.textureHalfFloatLinearFiltering);
+  const colorTextureType = useHalfFloat
+    ? Constants.TEXTURETYPE_HALF_FLOAT
+    : Constants.TEXTURETYPE_UNSIGNED_BYTE;
+
+  // Configure scene-level ACES Filmic image processing applied ONCE in the post-process pass!
+  const imgCfg = scene.imageProcessingConfiguration;
+  imgCfg.isEnabled = true;
+  imgCfg.applyByPostProcess = true;
+  imgCfg.skipFinalColorClamp = useHalfFloat;
+  imgCfg.toneMappingEnabled = true;
+  imgCfg.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+  imgCfg.exposure = 1.24;
+  imgCfg.contrast = 1.12;
+  imgCfg.ditheringEnabled = true;
+  imgCfg.ditheringIntensity = 1.0 / 255.0;
+  imgCfg.vignetteEnabled = true;
+  imgCfg.vignetteWeight = 1.2;
+  imgCfg.vignetteStretch = 0.48;
+  imgCfg.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
+  imgCfg.vignetteColor = new Color4(0.015, 0.02, 0.032, 0);
 
   const filterAlive = (meshes: AbstractMesh[]): AbstractMesh[] =>
     meshes.filter((m) => !m.isDisposed());
@@ -98,7 +134,7 @@ export async function createTacticalFrameGraph(
       sizeIsPercentage: true,
       options: {
         createMipMaps: false,
-        types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
+        types: [colorTextureType],
         formats: [Constants.TEXTUREFORMAT_RGBA],
         samples: msaaSamples,
         useSRGBBuffers: [false],
@@ -126,10 +162,10 @@ export async function createTacticalFrameGraph(
       shadowTask.camera = currentWorldCamera;
       shadowTask.mapSize = shadowMapSize;
       shadowTask.filter = ShadowGenerator.FILTER_PCF;
-      shadowTask.filteringQuality = ShadowGenerator.QUALITY_LOW;
-      shadowTask.bias = 0.0018;
-      shadowTask.normalBias = 0.068;
-      shadowTask.darkness = 0.08;
+      shadowTask.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+      shadowTask.bias = 0.0012;
+      shadowTask.normalBias = 0.045;
+      shadowTask.darkness = 0.14;
       shadowTask.objectList = shadowList;
       fg.addTask(shadowTask);
     }
@@ -145,8 +181,6 @@ export async function createTacticalFrameGraph(
 
     let clearViewmodelDepthTask: FrameGraphClearTextureTask | null = null;
     if (viewmodelCamera) {
-      // Dedicated viewmodel depth/stencil texture cleared BEFORE world pass (while depthMask is guaranteed true)
-      // and completely isolated from mainDepth so NO world mesh can EVER clip or occlude the viewmodel.
       const viewmodelDepthTexture = fg.textureManager.createRenderTargetTexture('viewmodelDepth', {
         size: { width: 100, height: 100 },
         sizeIsPercentage: true,
@@ -180,7 +214,7 @@ export async function createTacticalFrameGraph(
     }
     fg.addTask(renderWorldTask);
 
-    let finalColorHandle = renderWorldTask.outputTexture;
+    let postInputHandle = renderWorldTask.outputTexture;
     let renderViewmodelTask: FrameGraphObjectRendererTask | null = null;
 
     if (viewmodelCamera && clearViewmodelDepthTask) {
@@ -193,11 +227,65 @@ export async function createTacticalFrameGraph(
       renderViewmodelTask.disableShadows = true;
       fg.addTask(renderViewmodelTask);
 
-      finalColorHandle = renderViewmodelTask.outputTexture;
+      postInputHandle = renderViewmodelTask.outputTexture;
     }
 
+    // Linear HDR Bloom on bright practical lights, hazard strobes, tracers, optics & muzzle flashes
+    const bloomTask = new FrameGraphBloomTask(
+      'hdrBloom',
+      fg,
+      0.26,
+      48,
+      useHalfFloat ? 0.96 : 0.82,
+      useHalfFloat,
+      0.5,
+    );
+    bloomTask.sourceTexture = postInputHandle;
+    fg.addTask(bloomTask);
+
+    // Explicit 8-bit target texture for ACES Filmic tone-mapped sRGB output
+    const gradedTexture = fg.textureManager.createRenderTargetTexture('gradedColor', {
+      size: { width: 100, height: 100 },
+      sizeIsPercentage: true,
+      options: {
+        createMipMaps: false,
+        types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
+        formats: [Constants.TEXTUREFORMAT_RGBA],
+        samples: 1,
+        useSRGBBuffers: [false],
+        labels: ['gradedColor'],
+      },
+    });
+    const imgProcEffect = new ThinImageProcessingPostProcess('acesGrade', fg.engine, {
+      scene,
+      imageProcessingConfiguration: imgCfg,
+    });
+    imgProcEffect.fromLinearSpace = true;
+    const imageProcTask = new FrameGraphImageProcessingTask('acesToneMap', fg, imgProcEffect);
+    imageProcTask.sourceTexture = bloomTask.outputTexture;
+    imageProcTask.targetTexture = gradedTexture;
+    fg.addTask(imageProcTask);
+
+    // Smooth FXAA anti-aliasing before backbuffer blit
+    const fxaaTexture = fg.textureManager.createRenderTargetTexture('fxaaColor', {
+      size: { width: 100, height: 100 },
+      sizeIsPercentage: true,
+      options: {
+        createMipMaps: false,
+        types: [Constants.TEXTURETYPE_UNSIGNED_BYTE],
+        formats: [Constants.TEXTUREFORMAT_RGBA],
+        samples: 1,
+        useSRGBBuffers: [false],
+        labels: ['fxaaColor'],
+      },
+    });
+    const fxaaTask = new FrameGraphFXAATask('fxaa', fg);
+    fxaaTask.sourceTexture = imageProcTask.outputTexture;
+    fxaaTask.targetTexture = fxaaTexture;
+    fg.addTask(fxaaTask);
+
     const copyTask = new FrameGraphCopyToBackbufferColorTask('copyToBackbuffer', fg);
-    copyTask.sourceTexture = finalColorHandle;
+    copyTask.sourceTexture = fxaaTask.outputTexture;
     fg.addTask(copyTask);
 
     await fg.buildAsync(false);
@@ -267,8 +355,6 @@ export async function createTacticalFrameGraph(
     }
   };
 
-  // Automatically track dynamically spawned/disposed meshes (ragdolls, grenades, smoke plumes, charges)
-  // with zero per-frame allocation on static frames.
   let listsDirty = false;
   const newMeshObserver = scene.onNewMeshAddedObservable.add((mesh) => {
     listsDirty = true;
@@ -281,7 +367,6 @@ export async function createTacticalFrameGraph(
     listsDirty = true;
   });
   const beforeRenderObserver = scene.onBeforeRenderObservable.add(() => {
-    // Guarantee WebGL2 gl.depthMask(true) before FrameGraph clear passes even if the previous frame ended on a depth-write-disabled reticle/AO quad!
     scene.getEngine().setDepthWrite(true);
     if (listsDirty && !disposed) {
       listsDirty = false;
@@ -292,6 +377,8 @@ export async function createTacticalFrameGraph(
   const handle: TacticalFrameGraphHandle = {
     frameGraph: state.frameGraph,
     active: true,
+    hdrEnabled: useHalfFloat,
+    bloomEnabled: true,
     setWorldCamera: (camera: Camera) => {
       currentWorldCamera = camera;
       state.renderWorldTask.camera = camera;
@@ -314,6 +401,13 @@ export async function createTacticalFrameGraph(
     setClearColor: (color: Color4) => {
       currentClearColor.copyFrom(color);
       state.clearWorldTask.color.copyFrom(color);
+    },
+    setDamageVignette: (intensity01: number) => {
+      const t = Math.max(0, Math.min(1, intensity01));
+      imgCfg.vignetteWeight = 1.45 + t * 2.6;
+      imgCfg.vignetteColor.r = 0.015 + t * 0.42;
+      imgCfg.vignetteColor.g = 0.02 * (1 - t);
+      imgCfg.vignetteColor.b = 0.032 * (1 - t);
     },
     refreshObjectLists,
     rebuildAsync,

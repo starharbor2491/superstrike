@@ -11,6 +11,106 @@ export type FireMode = 'auto' | 'semi';
 export type OpticId = 'iron' | 'red_dot' | 'reflex' | 'holo' | 'scope_1_5x' | 'acog_2_5x';
 export type BarrelId = 'standard' | 'suppressor' | 'flash_hider' | 'compensator' | 'muzzle_brake';
 export type GripId = 'none' | 'vertical_grip' | 'angled_grip';
+export type WeaponCamoId =
+  | 'matte_black'
+  | 'desert_fde'
+  | 'olive_drab'
+  | 'arctic_digital'
+  | 'crimson_carbon'
+  | 'cobalt_hex'
+  | 'gold_titanium';
+export type ReticleColorId = 'red' | 'green' | 'cyan' | 'amber';
+
+export interface WeaponCamoSpec {
+  id: WeaponCamoId;
+  name: string;
+  swatchHex: string;
+  baseRgb: [number, number, number];
+  accentRgb: [number, number, number];
+  roughness: number;
+  metallic: number;
+  pattern: 'solid' | 'digital' | 'carbon' | 'hex' | 'brushed';
+}
+
+export const WEAPON_CAMOS: Record<WeaponCamoId, WeaponCamoSpec> = {
+  matte_black: {
+    id: 'matte_black',
+    name: 'SPEC-OPS BLACK',
+    swatchHex: '#1f242c',
+    baseRgb: [0.22, 0.24, 0.27],
+    accentRgb: [0.13, 0.15, 0.18],
+    roughness: 0.36,
+    metallic: 0.72,
+    pattern: 'solid',
+  },
+  desert_fde: {
+    id: 'desert_fde',
+    name: 'DESERT FDE',
+    swatchHex: '#9c8360',
+    baseRgb: [0.62, 0.52, 0.38],
+    accentRgb: [0.42, 0.34, 0.24],
+    roughness: 0.54,
+    metallic: 0.28,
+    pattern: 'solid',
+  },
+  olive_drab: {
+    id: 'olive_drab',
+    name: 'RANGER OLIVE',
+    swatchHex: '#4b5b43',
+    baseRgb: [0.30, 0.37, 0.26],
+    accentRgb: [0.18, 0.23, 0.16],
+    roughness: 0.56,
+    metallic: 0.24,
+    pattern: 'digital',
+  },
+  arctic_digital: {
+    id: 'arctic_digital',
+    name: 'ARCTIC DIGITAL',
+    swatchHex: '#cfd8e3',
+    baseRgb: [0.78, 0.82, 0.87],
+    accentRgb: [0.42, 0.48, 0.56],
+    roughness: 0.48,
+    metallic: 0.22,
+    pattern: 'digital',
+  },
+  crimson_carbon: {
+    id: 'crimson_carbon',
+    name: 'CRIMSON CARBON',
+    swatchHex: '#991b1b',
+    baseRgb: [0.56, 0.11, 0.12],
+    accentRgb: [0.14, 0.14, 0.16],
+    roughness: 0.32,
+    metallic: 0.58,
+    pattern: 'carbon',
+  },
+  cobalt_hex: {
+    id: 'cobalt_hex',
+    name: 'COBALT HEX',
+    swatchHex: '#1d4ed8',
+    baseRgb: [0.14, 0.32, 0.68],
+    accentRgb: [0.07, 0.14, 0.28],
+    roughness: 0.34,
+    metallic: 0.64,
+    pattern: 'hex',
+  },
+  gold_titanium: {
+    id: 'gold_titanium',
+    name: 'GOLD TITANIUM',
+    swatchHex: '#d4a12a',
+    baseRgb: [0.85, 0.66, 0.24],
+    accentRgb: [0.48, 0.36, 0.12],
+    roughness: 0.22,
+    metallic: 0.94,
+    pattern: 'brushed',
+  },
+};
+
+export const RETICLE_COLORS: Record<ReticleColorId, { id: ReticleColorId; name: string; hex: string; hdrRgb: [number, number, number] }> = {
+  red: { id: 'red', name: 'CRIMSON RED', hex: '#ff3b30', hdrRgb: [2.4, 0.32, 0.22] },
+  green: { id: 'green', name: 'TRITIUM GREEN', hex: '#34d399', hdrRgb: [0.28, 2.35, 0.92] },
+  cyan: { id: 'cyan', name: 'ICE CYAN', hex: '#38bdf8', hdrRgb: [0.35, 1.95, 2.55] },
+  amber: { id: 'amber', name: 'SOLAR AMBER', hex: '#fbbf24', hdrRgb: [2.45, 1.72, 0.24] },
+};
 
 export interface OpticSpec {
   id: OpticId;
@@ -49,6 +149,18 @@ export interface WeaponLoadout {
   optic: OpticId;
   barrel: BarrelId;
   grip: GripId;
+  camo?: WeaponCamoId;
+  reticleColor?: ReticleColorId;
+}
+
+export interface GunsmithStatBars {
+  damage: number;
+  fireRate: number;
+  range: number;
+  accuracy: number;
+  recoilControl: number;
+  mobility: number;
+  handling: number;
 }
 
 export type WeaponId =
@@ -876,3 +988,37 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+
+export function computeGunsmithStats(loadout: WeaponLoadout): GunsmithStatBars {
+  const w = WEAPONS[loadout.weaponId];
+  const b = BARRELS[loadout.barrel];
+  const g = GRIPS[loadout.grip];
+  const o = OPTICS[loadout.optic];
+  const clamp100 = (n: number): number => Math.max(8, Math.min(100, Math.round(n)));
+
+  const effectiveDmg = w.damageNear * b.damageMult * (w.pellets > 1 ? 2.4 : 1);
+  const damage = clamp100((effectiveDmg / 75) * 100);
+  const fireRate = clamp100((w.rpm / 1200) * 100);
+  const range = clamp100(((w.falloffEnd * (o.magnification >= 1.5 ? 1.15 : 1.0)) / 42) * 100);
+  const accuracy = clamp100(
+    100 - (w.hipSpreadBaseRad * 1100) + (o.magnification > 1 ? 10 : o.id === 'iron' ? 0 : 6) + (b.horizontalMult < 1 ? 8 : 0),
+  );
+  const recoilScore =
+    100 - (w.verticalKickDeg * b.verticalMult * g.verticalMult * 22) - (w.horizontalDiamondDeg * b.horizontalMult * 18);
+  const recoilControl = clamp100(recoilScore);
+  const baseMob =
+    w.weaponClass === 'sidearm' || w.weaponClass === 'machine_pistol'
+      ? 92
+      : w.weaponClass === 'smg'
+        ? 84
+        : w.weaponClass === 'shotgun'
+          ? 76
+          : w.weaponClass === 'assault_rifle'
+            ? 70
+            : 58;
+  const mobility = clamp100(baseMob + (b.suppressor ? -4 : 0) + (g.id === 'angled_grip' ? 4 : 0));
+  const effAds = w.adsTime * g.adsTimeMult;
+  const handling = clamp100(118 - effAds * 185 - w.tacticalReloadTime * 11);
+
+  return { damage, fireRate, range, accuracy, recoilControl, mobility, handling };
+}

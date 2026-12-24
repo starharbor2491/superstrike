@@ -322,9 +322,9 @@ export class P2pSessionManager {
   private statusMessage = 'OFFLINE — CREATE OR JOIN A ROOM CODE';
 
   private config: P2pLobbyConfig = {
-    mapId: 'suburban_compound',
+    mapId: 'killbox_maze',
     sitePairIndex: 0,
-    mode: 'bomb_5v5',
+    mode: 'ffa',
     fillWithBots: true,
   };
 

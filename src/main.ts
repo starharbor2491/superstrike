@@ -28,7 +28,17 @@ import {
   type TargetHitHandler,
   type WeaponHudSnapshot,
 } from './weapons/weaponController';
-import { WEAPONS, WEAPON_IDS, type WeaponId, type WeaponLoadout } from './weapons/weaponData';
+import {
+  WEAPONS,
+  WEAPON_IDS,
+  computeGunsmithStats,
+  type GunsmithStatBars,
+  type ReticleColorId,
+  type WeaponCamoId,
+  type WeaponId,
+  type WeaponLoadout,
+} from './weapons/weaponData';
+import { GunsmithShowcaseRig, type GunsmithFocusSlot } from './weapons/gunsmithShowcase';
 import { computeBallisticDamage, computeWeaponTtk, stepFireClock } from './weapons/ballisticsMath';
 import { TacticalAudio } from './audio/weaponAudio';
 import {
@@ -42,6 +52,7 @@ import { TacticalBotManager, type BotManagerTelemetry } from './ai/botManager';
 import {
   RangeHud,
   type FriendlyIffMarker,
+  type GunshotRadarBlip,
   type MinimapHudData,
   type ObjectiveHudMarker,
   type SettingsTabId,
@@ -405,6 +416,26 @@ export interface SuperstrikeDebugHandle {
   setPlayerSettings: (patch: Partial<PlayerSettings>) => PlayerSettings;
   resetPlayerSettings: () => PlayerSettings;
   waitForAllAssets: () => Promise<void>;
+
+  // SUPERSTRIKE V2 — 3D Gunsmith, FFA/TDM & Concurrent Action Verification Hooks
+  setGunsmithOpen: (open: boolean, slot?: GunsmithFocusSlot) => void;
+  isGunsmithOpen: () => boolean;
+  setWeaponCamo: (camo: WeaponCamoId) => void;
+  setReticleColor: (color: ReticleColorId) => void;
+  requestInstantRespawn: () => boolean;
+  setFfaScoreLimit: (kills: number) => void;
+  getGunsmithStats: () => GunsmithStatBars;
+  getConcurrentActionState: () => {
+    isSprinting: boolean;
+    isSliding: boolean;
+    isGrounded: boolean;
+    leanAlpha: number;
+    leanDirection: number;
+    adsAlpha: number;
+    isFiring: boolean;
+    ammoInMag: number;
+    stance: string;
+  };
 }
 
 declare global {
@@ -570,14 +601,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   scene.detachControl();
   // Day-1 coordinate invariant: right-handed glTF coordinate system globally
   scene.useRightHandedSystem = true;
-  const skyColor = new Color4(0.30, 0.39, 0.50, 1.0);
+  const skyColor = new Color4(0.14, 0.20, 0.30, 1.0);
   scene.clearColor = skyColor;
 
   setBootSplashProgress(24, 'STARTING HAVOK PHYSICS...');
   await initHavokPhysics(scene);
 
   // Self-hosted procedural PBR IBL environment cubemap (zero external CDN .env requests)
-  const iblTex = createProceduralTacticalIbl(scene, 0.46);
+  const iblTex = createProceduralTacticalIbl(scene, 0.78);
 
   // Preload core tactical GLBs in parallel with AudioEngineV2 initialization; defer secondary weapons & map-specific props
   const assets = new TacticalAssetRegistry(scene);
@@ -600,12 +631,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const audio = new TacticalAudio();
   audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
-  setBootSplashProgress(72, 'ASSEMBLING ARENA & LIGHTING...');
-  // Active Tactical Map World (starts on Firing Range for backward-compatible M1-M4 boot; hot-swappable to all 3 CQB maps!)
-  let range: TacticalMapWorld = buildMapById(scene, 'firing_range', assets, 0);
+  setBootSplashProgress(72, 'ASSEMBLING KILLBOX // SECTOR-09...');
+  // Active V2 Continuous-Loop CQB Maze Arena (zero dead ends; hot-swappable if requested via API)
+  let range: TacticalMapWorld = buildMapById(scene, 'killbox_maze', assets, 0);
   let navMesh = new TacticalNavMeshManager();
 
-  // Bind Firing Range acoustic graph onto already-initialized Babylon.js 9 AudioEngineV2
+  // Bind acoustic graph onto already-initialized Babylon.js 9 AudioEngineV2
   portalAudio.setGraph(range.acousticGraph);
 
   // Havok PhysicsCharacterController FPS rig + depth-cleared viewmodel camera
@@ -618,9 +649,20 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   };
 
   let operatorSelection: OperatorSelectionState = createDefaultOperatorSelection('vulcan');
-  const initialLoadout: WeaponLoadout = { ...operatorSelection.primaryLoadout };
+  const initialLoadout: WeaponLoadout = {
+    camo: 'matte_black',
+    reticleColor: 'red',
+    ...operatorSelection.primaryLoadout,
+  };
+  operatorSelection.primaryLoadout = { ...initialLoadout };
 
   const viewmodel = new FirstPersonViewmodel(scene, fps.viewmodelCamera, initialLoadout, assets);
+  const gunsmithShowcase = new GunsmithShowcaseRig(scene, assets, initialLoadout);
+  const gunshotRadarBlips: GunshotRadarBlip[] = [];
+  const pushGunshotRadarBlip = (x: number, z: number, hostile: boolean): void => {
+    gunshotRadarBlips.push({ x, z, ageSec: 0, maxAgeSec: 2.6, hostile });
+    if (gunshotRadarBlips.length > 16) gunshotRadarBlips.shift();
+  };
   const casings = new ShellCasingSystem(scene, (isShotgun) => audio.playShellClink(isShotgun));
   const weapon = new WeaponController(
     scene,
@@ -633,10 +675,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   );
   weapon.setPreferences(settings.toggleAds, settings.screenShakeStrength);
 
-  // High-contrast clustered interior lighting + directional shadows
+  // High-contrast clustered interior lighting + directional shadows + dynamic muzzle flash light
   const lightingRig = createTacticalLightingRig(scene, range.lightSpecs, {
-    sunIntensity: 1.85,
-    hemiIntensity: 0.26,
+    sunIntensity: 3.1,
+    hemiIntensity: 0.56,
   });
   for (const caster of range.shadowCasters) {
     lightingRig.addShadowCaster(caster);
@@ -999,6 +1041,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   const syncInputLock = (): void => {
     const menuOpen = Boolean(hud?.isMainMenuOpen());
+    const gunsmithOpen = Boolean(hud?.isGunsmithOpen());
     const modalBlocked = Boolean(hud?.isAnyModalOpen()) || isModalMatchPhase();
     const deadInMatch =
       roundManager !== undefined &&
@@ -1009,9 +1052,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     fps.setInputEnabled(fpsActive);
     weapon.setInputEnabled(fpsActive);
     fps.setDownedCamera(deadInMatch && !inKillcamNow);
-    const showVm = !menuOpen && (inKillcamNow || !deadInMatch);
+    const showVm = !menuOpen && !gunsmithOpen && (inKillcamNow || !deadInMatch);
     viewmodel.setVisible(showVm);
-    gadgets.setViewmodelVisible(!menuOpen && !deadInMatch && !inKillcamNow);
+    gadgets.setViewmodelVisible(!menuOpen && !gunsmithOpen && !deadInMatch && !inKillcamNow);
     const hideRangeOverlays = modalBlocked || (roundManager !== undefined && roundManager.getMode() !== 'sandbox');
     if (hideRangeOverlays !== lastMenuOverlayOpen) {
       lastMenuOverlayOpen = hideRangeOverlays;
@@ -1046,7 +1089,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
     const ok = intel.setMode(nextMode);
     if (!ok) return false;
-    if (nextMode === 'fps') {
+    if (hud?.isGunsmithOpen()) {
+      fg.setWorldCamera(gunsmithShowcase.camera);
+      fg.setViewmodelCamera(undefined);
+    } else if (nextMode === 'fps') {
       fg.setWorldCamera(fps.camera);
       fg.setViewmodelCamera(fps.viewmodelCamera);
     } else if (nextMode === 'killcam') {
@@ -1088,6 +1134,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         viewmodel.rebuildWeapon(resolveKillcamLoadout(weaponId));
       } else {
         weapon.refreshViewmodelMesh();
+        if (gunsmithShowcase.isActive()) {
+          gunsmithShowcase.setLoadout(weapon.getLoadout());
+        }
       }
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
@@ -1398,11 +1447,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         }
         range.setKillcamVictimVisual(null, false);
         applyCameraFeedMode('fps');
-        // TDM & Training Grounds skip Prep Phase -> ALWAYS spawn a fresh squad on entry to Action Phase (fixes C3 stale bot leak!)
+        // FFA, TDM & Training Grounds skip Prep Phase -> ALWAYS spawn a fresh squad on entry to Action Phase!
         const activeModeNow = roundManager.getMode();
         if (
           botManager &&
-          (activeModeNow === 'tdm' ||
+          (activeModeNow === 'ffa' ||
+            activeModeNow === 'tdm' ||
             activeModeNow === 'training_grounds' ||
             botManager.getAllBots().length === 0)
         ) {
@@ -1411,10 +1461,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           botManager?.setPhase('action_phase');
         }
         const localSlotIdx = parseInt(roundManager.getLocalSlot()?.slotId.split('_')[1] ?? '0', 10) || 0;
-        if (localTeam === 'attacker') {
+        if (activeModeNow === 'ffa') {
+          const ffaSpawn = range.attackerSpawns[0] ?? range.defenderSpawns[0];
+          if (ffaSpawn) fps.teleportFoot(ffaSpawn.position, ffaSpawn.yawRad, 0);
+        } else if (localTeam === 'attacker') {
           const atkSpawn = range.attackerSpawns[localSlotIdx % Math.max(1, range.attackerSpawns.length)];
           if (atkSpawn) fps.teleportFoot(atkSpawn.position, atkSpawn.yawRad, 0);
-        } else if (roundManager.getMode() === 'tdm') {
+        } else if (activeModeNow === 'tdm') {
           const defSpawn = range.defenderSpawns[localSlotIdx % Math.max(1, range.defenderSpawns.length)];
           if (defSpawn) fps.teleportFoot(defSpawn.position, defSpawn.yawRad, 0);
         }
@@ -1466,6 +1519,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     onRoundReset: () => {
       botManager?.clearAllBots();
       refreshCombinedBlastTargets();
+      gunshotRadarBlips.length = 0;
       range.resetForNewRound();
       navMesh.syncDestructibles();
       lightingRig.restoreAllLights();
@@ -1494,9 +1548,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       syncInputLock();
     },
     onLocalRespawn: (localTeam) => {
-      const spList = localTeam === 'attacker' ? range.attackerSpawns : range.defenderSpawns;
-      const sp = spList[Math.floor(Math.random() * Math.max(1, spList.length))];
-      if (sp) fps.teleportFoot(sp.position, sp.yawRad, 0);
+      const sp = botManager
+        ? botManager.pickSafeLocalRespawn(localTeam)
+        : { pos: range.spawnFootPos.clone(), yaw: range.spawnYawRad };
+      fps.teleportFoot(sp.pos, sp.yaw, 0);
       weapon.resetForNewRound();
       syncInputLock();
     },
@@ -1528,7 +1583,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   });
   roundManager.setBombSites(range.killhouse.bombSites);
 
-  // Milestone 6 — Full 5v5 Tactical AI Bots (Thin-Instanced 3P Rifles, Recast Pathing, Prep & Action Logic)
+  // Milestone 6 — Full Tactical AI Bots (FFA 10-combatant & TDM 5v5, Thin-Instanced Rifles, Recast Pathing)
   botManager = new TacticalBotManager(scene, range, navMesh, portalAudio, assets, {
     getLocalPlayerState: () => {
       const st = fps.getState();
@@ -1538,7 +1593,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         footPos: st.footPosition,
         eyePos: st.eyePosition,
         team: roundManager.getMode() === 'sandbox' ? op.team : roundManager.getLocalTeam(),
-        callsign: op.callsign,
+        callsign: roundManager.getMode() === 'ffa' ? 'YOU' : op.callsign,
         alive: roundManager.isLocalPlayerAlive(),
         slotId: localSlot?.slotId ?? 'local_0',
       };
@@ -1571,10 +1626,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         return;
       }
       roundManager.applyDamageToLocalPlayer(ev.damage, {
+        killerSlotId: ev.killerSlotId,
         killerCallsign: ev.killerCallsign,
         killerTeam: ev.killerTeam,
         weaponName: ev.weaponName,
         headshot: ev.headshot,
+        distanceM: Vector3.Distance(st.eyePosition, ev.fromPos),
       });
       triggerDamageFeedback(ev.fromPos);
       syncInputLock();
@@ -1582,6 +1639,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     onBotDamagedRemotePeer: (ev) => netSync.applyHostBotDamageToRemotePeer(ev),
     onBotEliminatedTarget: (ev) => {
       roundManager.recordElimination({
+        killerSlotId: ev.killerSlotId,
         killerCallsign: ev.killerCallsign,
         killerTeam: ev.killerTeam,
         victimSlotId: ev.victimSlotId,
@@ -1623,6 +1681,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           dir: ev.dir,
         });
       }
+    },
+    onGunshotRadarBlip: (x, z, team, slotId) => {
+      const localSlotId = roundManager.getLocalSlot()?.slotId ?? 'local_0';
+      const hostile =
+        roundManager.getMode() === 'ffa'
+          ? slotId !== localSlotId
+          : team !== roundManager.getLocalTeam();
+      pushGunshotRadarBlip(x, z, hostile);
     },
   });
 
@@ -2062,6 +2128,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   weapon.onGunshotFired = (muzzlePos, spec, suppressed) => {
     shotFiredSinceLastKillcamSample = true;
     portalAudio.emitSpatialGunshot(muzzlePos, spec, suppressed);
+    lightingRig.triggerMuzzleFlash(muzzlePos, suppressed);
     if (!suppressed) {
       botManager.notifySoundEvent(OPERATORS[operatorSelection.operatorId].team, muzzlePos, 'gunshot');
     }
@@ -2171,6 +2238,40 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   let mainMenuLaunchInFlight = false;
 
+  // Interactive 360-degree weapon orbit drag & zoom while 3D Gunsmith is open
+  let gunsmithDragging = false;
+  let gunsmithLastX = 0;
+  let gunsmithLastY = 0;
+  window.addEventListener('pointerdown', (e) => {
+    if (!hud?.isGunsmithOpen() || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('button, input, .gs-stats-panel, .gs-bottom-rack, .fps-topbar')) {
+      return;
+    }
+    gunsmithDragging = true;
+    gunsmithLastX = e.clientX;
+    gunsmithLastY = e.clientY;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!gunsmithDragging || !hud?.isGunsmithOpen()) return;
+    const dx = e.clientX - gunsmithLastX;
+    const dy = e.clientY - gunsmithLastY;
+    gunsmithLastX = e.clientX;
+    gunsmithLastY = e.clientY;
+    gunsmithShowcase.orbitBy(dx, dy);
+  });
+  window.addEventListener('pointerup', () => {
+    gunsmithDragging = false;
+  });
+  window.addEventListener(
+    'wheel',
+    (e) => {
+      if (!hud?.isGunsmithOpen()) return;
+      gunsmithShowcase.zoomBy(e.deltaY);
+    },
+    { passive: true },
+  );
+
   hud = new RangeHud(hudRoot, uiRoot, initialLoadout, settings, {
     onRequestLock: () => {
       if (hud.isAnyModalOpen() || isModalMatchPhase() || mapTransitionInFlight) return;
@@ -2185,9 +2286,30 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         operatorSelection.secondaryLoadout = { ...nextLoadout };
       }
       weapon.equipLoadout(nextLoadout);
+      gunsmithShowcase.setLoadout(nextLoadout);
       ensureWeaponAssetLoaded(nextLoadout.weaponId);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
+    },
+    onGunsmithStateChanged: (open, focusSlot) => {
+      gunsmithShowcase.setActive(open);
+      if (open) {
+        gunsmithShowcase.setLoadout(weapon.getLoadout());
+        gunsmithShowcase.focusSlot(focusSlot);
+        fg.setWorldCamera(gunsmithShowcase.camera);
+        fg.setViewmodelCamera(undefined);
+        viewmodel.setVisible(false);
+        gadgets.setViewmodelVisible(false);
+      } else {
+        fg.setWorldCamera(intel.getMode() === 'fps' ? fps.camera : intel.intelCamera);
+        fg.setViewmodelCamera(fps.viewmodelCamera);
+        syncInputLock();
+      }
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+    },
+    onRequestInstantRespawn: () => {
+      roundManager.requestInstantRespawn();
     },
     onChangeSettings: (nextSettings) => {
       applyPlayerSettings(nextSettings);
@@ -2224,6 +2346,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
       if (operatorSelection.activeSlot === 'primary') {
         weapon.equipLoadout(operatorSelection.primaryLoadout);
+        gunsmithShowcase.setLoadout(operatorSelection.primaryLoadout);
         hud.syncLoadout(operatorSelection.primaryLoadout);
         fg.refreshObjectLists();
       }
@@ -2240,7 +2363,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     onStartGameMode: (mode) => {
       const preservedTeam: TeamSide =
-        mode === 'training_grounds'
+        mode === 'training_grounds' || mode === 'ffa'
           ? 'attacker'
           : roundManager.getMode() === 'sandbox'
             ? OPERATORS[operatorSelection.operatorId].team
@@ -2277,7 +2400,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           if (mode === 'sandbox') {
             roundManager.returnToSandbox();
           } else {
-            const team: TeamSide = mode === 'training_grounds' ? 'attacker' : side;
+            const team: TeamSide = mode === 'training_grounds' || mode === 'ffa' ? 'attacker' : side;
             roundManager.startMatch(mode, { localTeam: team });
           }
           fps.syncCameraNow();
@@ -2325,8 +2448,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       netSync.createRoom({
         transport,
         config: {
-          mapId: range.mapId === 'firing_range' ? 'suburban_compound' : range.mapId,
-          sitePairIndex: range.activeSitePairIndex,
+          mapId: 'killbox_maze',
+          mode: 'ffa',
+          sitePairIndex: 0,
         },
       });
     },
@@ -2759,6 +2883,17 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       return;
     }
     if (inMatch && !roundManager.isLocalPlayerAlive()) {
+      if (
+        !e.repeat &&
+        e.code === 'Space' &&
+        (roundManager.getMode() === 'ffa' || roundManager.getMode() === 'tdm')
+      ) {
+        e.preventDefault();
+        if (roundManager.requestInstantRespawn()) {
+          fps.requestPointerLock();
+        }
+        return;
+      }
       // Eliminated operator in 1-life Bomb round can view team cams/drones only, never shoot/move/plant!
       if (!e.repeat && e.code === kb.drone && curTeam === 'attacker') applyCameraFeedMode('drone');
       if (!e.repeat && e.code === kb.cameras && curTeam === 'defender') applyCameraFeedMode('cctv');
@@ -3552,6 +3687,51 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
       return backgroundAssetPromise;
     },
+
+    // SUPERSTRIKE V2 — 3D Gunsmith, FFA/TDM & Concurrent Action Verification Hooks
+    setGunsmithOpen: (open: boolean, slot?: GunsmithFocusSlot) => {
+      if (open) {
+        hud.openGunsmith(false);
+        if (slot) gunsmithShowcase.focusSlot(slot);
+      } else {
+        hud.closeGunsmithAndResume();
+      }
+    },
+    isGunsmithOpen: () => hud.isGunsmithOpen(),
+    setWeaponCamo: (camo: WeaponCamoId) => {
+      const next: WeaponLoadout = { ...weapon.getLoadout(), camo };
+      operatorSelection.primaryLoadout = { ...next };
+      weapon.equipLoadout(next);
+      gunsmithShowcase.setLoadout(next);
+      hud.syncLoadout(next);
+      lightingRig.enforceClusteredMaterialCompatibility();
+      fg.refreshObjectLists();
+    },
+    setReticleColor: (color: ReticleColorId) => {
+      const next: WeaponLoadout = { ...weapon.getLoadout(), reticleColor: color };
+      operatorSelection.primaryLoadout = { ...next };
+      weapon.equipLoadout(next);
+      gunsmithShowcase.setLoadout(next);
+      hud.syncLoadout(next);
+    },
+    requestInstantRespawn: () => roundManager.requestInstantRespawn(),
+    setFfaScoreLimit: (kills: number) => roundManager.setFfaTargetKills(kills),
+    getGunsmithStats: () => computeGunsmithStats(weapon.getLoadout()),
+    getConcurrentActionState: () => {
+      const p = fps.getState();
+      const w = weapon.getHudSnapshot();
+      return {
+        isSprinting: p.isSprinting,
+        isSliding: p.isSliding,
+        isGrounded: p.grounded,
+        leanAlpha: p.leanAlpha,
+        leanDirection: p.leanDir,
+        adsAlpha: w.adsAlpha,
+        isFiring: w.shotsFiredTotal > 0,
+        ammoInMag: w.ammoInMag,
+        stance: p.stance,
+      };
+    },
   };
 
   // Pre-allocated scratch vectors for 60Hz hot loop (zero GC!)
@@ -3575,6 +3755,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     rooms: cachedMinimapRooms,
     allies: minimapAlliesScratch,
     enemies: minimapEnemiesScratch,
+    gunshotBlips: gunshotRadarBlips,
     sites: minimapSitesScratch,
     defuser: null,
     localTeam: 'attacker',
@@ -3600,6 +3781,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       weapon.update(dt);
     }
     casings.update(dt);
+    lightingRig.updateMuzzleFlash(dt);
+    for (let i = gunshotRadarBlips.length - 1; i >= 0; i--) {
+      gunshotRadarBlips[i].ageSec += dt;
+      if (gunshotRadarBlips[i].ageSec >= gunshotRadarBlips[i].maxAgeSec) {
+        gunshotRadarBlips.splice(i, 1);
+      }
+    }
     const stepCamPos = intel.getMode() === 'fps' ? fps.camera.position : intel.intelCamera.position;
     range.update(dt, stepCamPos);
 
@@ -3778,22 +3966,38 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);
 
-    // Subtle live 3D cinematic camera framing behind the full-bleed Main Menu (frames armed operators cleanly right-of-center!)
-    if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
+    // Update 3D Gunsmith smooth camera orbit/focus OR live 3D cinematic lobby sweep over KILLBOX // SECTOR-09!
+    if (hud.isGunsmithOpen()) {
+      gunsmithShowcase.update(dtSec);
+    } else if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
       menuCameraActive = true;
       menuDriftSec += dtSec;
-      const swayX = Math.sin(menuDriftSec * 0.28) * 0.18;
-      const swayY = Math.cos(menuDriftSec * 0.21) * 0.04;
+      const swayX = Math.sin(menuDriftSec * 0.24) * 0.55;
+      const swayY = Math.cos(menuDriftSec * 0.19) * 0.10;
       const q = fps.camera.rotationQuaternion;
-      if (range.mapId === 'firing_range') {
-        fps.camera.position.set(-3.65 + swayX, 1.48 + swayY, 2.08);
+      if (range.mapId === 'killbox_maze') {
+        // Unobstructed elevated hero framing across the illuminated two-level KILLBOX skylight atrium & colored quadrants
+        const camX = -3.65 + swayX * 0.65;
+        const camY = 4.35 + swayY;
+        const camZ = 4.85 + Math.cos(menuDriftSec * 0.17) * 0.22;
+        fps.camera.position.set(camX, camY, camZ);
+        const dx = 0.6 - camX;
+        const dy = 1.35 - camY;
+        const dz = -2.5 - camZ;
+        const yaw = Math.atan2(-dx, -dz);
+        const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+        if (q) {
+          Quaternion.RotationYawPitchRollToRef(yaw, pitch, 0, q);
+        }
+      } else if (range.mapId === 'firing_range') {
+        fps.camera.position.set(-3.65 + swayX * 0.3, 1.48 + swayY * 0.4, 2.08);
         const yaw = -0.32 + Math.sin(menuDriftSec * 0.18) * 0.022;
         if (q) {
           Quaternion.RotationYawPitchRollToRef(yaw, -0.025, 0, q);
         }
       } else {
         const sp = range.spawnFootPos;
-        fps.camera.position.set(sp.x + swayX, sp.y + 1.88 + swayY, sp.z);
+        fps.camera.position.set(sp.x + swayX * 0.3, sp.y + 1.88 + swayY * 0.4, sp.z);
         const yaw = range.spawnYawRad + Math.sin(menuDriftSec * 0.18) * 0.035;
         if (q) {
           Quaternion.RotationYawPitchRollToRef(yaw, -0.04, 0, q);
@@ -3804,9 +4008,21 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       fps.syncCameraNow();
     }
 
+    // Drive HDR ACES post-process damage vignette smoothly from local operator HP
+    const localHpNow = roundManager.getLocalSlot()?.hp ?? 100;
+    const damageVig =
+      !hud.isAnyModalOpen() && localHpNow < 60
+        ? Math.min(1, (60 - localHpNow) / 55)
+        : 0;
+    fg.setDamageVignette(damageVig);
+
     // Sync spatial audio listener & conservative bot rig occlusion culling ONCE per rendered frame
     try {
-      const activeCam = intel.getMode() === 'fps' ? fps.camera : intel.intelCamera;
+      const activeCam = hud.isGunsmithOpen()
+        ? gunsmithShowcase.camera
+        : intel.getMode() === 'fps'
+          ? fps.camera
+          : intel.intelCamera;
       const camFwd = activeCam.getForwardRay().direction;
       if (botManager.getAllBots().length > 0 || netSync.session.isConnected()) {
         botManager.updateCameraVisibility(activeCam.position, camFwd);
@@ -3872,7 +4088,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const transform = fps.camera.getTransformationMatrix();
       const camPos = fps.camera.position;
 
-      if (matchSnap.mode !== 'sandbox' && liveFpsHudReady) {
+      if (matchSnap.mode !== 'sandbox' && matchSnap.mode !== 'ffa' && liveFpsHudReady) {
         const localTeam = matchSnap.localPlayerTeam;
         const bots = botManager.getAllBots();
         for (let i = 0; i < bots.length; i++) {
@@ -4012,7 +4228,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
               s.floor ?? '1F',
             );
           }
-          // Before Attackers discover a bomb site, show a clean compound approach waypoint so players always know where to breach!
           if (shownSiteCount === 0 && sites.length > 0 && matchSnap.localPlayerTeam === 'attacker') {
             let cx = 0;
             let cy = 0;
@@ -4075,6 +4290,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         minimapDataScratch.playerFloor = curRoom?.floor ?? '1F';
         minimapDataScratch.localTeam = matchSnap.localPlayerTeam;
         minimapDataScratch.mode = matchSnap.mode;
+        minimapDataScratch.gunshotBlips = gunshotRadarBlips;
 
         minimapAlliesScratch.length = 0;
         minimapEnemiesScratch.length = 0;
@@ -4083,7 +4299,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           const b = bots[i];
           if (!b.alive) continue;
           const bRoom = range.acousticGraph.findRoomAt([b.footPos.x, b.footPos.y + 1.0, b.footPos.z]);
-          if (b.team === matchSnap.localPlayerTeam) {
+          if (matchSnap.mode === 'tdm' && b.team === matchSnap.localPlayerTeam) {
             minimapAlliesScratch.push({
               x: b.footPos.x,
               z: b.footPos.z,
@@ -4165,6 +4381,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   bootCompleted = true;
   dismissBootSplash();
+
+  // Pre-bake KILLBOX // SECTOR-09 NavMesh quietly right after Lobby renders so clicking DEPLOY launches in <50ms!
+  window.setTimeout(() => {
+    if (!navMesh.isReady() && !mapTransitionInFlight) {
+      void ensureActiveNavMeshReady();
+    }
+  }, 180);
 
   // Gently trickle non-core weapon/map GLBs one-by-one after Main Menu settles so clicks & map loads never stall
   window.setTimeout(() => {

@@ -89,6 +89,7 @@ export interface BotManagerCallbacks {
     radiusM?: number;
     dir?: Vector3;
   }) => void;
+  onGunshotRadarBlip?: (x: number, z: number, team: TeamSide, slotId: string) => void;
 }
 
 export interface BotManagerTelemetry {
@@ -495,6 +496,31 @@ export class TacticalBotManager {
     const atkSpawns = this.mapWorld.attackerSpawns;
     const defSpawns = this.mapWorld.defenderSpawns;
 
+    if (mode === 'ffa') {
+      // Free-For-All: spawn up to 9 independent rival bots distributed across ALL map spawn points!
+      const allSpawns = [...atkSpawns, ...defSpawns];
+      const ffaSlots = roster.filter((s) => !humanSlotIds.has(s.slotId));
+      ffaSlots.forEach((slot, idx) => {
+        // Reserve spawn index 0 for the local player; spread bots evenly around the remaining 15 maze spawns!
+        const spIdx =
+          allSpawns.length > 1
+            ? 1 + Math.floor(((idx * (allSpawns.length - 1)) / Math.max(1, ffaSlots.length)) % (allSpawns.length - 1))
+            : 0;
+        const sp = allSpawns[spIdx];
+        const pos = sp ? sp.position.clone() : this.mapWorld.spawnFootPos.clone();
+        const yaw = sp ? sp.yawRad : this.mapWorld.spawnYawRad;
+        if (this.navMesh.isReady()) {
+          const snapped = this.navMesh.getClosestPoint(pos);
+          if (Vector3.Distance(snapped, pos) < 2.2 && Math.abs(snapped.y - pos.y) <= 0.45) {
+            pos.copyFrom(snapped);
+          }
+        }
+        this.spawnSingleBot(slot.slotId, slot.team, slot.operatorId, 'roamer_1', pos, yaw);
+      });
+      this.flushThinInstanceBatches();
+      return;
+    }
+
     if (mode === 'training_grounds') {
       // Solo / Co-op Training Grounds: spawn 8 Defender bots fortified across all 3 stories!
       const thCount = 8;
@@ -583,6 +609,72 @@ export class TacticalBotManager {
     }
 
     this.flushThinInstanceBatches();
+  }
+
+  /**
+   * Classic COD-style safe respawn picker for FFA & TDM:
+   * Evaluates candidate spawns and picks the point that maximizes distance to the nearest live hostile,
+   * avoiding spawn traps and instant back-stabs inside the continuous maze.
+   */
+  public pickSafeLocalRespawn(localTeam: TeamSide): { pos: Vector3; yaw: number } {
+    const local = this.callbacks.getLocalPlayerState();
+    return this.pickBestDynamicSpawn(localTeam, local.slotId);
+  }
+
+  private pickBestDynamicSpawn(team: TeamSide, excludeSlotId: string): { pos: Vector3; yaw: number } {
+    const allSpawns =
+      this.activeMode === 'ffa'
+        ? [...this.mapWorld.attackerSpawns, ...this.mapWorld.defenderSpawns]
+        : team === 'attacker'
+          ? [...this.mapWorld.attackerSpawns, ...this.mapWorld.defenderSpawns]
+          : [...this.mapWorld.defenderSpawns, ...this.mapWorld.attackerSpawns];
+
+    if (allSpawns.length === 0) {
+      return { pos: this.mapWorld.spawnFootPos.clone(), yaw: this.mapWorld.spawnYawRad };
+    }
+
+    const local = this.callbacks.getLocalPlayerState();
+    let bestSp = allSpawns[0];
+    let bestScore = -1e9;
+
+    for (let i = 0; i < allSpawns.length; i++) {
+      const sp = allSpawns[i];
+      let minHostileDist = 999;
+      let minAnyDist = 999;
+
+      if (local.alive && local.slotId !== excludeSlotId) {
+        const d = Vector3.Distance(sp.position, local.footPos);
+        if (d < minAnyDist) minAnyDist = d;
+        const hostile = this.activeMode === 'ffa' || local.team !== team;
+        if (hostile && d < minHostileDist) minHostileDist = d;
+      }
+
+      for (let bIdx = 0; bIdx < this.bots.length; bIdx++) {
+        const b = this.bots[bIdx];
+        if (!b.alive || b.slotId === excludeSlotId) continue;
+        const d = Vector3.Distance(sp.position, b.footPos);
+        if (d < minAnyDist) minAnyDist = d;
+        const hostile = this.activeMode === 'ffa' || b.team !== team;
+        if (hostile && d < minHostileDist) minHostileDist = d;
+      }
+
+      // Strongly penalize spawns within 2.5m of ANY body, and prefer >= 10m from nearest enemy with mild jitter
+      const crowdPenalty = minAnyDist < 2.5 ? -20 : 0;
+      const score = Math.min(28, minHostileDist) + crowdPenalty + Math.random() * 2.2;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSp = sp;
+      }
+    }
+
+    const pos = bestSp.position.clone();
+    if (this.navMesh.isReady()) {
+      const snapped = this.navMesh.getClosestPoint(pos);
+      if (Vector3.Distance(snapped, pos) < 2.0 && Math.abs(snapped.y - pos.y) <= 0.45) {
+        pos.copyFrom(snapped);
+      }
+    }
+    return { pos, yaw: bestSp.yawRad };
   }
 
   private pickSpawnForIndex(
@@ -729,6 +821,12 @@ export class TacticalBotManager {
     kind: 'gunshot' | 'breach' | 'footstep' | 'defuser',
   ): void {
     if (!this.enabled || !this.authorityEnabled) return;
+    if (this.activeMode === 'ffa') {
+      const weight = kind === 'breach' ? 1.0 : 0.85;
+      this.attackerBlackboard.postAudioAlert(origin, kind, weight);
+      this.defenderBlackboard.postAudioAlert(origin, kind, weight);
+      return;
+    }
     const listenerBb = sourceTeam === 'attacker' ? this.defenderBlackboard : this.attackerBlackboard;
     listenerBb.postAudioAlert(origin, kind, kind === 'breach' ? 1.0 : 0.85);
     if (kind === 'breach') {
@@ -758,8 +856,8 @@ export class TacticalBotManager {
     const bot = this.botByHitboxId.get(params.mesh.uniqueId);
     if (!bot || !bot.alive) return null;
     const local = this.callbacks.getLocalPlayerState();
-    // Friendly-fire guard in competitive matches: return null so NO hitmarker/damage readout fakes an enemy hit!
-    if (this.activeMode !== 'sandbox' && bot.team === local.team) {
+    // Friendly-fire guard in team modes only (in FFA every other combatant is hostile!):
+    if (this.activeMode !== 'sandbox' && this.activeMode !== 'ffa' && bot.team === local.team) {
       this.callbacks.onFriendlyFireBlocked?.(bot.callsign);
       return null;
     }
@@ -842,7 +940,7 @@ export class TacticalBotManager {
     let affected = 0;
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
-      if (!bot.alive || bot.team === attackerTeam) continue;
+      if (!bot.alive || (this.activeMode !== 'ffa' && bot.team === attackerTeam)) continue;
       const dx = bot.eyePos.x - origin.x;
       const dy = bot.eyePos.y - origin.y;
       const dz = bot.eyePos.z - origin.z;
@@ -894,7 +992,14 @@ export class TacticalBotManager {
     killerPos: Vector3;
   }): { hp: number; killed: boolean } | null {
     const bot = this.botBySlotId.get(params.slotId);
-    if (!bot || !bot.alive || bot.team === params.killerTeam) return null;
+    if (
+      !bot ||
+      !bot.alive ||
+      bot.slotId === params.killerSlotId ||
+      (this.activeMode !== 'ffa' && bot.team === params.killerTeam)
+    ) {
+      return null;
+    }
     return this.damageBot(
       bot,
       params.damage,
@@ -999,9 +1104,9 @@ export class TacticalBotManager {
         this.attackerBlackboard.setDefuserCarrier(nextCarrier?.slotId ?? null);
       }
 
-      // Start 3.5s respawn timer in TDM mode!
-      if (this.activeMode === 'tdm') {
-        bot.respawnTimerSec = 3.5;
+      // Start snappy 2.2s respawn timer in FFA & TDM modes!
+      if (this.activeMode === 'tdm' || this.activeMode === 'ffa') {
+        bot.respawnTimerSec = 2.2;
       }
 
       this.callbacks.onBotEliminatedTarget({
@@ -1132,19 +1237,14 @@ export class TacticalBotManager {
       return;
     }
 
-    // Handle TDM automatic bot respawns (3.5s)
-    if (this.activeMode === 'tdm' && this.activePhase === 'action_phase') {
+    // Handle FFA & TDM automatic bot respawns (2.2s, farthest-from-enemy smart spawn selection)
+    if ((this.activeMode === 'tdm' || this.activeMode === 'ffa') && this.activePhase === 'action_phase') {
       for (let i = 0; i < this.bots.length; i++) {
         const b = this.bots[i];
         if (!b.alive && b.respawnTimerSec > 0) {
           b.respawnTimerSec -= dt;
           if (b.respawnTimerSec <= 0) {
-            const sp = this.pickSpawnForIndex(
-              b.team,
-              i + Math.floor(Math.random() * 3),
-              this.mapWorld.attackerSpawns,
-              this.mapWorld.defenderSpawns,
-            );
+            const sp = this.pickBestDynamicSpawn(b.team, b.slotId);
             b.respawnAt(sp.pos, sp.yaw);
             this.respawnsExecutedTotal += 1;
           }
@@ -1369,14 +1469,15 @@ export class TacticalBotManager {
     const bb = bot.team === 'attacker' ? this.attackerBlackboard : this.defenderBlackboard;
     const fwdX = -Math.sin(bot.yawRad);
     const fwdZ = -Math.cos(bot.yawRad);
-    const maxDistSq = 32 * 32;
+    const maxDistSq = this.activeMode === 'ffa' ? 36 * 36 : 32 * 32;
 
     let bestTarget: BotCombatTarget | null = null;
     let bestScore = -1;
 
     for (let i = 0; i < this.allTargetsScratch.length; i++) {
       const t = this.allTargetsScratch[i];
-      if (!t.alive || t.team === bot.team) continue;
+      const isFriendly = this.activeMode === 'ffa' ? t.id === bot.slotId : t.team === bot.team;
+      if (!t.alive || isFriendly) continue;
 
       const dx = t.eyePos.x - bot.eyePos.x;
       const dy = t.eyePos.y - bot.eyePos.y;
@@ -1387,10 +1488,10 @@ export class TacticalBotManager {
 
       const dist = Math.sqrt(distSq);
       const horizLen = Math.hypot(dx, dz);
-      if (dist > 4.5 && horizLen > 0.05) {
+      if (dist > 5.0 && horizLen > 0.05) {
         const dot = (dx * fwdX + dz * fwdZ) / horizLen;
-        // 115 deg FOV cone (cos(57.5 deg) ~= 0.537)
-        if (dot < 0.50) continue;
+        // 120 deg FOV cone (cos(60 deg) = 0.50)
+        if (dot < 0.48) continue;
       }
 
       // Check smoke occlusion before raycasting
@@ -1404,7 +1505,7 @@ export class TacticalBotManager {
         }
       }
 
-      const proximity01 = inverseLerp01(dist, 32, 2);
+      const proximity01 = inverseLerp01(dist, 36, 2);
       const score = computeCompensatedUtility([proximity01, 0.85]);
       if (score > bestScore) {
         bestScore = score;
@@ -1417,8 +1518,9 @@ export class TacticalBotManager {
       bot.visibleTargetId = bestTarget.id;
       bot.visibleTargetPos.copyFrom(bestTarget.footPos);
       if (switched) {
-        // Human-fair acquisition delay (0.24s - 0.38s) — never 1-frame aimbot!
-        bot.reactionTimerSec = 0.24 + Math.random() * 0.14;
+        // Human-fair acquisition delay (0.20s - 0.34s) — snappy CQB without aimbot!
+        bot.reactionTimerSec =
+          (this.activeMode === 'ffa' ? 0.20 : 0.24) + Math.random() * 0.14;
       }
       bb.reportEnemySighting(bestTarget.id, bestTarget.footPos, 'visual');
     } else {
@@ -1987,12 +2089,13 @@ export class TacticalBotManager {
 
     bot.leanDir = 0;
 
-    // 2. TEAM DEATHMATCH MODE: Aggressive multi-floor roaming, hunting & continuous patrol cycling!
-    if (this.activeMode === 'tdm') {
+    // 2. FREE-FOR-ALL & TEAM DEATHMATCH MODE: Aggressive multi-floor roaming, hunting & continuous maze-loop cycling!
+    if (this.activeMode === 'tdm' || this.activeMode === 'ffa') {
       bot.crouch = false;
       const intel = bb.getNearestEnemyIntel(bot.footPos, 7.5);
+      const validIntel = intel && intel.targetId !== bot.slotId ? intel : null;
       const alert = bb.getLatestAudioAlert(5.0);
-      let huntGoal: Vector3 | null = intel?.lastKnownPos ?? alert?.origin ?? null;
+      let huntGoal: Vector3 | null = validIntel?.lastKnownPos ?? alert?.origin ?? null;
       if (!huntGoal) {
         const wps = this.mapWorld.tacticalWaypoints;
         if (wps.length > 0) {
@@ -2517,9 +2620,10 @@ export class TacticalBotManager {
     }
     this.botShotsFired += 1;
 
-    // Emit real portal-propagated weapon gunfire audio & alert nearby enemy AI!
+    // Emit real portal-propagated weapon gunfire audio, radar blip & alert nearby AI!
     this.portalAudio.emitSpatialGunshot(muzzleOrigin, bot.weaponSpec, false);
     this.notifySoundEvent(bot.team, muzzleOrigin, 'gunshot');
+    this.callbacks.onGunshotRadarBlip?.(muzzleOrigin.x, muzzleOrigin.z, bot.team, bot.slotId);
 
     // Compute fair hit probability & zone based on range (prevents aimbot laser-beams!)
     const hitChance = Math.max(0.24, Math.min(0.76, 0.78 - dist * 0.017));
