@@ -289,20 +289,23 @@ export class TacticalBotManager {
         if (!cloned) {
           cloned = cm.material.clone(`ai_thin_mat_${tag}_${clonedMatMap.size}`);
           cloned.usePhysicalLightFalloff = false;
-          cloned.roughness = Math.min(0.40, cloned.roughness ?? 0.38);
-          cloned.metallic = Math.max(0.44, Math.min(0.66, cloned.metallic ?? 0.56));
-          cloned.environmentIntensity = 1.25;
-          cloned.directIntensity = 1.45;
-          // Preserve >= 1.0 albedoColor on textured GLBs (never darken textures with <1 multiplier!)
+          cloned.roughness = Math.max(0.58, cloned.roughness ?? 0.62);
+          cloned.metallic = Math.min(0.32, cloned.metallic ?? 0.28);
+          cloned.directIntensity = 0.85;
+          cloned.environmentIntensity = 0.50;
+          cloned.specularIntensity = 0.32;
+          // Matte parkerized gunmetal response on 3P bots (eliminates blinding white specular glare strip!)
           if (!cloned.albedoTexture) {
             const c = cloned.albedoColor;
             cloned.albedoColor = new Color3(
-              Math.max(0.42, c.r * 1.45),
-              Math.max(0.45, c.g * 1.48),
-              Math.max(0.50, c.b * 1.52),
+              Math.min(0.45, Math.max(0.24, c.r * 1.1)),
+              Math.min(0.47, Math.max(0.26, c.g * 1.12)),
+              Math.min(0.50, Math.max(0.29, c.b * 1.15)),
             );
+            cloned.roughness = Math.max(0.58, cloned.roughness ?? 0.62);
+            cloned.metallic = Math.min(0.35, cloned.metallic ?? 0.30);
           } else {
-            cloned.albedoColor = new Color3(1.18, 1.22, 1.28);
+            cloned.albedoColor = new Color3(0.84, 0.88, 0.92);
           }
           clonedMatMap.set(cm.material, cloned);
         }

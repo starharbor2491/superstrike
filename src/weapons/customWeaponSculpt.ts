@@ -9,16 +9,12 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 
 import type { WeaponId } from './weaponData';
 
-export const CUSTOM_SCULPTED_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>([
-  'awm_338',
-  'barrett_50',
-  'm249_saw',
-  'deagle_50',
-  'knife_karambit',
-  'knife_bayonet',
-  'knife_butterfly',
-  'knife_hatchet',
-]);
+/**
+ * All 20 firearms and tactical melee weapons now ship as real Blender-surgerized
+ * CC-BY Sketchfab GLB models under public/assets/weapons/. This fallback set stays
+ * empty so every weapon & knife renders its authentic Meshopt+WebP GLB asset.
+ */
+export const CUSTOM_SCULPTED_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>();
 
 export interface SculptedWeaponSockets {
   boltCarrier: TransformNode;

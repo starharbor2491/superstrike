@@ -86,6 +86,7 @@ export interface WeaponHudSnapshot {
   ammoInMag: number;
   magCapacity: number;
   reserveAmmo: number;
+  infiniteAmmo: boolean;
   isReloading: boolean;
   isMeleeing: boolean;
   reloadProgress: number;
@@ -116,6 +117,7 @@ export class WeaponController {
   private loadout: WeaponLoadout;
   private ammoInMag: number;
   private reserveAmmo: number;
+  private infiniteAmmo = true;
 
   private readonly fireClock: FireClockState = { nextShotTime: 0 };
   private readonly recoil: RecoilState = createRecoilState();
@@ -307,9 +309,10 @@ export class WeaponController {
     this.onMouseUpBound = this.handleMouseUp.bind(this);
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
-    // Scroll wheel ONLY controls variable-zoom optics (NEVER swaps firearms!)
+    // Scroll wheel ONLY controls variable-zoom optics while aiming down sights (NEVER swaps firearms!)
     this.onWheelBound = (e: WheelEvent) => {
       if (!this.inputEnabled || Math.abs(e.deltaY) < 2) return;
+      if (this.adsAlpha < 0.25) return;
       const now = performance.now();
       if (now - this.lastWheelZoomMs < 48) return;
       this.lastWheelZoomMs = now;
@@ -348,6 +351,10 @@ export class WeaponController {
     this.targetVariableZoom = next;
     this.audio.playMechanicalClick('mag_in');
     return true;
+  }
+
+  public getMoveSpeedMultiplier(): number {
+    return WEAPONS[this.loadout.weaponId].moveSpeedMult ?? 1.0;
   }
 
   public getCurrentOpticMagnification(): number {
@@ -503,8 +510,9 @@ export class WeaponController {
   public startReload(): boolean {
     if (this.fireBlocked) return false;
     const spec = WEAPONS[this.loadout.weaponId];
+    if (spec.weaponClass === 'melee') return false;
     const maxCap = spec.magSize + (spec.canChamberPlusOne && this.ammoInMag > 0 ? 1 : 0);
-    if (this.isReloading || this.ammoInMag >= maxCap || this.reserveAmmo <= 0) {
+    if (this.isReloading || this.ammoInMag >= maxCap || (!this.infiniteAmmo && this.reserveAmmo <= 0)) {
       return false;
     }
     this.isReloading = true;
@@ -1024,10 +1032,14 @@ export class WeaponController {
       if (this.reloadElapsed >= this.reloadDuration) {
         const hadRoundInChamber = !this.isDryReload && spec.canChamberPlusOne;
         const targetCap = spec.magSize + (hadRoundInChamber ? 1 : 0);
-        const needed = Math.max(0, targetCap - this.ammoInMag);
-        const loaded = Math.min(needed, this.reserveAmmo);
-        this.ammoInMag += loaded;
-        this.reserveAmmo -= loaded;
+        if (this.infiniteAmmo) {
+          this.ammoInMag = targetCap;
+        } else {
+          const needed = Math.max(0, targetCap - this.ammoInMag);
+          const loaded = Math.min(needed, this.reserveAmmo);
+          this.ammoInMag += loaded;
+          this.reserveAmmo -= loaded;
+        }
         this.isReloading = false;
         this.reloadElapsed = 0;
       }
@@ -1716,6 +1728,7 @@ export class WeaponController {
       ammoInMag: this.ammoInMag,
       magCapacity: spec.magSize,
       reserveAmmo: this.reserveAmmo,
+      infiniteAmmo: this.infiniteAmmo,
       isReloading: this.isReloading,
       isMeleeing: this.meleeElapsed > 0,
       reloadProgress: this.isReloading ? this.reloadElapsed / this.reloadDuration : 0,

@@ -84,9 +84,9 @@ const STANCE_SPECS: Record<Stance, { capsuleHeight: number; radius: number; eyeO
 };
 
 const SPEED_TABLE = {
-  1: { walk: 2.4, jog: 4.3, sprint: 6.1, crouch: 2.8, prone: 1.4, ads: 3.1, adsSprint: 4.3 },
-  2: { walk: 2.6, jog: 4.6, sprint: 6.5, crouch: 3.0, prone: 1.5, ads: 3.3, adsSprint: 4.6 },
-  3: { walk: 2.8, jog: 4.9, sprint: 6.9, crouch: 3.2, prone: 1.6, ads: 3.6, adsSprint: 4.9 },
+  1: { walk: 2.4, jog: 4.3, sprint: 6.4, crouch: 2.8, prone: 1.4, ads: 3.1, adsSprint: 4.5 },
+  2: { walk: 2.6, jog: 4.6, sprint: 6.8, crouch: 3.0, prone: 1.5, ads: 3.3, adsSprint: 4.8 },
+  3: { walk: 2.8, jog: 4.9, sprint: 7.2, crouch: 3.2, prone: 1.6, ads: 3.6, adsSprint: 5.1 },
 } as const;
 
 const AXIS_X = new Vector3(1, 0, 0);
@@ -122,6 +122,8 @@ export class FpsController {
   private leanTarget: -1 | 0 | 1 = 0;
   private leanAlpha = 0;
   private currentRollRad = 0;
+  private sprintFovAlpha = 0;
+  private isSprintingNow = false;
 
   // Concurrent athletic movement channels (Jump + Coyote/Buffer + Tactical Slide!)
   private coyoteTimerSec = 0;
@@ -135,6 +137,9 @@ export class FpsController {
   private crouchSpamPenalty = 0;
 
   private keys = new Set<string>();
+  private physicalKeysDown = new Set<string>();
+  private syntheticKeys = new Set<string>();
+  private shiftModifierDown = false;
   private pointerLocked = false;
   private adsActive = false;
   private adsAlpha = 0;
@@ -204,8 +209,9 @@ export class FpsController {
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onMouseMoveBound: (e: MouseEvent) => void;
   private readonly onMouseDownBound: (e: MouseEvent) => void;
-  private readonly onMouseUpBound: () => void;
+  private readonly onMouseUpBound: (e: MouseEvent) => void;
   private readonly onBlurBound: () => void;
+  private readonly onVisibilityChangeBound: () => void;
   private readonly onForceWillBeginBound: (e: Event) => void;
   private readonly onPointerLockChangeBound: () => void;
 
@@ -265,6 +271,7 @@ export class FpsController {
     this.onKeyUpBound = this.handleKeyUp.bind(this);
     this.onMouseMoveBound = this.handleMouseMove.bind(this);
     this.onMouseDownBound = (e: MouseEvent) => {
+      this.syncShiftFromPointerEvent(e);
       if (!this.inputEnabled || this.pointerLocked) return;
       const tgt = e.target as HTMLElement | null;
       if (tgt === this.canvas || tgt?.id === 'ui-lock-hint') {
@@ -273,12 +280,21 @@ export class FpsController {
         this.lastDragClientY = e.clientY;
       }
     };
-    this.onMouseUpBound = () => {
+    this.onMouseUpBound = (e: MouseEvent) => {
+      this.syncShiftFromPointerEvent(e);
       this.dragLookActive = false;
     };
     this.onBlurBound = () => {
       this.keys.clear();
+      this.physicalKeysDown.clear();
+      this.syntheticKeys.clear();
+      this.shiftModifierDown = false;
       this.dragLookActive = false;
+    };
+    this.onVisibilityChangeBound = () => {
+      if (document.hidden) {
+        this.onBlurBound();
+      }
     };
     this.onForceWillBeginBound = (e: Event) => {
       // Prevent macOS Safari Force Touch trackpad presses from swallowing gameplay clicks
@@ -292,6 +308,7 @@ export class FpsController {
     window.addEventListener('mousedown', this.onMouseDownBound);
     window.addEventListener('mouseup', this.onMouseUpBound);
     window.addEventListener('blur', this.onBlurBound);
+    document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     this.canvas.addEventListener('webkitmouseforcewillbegin', this.onForceWillBeginBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
 
@@ -326,10 +343,35 @@ export class FpsController {
   }
 
   public setInputEnabled(enabled: boolean): void {
+    const wasEnabled = this.inputEnabled;
     this.inputEnabled = enabled;
     if (!enabled) {
       this.keys.clear();
+      this.syntheticKeys.clear();
       this.dragLookActive = false;
+      // Note: physicalKeysDown and shiftModifierDown remain live via unconditional keyup/pointer
+      // tracking so holding non-repeating Shift across respawn/menu close sprints immediately!
+    } else if (!wasEnabled) {
+      // Restore continuously held movement/sprint keys immediately upon respawn or menu close
+      const kb = this.settings.keybinds;
+      const carryCodes = [
+        kb.moveForward,
+        kb.moveBack,
+        kb.moveLeft,
+        kb.moveRight,
+        kb.sprint,
+        'ShiftLeft',
+        'ShiftRight',
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+      ];
+      for (const c of carryCodes) {
+        if (this.physicalKeysDown.has(c)) {
+          this.keys.add(c);
+        }
+      }
     }
   }
 
@@ -586,6 +628,7 @@ export class FpsController {
     const kb = this.settings.keybinds;
     if (pressed) {
       this.keys.add(code);
+      this.syntheticKeys.add(code);
       if (!wasPressed && this.inputEnabled) {
         if (code === kb.leanLeft) {
           if (this.settings.toggleLean) {
@@ -625,6 +668,10 @@ export class FpsController {
       }
     } else {
       this.keys.delete(code);
+      this.syntheticKeys.delete(code);
+      if (code === 'ShiftLeft' || code === 'ShiftRight') {
+        this.shiftModifierDown = false;
+      }
       if (!this.settings.toggleLean && (code === kb.leanLeft || code === kb.leanRight)) {
         const qDown = this.keys.has(kb.leanLeft);
         const eDown = this.keys.has(kb.leanRight);
@@ -651,7 +698,19 @@ export class FpsController {
     this.onPointerLockChanged?.(this.pointerLocked);
   }
 
+  private syncShiftFromPointerEvent(e: MouseEvent): void {
+    if (typeof e.shiftKey !== 'boolean') return;
+    this.shiftModifierDown = e.shiftKey;
+    if (!e.shiftKey && !this.syntheticKeys.has('ShiftLeft') && !this.syntheticKeys.has('ShiftRight')) {
+      this.keys.delete('ShiftLeft');
+      this.keys.delete('ShiftRight');
+      this.physicalKeysDown.delete('ShiftLeft');
+      this.physicalKeysDown.delete('ShiftRight');
+    }
+  }
+
   private handleMouseMove(e: MouseEvent): void {
+    this.syncShiftFromPointerEvent(e);
     if (!this.inputEnabled) return;
     if (this.pointerLocked) {
       // Raw unaccelerated mouse delta (never multiplied by dt)
@@ -684,12 +743,47 @@ export class FpsController {
     return true;
   }
 
+  private isSprintBoundToShift(): boolean {
+    const s = this.settings.keybinds.sprint;
+    return s === 'ShiftLeft' || s === 'ShiftRight' || s === 'Shift';
+  }
+
+  private isSprintKeyHeld(): boolean {
+    const sprintCode = this.settings.keybinds.sprint;
+    if (this.keys.has(sprintCode)) return true;
+    if (this.isSprintBoundToShift()) {
+      return (
+        this.keys.has('ShiftLeft') ||
+        this.keys.has('ShiftRight') ||
+        this.shiftModifierDown
+      );
+    }
+    return false;
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
+    const code = e.code || (e.key === 'Shift' ? 'ShiftLeft' : '');
+    const isShiftKey = code === 'ShiftLeft' || code === 'ShiftRight' || e.key === 'Shift';
+    if (code) {
+      this.physicalKeysDown.add(code);
+    }
+    if (isShiftKey) {
+      this.shiftModifierDown = true;
+    } else if (typeof e.shiftKey === 'boolean') {
+      this.shiftModifierDown = e.shiftKey;
+      if (!e.shiftKey && !this.syntheticKeys.has('ShiftLeft') && !this.syntheticKeys.has('ShiftRight')) {
+        this.keys.delete('ShiftLeft');
+        this.keys.delete('ShiftRight');
+        this.physicalKeysDown.delete('ShiftLeft');
+        this.physicalKeysDown.delete('ShiftRight');
+      }
+    }
     if (!this.inputEnabled) return;
-    const code = e.code;
     const kb = this.settings.keybinds;
-    // Register held key BEFORE e.repeat check so holding W/A/S/D across menu/phase transitions moves immediately
-    this.keys.add(code);
+    // Register held key BEFORE e.repeat check so holding W/A/S/D/Shift across transitions moves immediately
+    if (code) {
+      this.keys.add(code);
+    }
     if (code === 'Space' || code === kb.jump || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
       e.preventDefault();
     }
@@ -739,8 +833,7 @@ export class FpsController {
     if (!this.wasGrounded || this.stance !== 'standing') return false;
     const vel = this.characterController.getVelocity();
     const speedHoriz = Math.hypot(vel.x, vel.z);
-    const kb = this.settings.keybinds;
-    if (!this.keys.has(kb.sprint) || speedHoriz < 4.4) return false;
+    if (!this.isSprintKeyHeld() || speedHoriz < 4.4) return false;
     this.slideDir.set(vel.x / speedHoriz, 0, vel.z / speedHoriz);
     this.slideRemainingSec = SLIDE_DURATION_SEC;
     this.slideCooldownSec = 0.85;
@@ -759,9 +852,30 @@ export class FpsController {
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
-    const code = e.code;
+    const code = e.code || (e.key === 'Shift' ? 'ShiftLeft' : '');
     const kb = this.settings.keybinds;
-    this.keys.delete(code);
+    if (code) {
+      this.keys.delete(code);
+      this.physicalKeysDown.delete(code);
+    }
+    const isShiftKey = code === 'ShiftLeft' || code === 'ShiftRight' || e.key === 'Shift';
+    if (isShiftKey) {
+      this.shiftModifierDown = Boolean(e.shiftKey);
+      if (!e.shiftKey && !this.syntheticKeys.has('ShiftLeft') && !this.syntheticKeys.has('ShiftRight')) {
+        this.keys.delete('ShiftLeft');
+        this.keys.delete('ShiftRight');
+        this.physicalKeysDown.delete('ShiftLeft');
+        this.physicalKeysDown.delete('ShiftRight');
+      }
+    } else if (typeof e.shiftKey === 'boolean') {
+      this.shiftModifierDown = e.shiftKey;
+      if (!e.shiftKey && !this.syntheticKeys.has('ShiftLeft') && !this.syntheticKeys.has('ShiftRight')) {
+        this.keys.delete('ShiftLeft');
+        this.keys.delete('ShiftRight');
+        this.physicalKeysDown.delete('ShiftLeft');
+        this.physicalKeysDown.delete('ShiftRight');
+      }
+    }
 
     if (!this.settings.toggleLean && (code === kb.leanLeft || code === kb.leanRight)) {
       const qDown = this.keys.has(kb.leanLeft);
@@ -1058,12 +1172,26 @@ export class FpsController {
     }
 
     const speeds = SPEED_TABLE[this.speedRating];
+    const sprintHeld = this.isSprintKeyHeld();
+    const crouchHeld =
+      this.keys.has(kb.crouch) ||
+      (this.keys.has('ControlLeft') && this.isControlLeftFallbackAllowed());
+    const allowAutoStand =
+      this.stance === 'prone'
+        ? this.settings.toggleProne || !this.keys.has(kb.prone)
+        : this.settings.toggleCrouch || !crouchHeld;
+    if (sprintHeld && isMoving && this.slideRemainingSec <= 0 && this.stance !== 'standing' && allowAutoStand) {
+      // Universal AAA FPS ergonomics: sprinting while crouched or prone stands you up automatically when clear overhead
+      this.setStance('standing');
+    }
+
     // Full concurrent omnidirectional sprint: works while leaning, ADSing, and firing!
     const wantsSprint =
       this.sprintSuppressedSec <= 0 &&
-      this.keys.has(kb.sprint) &&
+      sprintHeld &&
       isMoving &&
       this.stance === 'standing';
+    this.isSprintingNow = wantsSprint && this.slideRemainingSec <= 0;
     const wantsWalk = this.keys.has('AltLeft') && !wantsSprint;
 
     const support = this.characterController.checkSupport(dt, DOWN_VEC);
@@ -1217,7 +1345,7 @@ export class FpsController {
     const moveUp = (this.keys.has(kb.moveForward) ? 1 : 0) - (this.keys.has(kb.moveBack) ? 1 : 0);
     const moveSide = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
     const climbSign = this.rappelInverted ? -1 : 1;
-    const climbSpeed = this.keys.has(kb.sprint) ? 4.4 : 2.8;
+    const climbSpeed = this.isSprintKeyHeld() ? 4.4 : 2.8;
 
     this.rappelPos.y = Math.max(
       zone.minY,
@@ -1361,10 +1489,19 @@ export class FpsController {
     this.qFinal.multiplyInPlace(this.qRoll);
     this.camera.rotationQuaternion!.copyFrom(this.qFinal);
 
+    // Subtle kinetic +4.5 deg FOV surge while sprinting hipfire (0 during ADS so optic zoom stays 100% exact!)
+    const sprintFovTarget = this.isSprintingNow && !this.adsActive ? 1 : 0;
+    this.sprintFovAlpha += (sprintFovTarget - this.sprintFovAlpha) * (1 - Math.exp(-9.5 * dt));
+    if (this.sprintFovAlpha < 0.002 && sprintFovTarget === 0) this.sprintFovAlpha = 0;
+
     const aspect = this.getViewportAspect();
-    const hipVFov = horizontalFovDegToVerticalRad(this.settings.fovHorizontalDeg, aspect);
-    const adsVFov = computeAdsVerticalFovRad(hipVFov, this.adsMagnification);
-    this.camera.fov = hipVFov + (adsVFov - hipVFov) * this.adsAlpha;
+    const baseHipVFov = horizontalFovDegToVerticalRad(this.settings.fovHorizontalDeg, aspect);
+    const dynamicHipVFov = horizontalFovDegToVerticalRad(
+      this.settings.fovHorizontalDeg + this.sprintFovAlpha * 4.5,
+      aspect,
+    );
+    const adsVFov = computeAdsVerticalFovRad(baseHipVFov, this.adsMagnification);
+    this.camera.fov = dynamicHipVFov + (adsVFov - dynamicHipVFov) * this.adsAlpha;
 
     this.viewmodelCamera.position.copyFrom(this.camera.position);
     this.viewmodelCamera.rotationQuaternion!.copyFrom(this.qFinal);
@@ -1417,12 +1554,11 @@ export class FpsController {
     const vel = this.characterController.getVelocity();
     const speedHoriz = Math.hypot(vel.x, vel.z);
     const isMoving = speedHoriz > 0.25;
-    const kb = this.settings.keybinds;
     const isSliding = this.slideRemainingSec > 0;
     const isSprinting =
       !isSliding &&
       this.sprintSuppressedSec <= 0 &&
-      this.keys.has(kb.sprint) &&
+      this.isSprintKeyHeld() &&
       this.stance === 'standing' &&
       !this.activeRappel &&
       isMoving;
@@ -1462,6 +1598,7 @@ export class FpsController {
     window.removeEventListener('mousedown', this.onMouseDownBound);
     window.removeEventListener('mouseup', this.onMouseUpBound);
     window.removeEventListener('blur', this.onBlurBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     this.canvas.removeEventListener('webkitmouseforcewillbegin', this.onForceWillBeginBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     this.characterController.dispose();

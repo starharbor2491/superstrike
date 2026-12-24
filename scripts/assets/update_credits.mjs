@@ -45,14 +45,20 @@ function main() {
   }
 
   lines.push('');
-  lines.push('## In-House Authored Animation & Retargeting Assets');
+  lines.push('## In-House Authored 3D & Animation Assets');
   lines.push('');
   lines.push('| Asset Path | Category | Author | License | Notes |');
   lines.push('|---|---|---|---|---|');
-  lines.push('| `public/assets/operators/tactical_anims.glb` | operator animation library | SUPERSTRIKE Engineering (`scripts/assets/blender_operator_rig.py`) | Project Original (MIT / In-House) | 7 ground-locked tactical locomotion/stance/lean/ADS clips authored in Blender 4.0 on the canonical 66-bone humanoid armature for Babylon.js 9 `AnimatorAvatar` retargeting. |');
+  lines.push('| `public/assets/operators/tactical_anims.glb` | operator animation library | SUPERSTRIKE Engineering (`scripts/assets/blender_operator_rig.py`) | Project Original (MIT / In-House) | 8 ground-locked tactical locomotion/stance/lean/ADS/downed clips authored in Blender 4.0 on the canonical 66-bone humanoid armature for Babylon.js 9 `AnimatorAvatar` retargeting. |');
+  lines.push('| `public/assets/props/prop_pine_tree.glb` | exterior foliage | SUPERSTRIKE Engineering (`scripts/assets/blender_foliage_props.py`) | Project Original (MIT / In-House) | Tapered Douglas fir / pine sculpted in Blender 4.0 with fissured cedar bark PBR + alpha-cutout evergreen needle bough cards (Thin-Instanced, Meshopt + WebP). |');
+  lines.push('| `public/assets/props/prop_pine_tree_snow.glb` | exterior foliage | SUPERSTRIKE Engineering (`scripts/assets/blender_foliage_props.py`) | Project Original (MIT / In-House) | 15-whorl snow-dusted alpine fir sculpted in Blender 4.0 with snow-frosted conifer needle bough cards & bark normal map (Thin-Instanced, Meshopt + WebP). |');
+  lines.push('| `public/assets/props/prop_hedge_bush.glb` | exterior foliage | SUPERSTRIKE Engineering (`scripts/assets/blender_foliage_props.py`) | Project Original (MIT / In-House) | Multi-lobe organic boxwood shrub with alpha-cutout leaf cluster cards replacing primitive box hedges (Thin-Instanced, Meshopt + WebP). |');
+  lines.push('| `public/assets/props/prop_swat_bearcat.glb` | hero vehicle prop | SUPERSTRIKE Engineering (`scripts/assets/blender_hero_props.py`) | Project Original (MIT / In-House) | Lenco BearCat G3 armored SWAT tactical rescue vehicle sculpted in Blender 4.0 (2,651 polys, beveled ballistic hull, bullbar, 3D knobby tires + 6-lug rims, smoked ballistic glass, LED lightbar, 1024px BaseColor+ORM+Normal PBR, Meshopt + WebP). |');
+  lines.push('| `public/assets/props/prop_embassy_fountain.glb` | hero architectural prop | SUPERSTRIKE Engineering (`scripts/assets/blender_hero_props.py`) | Project Original (MIT / In-House) | European neoclassical octagonal marble & antique-bronze multi-tier plaza fountain sculpted in Blender 4.0 (4,364 polys, stepped marble coping, 16-flute baluster & scalloped lotus bowls, patinated verdigris bronze spouts, parabolic water arcs & reflective caustic water, 1024px PBR, Meshopt + WebP). |');
+  lines.push('| `public/assets/props/prop_tactical_sofa.glb` | hero interior prop | SUPERSTRIKE Engineering (`scripts/assets/blender_hero_props.py`) | Project Original (MIT / In-House) | Mid-century executive 3-seater sofa sculpted in Blender 4.0 (1,290 polys, beveled plump cushions, splayed walnut legs with brass ferrules, cognac leather throw pillows, 1024px woven-herringbone+walnut+leather PBR atlas, Meshopt + WebP). |');
   lines.push('');
   lines.push('---');
-  lines.push(`*Last verified: ${new Date().toISOString().slice(0, 10)} — ${catalog.assets.length} CC-BY Sketchfab assets surgically edited + 1 in-house animation library, self-hosted.*`);
+  lines.push(`*Last verified: ${new Date().toISOString().slice(0, 10)} — ${catalog.assets.length} CC-BY Sketchfab assets surgically edited + 7 in-house Blender 4.0 assets (${catalog.assets.length + 7} total), self-hosted.*`);
   lines.push('');
 
   fs.writeFileSync(CREDITS_PATH, lines.join('\n'), 'utf8');

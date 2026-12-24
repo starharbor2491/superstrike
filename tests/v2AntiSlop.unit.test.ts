@@ -263,4 +263,49 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(WEAPONS.p226_tac.allowedGrips).toEqual(['none']);
     expect(WEAPONS.vector_45.allowedGrips).toEqual(['vertical_grip']);
   });
+
+  it('locks in all Update 1 Blind Critic P0/P1/P2 remediations (real GLBs, speed mult, [L] keybind, keybind swap, ADS wheel gate, melee stats, leak fix)', async () => {
+    const { CUSTOM_SCULPTED_WEAPONS } = await import('../src/weapons/customWeaponSculpt');
+    const mainSrc = readFileSync(resolve(ROOT, 'src/main.ts'), 'utf8');
+    const hudSrc = readFileSync(resolve(ROOT, 'src/ui/rangeHud.ts'), 'utf8');
+    const gsSrc = readFileSync(resolve(ROOT, 'src/weapons/gunsmithShowcase.ts'), 'utf8');
+    const wepSrc = readFileSync(resolve(ROOT, 'src/weapons/weaponController.ts'), 'utf8');
+    const vmSrc = readFileSync(resolve(ROOT, 'src/weapons/viewmodel.ts'), 'utf8');
+
+    // P0-1: Weapon moveSpeedMult is multiplied alongside gadget multiplier at 60Hz
+    expect(mainSrc).toContain('gadgets.getMovementSpeedMultiplier() * weapon.getMoveSpeedMultiplier()');
+    expect(wepSrc).toContain('public getMoveSpeedMultiplier()');
+
+    // P0-2 & P1-3: All 20 weapons & knives ship as real Blender-surgerized Sketchfab GLBs (zero procedural box-kit sculpts)
+    expect(CUSTOM_SCULPTED_WEAPONS.size).toBe(0);
+    for (const wid of ['awm_338', 'barrett_50', 'm249_saw', 'deagle_50', 'knife_karambit', 'knife_bayonet', 'knife_butterfly', 'knife_hatchet']) {
+      expect(mainSrc).toContain(`weapons/${wid}.glb`);
+    }
+
+    // P0-4 & P1-6: [L] p2pLobby hotkey wired, #pause-gunsmith dynamically updated, duplicate keybinds auto-swapped
+    expect(hudSrc).toContain('e.code === this.settings.keybinds.p2pLobby');
+    expect(hudSrc).toContain('#pause-gunsmith');
+    expect(hudSrc).toContain('nextKeybinds[act] = oldCode');
+
+    // P1-2, P1-5, P2-1, P2-2, P2-3, P2-4: Melee stat labels, hover callout pin sync, TransformNode cleanup, ADS wheel gate, FACTORY SPEC
+    expect(hudSrc).toContain('MELEE_STAT_META');
+    expect(hudSrc).toContain('this.updateGunsmithCalloutLabels(compareLoadout)');
+    expect(hudSrc).toContain('public clearDamageArcs()');
+    expect(hudSrc).toContain('activeCard.scrollIntoView');
+    expect(gsSrc).toContain('private readonly ownedNodes: TransformNode[] = []');
+    expect(wepSrc).toContain('if (this.adsAlpha < 0.25) return;');
+    expect(WEAPON_CAMOS.matte_black.name).toBe('FACTORY SPEC');
+
+    // P1-4: 512x512 crisp reticle canvas & sniper blackout scope mask
+    expect(vmSrc).toContain('width: 512, height: 512');
+    expect(hudSrc).toContain("'sniper-blackout'");
+
+    // Shift sprint hardening & Infinite Reserve Ammo guards
+    const fpsSrc = readFileSync(resolve(ROOT, 'src/player/fpsController.ts'), 'utf8');
+    expect(fpsSrc).toContain('isSprintKeyHeld()');
+    expect(fpsSrc).toContain('this.shiftModifierDown');
+    expect(fpsSrc).toContain("this.setStance('standing')");
+    expect(wepSrc).toContain('private infiniteAmmo = true');
+    expect(hudSrc).toContain("weapon.infiniteAmmo ? '∞'");
+  });
 });

@@ -46,7 +46,7 @@ export interface WeaponCamoSpec {
 export const WEAPON_CAMOS: Record<WeaponCamoId, WeaponCamoSpec> = {
   matte_black: {
     id: 'matte_black',
-    name: 'SPEC-OPS BLACK',
+    name: 'FACTORY SPEC',
     swatchHex: '#1f242c',
     baseRgb: [0.22, 0.24, 0.27],
     accentRgb: [0.13, 0.15, 0.18],
@@ -351,10 +351,10 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     zoomStep: 0.5,
     reticleColor: '#ff3b30',
     reticleStyle: 'lpvo_ffp',
-    housingHeight: 0.040,
-    housingWidth: 0.040,
-    eyeReliefOffsetZ: 0.090,
-    adsYOffset: 0.076,
+    housingHeight: 0.044,
+    housingWidth: 0.044,
+    eyeReliefOffsetZ: 0.148,
+    adsYOffset: 0.078,
   },
   sniper_4_10x: {
     id: 'sniper_4_10x',
@@ -365,10 +365,10 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     zoomStep: 1.0,
     reticleColor: '#ff3b30',
     reticleStyle: 'sniper_mil',
-    housingHeight: 0.044,
-    housingWidth: 0.044,
-    eyeReliefOffsetZ: 0.096,
-    adsYOffset: 0.078,
+    housingHeight: 0.048,
+    housingWidth: 0.048,
+    eyeReliefOffsetZ: 0.165,
+    adsYOffset: 0.080,
   },
 };
 
@@ -1496,13 +1496,13 @@ export function computeGunsmithStats(loadout: WeaponLoadout): GunsmithStatBars {
   if (w.weaponClass === 'melee') {
     const heavy = w.meleeHeavyDamage ?? 150;
     return {
-      damage: clamp100((heavy / 175) * 100),
-      fireRate: clamp100((w.rpm / 200) * 100),
-      range: clamp100(((w.meleeRangeM ?? 2.6) / 3.0) * 100),
-      accuracy: 98,
-      recoilControl: 100,
-      mobility: clamp100(((w.moveSpeedMult ?? 1.12) - 0.85) * 320),
-      handling: 98,
+      damage: clamp100((w.damageNear / 100) * 100), // SLASH DMG
+      fireRate: clamp100((heavy / 180) * 100), // HEAVY DMG
+      range: clamp100((w.rpm / 200) * 100), // SWING RATE
+      accuracy: clamp100(((w.meleeRangeM ?? 2.6) / 3.2) * 100), // REACH
+      recoilControl: clamp100(((w.destructionRadius ?? 0.44) / 0.65) * 100), // BREACH PWR
+      mobility: clamp100(((w.moveSpeedMult ?? 1.12) - 0.85) * 320), // MOBILITY
+      handling: clamp100(105 - (w.sprintOutTime ?? 0.08) * 140), // HANDLING
     };
   }
 

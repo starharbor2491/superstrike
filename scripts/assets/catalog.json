@@ -135,6 +135,94 @@
       "url": "https://sketchfab.com/3d-models/767e549a1481496cbdd4b00fea2e829f"
     },
     {
+      "id": "awm_338",
+      "category": "weapon",
+      "weaponClass": "sniper",
+      "targetLengthM": 1.12,
+      "uid": "5e2f001d6e6245bcacf2b1e2de8892f4",
+      "title": "Low-Poly L118A1",
+      "author": "TastyTony",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/5e2f001d6e6245bcacf2b1e2de8892f4"
+    },
+    {
+      "id": "barrett_50",
+      "category": "weapon",
+      "weaponClass": "sniper",
+      "targetLengthM": 1.24,
+      "uid": "9c7027e5a64e40e9ae927adb0872b6d8",
+      "title": "Low-Poly Barrett M82A1",
+      "author": "TastyTony",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/9c7027e5a64e40e9ae927adb0872b6d8"
+    },
+    {
+      "id": "m249_saw",
+      "category": "weapon",
+      "weaponClass": "lmg",
+      "targetLengthM": 0.96,
+      "uid": "76011c365636451c90a8e3a46c2d8ca5",
+      "title": "Low-Poly M249 SAW",
+      "author": "TastyTony",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/76011c365636451c90a8e3a46c2d8ca5"
+    },
+    {
+      "id": "deagle_50",
+      "category": "weapon",
+      "weaponClass": "sidearm",
+      "targetLengthM": 0.27,
+      "uid": "b81da261345f4462b2c4412352162287",
+      "title": "Low-Poly Desert Eagle",
+      "author": "TastyTony",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/b81da261345f4462b2c4412352162287"
+    },
+    {
+      "id": "knife_karambit",
+      "category": "weapon",
+      "weaponClass": "melee",
+      "targetLengthM": 0.21,
+      "uid": "dfd7606f189a413681305a39b8841ce8",
+      "title": "Karambit",
+      "author": "Diamonddogkz",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/dfd7606f189a413681305a39b8841ce8"
+    },
+    {
+      "id": "knife_bayonet",
+      "category": "weapon",
+      "weaponClass": "melee",
+      "targetLengthM": 0.31,
+      "uid": "36593001f0164a50a2039d9ef1e511ff",
+      "title": "M9 Bayonet (Default)",
+      "author": "Firewarden",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/36593001f0164a50a2039d9ef1e511ff"
+    },
+    {
+      "id": "knife_butterfly",
+      "category": "weapon",
+      "weaponClass": "melee",
+      "targetLengthM": 0.25,
+      "uid": "e2b7ed11b1b443c69bb6b3d7ce9aeed8",
+      "title": "Butterfly Knife NOX Balisong",
+      "author": "frobin",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/e2b7ed11b1b443c69bb6b3d7ce9aeed8"
+    },
+    {
+      "id": "knife_hatchet",
+      "category": "weapon",
+      "weaponClass": "melee",
+      "targetLengthM": 0.36,
+      "uid": "023c067d38244410be6d9d79b02cb0b2",
+      "title": "Gerber Tomahawk",
+      "author": "Markitolog",
+      "license": "CC-BY",
+      "url": "https://sketchfab.com/3d-models/023c067d38244410be6d9d79b02cb0b2"
+    },
+    {
       "id": "op_attacker_base",
       "category": "operator",
       "role": "attacker",

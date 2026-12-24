@@ -66,6 +66,7 @@ export class GunsmithShowcaseRig {
   private readonly stageMeshes: AbstractMesh[] = [];
   private readonly stageLights: Array<{ light: PointLight; activeIntensity: number }> = [];
   private readonly proceduralMeshes: AbstractMesh[] = [];
+  private readonly ownedNodes: TransformNode[] = [];
   private readonly ownedMaterials: Material[] = [];
   private readonly activeInsts: InstantiatedEntries[] = [];
   private camoTex: DynamicTexture | null = null;
@@ -368,6 +369,11 @@ export class GunsmithShowcaseRig {
     }
     this.proceduralMeshes.length = 0;
 
+    for (const n of this.ownedNodes) {
+      if (!n.isDisposed()) n.dispose(false, false);
+    }
+    this.ownedNodes.length = 0;
+
     for (const inst of this.activeInsts) {
       inst.dispose();
     }
@@ -485,6 +491,7 @@ export class GunsmithShowcaseRig {
       const sculptRoot = new TransformNode(`gs_sculpt_${loadout.weaponId}`, this.scene);
       sculptRoot.parent = this.weaponMount;
       sculptRoot.rotation.set(0, Math.PI * 0.5, 0);
+      this.ownedNodes.push(sculptRoot);
       const fitScale = isMelee
         ? 1.85
         : spec.weaponClass === 'sidearm'
@@ -532,17 +539,37 @@ export class GunsmithShowcaseRig {
       opticSocket = sockets.opticRailSocket;
       muzzleSocket = sockets.muzzleSocket;
       gripSocket = sockets.underbarrelSocket;
-      // Keep sculpted root tracked for clean disposal
-      this.proceduralMeshes.push(MeshBuilder.CreateBox('gs_sculpt_anchor', { size: 0.001 }, this.scene));
-      this.proceduralMeshes[this.proceduralMeshes.length - 1].parent = sculptRoot;
-      this.proceduralMeshes[this.proceduralMeshes.length - 1].isVisible = false;
+      this.ownedNodes.push(
+        sockets.boltCarrier,
+        sockets.chargingHandle,
+        sockets.magazine,
+        sockets.trigger,
+        sockets.muzzleSocket,
+        sockets.ejectionPort,
+        sockets.opticRailSocket,
+        sockets.underbarrelSocket,
+      );
+      if (sockets.balisongHandleL) this.ownedNodes.push(sockets.balisongHandleL);
+      if (sockets.balisongHandleR) this.ownedNodes.push(sockets.balisongHandleR);
     } else if (inst && inst.rootNodes.length > 0) {
       this.activeInsts.push(inst);
       const glbRoot = inst.rootNodes[0] as TransformNode;
       glbRoot.parent = this.weaponMount;
-      glbRoot.position.set(0, 0, 0);
-      glbRoot.rotation.set(0, Math.PI * 0.5, 0);
-      const fitScale = spec.weaponClass === 'sidearm' ? 1.34 : 1.08;
+      glbRoot.position.set(0, isMelee && spec.meleeKind === 'hatchet' ? -0.10 : 0, 0);
+      glbRoot.rotation.set(0, Math.PI * 0.5, isMelee && spec.meleeKind === 'hatchet' ? -0.22 : 0);
+      const fitScale = isMelee
+        ? spec.meleeKind === 'hatchet'
+          ? 1.48
+          : spec.meleeKind === 'karambit'
+            ? 2.25
+            : 1.85
+        : spec.weaponClass === 'sidearm'
+          ? 1.42
+          : spec.weaponClass === 'sniper'
+            ? 0.84
+            : spec.weaponClass === 'lmg'
+              ? 0.94
+              : 1.08;
       glbRoot.scaling.set(fitScale, fitScale, fitScale);
 
       for (const m of glbRoot.getChildMeshes(false)) {
@@ -556,13 +583,15 @@ export class GunsmithShowcaseRig {
           const skipCamo = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
           if (!skipCamo) {
             if (isMatteBlack) {
-              m.material.albedoTexture = this.camoTex;
-              m.material.albedoColor = new Color3(1, 1, 1);
-              m.material.metallicTexture = null;
-              m.material.roughness = 0.54;
-              m.material.metallic = 0.56;
-              m.material.environmentIntensity = 0.78;
-              m.material.directIntensity = 0.96;
+              // FACTORY SPEC: preserve each edited GLB's real 1024px Sketchfab / 3-zone Blender PBR textures!
+              m.material.environmentIntensity = isMelee ? 0.95 : 0.84;
+              m.material.directIntensity = isMelee ? 1.12 : 1.04;
+              if (!m.material.albedoTexture) {
+                m.material.albedoTexture = this.camoTex;
+                m.material.albedoColor = new Color3(1, 1, 1);
+                m.material.roughness = 0.52;
+                m.material.metallic = 0.56;
+              }
             } else {
               m.material.albedoTexture = this.camoTex;
               m.material.albedoColor = new Color3(1, 1, 1);

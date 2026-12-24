@@ -472,6 +472,14 @@ const CORE_BOOT_ASSETS: string[] = [
 ];
 
 const BACKGROUND_ASSETS: string[] = [
+  'weapons/knife_karambit.glb',
+  'weapons/awm_338.glb',
+  'weapons/barrett_50.glb',
+  'weapons/m249_saw.glb',
+  'weapons/deagle_50.glb',
+  'weapons/knife_bayonet.glb',
+  'weapons/knife_butterfly.glb',
+  'weapons/knife_hatchet.glb',
   'weapons/scar_h.glb',
   'weapons/mp7_sd.glb',
   'weapons/vector_45.glb',
@@ -1132,6 +1140,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   let backgroundAssetPromise: Promise<void> | null = null;
   let firingRangeNavMeshPromise: Promise<boolean> | null = null;
 
+  let latestGunsmithPreviewLoadout: WeaponLoadout | null = null;
+
   const ensureWeaponAssetLoaded = (weaponId: WeaponId): void => {
     if (CUSTOM_SCULPTED_WEAPONS.has(weaponId)) return;
     const rel = `weapons/${weaponId}.glb`;
@@ -1139,17 +1149,26 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     void assets.loadContainer(rel).then((container) => {
       if (!container) return;
       const activeId = killcamActiveViewmodelWeaponId ?? weapon.getLoadout().weaponId;
-      if (activeId !== weaponId) return;
-      if (killcamActiveViewmodelWeaponId === weaponId) {
-        viewmodel.rebuildWeapon(resolveKillcamLoadout(weaponId));
-      } else {
-        weapon.refreshViewmodelMesh();
-        if (gunsmithShowcase.isActive()) {
-          gunsmithShowcase.setLoadout(weapon.getLoadout());
+      let refreshed = false;
+      if (activeId === weaponId) {
+        if (killcamActiveViewmodelWeaponId === weaponId) {
+          viewmodel.rebuildWeapon(resolveKillcamLoadout(weaponId));
+        } else {
+          weapon.refreshViewmodelMesh();
+        }
+        refreshed = true;
+      }
+      if (gunsmithShowcase.isActive()) {
+        const gsTarget = latestGunsmithPreviewLoadout ?? weapon.getLoadout();
+        if (gsTarget.weaponId === weaponId) {
+          gunsmithShowcase.setLoadout(gsTarget);
+          refreshed = true;
         }
       }
-      lightingRig.enforceClusteredMaterialCompatibility();
-      fg.refreshObjectLists();
+      if (refreshed) {
+        lightingRig.enforceClusteredMaterialCompatibility();
+        fg.refreshObjectLists();
+      }
     });
   };
 
@@ -2320,6 +2339,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     onPreviewLoadout: (previewLoadout) => {
       if (!hud.isGunsmithOpen()) return;
+      latestGunsmithPreviewLoadout = previewLoadout;
       const target = previewLoadout ?? weapon.getLoadout();
       gunsmithShowcase.setLoadout(target);
       ensureWeaponAssetLoaded(target.weaponId);
@@ -2329,6 +2349,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     onGunsmithStateChanged: (open, focusSlot) => {
       gunsmithShowcase.setActive(open);
       if (open) {
+        latestGunsmithPreviewLoadout = null;
         gunsmithShowcase.setLoadout(weapon.getLoadout());
         gunsmithShowcase.focusSlot(focusSlot);
         fg.setWorldCamera(gunsmithShowcase.camera);
@@ -2336,6 +2357,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         viewmodel.setVisible(false);
         gadgets.setViewmodelVisible(false);
       } else {
+        latestGunsmithPreviewLoadout = null;
         fg.setWorldCamera(intel.getMode() === 'fps' ? fps.camera : intel.intelCamera);
         fg.setViewmodelCamera(fps.viewmodelCamera);
         syncInputLock();
@@ -3821,7 +3843,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   const stepFixedSimulation = (dt: number): void => {
     const playingKillcam = killcam.isPlaying() || intel.getMode() === 'killcam';
-    fps.setExternalSpeedMultiplier(gadgets.getMovementSpeedMultiplier());
+    fps.setExternalSpeedMultiplier(
+      gadgets.getMovementSpeedMultiplier() * weapon.getMoveSpeedMultiplier(),
+    );
     if (!playingKillcam) {
       fps.fixedUpdate(dt);
       weapon.update(dt);

@@ -129,11 +129,11 @@ describe('Milestone 7 — Persistent Settings, Per-Optic ADS, Keybinds & Asset C
     }
   });
 
-  it('synchronizes all 29 in-game ASSET_CREDITS entries 1:1 with CREDITS.md', () => {
+  it('synchronizes all 37 in-game ASSET_CREDITS entries 1:1 with CREDITS.md', () => {
     const creditsMd = readFileSync(resolve(process.cwd(), 'CREDITS.md'), 'utf8');
-    expect(ASSET_CREDITS).toHaveLength(29);
+    expect(ASSET_CREDITS).toHaveLength(37);
     const sketchfabEntries = ASSET_CREDITS.filter((c) => c.license === 'CC-BY 4.0');
-    expect(sketchfabEntries).toHaveLength(22);
+    expect(sketchfabEntries).toHaveLength(30);
     for (const entry of ASSET_CREDITS) {
       expect(creditsMd).toContain(entry.id);
     }

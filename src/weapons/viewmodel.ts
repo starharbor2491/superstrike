@@ -259,9 +259,17 @@ export class FirstPersonViewmodel {
       grip: safeGripId,
     };
 
-    // Class-tuned COD/R6S/CS2 hipfire framing
+    // Class-tuned COD/R6S/CS2 hipfire framing (knives raised & pulled inward so full gloved grip clears the MELEE HUD!)
     if (isMelee) {
-      this.hipPos.set(0.145, -0.118, -0.34);
+      if (spec.meleeKind === 'hatchet') {
+        this.hipPos.set(0.105, -0.095, -0.305);
+      } else if (spec.meleeKind === 'karambit') {
+        this.hipPos.set(0.088, -0.056, -0.265);
+      } else if (spec.meleeKind === 'bayonet') {
+        this.hipPos.set(0.094, -0.062, -0.285);
+      } else {
+        this.hipPos.set(0.090, -0.058, -0.275);
+      }
     } else if (spec.weaponClass === 'sidearm') {
       this.hipPos.set(0.112, -0.098, -0.445);
     } else if (spec.weaponClass === 'machine_pistol') {
@@ -413,18 +421,20 @@ export class FirstPersonViewmodel {
             mat.directIntensity = 1.02;
             mat.specularIntensity = camoSpec.metallic > 0.5 ? 0.62 : 0.45;
           } else {
-            mat.environmentIntensity = isWalnutOrPolymer
-              ? 0.52
-              : isDarkTactical
-                ? 0.96
-                : isShotgun
-                  ? 0.74
-                  : isAk
-                    ? 0.62
-                    : 0.68;
-            mat.directIntensity = isWalnutOrPolymer ? 1.00 : isDarkTactical ? 1.18 : 1.06;
-            mat.specularIntensity = isWalnutOrPolymer ? 0.30 : isDarkTactical ? 0.68 : isShotgun ? 0.55 : 0.48;
-            if (!hasOrmMap && !isWalnutOrPolymer && !mLow.includes('chrome')) {
+            mat.environmentIntensity = isMelee
+              ? 0.96
+              : isWalnutOrPolymer
+                ? 0.52
+                : isDarkTactical
+                  ? 0.96
+                  : isShotgun
+                    ? 0.74
+                    : isAk
+                      ? 0.62
+                      : 0.68;
+            mat.directIntensity = isMelee ? 1.14 : isWalnutOrPolymer ? 1.00 : isDarkTactical ? 1.18 : 1.06;
+            mat.specularIntensity = isMelee ? 0.68 : isWalnutOrPolymer ? 0.30 : isDarkTactical ? 0.68 : isShotgun ? 0.55 : 0.48;
+            if (!hasOrmMap && !isWalnutOrPolymer && !mLow.includes('chrome') && !isMelee) {
               mat.roughness = Math.max(0.32, Math.min(0.62, mat.roughness ?? 0.46));
               mat.metallic = Math.max(0.24, Math.min(0.76, mat.metallic ?? 0.54));
             }
@@ -814,9 +824,18 @@ export class FirstPersonViewmodel {
           rightPivot.rotation.set(0.22, 0.36, -0.18);
           rightPivot.scaling.set(0.88, 0.88, 0.88);
         } else if (isMelee) {
-          rightPivot.position.set(rightFinalPos.x + 0.006, rightFinalPos.y - 0.008, rightFinalPos.z + 0.020);
-          rightPivot.rotation.set(0.08, 0.12, -0.06);
-          rightPivot.scaling.set(armScale, armScale * 0.94, armScale);
+          const isHatchet = spec.meleeKind === 'hatchet';
+          rightPivot.position.set(
+            rightFinalPos.x + (isHatchet ? 0.004 : 0.005),
+            rightFinalPos.y + (isHatchet ? -0.006 : -0.004),
+            rightFinalPos.z + (isHatchet ? 0.016 : 0.014),
+          );
+          rightPivot.rotation.set(
+            isHatchet ? 0.14 : 0.05,
+            isHatchet ? 0.16 : 0.14,
+            isHatchet ? -0.10 : -0.06,
+          );
+          rightPivot.scaling.set(armScale * 0.96, armScale * 0.92, armScale * 0.96);
         } else {
           rightFinalPos.y += spec.weaponClass === 'sidearm' ? 0.004 : 0.011;
           rightFinalPos.z -= spec.weaponClass === 'sidearm' ? 0.0 : 0.013;
@@ -1157,39 +1176,39 @@ export class FirstPersonViewmodel {
     if (isMagnifiedTube || isMicroTubeDot) {
       const isAcog = optic.id === 'acog_2_5x';
       const rRearIn = isSniperScope
-        ? 0.0182
+        ? 0.0268
         : isLpvo
-          ? 0.0178
+          ? 0.0230
           : isAcog
-            ? 0.0172
+            ? 0.0176
             : optic.id === 'scope_1_5x'
-              ? 0.0170
+              ? 0.0172
               : 0.0132;
-      const rRearOut = rRearIn + (isMicroTubeDot ? 0.0022 : 0.0018);
-      const rMidOut = isMicroTubeDot ? rRearOut - 0.0004 : rRearIn + 0.0014;
+      const rRearOut = rRearIn + (isMicroTubeDot ? 0.0022 : 0.0022);
+      const rMidOut = isMicroTubeDot ? rRearOut - 0.0002 : rRearIn + 0.0020;
       const rFrontIn = isSniperScope
-        ? 0.0235
+        ? 0.0332
         : isLpvo
-          ? 0.0205
+          ? 0.0268
           : isAcog
             ? 0.0206
             : optic.id === 'scope_1_5x'
               ? 0.0196
               : 0.0144;
-      const rFrontOut = rFrontIn + (isMicroTubeDot ? 0.0022 : 0.0020);
+      const rFrontOut = rFrontIn + (isMicroTubeDot ? 0.0022 : 0.0022);
       const yRear = isSniperScope
-        ? 0.044
+        ? 0.048
         : isLpvo
-          ? 0.040
+          ? 0.044
           : isAcog
             ? 0.036
             : optic.id === 'scope_1_5x'
               ? 0.032
               : 0.018;
       const yFront = isSniperScope
-        ? -0.135
+        ? -0.104
         : isLpvo
-          ? -0.105
+          ? -0.088
           : isAcog
             ? -0.072
             : optic.id === 'scope_1_5x'
@@ -1200,8 +1219,8 @@ export class FirstPersonViewmodel {
         isSniperScope ? 0.095 : isLpvo ? 0.078 : isMicroTubeDot ? 0.032 : 0.056,
         0.021,
       );
-      const tubeBottomY = centerY - rRearOut;
-      const postH = Math.max(0.004, tubeBottomY - clampH + 0.003);
+      const tubeBottomY = centerY - rMidOut;
+      const postH = Math.max(0.003, tubeBottomY - clampH);
 
       if (isAcog) {
         const riserBody = MeshBuilder.CreateBox(
@@ -1214,16 +1233,16 @@ export class FirstPersonViewmodel {
 
         const cradle = MeshBuilder.CreateBox(
           'vm_acog_cradle',
-          { width: 0.021, height: 0.0048, depth: 0.050 },
+          { width: 0.021, height: 0.0044, depth: 0.050 },
           this.scene,
         );
-        cradle.position.set(0, tubeBottomY - 0.0032, -0.006);
+        cradle.position.set(0, tubeBottomY - 0.0024, -0.006);
         steelParts.push(cradle);
       } else {
         const ringZs = isSniperScope
-          ? [-0.044, 0.016]
+          ? [-0.036, 0.014]
           : isLpvo
-            ? [-0.036, 0.014]
+            ? [-0.032, 0.012]
             : isMicroTubeDot
               ? [-0.008, 0.006]
               : [-0.024, 0.010];
@@ -1233,13 +1252,13 @@ export class FirstPersonViewmodel {
             { width: 0.013, height: postH, depth: 0.0095 },
             this.scene,
           );
-          post.position.set(0, clampH + postH * 0.5 - 0.001, rz);
+          post.position.set(0, clampH + postH * 0.5, rz);
           steelParts.push(post);
 
-          const collarR = rMidOut + 0.0014;
+          const collarR = rMidOut + 0.0016;
           const collar = MeshBuilder.CreateTorus(
             'vm_scope_ring_collar',
-            { diameter: collarR * 2, thickness: 0.0032, tessellation: 24 },
+            { diameter: collarR * 2, thickness: 0.0030, tessellation: 24 },
             this.scene,
           );
           collar.rotation.x = Math.PI * 0.5;
@@ -1270,6 +1289,8 @@ export class FirstPersonViewmodel {
             new Vector3(rFrontOut + 0.0012, yFront + 0.008, 0),
             new Vector3(rFrontOut + 0.0012, yFront, 0),
             new Vector3(rFrontIn, yFront, 0),
+            new Vector3(rFrontIn, yFront + 0.012, 0),
+            new Vector3(rRearIn, yFront + 0.028, 0),
             new Vector3(rRearIn, yRear, 0),
           ];
       const scopeTube = MeshBuilder.CreateLathe(
@@ -1285,31 +1306,34 @@ export class FirstPersonViewmodel {
       scopeTube.position.set(0, centerY, -0.004);
       bodyParts.push(scopeTube);
 
+      const elevH = isVariableScope ? 0.0085 : isMicroTubeDot ? 0.0060 : 0.0065;
       const topTurret = MeshBuilder.CreateCylinder(
         'vm_scope_elev_turret',
-        { diameter: isVariableScope ? 0.012 : isMicroTubeDot ? 0.0072 : 0.0092, height: isVariableScope ? 0.010 : 0.0065, tessellation: 16 },
+        { diameter: isVariableScope ? 0.0115 : isMicroTubeDot ? 0.0072 : 0.0090, height: elevH, tessellation: 16 },
         this.scene,
       );
-      topTurret.position.set(0, centerY + rMidOut + (isVariableScope ? 0.004 : 0.0024), -0.010);
+      topTurret.position.set(0, centerY + rMidOut + elevH * 0.5 - 0.0004, -0.010);
       steelParts.push(topTurret);
 
+      const windH = isVariableScope ? 0.0080 : isMicroTubeDot ? 0.0055 : 0.0060;
       const sideTurret = MeshBuilder.CreateCylinder(
         'vm_scope_wind_turret',
-        { diameter: isVariableScope ? 0.011 : isMicroTubeDot ? 0.0068 : 0.0082, height: isVariableScope ? 0.009 : 0.006, tessellation: 16 },
+        { diameter: isVariableScope ? 0.0108 : isMicroTubeDot ? 0.0068 : 0.0082, height: windH, tessellation: 16 },
         this.scene,
       );
       sideTurret.rotation.z = Math.PI * 0.5;
-      sideTurret.position.set(rMidOut + (isVariableScope ? 0.0035 : 0.0022), centerY, -0.010);
+      sideTurret.position.set(rMidOut + windH * 0.5 - 0.0004, centerY, -0.010);
       steelParts.push(sideTurret);
 
       if (isVariableScope) {
+        const paraH = 0.0075;
         const parallaxTurret = MeshBuilder.CreateCylinder(
           'vm_scope_parallax_turret',
-          { diameter: 0.011, height: 0.0085, tessellation: 16 },
+          { diameter: 0.0105, height: paraH, tessellation: 16 },
           this.scene,
         );
         parallaxTurret.rotation.z = Math.PI * 0.5;
-        parallaxTurret.position.set(-(rMidOut + 0.0035), centerY, -0.010);
+        parallaxTurret.position.set(-(rMidOut + paraH * 0.5 - 0.0004), centerY, -0.010);
         steelParts.push(parallaxTurret);
       }
 
@@ -1360,7 +1384,7 @@ export class FirstPersonViewmodel {
         { radius: lensRadius, tessellation: 48 },
         this.scene,
       );
-      lens.position.set(0, centerY, -0.006);
+      lens.position.set(0, centerY, isVariableScope ? 0.018 : -0.006);
       const reticleTex = this.createReticleTexture(optic, false);
       const lensMat = new StandardMaterial('vm_optic_reticle_mat', this.scene);
       lensMat.emissiveTexture = reticleTex;
@@ -1557,31 +1581,48 @@ export class FirstPersonViewmodel {
     const tex = new DynamicTexture('vm_combat_sleeve_tex', { width: 256, height: 256 }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     // Crye G3 Ranger-Olive tactical BDU ripstop base (harmonized with tan-olive mechanix gloves)
-    ctx.fillStyle = '#3b4238';
+    ctx.fillStyle = '#384036';
     ctx.fillRect(0, 0, 256, 256);
 
-    // Distinct MultiCam / Ranger tactical camo macro-pattern (dark charcoal, olive drab, muted coyote tan)
-    const patches: Array<[number, number, number, number, string]> = [
-      [14, 22, 82, 54, '#242925'],
-      [108, 10, 92, 66, '#5c604c'],
-      [38, 110, 98, 62, '#222624'],
-      [154, 128, 86, 68, '#736c54'],
-      [10, 192, 96, 54, '#505644'],
-      [126, 200, 104, 48, '#232826'],
-      [76, 68, 64, 44, '#6e6852'],
-      [182, 52, 62, 46, '#272c28'],
+    // Angular shattered MultiCam / Digital BDU fabric polygons (zero stretched oval blobs!)
+    const camoPolys: Array<{ col: string; pts: Array<[number, number]> }> = [
+      { col: '#262b26', pts: [[0, 12], [58, 4], [84, 38], [52, 64], [8, 52]] },
+      { col: '#555a48', pts: [[96, 8], [174, 0], [198, 44], [154, 72], [108, 48]] },
+      { col: '#232825', pts: [[182, 42], [256, 28], [256, 92], [204, 102], [170, 74]] },
+      { col: '#69644e', pts: [[24, 92], [104, 82], [132, 126], [88, 152], [16, 134]] },
+      { col: '#292e29', pts: [[134, 106], [218, 96], [244, 150], [186, 174], [122, 146]] },
+      { col: '#4c5241', pts: [[0, 168], [76, 156], [110, 202], [68, 244], [0, 224]] },
+      { col: '#242926', pts: [[116, 186], [204, 178], [238, 226], [176, 256], [102, 242]] },
+      { col: '#625e49', pts: [[196, 148], [256, 138], [256, 204], [212, 212]] },
     ];
-    for (const [px, py, pw, ph, col] of patches) {
-      ctx.fillStyle = col;
+    for (const poly of camoPolys) {
+      ctx.fillStyle = poly.col;
       ctx.beginPath();
-      ctx.ellipse(px + pw * 0.5, py + ph * 0.5, pw * 0.5, ph * 0.42, 0.28, 0, Math.PI * 2);
+      poly.pts.forEach(([px, py], idx) => {
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
       ctx.fill();
     }
 
-    // Crisp woven ripstop square micro-grid (high enough contrast to read cleanly at 1080p/720p)
-    ctx.strokeStyle = 'rgba(235, 240, 225, 0.13)';
+    // Fine micro-splinter digital fabric grain
+    let seed = 4201;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 420; i++) {
+      const x = Math.floor(rand() * 32) * 8;
+      const y = Math.floor(rand() * 32) * 8;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(20,24,20,0.22)' : i % 3 === 1 ? 'rgba(116,112,88,0.16)' : 'rgba(42,48,40,0.20)';
+      ctx.fillRect(x, y, 8, 4);
+    }
+
+    // Crisp woven ripstop square micro-grid
+    ctx.strokeStyle = 'rgba(235, 240, 225, 0.12)';
     ctx.lineWidth = 1;
-    for (let i = 0; i < 256; i += 6) {
+    for (let i = 0; i < 256; i += 4) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
       ctx.lineTo(i, 256);
@@ -1592,26 +1633,26 @@ export class FirstPersonViewmodel {
       ctx.stroke();
     }
 
-    // Sculpted fabric fold shadows + soft highlight creases across forearm
+    // Subtle fabric fold shadows + highlight creases
     for (let k = 0; k < 5; k++) {
-      const yBase = 38 + k * 44;
-      ctx.strokeStyle = 'rgba(10, 12, 11, 0.52)';
-      ctx.lineWidth = 5;
+      const yBase = 36 + k * 46;
+      ctx.strokeStyle = 'rgba(10, 12, 11, 0.34)';
+      ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(0, yBase);
-      ctx.quadraticCurveTo(128, yBase - 16, 256, yBase + 8);
+      ctx.quadraticCurveTo(128, yBase - 12, 256, yBase + 6);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(218, 220, 200, 0.14)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(218, 220, 200, 0.10)';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(0, yBase + 4);
-      ctx.quadraticCurveTo(128, yBase - 12, 256, yBase + 12);
+      ctx.moveTo(0, yBase + 3);
+      ctx.quadraticCurveTo(128, yBase - 9, 256, yBase + 9);
       ctx.stroke();
     }
 
     // Twin double-stitched Cordura sleeve seam
-    ctx.strokeStyle = 'rgba(215, 220, 198, 0.30)';
+    ctx.strokeStyle = 'rgba(215, 220, 198, 0.28)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
@@ -1622,16 +1663,8 @@ export class FirstPersonViewmodel {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Subtle top cuff stitch piping (keeps full sleeve textured in MultiCam ripstop right up to the glove!)
-    ctx.strokeStyle = 'rgba(180, 186, 165, 0.36)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 6);
-    ctx.lineTo(256, 6);
-    ctx.stroke();
-
-    tex.uScale = 1.6;
-    tex.vScale = 1.6;
+    tex.uScale = 1.8;
+    tex.vScale = 1.8;
     tex.update(true);
     return tex;
   }
@@ -1748,17 +1781,20 @@ export class FirstPersonViewmodel {
   }
 
   private createReticleTexture(optic: OpticSpec, invertY: boolean): DynamicTexture {
-    const tex = new DynamicTexture(`reticle_${optic.id}`, { width: 256, height: 256 }, this.scene, false);
+    // High-definition 512x512 optical reticle texture (crisp sharp Mil-Dot / FFP stadia at 1080p/4K!)
+    const tex = new DynamicTexture(`reticle_${optic.id}`, { width: 512, height: 512 }, this.scene, false);
     tex.hasAlpha = true;
     const ctx = tex.getContext() as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, 256, 256);
+    ctx.clearRect(0, 0, 512, 512);
+    ctx.save();
+    ctx.scale(2, 2); // Draw cleanly in 256x256 logical space at 2x retina pixel sharpness!
 
     // Crystal-clear anti-reflective multi-coated sapphire glass (zero diagonal haze across center target!)
-    const rimGrad = ctx.createRadialGradient(128, 128, 72, 128, 128, 128);
+    const rimGrad = ctx.createRadialGradient(128, 128, 76, 128, 128, 128);
     rimGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.0)');
-    rimGrad.addColorStop(0.76, 'rgba(0, 0, 0, 0.0)');
-    rimGrad.addColorStop(0.90, 'rgba(34, 96, 142, 0.055)');
-    rimGrad.addColorStop(1.0, 'rgba(10, 22, 34, 0.16)');
+    rimGrad.addColorStop(0.80, 'rgba(0, 0, 0, 0.0)');
+    rimGrad.addColorStop(0.92, 'rgba(20, 62, 98, 0.08)');
+    rimGrad.addColorStop(1.0, 'rgba(4, 10, 18, 0.42)');
     ctx.fillStyle = rimGrad;
     ctx.fillRect(0, 0, 256, 256);
 
@@ -1832,17 +1868,17 @@ export class FirstPersonViewmodel {
       ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
       ctx.fill();
     } else if (optic.reticleStyle === 'acog_chevron') {
-      ctx.strokeStyle = 'rgba(14, 18, 22, 0.90)';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(10, 14, 18, 0.94)';
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.moveTo(cx - 108, cy);
+      ctx.moveTo(cx - 114, cy);
       ctx.lineTo(cx - 18, cy);
       ctx.moveTo(cx + 18, cy);
-      ctx.lineTo(cx + 108, cy);
+      ctx.lineTo(cx + 114, cy);
       ctx.moveTo(cx, cy + 16);
-      ctx.lineTo(cx, cy + 104);
-      for (let d = 32; d <= 80; d += 16) {
-        const w = 13 - d * 0.09;
+      ctx.lineTo(cx, cy + 112);
+      for (let d = 32; d <= 84; d += 16) {
+        const w = 14 - d * 0.09;
         ctx.moveTo(cx - w, cy + d);
         ctx.lineTo(cx + w, cy + d);
       }
@@ -1856,31 +1892,41 @@ export class FirstPersonViewmodel {
       ctx.lineTo(cx + 11, cy + 11);
       ctx.stroke();
     } else if (optic.reticleStyle === 'lpvo_ffp') {
-      // Vortex Razor FFP LPVO: crisp black outer stadia bars + BDC drop hash ladder + illuminated horseshoe & center dot
-      ctx.strokeStyle = 'rgba(12, 16, 20, 0.92)';
-      ctx.lineWidth = 2.4;
+      // Vortex Razor FFP LPVO: bold outer duplex bars + crisp high-contrast BDC drop ladder + illuminated horseshoe & center dot
+      ctx.strokeStyle = 'rgba(6, 10, 14, 0.96)';
+      ctx.lineWidth = 5.4;
       ctx.beginPath();
-      ctx.moveTo(cx - 116, cy);
-      ctx.lineTo(cx - 32, cy);
-      ctx.moveTo(cx + 32, cy);
-      ctx.lineTo(cx + 116, cy);
-      ctx.moveTo(cx, cy + 28);
-      ctx.lineTo(cx, cy + 112);
-      ctx.moveTo(cx, cy - 112);
-      ctx.lineTo(cx, cy - 42);
-      for (let d = 38; d <= 92; d += 14) {
-        const w = Math.max(5, 16 - d * 0.10);
+      ctx.moveTo(cx - 126, cy);
+      ctx.lineTo(cx - 66, cy);
+      ctx.moveTo(cx + 66, cy);
+      ctx.lineTo(cx + 126, cy);
+      ctx.moveTo(cx, cy + 72);
+      ctx.lineTo(cx, cy + 126);
+      ctx.stroke();
+
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 66, cy);
+      ctx.lineTo(cx - 28, cy);
+      ctx.moveTo(cx + 28, cy);
+      ctx.lineTo(cx + 66, cy);
+      ctx.moveTo(cx, cy + 26);
+      ctx.lineTo(cx, cy + 120);
+      ctx.moveTo(cx, cy - 120);
+      ctx.lineTo(cx, cy - 36);
+      for (let d = 36; d <= 96; d += 15) {
+        const w = Math.max(6, 18 - d * 0.10);
         ctx.moveTo(cx - w, cy + d);
         ctx.lineTo(cx + w, cy + d);
       }
-      for (const hx of [-64, -46, 46, 64]) {
-        ctx.moveTo(cx + hx, cy - 5);
-        ctx.lineTo(cx + hx, cy + 5);
+      for (const hx of [-62, -44, 44, 62]) {
+        ctx.moveTo(cx + hx, cy - 5.5);
+        ctx.lineTo(cx + hx, cy + 5.5);
       }
       ctx.stroke();
 
       ctx.strokeStyle = retColorHex;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3.8;
       ctx.beginPath();
       ctx.arc(cx, cy, 22, -Math.PI * 0.78, Math.PI * 0.22);
       ctx.stroke();
@@ -1889,55 +1935,79 @@ export class FirstPersonViewmodel {
       ctx.stroke();
       ctx.fillStyle = retColorHex;
       ctx.beginPath();
-      ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 4.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
       ctx.fill();
     } else if (optic.reticleStyle === 'sniper_mil') {
-      // Precision Nightforce / Horus Mil-Dot Sniper Reticle: ultra-fine hairlines, heavy outer duplex posts, mil-dot windage & BDC tree!
-      ctx.strokeStyle = 'rgba(10, 14, 18, 0.96)';
-      ctx.lineWidth = 4.6;
+      // Precision Nightforce / Horus Mil-Dot Sniper Reticle (512x512 crisp duplex posts, legible mil-dots & illuminated center cross!)
+      ctx.strokeStyle = 'rgba(4, 8, 12, 0.98)';
+      ctx.lineWidth = 6.2;
       ctx.beginPath();
-      ctx.moveTo(cx - 124, cy);
-      ctx.lineTo(cx - 72, cy);
-      ctx.moveTo(cx + 72, cy);
-      ctx.lineTo(cx + 124, cy);
+      ctx.moveTo(cx - 128, cy);
+      ctx.lineTo(cx - 68, cy);
+      ctx.moveTo(cx + 68, cy);
+      ctx.lineTo(cx + 128, cy);
       ctx.moveTo(cx, cy + 72);
-      ctx.lineTo(cx, cy + 124);
-      ctx.moveTo(cx, cy - 124);
-      ctx.lineTo(cx, cy - 78);
+      ctx.lineTo(cx, cy + 128);
+      ctx.moveTo(cx, cy - 128);
+      ctx.lineTo(cx, cy - 74);
       ctx.stroke();
 
-      ctx.lineWidth = 1.6;
+      // Subtle bright contrast backing behind inner etched hairlines so Mil-Dot stadia remain crystal-clear in dark rooms!
+      ctx.strokeStyle = 'rgba(240, 248, 255, 0.22)';
+      ctx.lineWidth = 3.6;
       ctx.beginPath();
-      ctx.moveTo(cx - 72, cy);
-      ctx.lineTo(cx + 72, cy);
-      ctx.moveTo(cx, cy - 78);
+      ctx.moveTo(cx - 68, cy);
+      ctx.lineTo(cx + 68, cy);
+      ctx.moveTo(cx, cy - 74);
+      ctx.lineTo(cx, cy + 72);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(6, 10, 14, 0.98)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 68, cy);
+      ctx.lineTo(cx + 68, cy);
+      ctx.moveTo(cx, cy - 74);
       ctx.lineTo(cx, cy + 72);
       for (const m of [-56, -42, -28, -14, 14, 28, 42, 56]) {
-        ctx.moveTo(cx + m, cy - 4);
-        ctx.lineTo(cx + m, cy + 4);
+        ctx.moveTo(cx + m, cy - 4.8);
+        ctx.lineTo(cx + m, cy + 4.8);
       }
       for (let d = 14; d <= 68; d += 14) {
-        const span = 6 + d * 0.24;
+        const span = 7 + d * 0.26;
         ctx.moveTo(cx - span, cy + d);
         ctx.lineTo(cx + span, cy + d);
       }
       ctx.stroke();
 
-      // Illuminated crisp center aiming cross + dot
+      // Crisp etched mil-dot nodes along horizontal windage axis
+      ctx.fillStyle = 'rgba(6, 10, 14, 0.98)';
+      for (const m of [-56, -42, -28, -14, 14, 28, 42, 56]) {
+        ctx.beginPath();
+        ctx.arc(cx + m, cy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Illuminated crisp center aiming cross + glowing white-hot pinpoint
       ctx.strokeStyle = retColorHex;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 3.0;
       ctx.beginPath();
-      ctx.moveTo(cx - 10, cy);
-      ctx.lineTo(cx + 10, cy);
-      ctx.moveTo(cx, cy - 10);
-      ctx.lineTo(cx, cy + 10);
+      ctx.moveTo(cx - 12, cy);
+      ctx.lineTo(cx + 12, cy);
+      ctx.moveTo(cx, cy - 12);
+      ctx.lineTo(cx, cy + 12);
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(cx, cy, 2.0, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
 
+    ctx.restore();
     tex.update(invertY);
     return tex;
   }

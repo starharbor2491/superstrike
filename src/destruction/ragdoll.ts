@@ -98,9 +98,9 @@ const SHARED_RAGDOLL_RES = new WeakMap<Scene, SharedRagdollResources>();
 
 // 11 anatomically proportioned articulated Havok bodies matching our 1.80m real-world metric operator rig
 const PART_SPECS: ReadonlyArray<RagdollPartSpec> = [
-  { name: 'pelvis', w: 0.32, h: 0.20, d: 0.22, lx: 0, ly: 0.93, lz: 0, mass: 13.0, matKind: 'limb', shapeKind: 'pelvis' },
-  { name: 'torso', w: 0.40, h: 0.44, d: 0.24, lx: 0, ly: 1.26, lz: 0, mass: 22.0, matKind: 'torso', shapeKind: 'torso' },
-  { name: 'head', w: 0.22, h: 0.24, d: 0.24, lx: 0, ly: 1.62, lz: 0, mass: 4.8, matKind: 'head', shapeKind: 'helmet' },
+  { name: 'pelvis', w: 0.34, h: 0.20, d: 0.26, lx: 0, ly: 0.93, lz: 0, mass: 13.0, matKind: 'limb', shapeKind: 'pelvis' },
+  { name: 'torso', w: 0.42, h: 0.44, d: 0.28, lx: 0, ly: 1.26, lz: 0, mass: 22.0, matKind: 'torso', shapeKind: 'torso' },
+  { name: 'head', w: 0.27, h: 0.26, d: 0.27, lx: 0, ly: 1.62, lz: 0, mass: 4.8, matKind: 'head', shapeKind: 'helmet' },
   { name: 'armL', w: 0.11, h: 0.27, d: 0.11, lx: -0.25, ly: 1.32, lz: 0, mass: 2.8, matKind: 'limb', shapeKind: 'capsule' },
   { name: 'forearmL', w: 0.095, h: 0.27, d: 0.095, lx: -0.27, ly: 1.04, lz: 0, mass: 2.0, matKind: 'limb', shapeKind: 'capsule' },
   { name: 'armR', w: 0.11, h: 0.27, d: 0.11, lx: 0.25, ly: 1.32, lz: 0, mass: 2.8, matKind: 'limb', shapeKind: 'capsule' },
@@ -744,44 +744,54 @@ export class HumanoidRagdoll {
     const shinL = this.parts[8];
     const shinR = this.parts[10];
 
-    const strength = Math.max(10, opts.impulseStrength);
+    const strength = Math.min(23, Math.max(10, opts.impulseStrength));
     const dir = opts.impulseDir;
     const hitPart = opts.hitZone === 'head' ? head : opts.hitZone === 'limb' ? thighL : torso;
 
-    // 1. Primary impact impulse on exact struck body zone (with slight upward kick so bodies fly back realistically)
-    const primaryScale = opts.hitZone === 'head' ? 0.95 : 1.15;
+    // 1. Primary impact impulse on exact struck body zone (capped against wall-tunneling while keeping visceral punch!)
+    const primaryScale = opts.hitZone === 'head' ? 0.78 : 0.96;
     this.scratchImp.set(
       dir.x * strength * primaryScale,
-      Math.max(0.08, dir.y * 0.45 + 0.16) * strength * 0.45,
+      Math.max(0.06, dir.y * 0.35 + 0.14) * strength * 0.36,
       dir.z * strength * primaryScale,
     );
     hitPart.agg.body.applyImpulse(this.scratchImp, hitPart.mesh.position);
 
     // 2. Follow-through chest/pelvis momentum + opposing leg buckle so corpse folds instead of tipping like a statue!
     this.scratchImp.set(
-      dir.x * strength * 0.78,
-      Math.max(0.04, dir.y * 0.30 + 0.10) * strength * 0.28,
-      dir.z * strength * 0.78,
+      dir.x * strength * 0.64,
+      Math.max(0.04, dir.y * 0.25 + 0.08) * strength * 0.22,
+      dir.z * strength * 0.64,
     );
     torso.agg.body.applyImpulse(this.scratchImp, torso.mesh.position);
 
     // Counter-drag on shins sweeps feet underneath the falling torso so knees fold dramatically
-    this.scratchImp.set(-dir.x * strength * 0.16, 0.35, -dir.z * strength * 0.16);
+    this.scratchImp.set(-dir.x * strength * 0.14, 0.28, -dir.z * strength * 0.14);
     shinL.agg.body.applyImpulse(this.scratchImp, shinL.mesh.position);
     shinR.agg.body.applyImpulse(this.scratchImp, shinR.mesh.position);
 
     // Outward arm fling + chest spin torque so every elimination produces a distinct organic silhouette
     const spinSign = ((base.x * 13.7 + base.z * 7.3) % 2 >= 0 ? 1 : -1);
-    this.scratchAngVel.set(-dir.z * 3.8, spinSign * 2.6, dir.x * 3.8);
+    this.scratchAngVel.set(-dir.z * 3.2, spinSign * 2.3, dir.x * 3.2);
     torso.agg.body.setAngularVelocity(this.scratchAngVel);
-    this.scratchAngVel.set(-dir.z * 5.2, spinSign * 3.4, dir.x * 5.2);
+    this.scratchAngVel.set(-dir.z * 4.4, spinSign * 2.9, dir.x * 4.4);
     head.agg.body.setAngularVelocity(this.scratchAngVel);
-    this.scratchAngVel.set(1.6, -2.2, -3.6);
+    this.scratchAngVel.set(1.5, -2.0, -3.2);
     armL.agg.body.setAngularVelocity(this.scratchAngVel);
-    this.scratchAngVel.set(1.6, 2.2, 3.6);
+    this.scratchAngVel.set(1.5, 2.0, 3.2);
     armR.agg.body.setAngularVelocity(this.scratchAngVel);
-    this.scratchAngVel.set(-dir.z * 1.4, -spinSign * 1.1, dir.x * 1.4);
+    this.scratchAngVel.set(-dir.z * 1.3, -spinSign * 1.0, dir.x * 1.3);
     pelvis.agg.body.setAngularVelocity(this.scratchAngVel);
+
+    // Clamp post-impulse linear speed on every body <= 5.8 m/s to eliminate wall penetration tunneling
+    for (let i = 0; i < this.parts.length; i++) {
+      this.parts[i].agg.body.getLinearVelocityToRef(this.scratchPos);
+      const spd = this.scratchPos.length();
+      if (spd > 5.8) {
+        this.scratchPos.scaleInPlace(5.8 / spd);
+        this.parts[i].agg.body.setLinearVelocity(this.scratchPos);
+      }
+    }
 
     if (opts.visualRig) {
       const rig = opts.visualRig;

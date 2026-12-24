@@ -195,7 +195,10 @@ export function loadPlayerSettings(): PlayerSettings {
     const mergedKeybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
     if (parsed.keybinds && typeof parsed.keybinds === 'object') {
       for (const action of Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]) {
-        const val = parsed.keybinds[action];
+        let val = parsed.keybinds[action];
+        if (val === 'Shift') val = 'ShiftLeft';
+        else if (val === 'Control') val = 'ControlLeft';
+        else if (val === 'Alt') val = 'AltLeft';
         if (typeof val === 'string' && val.length > 0 && val.length <= 24) {
           mergedKeybinds[action] = val;
         }

@@ -40,6 +40,10 @@ WEAPON_ORIENTATIONS = {
     "p226_tac":     ("+X", "+Z"),
     "smg11_sec":    ("-Z", "+Y"),
     "super_shorty": ("+X", "+Z"),
+    "awm_338":      ("+X", "+Y"),
+    "barrett_50":   ("-Z", "+Y"),
+    "m249_saw":     ("-Z", "+Y"),
+    "deagle_50":    ("+X", "+Y"),
 }
 
 AXIS_VEC = {
@@ -357,6 +361,8 @@ def ascii_side_profile(all_meshes, width=36, height=10):
 def process_weapon(asset):
     aid = asset["id"]
     wclass = asset.get("weaponClass", "assault_rifle")
+    if wclass == "melee":
+        return process_melee_weapon(asset)
     target_len = float(asset.get("targetLengthM", 0.78))
     raw_glb = os.path.join(RAW_DIR, "weapon", aid, "raw.glb")
     out_glb = os.path.join(EDITED_DIR, "weapons", f"{aid}.glb")
@@ -366,18 +372,28 @@ def process_weapon(asset):
     bpy.ops.import_scene.gltf(filepath=raw_glb)
     bpy.context.view_layer.update()
 
-    # 1. Remove Blender glTF Icosphere bone widgets, baked static suppressors on AK, and static laser beam/pod on SASG-12K
+    # 1. Remove Blender glTF Icosphere bone widgets, baked static suppressors on AK, static laser pods on SASG,
+    #    and detached floating static scopes on AWM L118A1 & Barrett M82A1 (replaced by swappable Gunsmith optics!)
     removed_parts = []
     for o in list(bpy.data.objects):
-        if o.type == "MESH" and ("icosphere" in o.name.lower()):
+        low = o.name.lower()
+        if o.type == "MESH" and ("icosphere" in low):
             bpy.data.objects.remove(o, do_unlink=True)
             removed_parts.append("Icosphere")
-        elif aid == "ak_tac" and o.type == "MESH" and "suppressor" in o.name.lower():
+        elif aid == "ak_tac" and o.type == "MESH" and "suppressor" in low:
             bpy.data.objects.remove(o, do_unlink=True)
             removed_parts.append("static_suppressor")
-        elif aid == "sasg_auto" and o.type == "MESH" and "laser" in o.name.lower():
+        elif aid == "sasg_auto" and o.type == "MESH" and "laser" in low:
             bpy.data.objects.remove(o, do_unlink=True)
             removed_parts.append("static_laser_beam_and_pod")
+        elif aid == "awm_338" and o.type == "MESH" and low.startswith("cylinder.000"):
+            bpy.data.objects.remove(o, do_unlink=True)
+            if "detached_static_scope" not in removed_parts:
+                removed_parts.append("detached_static_scope")
+        elif aid == "barrett_50" and o.type == "MESH" and low.startswith("cube_material"):
+            bpy.data.objects.remove(o, do_unlink=True)
+            if "detached_static_scope" not in removed_parts:
+                removed_parts.append("detached_static_scope")
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH" and len(o.data.vertices) > 0]
     raw_polys = sum(len(o.data.polygons) for o in meshes)
@@ -387,6 +403,13 @@ def process_weapon(asset):
     for o in list(bpy.data.objects):
         if o.type != "MESH":
             bpy.data.objects.remove(o, do_unlink=True)
+
+    # Strip Barrett M82A1 carry-handle & flip-up irons via vertex groups so sniper optics mount dead-flush on top rail
+    if aid == "barrett_50":
+        stripped_barrett = split_vertex_group_to_object(meshes, ["handle_07", "rearsight", "frontsight"], "SM_BarrettTrim")
+        if stripped_barrett is not None:
+            bpy.data.objects.remove(stripped_barrett, do_unlink=True)
+            removed_parts.append("carry_handle_and_flip_irons")
 
     # 3. Rotate deterministically into canonical Blender weapon space (+Y = muzzle, +Z = up, +X = right)
     muzzle_key, up_key = WEAPON_ORIENTATIONS[aid]
@@ -433,7 +456,7 @@ def process_weapon(asset):
     else:
         pivot_x = 0.5 * (xmin + xmax)
 
-    pivot_y_frac = 0.24 if wclass == "sidearm" else 0.38
+    pivot_y_frac = 0.24 if wclass == "sidearm" else (0.34 if aid == "m249_saw" else 0.38)
     pivot_y = ymin + length * pivot_y_frac
     pivot_z = rail_z - 0.036
 
@@ -448,7 +471,8 @@ def process_weapon(asset):
 
     mag_obj = split_named_meshes(meshes, ["magazine", "mag_"], "SM_Magazine")
     if mag_obj is None:
-        mag_obj = split_vertex_group_to_object(meshes, ["mag_0", "magazine", "bullet"], "SM_Magazine")
+        mag_kws = ["mag_0", "magazine"] if aid == "m249_saw" else ["mag_0", "magazine", "bullet"]
+        mag_obj = split_vertex_group_to_object(meshes, mag_kws, "SM_Magazine")
     if mag_obj is not None:
         split_notes.append("split_real_magazine")
 
@@ -457,7 +481,11 @@ def process_weapon(asset):
     if aid != "m4_cqb":
         bolt_obj = split_named_meshes(meshes, ["bolt carrier", "bolt_carrier", "slide"], "SM_BoltCarrier")
         if bolt_obj is None:
-            bolt_obj = split_vertex_group_to_object(meshes, ["bolt_0", "bolt_end", "dustcover"], "SM_BoltCarrier")
+            bolt_obj = split_vertex_group_to_object(
+                meshes,
+                ["bolt_0", "bolt_end", "dustcover", "boltmove", "boltrotate", "slide_06"],
+                "SM_BoltCarrier",
+            )
         if bolt_obj is not None:
             split_notes.append("split_real_bolt")
 
@@ -487,13 +515,20 @@ def process_weapon(asset):
     else:
         body_obj = remaining[0]
     body_obj.name = f"SM_{aid}_Receiver"
-    clean_mesh_geometry(body_obj, max_polys=4800)
+    clean_mesh_geometry(body_obj, max_polys=5200 if wclass in ("sniper", "lmg") else 4800)
 
-    optic_y = 0.02 if wclass == "sidearm" else (0.012 if aid == "m4_cqb" else 0.045)
+    optic_y = (
+        0.045 if aid == "deagle_50"
+        else 0.02 if wclass == "sidearm"
+        else 0.012 if aid == "m4_cqb"
+        else 0.055 if aid in ("awm_338", "barrett_50")
+        else 0.035 if aid == "m249_saw"
+        else 0.045
+    )
 
     # Surgically strip tall flip-up iron-sight assemblies AND flush-align the ACTUAL Picatinny top rail to Z = 0.036m
-    # for optic-capable weapons (skip p226_tac iron-sight pistol; skip flip_up island deletion on sasg_auto which has a flat rail!)
-    if aid != "p226_tac":
+    # for optic-capable weapons (skip p226_tac & deagle_50 iron-sight pistols; skip flip_up island deletion on sasg_auto!)
+    if aid not in ("p226_tac", "deagle_50"):
         if aid != "sasg_auto":
             bm = bmesh.new()
             bm.from_mesh(body_obj.data)
@@ -784,7 +819,22 @@ def process_weapon(asset):
         if (optic_y - 0.055) <= v.y <= (optic_y + 0.055) and abs(v.x) <= 0.022
     )
     seat_rail_z = final_rail_zs[int(len(final_rail_zs) * 0.90)] if final_rail_zs else 0.036
-    if aid != "p226_tac":
+    if aid == "deagle_50":
+        # Align top of Desert Eagle barrel rib cleanly to Z = 0.036m so iron sights & micro optics seat flush!
+        dz_d = 0.036 - seat_rail_z
+        if abs(dz_d) > 0.0005:
+            am = Matrix.Translation(Vector((0.0, 0.0, dz_d)))
+            for part in [body_obj, mag_obj, bolt_obj, ch_obj, trig_obj]:
+                if part is not None:
+                    part.data.transform(am)
+                    part.data.update()
+            body_verts = [v.co.copy() for v in body_obj.data.vertices]
+            ymin = min(v.y for v in body_verts)
+            ymax = max(v.y for v in body_verts)
+            zmin = min(v.z for v in body_verts)
+            zmax = max(v.z for v in body_verts)
+            seat_rail_z = 0.036
+    elif aid != "p226_tac":
         assert abs(seat_rail_z - 0.036) < 0.004, f"{aid} top rail misaligned: seat_rail_z={seat_rail_z:.4f}"
 
     # Estimate barrel centerline Z from the front 10% of the weapon (muzzle tip!), clamped cleanly below rail!
@@ -895,6 +945,15 @@ def process_weapon(asset):
             under_y = min(ymax - 0.12, 0.235)
         elif aid == "super_shorty":
             under_y = min(ymax - 0.055, 0.145)
+        elif aid == "m249_saw":
+            # Forward handguard ahead of the 200rd ammo box & belt (zero glove-to-belt clipping!)
+            under_y = min(ymax - 0.18, 0.275)
+        elif aid == "awm_338":
+            # Forward chassis stock forend ahead of mag well
+            under_y = min(ymax - 0.28, 0.245)
+        elif aid == "barrett_50":
+            # Forward receiver handguard ahead of the .50 BMG magazine well
+            under_y = min(ymax - 0.34, 0.265)
         elif wclass == "sidearm":
             under_y = min(ymax - 0.035, 0.085)
         hg_zs = sorted(v.z for v in body_verts if abs(v.y - under_y) < 0.045 and v.z > -0.065)
@@ -907,6 +966,8 @@ def process_weapon(asset):
         rg_pts = [v for v in body_verts if -0.05 <= v.y <= 0.02 and -0.09 <= v.z <= -0.02]
     elif wclass == "shotgun":
         rg_pts = [v for v in body_verts if -0.10 <= v.y <= -0.01 and -0.09 <= v.z <= -0.01]
+    elif aid in ("awm_338", "barrett_50", "m249_saw"):
+        rg_pts = [v for v in body_verts if -0.14 <= v.y <= -0.01 and -0.11 <= v.z <= -0.025]
     else:
         rg_pts = [v for v in body_verts if -0.08 <= v.y <= 0.02 and -0.09 <= v.z <= -0.025]
     if rg_pts:
@@ -914,8 +975,8 @@ def process_weapon(asset):
         rg_z = sum(v.z for v in rg_pts) / len(rg_pts)
     else:
         rg_y, rg_z = (-0.018, -0.052)
-    rg_y = max(-0.085, min(0.015, rg_y))
-    rg_z = max(-0.072, min(-0.024, rg_z))
+    rg_y = max(-0.125, min(0.015, rg_y))
+    rg_z = max(-0.082, min(-0.024, rg_z))
     if aid == "mp7_sd":
         rg_y = 0.012
         rg_z = -0.068
@@ -929,10 +990,13 @@ def process_weapon(asset):
         lg_y = (sum(v.y for v in fg_pts) / len(fg_pts)) if fg_pts else 0.215
         lg_z = (sum(v.z for v in fg_pts) / len(fg_pts)) if fg_pts else -0.068
         make_socket("left_hand_grip", (0.000, lg_y, max(-0.080, min(-0.045, lg_z))))
+    elif aid == "m249_saw":
+        make_socket("left_hand_grip", (-0.004, under_y, under_z - 0.012))
     else:
         make_socket("left_hand_grip", (-0.002, under_y, under_z - 0.004))
 
     # Hard mathematical validation: every socket MUST be finite & tightly bounded on the weapon!
+    max_sock_coord = 0.95 if wclass == "sniper" else 0.78
     for s_name in [
         "bolt_carrier", "charging_handle", "magazine", "trigger",
         "muzzle_socket", "ejection_port", "optic_rail_socket", "underbarrel_socket",
@@ -940,7 +1004,7 @@ def process_weapon(asset):
     ]:
         s_obj = bpy.data.objects[s_name]
         for axis_i, c in enumerate(s_obj.location):
-            assert math.isfinite(c) and abs(c) < 0.75, f"{aid} socket {s_name}[{axis_i}] out of bounds: {c}"
+            assert math.isfinite(c) and abs(c) < max_sock_coord, f"{aid} socket {s_name}[{axis_i}] out of bounds: {c}"
     assert -0.065 <= ub_sock.location.z <= 0.01, f"{aid} underbarrel_socket.z invalid: {ub_sock.location.z}"
 
     # 7. Calibrate PBR materials & author rich multi-zone PBR maps (steel vs FDE/walnut polymer vs brushed bolt + Normal/ORM!)
@@ -997,12 +1061,218 @@ def process_weapon(asset):
     }
 
 
-def build_three_zone_tactical_atlas(prefix):
+def process_melee_weapon(asset):
+    """
+    Blender 4.0 Surgical Pipeline for CC-BY Sketchfab Tactical Knives & Breaching Tomahawk:
+      - Imports real Sketchfab mesh + 1024px PBR texture sets (BaseColor/ORM/Normal)
+      - Deterministically PCA-aligns each blade into canonical right-handed FPS weapon space
+        (Blender +Y forward / glTF -Z forward, Blender +Z up / glTF +Y up, Blender +X right)
+      - Normalizes real-world metric length, sharpens bevel normals via auto-smooth (38 deg),
+        calibrates handle/blade PBR, and authors all 8 mandatory sockets + anatomical right_hand_grip!
+    """
+    import numpy as np
+
+    aid = asset["id"]
+    target_len = float(asset.get("targetLengthM", 0.28))
+    raw_glb = os.path.join(RAW_DIR, "weapon", aid, "raw.glb")
+    out_glb = os.path.join(EDITED_DIR, "weapons", f"{aid}.glb")
+    os.makedirs(os.path.dirname(out_glb), exist_ok=True)
+
+    clear_scene()
+    bpy.ops.import_scene.gltf(filepath=raw_glb)
+    bpy.context.view_layer.update()
+
+    for o in list(bpy.data.objects):
+        if o.type == "MESH" and "icosphere" in o.name.lower():
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    meshes = [o for o in bpy.data.objects if o.type == "MESH" and len(o.data.vertices) > 0]
+    raw_polys = sum(len(o.data.polygons) for o in meshes)
+    bake_world_and_clear_parents(meshes)
+    for o in list(bpy.data.objects):
+        if o.type != "MESH":
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    # PCA principal frame across all vertices (e0=longest, e1=width/height, e2=thin blade normal)
+    pts = np.array([[v.co.x, v.co.y, v.co.z] for o in meshes for v in o.data.vertices], dtype=np.float64)
+    mean = pts.mean(axis=0)
+    centered = pts - mean
+    evals, evecs = np.linalg.eigh(np.cov(centered.T))
+    order = np.argsort(evals)[::-1]
+    e0 = Vector(evecs[:, order[0]].tolist()).normalized()
+    e1 = Vector(evecs[:, order[1]].tolist()).normalized()
+
+    # Deterministic verified per-knife semantic orientation:
+    # (fwd_dir -> Blender +Y / glTF -Z, up_dir -> Blender +Z / glTF +Y)
+    if aid == "knife_karambit":
+        # +e0 points from finger ring to curved claw tip; -e1 puts arched spine up & claw curving forward-down
+        fwd = e0 if e0.y >= 0 else -e0
+        up = -e1 if (-e1).z >= 0 else e1
+    elif aid == "knife_bayonet":
+        # Raw blade tip is along -e0 (pointing +Y in raw), crossguard barrel-ring & sawback spine along +e1 (+Z in raw)
+        fwd = e0 if e0.y >= 0 else -e0
+        up = e1 if e1.z >= 0 else -e1
+    elif aid == "knife_butterfly":
+        # Submesh defaultMaterial.001 is the blade; point fwd FROM handles center TOWARD blade center!
+        blade_o = next((o for o in meshes if ".001" in o.name), None)
+        handle_o = next((o for o in meshes if o != blade_o), None)
+        if blade_o and handle_o:
+            bc = sum((v.co for v in blade_o.data.vertices), Vector()) / max(1, len(blade_o.data.vertices))
+            hc = sum((v.co for v in handle_o.data.vertices), Vector()) / max(1, len(handle_o.data.vertices))
+            fwd = e0 if (bc - hc).dot(e0) >= 0 else -e0
+        else:
+            fwd = -e0
+        up = e1
+    elif aid == "knife_hatchet":
+        # Gerber Tomahawk: held upright (shaft along +Z up toward head, wide chopping edge facing +Y forward!)
+        # In raw coords, head is at -Y/+Z so +e0 with z>0 points from handle bottom UP to axe head!
+        up = e0 if e0.z >= 0 else -e0
+        # Among e1 and -e1, pick the side with the wider chopping edge (higher e1 spread/extent -> +e1 in our probe!)
+        # Verify by measuring max extent along +e1 vs -e1 near the head (top 25% of up):
+        proj_up = [Vector(p).dot(up) for p in centered]
+        up_cut = min(proj_up) + (max(proj_up) - min(proj_up)) * 0.72
+        head_e1 = [Vector(p).dot(e1) for p, u in zip(centered, proj_up) if u >= up_cut]
+        # Wide curved chopping blade is on the negative-density / wide-arc side; flip so chopping edge faces +Y forward!
+        pos_cnt = sum(1 for val in head_e1 if val > 0)
+        neg_cnt = sum(1 for val in head_e1 if val < 0)
+        fwd = -e1 if pos_cnt >= neg_cnt else e1
+    else:
+        fwd = e0
+        up = e1
+
+    # Construct strict right-handed rotation matrix: right = fwd x up, up = right x fwd
+    right = fwd.cross(up).normalized()
+    up = right.cross(fwd).normalized()
+    rot = Matrix((
+        (right.x, right.y, right.z, 0.0),
+        (fwd.x,   fwd.y,   fwd.z,   0.0),
+        (up.x,    up.y,    up.z,    0.0),
+        (0.0,     0.0,     0.0,     1.0),
+    ))
+    assert rot.determinant() > 0.99, f"{aid} non-right-handed PCA matrix det={rot.determinant()}"
+
+    center_mat = Matrix.Translation(-Vector(mean.tolist()))
+    for o in meshes:
+        o.data.transform(rot @ center_mat)
+        o.data.update()
+
+    # Scale cleanly to real-world metric target_len (along Y for knives, along Z for upright tomahawk!)
+    all_v = [v.co.copy() for o in meshes for v in o.data.vertices]
+    ys = [v.y for v in all_v]
+    zs = [v.z for v in all_v]
+    cur_span = (max(zs) - min(zs)) if aid == "knife_hatchet" else (max(ys) - min(ys))
+    scale_factor = target_len / max(cur_span, 1e-6)
+    for o in meshes:
+        o.data.transform(Matrix.Scale(scale_factor, 4))
+        o.data.update()
+
+    # Center handle grip cleanly at (0, 0, 0) so Gunsmith orbit AND 1P right-hand wrist pivot naturally!
+    all_v = [v.co.copy() for o in meshes for v in o.data.vertices]
+    xmin, xmax = min(v.x for v in all_v), max(v.x for v in all_v)
+    ymin, ymax = min(v.y for v in all_v), max(v.y for v in all_v)
+    zmin, zmax = min(v.z for v in all_v), max(v.z for v in all_v)
+    if aid == "knife_hatchet":
+        # Grip lower-mid handle shaft (30% up from bottom pommel) centered in X/Y
+        grip_shift = Vector((-(xmin + xmax) * 0.5, -(ymin + ymax) * 0.5, -(zmin + (zmax - zmin) * 0.30)))
+    elif aid == "knife_karambit":
+        # Grip finger-ring / handle core (26% forward from rear ring)
+        grip_shift = Vector((-(xmin + xmax) * 0.5, -(ymin + (ymax - ymin) * 0.28), -(zmin + (zmax - zmin) * 0.56)))
+    else:
+        # Bayonet & Balisong: grip center of handle (25% forward from pommel)
+        grip_shift = Vector((-(xmin + xmax) * 0.5, -(ymin + (ymax - ymin) * 0.25), -(zmin + zmax) * 0.5))
+
+    t_shift = Matrix.Translation(grip_shift)
+    for o in meshes:
+        o.data.transform(t_shift)
+        clean_mesh_geometry(o, max_polys=5000)
+        m = o.data
+        if hasattr(m, "use_auto_smooth"):
+            m.use_auto_smooth = True
+            m.auto_smooth_angle = math.radians(38.0)
+        m.update()
+
+    # Keep all meshes under one clean root node (preserves multi-texture UV maps on Butterfly Knife!)
+    root = bpy.data.objects.new(f"weapon_{aid}_root", None)
+    bpy.context.collection.objects.link(root)
+    for idx, o in enumerate(meshes):
+        o.name = f"SM_{aid}_Part{idx}"
+        o.parent = root
+
+    # Calibrate materials mildly without clobbering real 1024px Sketchfab BaseColor/ORM/Normal maps
+    calibrate_pbr_materials(meshes, aid=aid)
+
+    final_v = [v.co.copy() for o in meshes for v in o.data.vertices]
+    fymin, fymax = min(v.y for v in final_v), max(v.y for v in final_v)
+    fzmin, fzmax = min(v.z for v in final_v), max(v.z for v in final_v)
+    final_len = (fzmax - fzmin) if aid == "knife_hatchet" else (fymax - fymin)
+
+    def make_socket(name, loc_xyz):
+        s = bpy.data.objects.new(name, None)
+        s.empty_display_size = 0.015
+        s.location = Vector(loc_xyz)
+        s.parent = root
+        bpy.context.collection.objects.link(s)
+        return s
+
+    tip_pos = (0.0, fymax, fzmax * 0.65) if aid == "knife_hatchet" else (0.0, fymax, 0.0)
+    make_socket("bolt_carrier", (0.0, 0.0, 0.0))
+    make_socket("charging_handle", (0.0, 0.0, 0.0))
+    make_socket("magazine", (0.0, 0.0, 0.0))
+    make_socket("trigger", (0.0, 0.0, 0.0))
+    make_socket("muzzle_socket", tip_pos)
+    make_socket("ejection_port", (0.01, 0.02, 0.01))
+    make_socket("optic_rail_socket", (0.0, 0.04, 0.036))
+    make_socket("underbarrel_socket", (0.0, 0.02, -0.02))
+    # Exact ergonomic handle grip socket (origin of the knife handle!)
+    make_socket("right_hand_grip", (0.0, 0.0, 0.0))
+    make_socket("left_hand_grip", (0.0, 0.0, 0.0))
+
+    final_polys = sum(len(o.data.polygons) for o in meshes)
+    bpy.context.view_layer.update()
+    profile = ascii_side_profile(meshes)
+    print(f"\n[MELEE SURGERY]  {aid:15s} raw={raw_polys:5d} -> edited={final_polys:5d} tris | span={final_len:.3f}m | y=[{fymin:.3f},{fymax:.3f}] z=[{fzmin:.3f},{fzmax:.3f}]")
+    print(profile)
+
+    bpy.ops.export_scene.gltf(
+        filepath=out_glb,
+        export_format="GLB",
+        export_yup=True,
+        export_apply=True,
+        export_materials="EXPORT",
+        export_normals=True,
+        export_tangents=False,
+        export_skins=False,
+        export_animations=False,
+    )
+
+    return {
+        "rawPolys": raw_polys,
+        "editedPolys": final_polys,
+        "lengthM": round(final_len, 3),
+        "sockets": [
+            "bolt_carrier",
+            "charging_handle",
+            "magazine",
+            "trigger",
+            "muzzle_socket",
+            "ejection_port",
+            "optic_rail_socket",
+            "underbarrel_socket",
+        ],
+        "modifications": (
+            f"PCA-aligned to canonical right-handed -Z blade orientation, normalized to {round(final_len,2)}m metric span, "
+            f"re-centered handle grip pivot + authored 8 weapon sockets & right_hand_grip, sharpened 38-deg bevel normals "
+            f"({raw_polys}->{final_polys} tris), preserved 1024px Sketchfab PBR maps & Meshopt+WebP"
+        ),
+    }
+
+
+def build_three_zone_tactical_atlas(prefix, aid=""):
     """
     Fast numpy-authored 1024x512 3-Zone Tactical PBR Texture Atlas (1 single draw call!):
-      - Zone 0 (u: 0.00..0.333): MIL-SPEC Type-III Hardcoat Matte Anodized Aluminum / Parkerized Steel (roughness 0.58, metallic 0.44)
-      - Zone 1 (u: 0.333..0.666): SOPMOD/Mk18 Flat Dark Earth (FDE) Stippled Polymer (matte roughness 0.82, metallic 0.04)
-      - Zone 2 (u: 0.666..1.000): Machined Stainless/Titanium Bolt & Controls (metallic 0.84, roughness 0.30)
+      - Zone 0 (u: 0.00..0.333): MIL-SPEC Anodized Steel (or Satin Chrome/Titanium on Deagle .50 AE)
+      - Zone 1 (u: 0.333..0.666): FDE Polymer (or OD-Green AI Chassis on AWM, Dark Rubber on Deagle, Olive Box on M249)
+      - Zone 2 (u: 0.666..1.000): Brushed Stainless Bolt/Hardware (or Gleaming Brass 5.56mm Belt on M249 SAW)
     Returns (base_img, orm_img, norm_img) packed into the .blend for glTF export.
     """
     import numpy as np
@@ -1024,36 +1294,66 @@ def build_three_zone_tactical_atlas(prefix):
     # --- 1. BaseColor (linear-calibrated sRGB values for Babylon PBR) ---
     base = np.ones((h, w, 4), dtype=np.float32)
 
-    # Zone 0: Matte MIL-SPEC Type-III Anodized Graphite-Steel (#2b3038 with fine micro-blast texture)
+    # Zone 0: Matte MIL-SPEC Type-III Anodized Graphite-Steel (or Satin Brushed Titanium-Chrome for Deagle .50!)
     cnc_streak = row_brush * 0.011 + np.sin(yy * 0.45) * 0.004 + fine_noise * 0.009
     machined_groove = ((yy % 32) < 2).astype(np.float32) * -0.018
     edge_glint = ((yy % 32) == 2).astype(np.float32) * 0.006
-    g0 = np.clip(0.105 + cnc_streak + machined_groove + edge_glint, 0.04, 0.22)
-    base[z0, 0] = g0[z0] * 0.93
-    base[z0, 1] = g0[z0] * 0.98
-    base[z0, 2] = g0[z0] * 1.06
+    if aid == "deagle_50":
+        g0 = np.clip(0.46 + cnc_streak * 1.4 + machined_groove * 0.7, 0.30, 0.62)
+        base[z0, 0] = g0[z0] * 0.98
+        base[z0, 1] = g0[z0] * 0.99
+        base[z0, 2] = g0[z0] * 1.03
+    else:
+        g0 = np.clip(0.105 + cnc_streak + machined_groove + edge_glint, 0.04, 0.22)
+        base[z0, 0] = g0[z0] * 0.93
+        base[z0, 1] = g0[z0] * 0.98
+        base[z0, 2] = g0[z0] * 1.06
 
-    # Zone 1: Authentic Mk18 / SOPMOD Flat Dark Earth (FDE) Coyote-Tan Stippled Polymer (#867154)
+    # Zone 1: Weapon-authentic polymer/chassis furniture
     diamond = np.sin((xx + yy) * 0.85) * np.sin((xx - yy) * 0.85)
     rib_band = ((yy % 24) < 5).astype(np.float32) * -0.032 + ((yy % 24) == 5).astype(np.float32) * 0.018
     stipple = diamond * 0.022 + fine_noise * 0.015 + rib_band
-    base[z1, 0] = np.clip(0.305 + stipple[z1], 0.14, 0.46)
-    base[z1, 1] = np.clip(0.228 + stipple[z1] * 0.82, 0.10, 0.36)
-    base[z1, 2] = np.clip(0.142 + stipple[z1] * 0.56, 0.06, 0.24)
+    if aid == "awm_338":
+        # Authentic British Accuracy International L118A1 Matte OD-Green Chassis!
+        base[z1, 0] = np.clip(0.145 + stipple[z1] * 0.7, 0.06, 0.24)
+        base[z1, 1] = np.clip(0.195 + stipple[z1] * 0.85, 0.08, 0.30)
+        base[z1, 2] = np.clip(0.115 + stipple[z1] * 0.55, 0.05, 0.20)
+    elif aid == "deagle_50":
+        # Matte vulcanized black rubberized wrap-around pistol grip!
+        base[z1, 0] = np.clip(0.065 + stipple[z1] * 0.45, 0.025, 0.12)
+        base[z1, 1] = np.clip(0.068 + stipple[z1] * 0.45, 0.025, 0.12)
+        base[z1, 2] = np.clip(0.074 + stipple[z1] * 0.45, 0.028, 0.13)
+    elif aid == "m249_saw":
+        # Matte Ranger-Olive M249 200-round polymer SAW ammo drum & furniture
+        base[z1, 0] = np.clip(0.125 + stipple[z1] * 0.65, 0.05, 0.22)
+        base[z1, 1] = np.clip(0.148 + stipple[z1] * 0.72, 0.06, 0.25)
+        base[z1, 2] = np.clip(0.102 + stipple[z1] * 0.50, 0.04, 0.18)
+    else:
+        base[z1, 0] = np.clip(0.305 + stipple[z1], 0.14, 0.46)
+        base[z1, 1] = np.clip(0.228 + stipple[z1] * 0.82, 0.10, 0.36)
+        base[z1, 2] = np.clip(0.142 + stipple[z1] * 0.56, 0.06, 0.24)
 
-    # Zone 2: Brushed Stainless / Titanium Nitride Bolt & Controls
+    # Zone 2: Brushed Stainless Bolt & Controls (or Metallic Brass 5.56mm Linked Belt on M249 SAW!)
     ti_streak = row_brush * 0.026 + fine_noise * 0.012 + col_noise * 0.008
-    g2 = np.clip(0.36 + ti_streak, 0.22, 0.52)
-    base[z2, 0] = g2[z2] * 0.98
-    base[z2, 1] = g2[z2] * 1.00
-    base[z2, 2] = g2[z2] * 1.04
+    if aid == "m249_saw":
+        base[z2, 0] = np.clip(0.58 + ti_streak[z2], 0.38, 0.74)
+        base[z2, 1] = np.clip(0.43 + ti_streak[z2] * 0.82, 0.26, 0.58)
+        base[z2, 2] = np.clip(0.14 + ti_streak[z2] * 0.40, 0.06, 0.24)
+    else:
+        g2 = np.clip(0.36 + ti_streak, 0.22, 0.52)
+        base[z2, 0] = g2[z2] * 0.98
+        base[z2, 1] = g2[z2] * 1.00
+        base[z2, 2] = g2[z2] * 1.04
 
     # --- 2. ORM MetallicRoughness (glTF: R=AO, G=Roughness, B=Metallic) ---
     orm = np.ones((h, w, 4), dtype=np.float32)
-    # Zone 0: Matte MIL-SPEC Anodized Steel -> Roughness 0.54..0.64, Metallic 0.44 (zero mirror stripes!)
     orm[z0, 0] = np.clip(0.95 + machined_groove[z0] * 3.5, 0.75, 1.0)
-    orm[z0, 1] = np.clip(0.58 + fine_noise[z0] * 0.04 - edge_glint[z0] * 1.5, 0.50, 0.68)
-    orm[z0, 2] = 0.44
+    if aid == "deagle_50":
+        orm[z0, 1] = np.clip(0.30 + fine_noise[z0] * 0.03, 0.22, 0.38)
+        orm[z0, 2] = 0.84
+    else:
+        orm[z0, 1] = np.clip(0.58 + fine_noise[z0] * 0.04 - edge_glint[z0] * 1.5, 0.50, 0.68)
+        orm[z0, 2] = 0.44
     # Zone 1: FDE Polymer -> Roughness 0.80..0.90, Metallic 0.04
     orm[z1, 0] = np.clip(0.92 + diamond[z1] * 0.06, 0.75, 1.0)
     orm[z1, 1] = np.clip(0.84 + fine_noise[z1] * 0.04 - diamond[z1] * 0.03, 0.74, 0.92)
@@ -1227,7 +1527,7 @@ def consolidate_untextured_materials(meshes, mat_name, aid=""):
     if total_mats == 0:
         return
 
-    base_img, orm_img, norm_img = build_three_zone_tactical_atlas(mat_name)
+    base_img, orm_img, norm_img = build_three_zone_tactical_atlas(mat_name, aid=aid)
 
     unified = bpy.data.materials.new(mat_name)
     unified.use_nodes = True
@@ -1272,6 +1572,27 @@ def consolidate_untextured_materials(meshes, mat_name, aid=""):
                     zone = 1  # FDE Coyote-Tan Stippled Polymer (stock, rail covers, PMAG, pistol grip)
                 elif mname in m4_chrome_slots:
                     zone = 2  # Brushed Titanium/Stainless (bolt carrier, gas tube, controls)
+            elif aid == "m249_saw":
+                if mat and mat.use_nodes:
+                    b = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                    if b:
+                        c = b.inputs["Base Color"].default_value
+                        r, g, bl = float(c[0]), float(c[1]), float(c[2])
+                        if r > bl * 1.45 and r > 0.18:
+                            zone = 2  # Gleaming Metallic Brass 5.56mm linked ammo belt!
+                        elif g > r * 1.05 and g > bl * 1.10:
+                            zone = 1  # Ranger-Olive ammo box & furniture
+            elif aid == "awm_338":
+                if mat and mat.use_nodes:
+                    b = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                    if b:
+                        c = b.inputs["Base Color"].default_value
+                        r, g, bl = float(c[0]), float(c[1]), float(c[2])
+                        lum = 0.299 * r + 0.587 * g + 0.114 * bl
+                        if lum > 0.40:
+                            zone = 2
+                        elif g >= r * 0.92 and r > bl * 1.10 and lum > 0.08:
+                            zone = 1  # British OD-Green AI polymer chassis
             else:
                 if mat and mat.use_nodes:
                     b = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
@@ -1291,7 +1612,7 @@ def consolidate_untextured_materials(meshes, mat_name, aid=""):
 
         for poly in mesh.polygons:
             if "bolt" in obj_lower or "charging" in obj_lower:
-                zone = 2
+                zone = 0 if aid == "deagle_50" else 2
             elif "magazine" in obj_lower:
                 zone = 1
             elif poly.material_index < len(slot_zones):
@@ -1299,8 +1620,16 @@ def consolidate_untextured_materials(meshes, mat_name, aid=""):
             else:
                 zone = 0
 
-            # For non-M4 untextured weapons, also separate buttstock/pistol-grip into Zone 1 matte FDE polymer
-            if aid != "m4_cqb" and zone == 0:
+            # Spatial polymer/chassis split for untextured weapons
+            if aid == "awm_338" and zone == 0:
+                pc = obj.matrix_world @ poly.center
+                if pc.z < 0.004 and pc.y < 0.26:
+                    zone = 1  # Full OD-Green AI Arctic Warfare chassis stock + forend
+            elif aid == "deagle_50" and zone == 0:
+                pc = obj.matrix_world @ poly.center
+                if pc.y < 0.015 and pc.z < -0.018:
+                    zone = 1  # Matte vulcanized black rubberized wrap-around pistol grip!
+            elif aid != "m4_cqb" and zone == 0:
                 pc = obj.matrix_world @ poly.center
                 if pc.y < -0.095 or (pc.y < 0.015 and pc.z < -0.036):
                     zone = 1
@@ -1621,11 +1950,20 @@ def process_fp_gloves(asset):
 
 
 def main():
+    import sys
+    only_ids = None
+    if "--" in sys.argv:
+        args = sys.argv[sys.argv.index("--") + 1:]
+        if args:
+            only_ids = set(args)
+
     with open(CATALOG_PATH, "r", encoding="utf-8") as f:
         catalog = json.load(f)
     report = load_surgery_report()
 
     for asset in catalog["assets"]:
+        if only_ids is not None and asset["id"] not in only_ids:
+            continue
         if asset["category"] == "weapon":
             report[asset["id"]] = process_weapon(asset)
         elif asset["category"] == "viewmodel_hands":

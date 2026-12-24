@@ -189,6 +189,16 @@ const STAT_META: Array<{ key: keyof GunsmithStatBars; label: string }> = [
   { key: 'handling', label: 'HANDLING' },
 ];
 
+const MELEE_STAT_META: Array<{ key: keyof GunsmithStatBars; label: string }> = [
+  { key: 'damage', label: 'SLASH DMG' },
+  { key: 'fireRate', label: 'HEAVY DMG' },
+  { key: 'range', label: 'SWING RATE' },
+  { key: 'accuracy', label: 'MELEE REACH' },
+  { key: 'recoilControl', label: 'BREACH PWR' },
+  { key: 'mobility', label: 'MOBILITY' },
+  { key: 'handling', label: 'DRAW SPEED' },
+];
+
 const COMPASS_TICK_PX = 32; // 15 degrees per tick
 
 // Pre-allocated static KILLBOX // SECTOR-09 architectural radar footprints (zero per-frame allocations)
@@ -829,6 +839,8 @@ export class RangeHud {
     if (this.slotGunsmithEl) this.slotGunsmithEl.innerHTML = `<span class="hud-keycap">${kGs}</span>GUNSMITH`;
     if (this.btnInstantRespawnEl) this.btnInstantRespawnEl.textContent = `[${kJump}] RESPAWN`;
     if (this.btnDeathGunsmithEl) this.btnDeathGunsmithEl.textContent = `[${kGsRaw}] GUNSMITH`;
+    const pauseGsBtn = this.pauseEl?.querySelector('#pause-gunsmith');
+    if (pauseGsBtn) pauseGsBtn.textContent = `GUNSMITH [${kGsRaw}]`;
   }
 
   // =========================================================================
@@ -936,13 +948,21 @@ export class RangeHud {
     const isKnife = isMeleeWeapon(active.weaponId);
     if (slot === 'weapon') {
       const firearmId = isKnife ? this.lastEquippedFirearmId : active.weaponId;
-      return WEAPONS[firearmId].name;
+      const shortFirearm: Partial<Record<WeaponId, string>> = {
+        awm_338: 'AWM .338',
+        barrett_50: 'M82A1 .50',
+        m249_saw: 'M249 SAW',
+        deagle_50: 'DEAGLE .50',
+        m870_breach: 'M870 TAC',
+        super_shorty: 'SHORTY',
+      };
+      return shortFirearm[firearmId] ?? WEAPONS[firearmId].name;
     }
     if (slot === 'knife') {
       const knifeId = isKnife ? active.weaponId : this.equippedKnifeId;
       const shortMap: Partial<Record<WeaponId, string>> = {
         knife_karambit: 'KARAMBIT',
-        knife_bayonet: 'M9 BAYONET',
+        knife_bayonet: 'M9 BAYO',
         knife_butterfly: 'BALISONG',
         knife_hatchet: 'TOMAHAWK',
       };
@@ -953,24 +973,24 @@ export class RangeHud {
     }
     if (slot === 'optic') {
       const map: Record<OpticId, string> = {
-        iron: 'IRON SIGHTS',
+        iron: 'IRONS',
         red_dot: 'RED DOT',
-        reflex: 'REFLEX 1X',
+        reflex: 'REFLEX',
         holo: 'HOLO 1X',
-        scope_1_5x: '1.5X SCOPE',
+        scope_1_5x: '1.5X',
         acog_2_5x: '2.5X ACOG',
-        lpvo_1_6x: 'LPVO 1.5–6X',
-        sniper_4_10x: 'SNIPER 4–10X',
+        lpvo_1_6x: 'LPVO 6X',
+        sniper_4_10x: '4–10X',
       };
       return map[active.optic] ?? OPTICS[active.optic].name;
     }
     if (slot === 'barrel') {
       const map: Record<BarrelId, string> = {
         standard: 'STANDARD',
-        suppressor: 'SUPPRESSOR',
-        flash_hider: 'FLASH HIDER',
-        compensator: 'COMPENSATOR',
-        muzzle_brake: 'MUZZLE BRAKE',
+        suppressor: 'SUPP',
+        flash_hider: 'FLASH H.',
+        compensator: 'COMP',
+        muzzle_brake: 'M. BRAKE',
       };
       return map[active.barrel] ?? BARRELS[active.barrel].name;
     }
@@ -989,13 +1009,13 @@ export class RangeHud {
     if (slot === 'camo') {
       const cid: WeaponCamoId = active.camo ?? 'matte_black';
       const map: Record<WeaponCamoId, string> = {
-        matte_black: 'SPEC-OPS BLACK',
-        desert_fde: 'DESERT FDE',
-        olive_drab: 'OLIVE DRAB',
-        arctic_digital: 'ARCTIC DIGITAL',
-        crimson_carbon: 'CRIMSON CARBON',
-        cobalt_hex: 'COBALT HEX',
-        gold_titanium: 'GOLD TITANIUM',
+        matte_black: 'FACTORY',
+        desert_fde: 'DESERT',
+        olive_drab: 'OLIVE',
+        arctic_digital: 'ARCTIC',
+        crimson_carbon: 'CRIMSON',
+        cobalt_hex: 'COBALT',
+        gold_titanium: 'GOLD TI',
       };
       return map[cid] ?? WEAPON_CAMOS[cid].name;
     }
@@ -1003,7 +1023,7 @@ export class RangeHud {
     const map: Record<ReticleColorId, string> = {
       red: 'CRIMSON',
       green: 'EMERALD',
-      cyan: 'ICE CYAN',
+      cyan: 'CYAN',
       amber: 'AMBER',
     };
     return map[rid] ?? RETICLE_COLORS[rid].name;
@@ -1025,9 +1045,21 @@ export class RangeHud {
     return { optics, barrels, grips, hasUnderbarrelRail, isMelee };
   }
 
+  private updateGunsmithCalloutLabels(targetLoadout: WeaponLoadout): void {
+    const opticPin = this.gsCalloutPins.get('optic');
+    if (opticPin) opticPin.textContent = `OPTIC · ${this.compactSlotValue('optic', targetLoadout)}`;
+    const barrelPin = this.gsCalloutPins.get('barrel');
+    if (barrelPin) barrelPin.textContent = `MUZZLE · ${this.compactSlotValue('barrel', targetLoadout)}`;
+    const gripPin = this.gsCalloutPins.get('grip');
+    if (gripPin) gripPin.textContent = `GRIP · ${this.compactSlotValue('grip', targetLoadout)}`;
+    const camoPin = this.gsCalloutPins.get('camo');
+    if (camoPin) camoPin.textContent = `FINISH · ${this.compactSlotValue('camo', targetLoadout)}`;
+  }
+
   private renderGunsmithView(): void {
     const active = this.loadout;
     const allowed = this.getAllowedForActiveWeapon();
+    const kKnife = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotKnife));
     if (
       allowed.isMelee &&
       (this.activeGunsmithSlot === 'optic' ||
@@ -1042,7 +1074,7 @@ export class RangeHud {
 
     const slots: Array<{ id: GunsmithSlotCategory; key: string; val: string; disabled?: boolean }> = [
       { id: 'weapon', key: 'FIREARM', val: this.compactSlotValue('weapon', active) },
-      { id: 'knife', key: 'MELEE [3]', val: this.compactSlotValue('knife', active) },
+      { id: 'knife', key: `MELEE [${kKnife}]`, val: this.compactSlotValue('knife', active) },
       { id: 'optic', key: 'OPTIC', val: this.compactSlotValue('optic', active), disabled: allowed.isMelee },
       { id: 'barrel', key: 'MUZZLE', val: this.compactSlotValue('barrel', active), disabled: allowed.isMelee },
       {
@@ -1057,7 +1089,7 @@ export class RangeHud {
 
     const trayMeta: Record<GunsmithSlotCategory, { label: string; count: number }> = {
       weapon: { label: 'FIREARMS (AR · SMG · SNIPER · LMG · SHOTGUN · PISTOL)', count: FIREARM_WEAPON_IDS.length },
-      knife: { label: 'TACTICAL KNIVES (SLOT 3)', count: KNIFE_WEAPON_IDS.length },
+      knife: { label: `TACTICAL KNIVES (SLOT ${kKnife})`, count: KNIFE_WEAPON_IDS.length },
       optic: { label: 'COMPATIBLE OPTICS', count: allowed.optics.length },
       barrel: { label: 'COMPATIBLE MUZZLES', count: allowed.barrels.length },
       grip: { label: 'COMPATIBLE UNDERBARRELS', count: allowed.grips.length },
@@ -1237,21 +1269,27 @@ export class RangeHud {
         p.camo !== this.loadout.camo ||
         p.reticleColor !== this.loadout.reticleColor);
     const compareLoadout = isPreviewing && p ? p : this.loadout;
+    this.updateGunsmithCalloutLabels(compareLoadout);
+
     const nextStats = computeGunsmithStats(compareLoadout);
     const spec = WEAPONS[compareLoadout.weaponId];
     const isKnife = spec.weaponClass === 'melee';
+    const baseIsKnife = isMeleeWeapon(this.loadout.weaponId);
+    const sameCategoryCompare = isKnife === baseIsKnife;
+    const statListMeta = isKnife ? MELEE_STAT_META : STAT_META;
 
-    const rowsHtml = STAT_META.map(({ key, label }) => {
-      const base = baseStats[key];
-      const next = nextStats[key];
-      const delta = next - base;
-      const baseW = Math.min(base, next);
-      const deltaLeft = baseW;
-      const deltaW = Math.abs(delta);
-      const deltaClass = delta > 0 ? 'pos' : delta < 0 ? 'neg' : '';
-      const numText = delta === 0 ? `${next}` : `${next} (${delta > 0 ? '+' : ''}${delta})`;
+    const rowsHtml = statListMeta
+      .map(({ key, label }) => {
+        const next = nextStats[key];
+        const base = sameCategoryCompare ? baseStats[key] : next;
+        const delta = next - base;
+        const baseW = Math.min(base, next);
+        const deltaLeft = baseW;
+        const deltaW = Math.abs(delta);
+        const deltaClass = delta > 0 ? 'pos' : delta < 0 ? 'neg' : '';
+        const numText = delta === 0 ? `${next}` : `${next} (${delta > 0 ? '+' : ''}${delta})`;
 
-      return `
+        return `
         <div class="gs-stat-row">
           <span class="gs-stat-lbl">${label}</span>
           <div class="gs-stat-track">
@@ -1260,16 +1298,18 @@ export class RangeHud {
           </div>
           <span class="gs-stat-num ${deltaClass}">${numText}</span>
         </div>`;
-    }).join('');
+      })
+      .join('');
 
     const hasRail = !isKnife && !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
     const gripMeta = hasRail ? ` · ${escapeHtml(GRIPS[compareLoadout.grip].name)}` : '';
     const speedPct = Math.round(((spec.moveSpeedMult ?? 1.12) - 1) * 100);
+    const kKnife = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotKnife));
     const headerKicker = isKnife
-      ? `MELEE SLOT [3] · +${speedPct}% MOVE SPEED`
+      ? `MELEE SLOT [${kKnife}] · +${speedPct}% MOVE SPEED`
       : `${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM · ${spec.magSize} RND`;
     const metaSubtitle = isKnife
-      ? `LMB SLASH ${spec.damageNear} DMG · RMB HEAVY ${spec.meleeHeavyDamage ?? 150} DMG · ${escapeHtml(WEAPON_CAMOS[compareLoadout.camo ?? 'matte_black'].name)}`
+      ? `SLASH ${spec.damageNear} · HEAVY ${spec.meleeHeavyDamage ?? 150} · ${(spec.meleeRangeM ?? 2.6).toFixed(1)}M · ${escapeHtml(WEAPON_CAMOS[compareLoadout.camo ?? 'matte_black'].name)}`
       : `${escapeHtml(OPTICS[compareLoadout.optic].name)} · ${escapeHtml(BARRELS[compareLoadout.barrel].name)}${gripMeta}`;
 
     panel.innerHTML = `
@@ -1380,6 +1420,12 @@ export class RangeHud {
     }
 
     tray.innerHTML = html;
+
+    // Auto-scroll active equipped option card smoothly into view (prevents hidden active selection!)
+    const activeCard = tray.querySelector<HTMLElement>('.gs-option-card.equipped');
+    if (activeCard && typeof activeCard.scrollIntoView === 'function') {
+      activeCard.scrollIntoView({ inline: 'center', block: 'nearest' });
+    }
 
     const buildCandidate = (val: string): WeaponLoadout => {
       if (slot === 'weapon' || slot === 'knife') {
@@ -1771,9 +1817,19 @@ export class RangeHud {
       e.preventDefault();
       e.stopPropagation();
       if (e.code !== 'Escape') {
+        const targetAction = this.capturingKeybindAction;
+        const oldCode = this.settings.keybinds[targetAction];
+        const nextKeybinds = { ...this.settings.keybinds };
+        // AAA keybind conflict resolution: auto-swap if another active action already uses e.code!
+        for (const act of V2_ACTIVE_KEYBIND_ACTIONS) {
+          if (act !== targetAction && nextKeybinds[act] === e.code) {
+            nextKeybinds[act] = oldCode;
+          }
+        }
+        nextKeybinds[targetAction] = e.code;
         this.settings = {
           ...this.settings,
-          keybinds: { ...this.settings.keybinds, [this.capturingKeybindAction]: e.code },
+          keybinds: nextKeybinds,
         };
         this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
         this.syncDynamicHudKeycaps();
@@ -1805,6 +1861,25 @@ export class RangeHud {
         this.openGunsmith(this.gunsmithOpenedMidMatch);
       } else if (!this.victoryEl.classList.contains('open')) {
         this.openGunsmith(true);
+      }
+      return;
+    }
+
+    if (e.code === this.settings.keybinds.p2pLobby) {
+      e.preventDefault();
+      if (this.shellOpen && this.shellTab === 'lobby') {
+        if (this.gunsmithOpenedMidMatch) {
+          this.closeGunsmithAndResume();
+        } else {
+          this.openShellTab('play');
+        }
+      } else if (!this.victoryEl.classList.contains('open')) {
+        this.pauseMenuOpen = false;
+        this.pauseEl.classList.remove('open');
+        if (!this.shellOpen) {
+          this.gunsmithOpenedMidMatch = true;
+        }
+        this.openShellTab('lobby');
       }
       return;
     }
@@ -1884,7 +1959,15 @@ export class RangeHud {
     this.currentMapId = mapId;
   }
 
+  public clearDamageArcs(): void {
+    while (this.damageArcs.length > 0) {
+      const arc = this.damageArcs.pop();
+      arc?.el.remove();
+    }
+  }
+
   public setMainMenuOpen(open: boolean): void {
+    this.clearDamageArcs();
     if (open) {
       this.gunsmithOpenedMidMatch = false;
       this.pauseMenuOpen = false;
@@ -1923,6 +2006,7 @@ export class RangeHud {
   }
 
   public closeAllOverlays(): void {
+    this.clearDamageArcs();
     const wasGunsmith = this.shellOpen && this.shellTab === 'gunsmith';
     this.shellOpen = false;
     this.gunsmithOpenedMidMatch = false;
@@ -2158,6 +2242,10 @@ export class RangeHud {
     const isDeadNow = Boolean(localSlot && !localSlot.alive) || hp <= 0;
     const critical = hp > 0 && hp <= 35;
 
+    const wasDead = this.hudLayerEl.classList.contains('is-dead-hud');
+    if (isDeadNow !== wasDead) {
+      this.clearDamageArcs();
+    }
     this.hudLayerEl.classList.toggle('is-dead-hud', isDeadNow);
     this.hudLayerEl.classList.toggle('is-scoreboard-open', this.scoreboardOpen);
 
@@ -2169,7 +2257,11 @@ export class RangeHud {
     this.lowHpVignetteEl.style.opacity = vignetteOp.toFixed(2);
 
     const isMagnified = weapon.opticMagnification >= 1.5 && !weapon.isMeleeWeapon;
-    const scopeVig = isMagnified && !isDeadNow ? Math.max(0, (weapon.adsAlpha - 0.5) / 0.5) * 0.88 : 0;
+    const isHighZoomSniper = weapon.opticMagnification >= 3.5 && !weapon.isMeleeWeapon;
+    const scopeVig = isMagnified && !isDeadNow
+      ? Math.max(0, (weapon.adsAlpha - 0.42) / 0.58) * (isHighZoomSniper ? 0.96 : 0.88)
+      : 0;
+    this.scopeVignetteEl.classList.toggle('sniper-blackout', isHighZoomSniper);
     this.scopeVignetteEl.style.opacity = scopeVig.toFixed(2);
 
     const varRange = weapon.opticVariableRange;
@@ -2187,13 +2279,14 @@ export class RangeHud {
     const stanceLabel = fps.isSliding
       ? 'SLIDE'
       : fps.isSprinting
-        ? `RUN${leanPart}`
+        ? `SPRINT${leanPart}`
         : `${fps.stance.toUpperCase()}${leanPart}`;
-    const stanceHash = `${fps.stance}:${fps.leanDir}:${fps.isSliding}:${stanceLabel}`;
+    const stanceHash = `${fps.stance}:${fps.leanDir}:${fps.isSliding}:${fps.isSprinting}:${stanceLabel}`;
     if (stanceHash !== this.lastStanceHash) {
       this.lastStanceHash = stanceHash;
       this.stanceSvgEl.innerHTML = renderStanceSvg(fps.stance, fps.leanDir, fps.isSliding);
       this.stanceTagEl.textContent = stanceLabel;
+      this.stanceTagEl.classList.toggle('sprinting', fps.isSprinting || fps.isSliding);
     }
 
     // 5. Match Score Progress Bars (FFA vs TDM)
@@ -2217,7 +2310,7 @@ export class RangeHud {
       this.ammoMagEl.classList.toggle('low', mag > 0 && mag / magMax <= 0.28 && !weapon.isReloading);
       this.ammoSlashEl.style.display = '';
       this.ammoResEl.style.display = '';
-      this.ammoResEl.textContent = String(weapon.reserveAmmo);
+      this.ammoResEl.textContent = weapon.infiniteAmmo ? '∞' : String(weapon.reserveAmmo);
       this.weaponMetaNameEl.textContent = weapon.weaponName;
       const zoomTag = varRange ? ` ${weapon.opticMagnification.toFixed(1)}X` : '';
       const barrelTag =
@@ -2252,7 +2345,7 @@ export class RangeHud {
       promptText = '';
     } else if (!weapon.isMeleeWeapon && weapon.isReloading) {
       promptText = `RELOADING ${Math.round(weapon.reloadProgress * 100)}%`;
-    } else if (!weapon.isMeleeWeapon && mag === 0 && weapon.reserveAmmo > 0) {
+    } else if (!weapon.isMeleeWeapon && mag === 0 && (weapon.infiniteAmmo || weapon.reserveAmmo > 0)) {
       promptText = `[${formatKeyCodeLabel(this.settings.keybinds.reload)}] RELOAD`;
     } else if (!fps.pointerLocked && !this.suppressEngageHint && !this.isAnyModalOpen()) {
       const gsKey = formatKeyCodeLabel(this.settings.keybinds.gunsmith);

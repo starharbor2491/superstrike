@@ -804,7 +804,7 @@ export class P2pNetSync {
           if (inActiveAction) {
             const seqDelta = Math.max(1, packet.seq - prevSeq);
             const simDtSec = Math.max(0.05, Math.min(0.25, seqDelta * 0.05));
-            const maxStepM = Math.max(0.70, 8.5 * simDtSec);
+            const maxStepM = Math.max(0.75, 9.4 * simDtSec);
             const dx = authX - avatar.latestAuthoritativePos.x;
             const dz = authZ - avatar.latestAuthoritativePos.z;
             const horizDist = Math.hypot(dx, dz);
