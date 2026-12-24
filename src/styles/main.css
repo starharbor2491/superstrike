@@ -1215,6 +1215,122 @@ body {
   flex-wrap: wrap;
 }
 
+.lobby-left-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lobby-map-strip-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: rgba(208, 220, 234, 0.72);
+  text-transform: uppercase;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
+}
+
+/* 4-Map Arena Selector Strip — dark translucent tactical tiles, 1px subtle frame + 2px bottom amber active underline */
+.lobby-map-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 185.5px));
+  gap: 10px;
+}
+
+.lobby-map-tile {
+  position: relative;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 9px 12px 10px 12px;
+  text-align: left;
+  background: linear-gradient(180deg, rgba(16, 22, 32, 0.82) 0%, rgba(10, 14, 20, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.14);
+  color: rgba(215, 224, 236, 0.84);
+  cursor: pointer;
+  transition: transform 130ms ease, border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.lobby-map-tile:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.26);
+  border-bottom-color: rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, rgba(26, 35, 48, 0.90) 0%, rgba(12, 16, 24, 0.95) 100%);
+  color: #ffffff;
+}
+
+.lobby-map-tile.selected {
+  border-color: rgba(245, 184, 61, 0.34);
+  border-bottom: 2px solid var(--fps-gold);
+  background: linear-gradient(180deg, rgba(36, 31, 20, 0.88) 0%, rgba(12, 16, 24, 0.95) 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+.lobby-map-tile.is-loading {
+  border-bottom-color: rgba(245, 184, 61, 0.72);
+}
+
+.lobby-map-tile:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.lobby-map-tile.selected:disabled {
+  opacity: 1;
+}
+
+.lobby-map-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lobby-map-tile-tag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--fps-muted);
+  text-transform: uppercase;
+}
+
+.lobby-map-tile.selected .lobby-map-tile-tag {
+  color: var(--fps-gold);
+}
+
+.lobby-map-tile-size {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(164, 178, 196, 0.56);
+}
+
+.lobby-map-tile.selected .lobby-map-tile-size {
+  color: rgba(245, 184, 61, 0.82);
+}
+
+.lobby-map-tile-name {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  line-height: 1.02;
+  color: rgba(214, 224, 236, 0.82);
+}
+
+.lobby-map-tile.selected .lobby-map-tile-name,
+.lobby-map-tile:hover:not(:disabled) .lobby-map-tile-name {
+  color: #ffffff;
+}
+
 .playlist-strip {
   display: flex;
   align-items: stretch;
@@ -2023,6 +2139,28 @@ body {
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 16px;
+}
+
+.p2p-map-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.p2p-map-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--fps-muted);
+  text-transform: uppercase;
+}
+
+.p2p-map-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(132px, 1fr));
+  gap: 10px;
 }
 
 .p2p-member-table {

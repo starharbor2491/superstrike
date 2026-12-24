@@ -6,13 +6,17 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
 import { buildFiringRange } from './firingRange';
 import { buildKillboxMazeMap } from './killboxMaze';
+import { buildCargoYardMap } from './cargoYard';
+import { buildHeliosVaultMap } from './heliosVault';
+import { buildSandstormSoukMap } from './sandstormSouk';
 import { buildSuburbanCompoundMap } from './suburbanCompound';
 import { buildEmbassyVaultMap } from './embassyVault';
 import { buildMountainChaletMap } from './mountainChalet';
 import { MAP_CATALOG, type MapId, type TacticalMapWorld } from './mapTypes';
 
 /**
- * Instantiates SUPERSTRIKE's continuous-loop CQB maze arena (`killbox_maze`)
+ * Instantiates SUPERSTRIKE's 4 continuous-loop CQB maze arenas
+ * (`killbox_maze`, `cargo_yard`, `helios_vault`, `sandstorm_souk`)
  * and supporting map environments under the unified `TacticalMapWorld` contract.
  */
 export function buildMapById(
@@ -24,6 +28,12 @@ export function buildMapById(
   switch (mapId) {
     case 'killbox_maze':
       return buildKillboxMazeMap(scene, assetRegistry, initialSitePairIndex);
+    case 'cargo_yard':
+      return buildCargoYardMap(scene, assetRegistry, initialSitePairIndex);
+    case 'helios_vault':
+      return buildHeliosVaultMap(scene, assetRegistry, initialSitePairIndex);
+    case 'sandstorm_souk':
+      return buildSandstormSoukMap(scene, assetRegistry, initialSitePairIndex);
     case 'suburban_compound':
       return buildSuburbanCompoundMap(scene, assetRegistry, initialSitePairIndex);
     case 'embassy_vault':

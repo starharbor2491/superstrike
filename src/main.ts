@@ -302,10 +302,16 @@ export interface SuperstrikeDebugHandle {
   ) => OperatorSelectionState;
   setOperatorSelectOpen: (open: boolean) => void;
   equipWeaponSlot: (slot: 'primary' | 'secondary' | 'melee') => void;
-  startMatch: (
-    mode: GameMode,
-    options?: { localTeam?: TeamSide; roundsToWin?: number; sideSwapAfterRound?: number },
-  ) => MatchHudSnapshot;
+  startMatch: {
+    (
+      mode: GameMode,
+      options: { localTeam?: TeamSide; roundsToWin?: number; sideSwapAfterRound?: number; mapId: MapId },
+    ): Promise<MatchHudSnapshot>;
+    (
+      mode: GameMode,
+      options?: { localTeam?: TeamSide; roundsToWin?: number; sideSwapAfterRound?: number; mapId?: MapId },
+    ): MatchHudSnapshot;
+  };
   confirmOperatorReady: () => boolean;
   skipMatchPhase: () => boolean;
   useSignatureGadget: () => { ok: boolean; action: string; detail?: string };
@@ -521,34 +527,87 @@ function getRequiredAssetsForMap(
   mapId: MapId,
   extraWeaponIds: WeaponId[] = [],
 ): string[] {
-  const list = [...CORE_BOOT_ASSETS];
+  const set = new Set<string>(CORE_BOOT_ASSETS);
   for (const wid of extraWeaponIds) {
-    list.push(`weapons/${wid}.glb`);
+    set.add(`weapons/${wid}.glb`);
   }
-  if (mapId === 'suburban_compound') {
-    list.push(
-      'props/prop_swat_bearcat.glb',
-      'props/prop_tactical_sofa.glb',
-      'props/prop_hedge_bush.glb',
-      'props/prop_pine_tree.glb',
-    );
+  if (mapId === 'killbox_maze') {
+    set.add('props/prop_server_rack.glb');
+    set.add('props/prop_oil_drum.glb');
+    set.add('props/prop_pallet_crates.glb');
+    set.add('props/prop_security_terminal.glb');
+    set.add('props/prop_sandbags.glb');
+  } else if (mapId === 'cargo_yard') {
+    set.add('props/prop_cargo_container.glb');
+    set.add('props/prop_oil_drum.glb');
+    set.add('props/prop_pallet_crates.glb');
+    set.add('props/prop_jersey_barrier.glb');
+    set.add('props/prop_security_terminal.glb');
+    set.add('props/prop_swat_bearcat.glb');
+  } else if (mapId === 'helios_vault') {
+    set.add('props/prop_server_rack.glb');
+    set.add('props/prop_security_terminal.glb');
+    set.add('props/prop_tactical_sofa.glb');
+    set.add('props/prop_pallet_crates.glb');
+  } else if (mapId === 'sandstorm_souk') {
+    set.add('props/prop_sandbags.glb');
+    set.add('props/prop_pallet_crates.glb');
+    set.add('props/prop_oil_drum.glb');
+    set.add('props/prop_cargo_container.glb');
+    set.add('props/prop_jersey_barrier.glb');
+    set.add('props/prop_embassy_fountain.glb');
+  } else if (mapId === 'suburban_compound') {
+    set.add('props/prop_swat_bearcat.glb');
+    set.add('props/prop_tactical_sofa.glb');
+    set.add('props/prop_hedge_bush.glb');
+    set.add('props/prop_pine_tree.glb');
   } else if (mapId === 'embassy_vault') {
-    list.push(
-      'props/prop_embassy_fountain.glb',
-      'props/prop_tactical_sofa.glb',
-      'props/prop_hedge_bush.glb',
-      'props/prop_pine_tree.glb',
-    );
+    set.add('props/prop_embassy_fountain.glb');
+    set.add('props/prop_tactical_sofa.glb');
+    set.add('props/prop_hedge_bush.glb');
+    set.add('props/prop_pine_tree.glb');
   } else if (mapId === 'mountain_chalet') {
-    list.push(
-      'props/prop_pine_tree_snow.glb',
-      'props/prop_pine_tree.glb',
-      'props/prop_tactical_sofa.glb',
-      'props/prop_hedge_bush.glb',
-    );
+    set.add('props/prop_pine_tree_snow.glb');
+    set.add('props/prop_pine_tree.glb');
+    set.add('props/prop_tactical_sofa.glb');
+    set.add('props/prop_hedge_bush.glb');
   }
-  return list;
+  return Array.from(set);
 }
+
+interface LobbyHeroVistaSpec {
+  readonly pos: readonly [number, number, number];
+  readonly target: readonly [number, number, number];
+  readonly sway: readonly [number, number, number];
+}
+
+// Geometry-verified unobstructed dramatic Lobby hero camera vistas for all 4 continuous-loop arenas
+const LOBBY_HERO_VISTAS: Partial<Record<MapId, LobbyHeroVistaSpec>> = {
+  // East Atrium vista looking NNW past amber container, 2F open-bar catwalk bridge & sunlit Alpha/Bravo sectors
+  killbox_maze: {
+    pos: [4.05, 2.05, 5.20],
+    target: [1.10, 2.05, -7.80],
+    sway: [0.35, 0.18, 0.16],
+  },
+  // NW Crane Bay upper overlook below yellow gantry bridge looking SE across 2F catwalk, containers & sunlit dockyard
+  cargo_yard: {
+    pos: [-6.35, 5.25, -6.35],
+    target: [2.40, 1.65, 3.20],
+    sway: [0.32, 0.14, 0.24],
+  },
+  // South-East Rotunda upper atrium vista cleanly inside the 4 marble columns looking NNW onto the monumental Bank Vault Door & 2F Mezzanine
+  helios_vault: {
+    pos: [3.20, 4.95, 6.10],
+    target: [-1.20, 1.85, -7.40],
+    sway: [0.30, 0.12, 0.16],
+  },
+  // Sunlit NW Fountain Plaza upper overlook looking SE across carved bronze fountain, diagonal sandbag bunkers & sandstone cloister arcades
+  sandstorm_souk: {
+    pos: [-7.55, 4.75, -7.55],
+    target: [1.40, 1.45, 1.80],
+    sway: [0.30, 0.14, 0.22],
+  },
+};
 
 function setBootSplashProgress(pct: number, stage: string): void {
   const fill = document.getElementById('boot-splash-bar-fill');
@@ -642,13 +701,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   // Self-hosted procedural PBR IBL environment cubemap (balanced so colored quadrant lights pop!)
   const iblTex = createProceduralTacticalIbl(scene, 0.56);
 
-  // Preload core tactical GLBs in parallel with AudioEngineV2 initialization; defer secondary weapons & map-specific props
+  // Preload core tactical GLBs + Killbox props in parallel with AudioEngineV2 initialization; defer secondary weapons & other map props
   const assets = new TacticalAssetRegistry(scene);
   const portalAudio = new PortalSpatialAudioEngine();
   portalAudio.setVolumes(settings.masterVolume, settings.sfxVolume);
-  setBootSplashProgress(28, `STREAMING TACTICAL ASSETS (0/${CORE_BOOT_ASSETS.length})...`);
+  const initialBootAssets = getRequiredAssetsForMap('killbox_maze');
+  setBootSplashProgress(28, `STREAMING TACTICAL ASSETS (0/${initialBootAssets.length})...`);
   await Promise.all([
-    assets.preload(CORE_BOOT_ASSETS, {
+    assets.preload(initialBootAssets, {
       concurrency: 6,
       onProgress: (loaded, total) => {
         const pct = 28 + (loaded / Math.max(1, total)) * 36;
@@ -1167,8 +1227,51 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   let mapLoadSeq = 0;
   let mapTransitionInFlight = false;
+  let pendingMapId: MapId | null = null;
+  let activeMapLoadPromise: Promise<{
+    mapId: MapId;
+    mapName: string;
+    navMeshReady: boolean;
+    calloutCount: number;
+    cctvCount: number;
+  }> | null = null;
   let backgroundAssetPromise: Promise<void> | null = null;
   let firingRangeNavMeshPromise: Promise<boolean> | null = null;
+
+  const applyLobbyHeroCamera = (mapId: MapId, driftSec: number): void => {
+    const swayX = Math.sin(driftSec * 0.24) * 0.55;
+    const swayY = Math.cos(driftSec * 0.19) * 0.10;
+    const swayZ = Math.cos(driftSec * 0.17);
+    const q = fps.camera.rotationQuaternion;
+    const vista = LOBBY_HERO_VISTAS[mapId];
+    if (vista) {
+      const camX = vista.pos[0] + swayX * vista.sway[0];
+      const camY = vista.pos[1] + swayY * vista.sway[1];
+      const camZ = vista.pos[2] + swayZ * vista.sway[2];
+      fps.camera.position.set(camX, camY, camZ);
+      const dx = vista.target[0] - camX;
+      const dy = vista.target[1] - camY;
+      const dz = vista.target[2] - camZ;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      if (q) {
+        Quaternion.RotationYawPitchRollToRef(yaw, pitch, 0, q);
+      }
+    } else if (mapId === 'firing_range') {
+      fps.camera.position.set(-3.65 + swayX * 0.3, 1.48 + swayY * 0.4, 2.08);
+      const yaw = -0.32 + Math.sin(driftSec * 0.18) * 0.022;
+      if (q) {
+        Quaternion.RotationYawPitchRollToRef(yaw, -0.025, 0, q);
+      }
+    } else {
+      const sp = range.spawnFootPos;
+      fps.camera.position.set(sp.x + swayX * 0.3, sp.y + 1.88 + swayY * 0.4, sp.z);
+      const yaw = range.spawnYawRad + Math.sin(driftSec * 0.18) * 0.035;
+      if (q) {
+        Quaternion.RotationYawPitchRollToRef(yaw, -0.04, 0, q);
+      }
+    }
+  };
 
   let latestGunsmithPreviewLoadout: WeaponLoadout | null = null;
 
@@ -2464,14 +2567,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       mainMenuLaunchInFlight = true;
       audio.unlock();
       portalAudio.unlock();
-      if (mode !== 'bomb_5v5' && range.mapId === mapId) {
+      const needsMapWait = range.mapId !== mapId || (pendingMapId !== null && pendingMapId !== range.mapId);
+      if (mode !== 'bomb_5v5' && !needsMapWait) {
         fps.requestPointerLock();
       }
-      if (range.mapId !== mapId) {
+      if (needsMapWait) {
         hud.setLaunchLoading(true, mapId);
       }
       void (async () => {
         try {
+          if (pendingMapId === mapId && activeMapLoadPromise) {
+            await activeMapLoadPromise;
+          }
           if (range.mapId !== mapId) {
             await loadMap(mapId, 0);
           } else if (mode !== 'sandbox') {
@@ -2506,6 +2613,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         }
       })();
     },
+    onSelectLobbyMap: (mapId) => {
+      if (range.mapId === mapId && (!pendingMapId || pendingMapId === mapId)) {
+        hud.setLobbyMapLoading(null);
+        return;
+      }
+      hud.setLobbyMapLoading(mapId);
+      void loadMap(mapId, 0);
+    },
     onSkipPrepPhase: () => {
       if (
         roundManager.getPhase() === 'prep_phase' &&
@@ -2533,11 +2648,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
       void loadMap(mapId, sitePairIndex);
     },
-    onP2pCreateRoom: (transport) => {
+    onP2pCreateRoom: (transport, mapId) => {
       netSync.createRoom({
         transport,
         config: {
-          mapId: 'killbox_maze',
+          mapId: mapId ?? pendingMapId ?? range.mapId,
           mode: 'ffa',
           sitePairIndex: 0,
         },
@@ -2671,7 +2786,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     return firingRangeNavMeshPromise;
   };
 
-  const loadMap = async (
+  const loadMap = (
     mapId: MapId,
     sitePairIndex = 0,
   ): Promise<{
@@ -2682,98 +2797,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     cctvCount: number;
   }> => {
     const seq = ++mapLoadSeq;
-    const extraWeapons: WeaponId[] = [
-      operatorSelection.primaryLoadout.weaponId,
-      operatorSelection.secondaryLoadout.weaponId,
-    ];
-    if (!hud.isMainMenuOpen()) {
-      hud.setMapTransitionOverlay(true, mapId);
-    }
+    pendingMapId = mapId;
+    const run = (async () => {
+      const extraWeapons: WeaponId[] = [
+        operatorSelection.primaryLoadout.weaponId,
+        operatorSelection.secondaryLoadout.weaponId,
+      ];
+      if (!hud.isMainMenuOpen()) {
+        hud.setMapTransitionOverlay(true, mapId);
+      }
 
-    // Stream required map GLBs BEFORE pausing rendering or disposing the active world
-    await assets.preload(getRequiredAssetsForMap(mapId, extraWeapons), { concurrency: 6 });
-    if (seq !== mapLoadSeq) {
-      return {
-        mapId: range.mapId,
-        mapName: range.mapName,
-        navMeshReady: navMesh.isReady(),
-        calloutCount: range.acousticGraph.getAllRooms().length,
-        cctvCount: range.mapCameras.length,
-      };
-    }
-
-    suppressAutoPauseUntilMs = performance.now() + 1200;
-    hud.setPauseMenuOpen(false);
-    mapTransitionInFlight = true;
-    try {
-      killcam.stopPlayback();
-      killcam.resetRecording();
-      restoreLiveViewmodelWeapon();
-      applyCameraFeedMode('fps');
-
-      botManager.clearAllBots();
-      empLightTimers.clear();
-      weapon.clearAllBulletImpacts();
-      gadgets.clearAllDeployed();
-      explosives.resetForNewRound();
-
-      range.dispose();
-      range = buildMapById(scene, mapId, assets, sitePairIndex);
-
-      scene.clearColor = range.skyColor.clone();
-      fg.setClearColor(range.skyColor);
-      lightingRig.rebuildForMap(range.lightSpecs, {
-        sunDirection: range.sunDirection,
-        sunColor: range.sunColor,
-        sunIntensity: range.sunIntensity,
-        hemiIntensity: range.hemiIntensity,
-        shadowCasters: range.shadowCasters,
-      });
-      range.bindShootableLights(lightingRig);
-      telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
-
-      portalAudio.setGraph(range.acousticGraph);
-      refreshCombinedBlastTargets();
-      const nextDestructionWorld = {
-        softWalls: range.killhouse.softWalls,
-        concreteVolumes: range.killhouse.concreteVolumes,
-        verticalFloors: range.killhouse.verticalFloors,
-        ceilingHatches: range.killhouse.ceilingHatches,
-        barricades: range.killhouse.barricades,
-        glassPanes: range.killhouse.glassPanes,
-        clutterProps: range.killhouse.clutterProps,
-        shootableLights: range.killhouse.shootableLights,
-        ragdolls: range.ragdolls,
-        blastTargets: combinedBlastTargets,
-      };
-      explosives.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
-      gadgets.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
-      weapon.setTargetHitHandler(compositeHitHandler);
-      netSync.setMapWorld(range);
-      bindBlastHandler();
-
-      // Synchronously rebind botManager BEFORE any await so disposed map refs can never be touched
-      botManager.setWorldContext(range, navMesh);
-
-      range.killhouse.onVaultZonesChanged = () => {
-        fps.setVaultZones(range.getActiveVaultZones());
-      };
-      fps.setVaultZones(range.getActiveVaultZones());
-      fps.setRappelZones(range.rappelZones);
-      fps.teleportFoot(range.spawnFootPos, range.spawnYawRad, 0);
-
-      rebuildDummyIdentities();
-      intel.setBombSites(range.killhouse.bombSites);
-      intel.registerMapCameras(range.mapCameras);
-      const dSpawn = range.droneSpawns[0];
-      if (dSpawn) intel.deployDroneAt(dSpawn.pos, dSpawn.yawRad);
-      roundManager.setBombSites(range.killhouse.bombSites);
-
-      hud.syncMapSelection(mapId, range.activeSitePairIndex);
-      lightingRig.enforceClusteredMaterialCompatibility();
-      fg.refreshObjectLists();
-
-      const navMeshReady = await buildNavMeshForActiveMap(seq);
+      // Stream required map GLBs BEFORE pausing rendering or disposing the active world
+      await assets.preload(getRequiredAssetsForMap(mapId, extraWeapons), { concurrency: 6 });
       if (seq !== mapLoadSeq) {
         return {
           mapId: range.mapId,
@@ -2783,25 +2818,125 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           cctvCount: range.mapCameras.length,
         };
       }
-      await scene.whenReadyAsync(true);
-      fps.syncCameraNow();
-      resetSimClockPending = true;
-      telemetry.resetSimStats();
 
-      return {
-        mapId: range.mapId,
-        mapName: range.mapName,
-        navMeshReady,
-        calloutCount: range.acousticGraph.getAllRooms().length,
-        cctvCount: range.mapCameras.length,
-      };
-    } finally {
-      if (seq === mapLoadSeq) {
-        suppressAutoPauseUntilMs = performance.now() + 700;
-        mapTransitionInFlight = false;
-        hud.setMapTransitionOverlay(false);
+      suppressAutoPauseUntilMs = performance.now() + 1200;
+      hud.setPauseMenuOpen(false);
+      mapTransitionInFlight = true;
+      try {
+        killcam.stopPlayback();
+        killcam.resetRecording();
+        restoreLiveViewmodelWeapon();
+        applyCameraFeedMode('fps');
+
+        botManager.clearAllBots();
+        empLightTimers.clear();
+        gunshotRadarBlips.length = 0;
+        cachedMinimapRoomsMapId = null;
+        firingRangeNavMeshPromise = null;
+        weapon.clearAllBulletImpacts();
+        gadgets.clearAllDeployed();
+        explosives.resetForNewRound();
+
+        range.dispose();
+        scene.fogMode = Scene.FOGMODE_NONE;
+        range = buildMapById(scene, mapId, assets, sitePairIndex);
+
+        scene.clearColor = range.skyColor.clone();
+        fg.setClearColor(range.skyColor);
+        lightingRig.rebuildForMap(range.lightSpecs, {
+          sunDirection: range.sunDirection,
+          sunColor: range.sunColor,
+          sunIntensity: range.sunIntensity,
+          hemiIntensity: range.hemiIntensity,
+          shadowCasters: range.shadowCasters,
+        });
+        range.bindShootableLights(lightingRig);
+        telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
+
+        portalAudio.setGraph(range.acousticGraph);
+        refreshCombinedBlastTargets();
+        const nextDestructionWorld = {
+          softWalls: range.killhouse.softWalls,
+          concreteVolumes: range.killhouse.concreteVolumes,
+          verticalFloors: range.killhouse.verticalFloors,
+          ceilingHatches: range.killhouse.ceilingHatches,
+          barricades: range.killhouse.barricades,
+          glassPanes: range.killhouse.glassPanes,
+          clutterProps: range.killhouse.clutterProps,
+          shootableLights: range.killhouse.shootableLights,
+          ragdolls: range.ragdolls,
+          blastTargets: combinedBlastTargets,
+        };
+        explosives.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
+        gadgets.setWorldRefs(range.killhouse.debris, nextDestructionWorld);
+        weapon.setTargetHitHandler(compositeHitHandler);
+        netSync.setMapWorld(range);
+        bindBlastHandler();
+
+        // Synchronously rebind botManager BEFORE any await so disposed map refs can never be touched
+        botManager.setWorldContext(range, navMesh);
+
+        range.killhouse.onVaultZonesChanged = () => {
+          fps.setVaultZones(range.getActiveVaultZones());
+        };
+        fps.setVaultZones(range.getActiveVaultZones());
+        fps.setRappelZones(range.rappelZones);
+        fps.teleportFoot(range.spawnFootPos, range.spawnYawRad, 0);
+
+        rebuildDummyIdentities();
+        intel.setBombSites(range.killhouse.bombSites);
+        intel.registerMapCameras(range.mapCameras);
+        const dSpawn = range.droneSpawns[0];
+        if (dSpawn) intel.deployDroneAt(dSpawn.pos, dSpawn.yawRad);
+        roundManager.setBombSites(range.killhouse.bombSites);
+
+        hud.syncMapSelection(mapId, range.activeSitePairIndex);
+        lightingRig.enforceClusteredMaterialCompatibility();
+        fg.refreshObjectLists();
+        if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
+          menuDriftSec = 0;
+          applyLobbyHeroCamera(range.mapId, 0);
+        }
+
+        const navMeshReady = await buildNavMeshForActiveMap(seq);
+        if (seq !== mapLoadSeq) {
+          return {
+            mapId: range.mapId,
+            mapName: range.mapName,
+            navMeshReady: navMesh.isReady(),
+            calloutCount: range.acousticGraph.getAllRooms().length,
+            cctvCount: range.mapCameras.length,
+          };
+        }
+        await scene.whenReadyAsync(true);
+        if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
+          applyLobbyHeroCamera(range.mapId, menuDriftSec);
+        } else {
+          fps.syncCameraNow();
+        }
+        resetSimClockPending = true;
+        telemetry.resetSimStats();
+
+        return {
+          mapId: range.mapId,
+          mapName: range.mapName,
+          navMeshReady,
+          calloutCount: range.acousticGraph.getAllRooms().length,
+          cctvCount: range.mapCameras.length,
+        };
+      } finally {
+        if (seq === mapLoadSeq) {
+          suppressAutoPauseUntilMs = performance.now() + 700;
+          mapTransitionInFlight = false;
+          pendingMapId = null;
+          activeMapLoadPromise = null;
+          hud.setLobbyMapLoading(null);
+          hud.setMapTransitionOverlay(false);
+        }
       }
-    }
+    })();
+    activeMapLoadPromise = run;
+    return run;
   };
 
   const getMapInfo = () => ({
@@ -3512,11 +3647,28 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       dismissMainMenuForApi();
       switchWeaponSlot(slot);
     },
-    startMatch: (mode, options) => {
+    startMatch: ((
+      mode: GameMode,
+      options?: { localTeam?: TeamSide; roundsToWin?: number; sideSwapAfterRound?: number; mapId?: MapId },
+    ) => {
       dismissMainMenuForApi();
+      if (options?.mapId && options.mapId !== range.mapId) {
+        return loadMap(options.mapId, 0).then(() => {
+          roundManager.startMatch(mode, options);
+          fps.syncCameraNow();
+          return roundManager.getSnapshot(fps.getState().footPosition);
+        });
+      }
+      if (options?.mapId) {
+        return ensureActiveNavMeshReady().then(() => {
+          roundManager.startMatch(mode, options);
+          fps.syncCameraNow();
+          return roundManager.getSnapshot(fps.getState().footPosition);
+        });
+      }
       roundManager.startMatch(mode, options);
       return roundManager.getSnapshot(fps.getState().footPosition);
-    },
+    }) as SuperstrikeDebugHandle['startMatch'],
     confirmOperatorReady: () => {
       dismissMainMenuForApi();
       hud.setOperatorSelectOpen(false);
@@ -3868,6 +4020,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const minimapEnemiesScratch: MinimapHudData['enemies'] = [];
   const minimapSitesScratch: MinimapHudData['sites'] = [];
   const minimapDataScratch: MinimapHudData = {
+    mapId: 'killbox_maze',
     playerX: 0,
     playerZ: 0,
     playerYawRad: 0,
@@ -4097,37 +4250,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     } else if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
       menuCameraActive = true;
       menuDriftSec += dtSec;
-      const swayX = Math.sin(menuDriftSec * 0.24) * 0.55;
-      const swayY = Math.cos(menuDriftSec * 0.19) * 0.10;
-      const q = fps.camera.rotationQuaternion;
-      if (range.mapId === 'killbox_maze') {
-        // Unobstructed East Atrium hero vista looking NNW past amber container, 2F open-bar catwalk bridge & sunlit Alpha/Bravo sectors
-        const camX = 4.05 + swayX * 0.35;
-        const camY = 2.05 + swayY * 0.18;
-        const camZ = 5.2 + Math.cos(menuDriftSec * 0.17) * 0.16;
-        fps.camera.position.set(camX, camY, camZ);
-        const dx = 1.1 - camX;
-        const dy = 2.05 - camY;
-        const dz = -7.8 - camZ;
-        const yaw = Math.atan2(-dx, -dz);
-        const pitch = Math.atan2(dy, Math.hypot(dx, dz));
-        if (q) {
-          Quaternion.RotationYawPitchRollToRef(yaw, pitch, 0, q);
-        }
-      } else if (range.mapId === 'firing_range') {
-        fps.camera.position.set(-3.65 + swayX * 0.3, 1.48 + swayY * 0.4, 2.08);
-        const yaw = -0.32 + Math.sin(menuDriftSec * 0.18) * 0.022;
-        if (q) {
-          Quaternion.RotationYawPitchRollToRef(yaw, -0.025, 0, q);
-        }
-      } else {
-        const sp = range.spawnFootPos;
-        fps.camera.position.set(sp.x + swayX * 0.3, sp.y + 1.88 + swayY * 0.4, sp.z);
-        const yaw = range.spawnYawRad + Math.sin(menuDriftSec * 0.18) * 0.035;
-        if (q) {
-          Quaternion.RotationYawPitchRollToRef(yaw, -0.04, 0, q);
-        }
-      }
+      applyLobbyHeroCamera(range.mapId, menuDriftSec);
     } else if (menuCameraActive) {
       menuCameraActive = false;
       fps.syncCameraNow();
@@ -4423,6 +4546,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           }));
           minimapDataScratch.rooms = cachedMinimapRooms;
         }
+        minimapDataScratch.mapId = range.mapId;
         minimapDataScratch.playerX = curFpsState.footPosition.x;
         minimapDataScratch.playerZ = curFpsState.footPosition.z;
         minimapDataScratch.playerYawRad = curFpsState.yawRad;

@@ -200,6 +200,8 @@ export class DynamicClutterProp {
   private readonly mat: PBRMaterial;
   private readonly propVisual: PropLodVisualHandle | null = null;
   private contactAoMesh: Mesh | null = null;
+  private readonly scratchLinVel = new Vector3();
+  private readonly scratchAngVel = new Vector3();
 
   constructor(
     scene: Scene,
@@ -268,16 +270,11 @@ export class DynamicClutterProp {
     this.aggregate = new PhysicsAggregate(
       this.mesh,
       shapeType,
-      { mass: spec.mass, restitution: spec.restitution, friction: 0.65 },
+      { mass: spec.mass, restitution: spec.restitution, friction: spec.friction },
       scene,
     );
-    if (opts.kind === 'monitor') {
-      this.aggregate.body.setLinearDamping(3.4);
-      this.aggregate.body.setAngularDamping(4.2);
-    } else if (opts.kind === 'extinguisher') {
-      this.aggregate.body.setLinearDamping(1.2);
-      this.aggregate.body.setAngularDamping(1.4);
-    }
+    this.aggregate.body.setLinearDamping(spec.linearDamping);
+    this.aggregate.body.setAngularDamping(spec.angularDamping);
     this.aggregate.shape.filterMembershipMask = CollisionLayer.DEBRIS;
     this.aggregate.shape.filterCollideMask =
       CollisionLayer.WORLD_STATIC | CollisionLayer.SOFT_WALL | CollisionLayer.BARRICADE | CollisionLayer.DEBRIS;
@@ -303,6 +300,9 @@ export class DynamicClutterProp {
     size: [number, number, number];
     mass: number;
     restitution: number;
+    friction: number;
+    linearDamping: number;
+    angularDamping: number;
     color: [number, number, number];
     roughness: number;
     metallic: number;
@@ -312,8 +312,11 @@ export class DynamicClutterProp {
       case 'extinguisher':
         return {
           size: [0.22, 0.62, 0.22],
-          mass: 4.8,
-          restitution: 0.22,
+          mass: 4.2,
+          restitution: 0.30,
+          friction: 0.46,
+          linearDamping: 0.62,
+          angularDamping: 0.68,
           color: [0.84, 0.14, 0.12],
           roughness: 0.32,
           metallic: 0.52,
@@ -322,8 +325,11 @@ export class DynamicClutterProp {
       case 'office_chair':
         return {
           size: [0.58, 0.94, 0.58],
-          mass: 8.5,
-          restitution: 0.20,
+          mass: 6.8,
+          restitution: 0.28,
+          friction: 0.42,
+          linearDamping: 0.55,
+          angularDamping: 0.42,
           color: [0.16, 0.20, 0.26],
           roughness: 0.68,
           metallic: 0.24,
@@ -332,8 +338,11 @@ export class DynamicClutterProp {
       case 'monitor':
         return {
           size: [0.48, 0.42, 0.16],
-          mass: 4.5,
-          restitution: 0.14,
+          mass: 3.4,
+          restitution: 0.24,
+          friction: 0.52,
+          linearDamping: 1.15,
+          angularDamping: 1.20,
           color: [0.12, 0.14, 0.18],
           roughness: 0.28,
           metallic: 0.40,
@@ -343,8 +352,11 @@ export class DynamicClutterProp {
       default:
         return {
           size: [0.34, 0.30, 1.26],
-          mass: 10.0,
-          restitution: 0.15,
+          mass: 7.8,
+          restitution: 0.22,
+          friction: 0.56,
+          linearDamping: 0.72,
+          angularDamping: 0.82,
           color: [0.58, 0.42, 0.24],
           roughness: 0.78,
           metallic: 0.05,
@@ -365,18 +377,96 @@ export class DynamicClutterProp {
     return Vector3.Distance(this.mesh.position, this.initialPos);
   }
 
-  public applyBulletImpulse(hitPoint: Vector3, rayDir: Vector3, forceScalar = 16): void {
-    // Keep desktop monitors visibly cracked & tilted on top of desk instead of yeeting off-screen,
-    // and keep extinguishers rolling cleanly across the open floor without tunneling into crates!
-    const effForce =
-      this.kind === 'monitor'
-        ? Math.min(forceScalar, 2.8)
-        : this.kind === 'extinguisher'
-          ? Math.min(forceScalar, 6.2)
-          : forceScalar;
-    const impulse = rayDir.scale(effForce);
-    impulse.y += effForce * 0.12;
-    this.aggregate.body.applyImpulse(impulse, hitPoint);
+  /**
+   * Clamps linear and angular velocities after gunfire/blast impulses so props react
+   * dramatically without ever tunneling through 60Hz Havok walls or floor slabs.
+   */
+  private clampSafeVelocity(
+    maxLinearSpeed = 14.5,
+    maxUpwardSpeed = 8.5,
+    maxAngularSpeed = 16.0,
+  ): void {
+    const body = this.aggregate.body;
+    body.getLinearVelocityToRef(this.scratchLinVel);
+    let linChanged = false;
+    if (this.scratchLinVel.y > maxUpwardSpeed) {
+      this.scratchLinVel.y = maxUpwardSpeed;
+      linChanged = true;
+    }
+    const linSq = this.scratchLinVel.lengthSquared();
+    if (linSq > maxLinearSpeed * maxLinearSpeed) {
+      this.scratchLinVel.scaleInPlace(maxLinearSpeed / Math.sqrt(linSq));
+      linChanged = true;
+    }
+    if (linChanged) {
+      body.setLinearVelocity(this.scratchLinVel);
+    }
+
+    body.getAngularVelocityToRef(this.scratchAngVel);
+    const angSq = this.scratchAngVel.lengthSquared();
+    if (angSq > maxAngularSpeed * maxAngularSpeed) {
+      this.scratchAngVel.scaleInPlace(maxAngularSpeed / Math.sqrt(angSq));
+      body.setAngularVelocity(this.scratchAngVel);
+    }
+  }
+
+  public applyBulletImpulse(hitPoint: Vector3, rayDir: Vector3, forceScalar = 22): void {
+    // Crisp, physically reactive per-kind impulse & angular spin/topple torque
+    const dirLen = rayDir.length();
+    const ndx = dirLen > 0.0001 ? rayDir.x / dirLen : 0;
+    const ndy = dirLen > 0.0001 ? rayDir.y / dirLen : 0;
+    const ndz = dirLen > 0.0001 ? rayDir.z / dirLen : -1;
+
+    let effForce: number;
+    let upwardLift: number;
+    let toppleGain: number;
+    let spinGain: number;
+    if (this.kind === 'office_chair') {
+      effForce = Math.min(forceScalar * 1.48, 42);
+      upwardLift = 0.26;
+      toppleGain = 0.24;
+      spinGain = 0.44;
+    } else if (this.kind === 'monitor') {
+      effForce = Math.min(forceScalar * 0.78, 16);
+      upwardLift = 0.36;
+      toppleGain = 0.20;
+      spinGain = 0.22;
+    } else if (this.kind === 'extinguisher') {
+      effForce = Math.min(forceScalar * 1.15, 24);
+      upwardLift = 0.30;
+      toppleGain = 0.24;
+      spinGain = 0.28;
+    } else {
+      // Heavy weapon crate: punchy hop, skid & twist on bullet strikes
+      effForce = Math.min(forceScalar * 1.38, 38);
+      upwardLift = 0.25;
+      toppleGain = 0.19;
+      spinGain = 0.24;
+    }
+
+    const impulse = new Vector3(
+      ndx * effForce,
+      ndy * effForce + effForce * upwardLift,
+      ndz * effForce,
+    );
+    // Apply slightly high on the strike point so chairs & crates rock/topple authentically
+    const strikePos = hitPoint.add(new Vector3(0, 0.08, 0));
+    this.aggregate.body.applyImpulse(impulse, strikePos);
+
+    // Explicit angular spin/topple impulse derived from impact offset & bullet heading
+    const relX = hitPoint.x - this.mesh.position.x;
+    const relZ = hitPoint.z - this.mesh.position.z;
+    const crossY = relZ * ndx - relX * ndz;
+    const spinDir = crossY >= 0 ? 1 : -1;
+    // Perpendicular horizontal axis (UP x rayDir = (ndz, 0, -ndx)) pitches/topples away from shot
+    const angImpulse = new Vector3(
+      ndz * effForce * toppleGain,
+      spinDir * effForce * spinGain,
+      -ndx * effForce * toppleGain,
+    );
+    this.aggregate.body.applyAngularImpulse(angImpulse);
+    this.clampSafeVelocity();
+
     if (this.contactAoMesh) {
       this.contactAoMesh.setEnabled(false);
     }
@@ -398,11 +488,34 @@ export class DynamicClutterProp {
     const diff = pos.subtract(blastCenter);
     const dist = diff.length();
     if (dist > radius || dist < 0.001) return;
-    const falloff = 1 - dist / radius;
+    // Punchier shockwave falloff so frag/C4 detonations launch nearby clutter dramatically
+    const falloff = Math.pow(Math.max(0, 1 - dist / radius), 0.72);
     const dir = diff.scale(1 / dist);
-    const imp = dir.scale(peakImpulse * falloff);
-    imp.y += peakImpulse * falloff * 0.55;
-    this.aggregate.body.applyImpulse(imp, pos.add(new Vector3(0.08, 0.12, -0.06)));
+    const kindBoost =
+      this.kind === 'office_chair'
+        ? 1.65
+        : this.kind === 'crate'
+          ? 1.55
+          : this.kind === 'extinguisher'
+            ? 1.50
+            : 1.35;
+    const effPeak = peakImpulse * kindBoost * falloff;
+    const imp = dir.scale(effPeak);
+    imp.y += effPeak * 0.68;
+    this.aggregate.body.applyImpulse(imp, pos.add(new Vector3(0.10, 0.16, -0.08)));
+
+    // Energetic end-over-end blast tumble + yaw spin torque
+    const tumbleSpin = this.kind === 'office_chair' ? 0.52 : 0.36;
+    const yawDir = (dir.x * 1.7 - dir.z * 1.3) >= 0 ? 1 : -1;
+    this.aggregate.body.applyAngularImpulse(
+      new Vector3(
+        dir.z * effPeak * 0.34,
+        yawDir * effPeak * tumbleSpin,
+        -dir.x * effPeak * 0.34,
+      ),
+    );
+    this.clampSafeVelocity();
+
     if (this.contactAoMesh) {
       this.contactAoMesh.setEnabled(false);
     }
@@ -424,8 +537,12 @@ export class DynamicClutterProp {
       this.fractured = true;
       this.propVisual.setFractured(true);
     }
-    const kick = new Vector3(-rayDir.x * 7.5, 4.2, -rayDir.z * 7.5);
-    this.aggregate.body.applyImpulse(kick, hitPoint.add(new Vector3(0, 0.16, 0)));
+    const kick = new Vector3(-rayDir.x * 11.2, 5.4, -rayDir.z * 11.2);
+    this.aggregate.body.applyImpulse(kick, hitPoint.add(new Vector3(0, 0.18, 0)));
+    this.aggregate.body.applyAngularImpulse(
+      new Vector3(-rayDir.z * 5.2, 6.8, rayDir.x * 5.2),
+    );
+    this.clampSafeVelocity();
     this.debris.spawnBurst('spark', hitPoint, rayDir.scale(-1), 10, 5.5, 0.02);
     const plumeOrigin = new Vector3(
       this.mesh.position.x - rayDir.x * 0.28,

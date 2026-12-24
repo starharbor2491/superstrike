@@ -16,6 +16,9 @@ import type { PropLodVisualHandle } from '../destruction/propAssetHelper';
 
 export type MapId =
   | 'killbox_maze'
+  | 'cargo_yard'
+  | 'helios_vault'
+  | 'sandstorm_souk'
   | 'firing_range'
   | 'suburban_compound'
   | 'embassy_vault'
@@ -93,6 +96,48 @@ export const MAP_CATALOG: Record<MapId, MapMetadata> = {
     sunIntensity: 2.85,
     hemiIntensity: 0.28,
   },
+  cargo_yard: {
+    id: 'cargo_yard',
+    name: 'CARGO // DOCKYARD-7',
+    subtitle: 'Open-Air Container Maze · Maritime Crane Catwalks & Quay Loops',
+    floors: ['1F', '2F'],
+    sitePairs: [{ id: 'cy_core', label: 'Central Crane Yard & Container Alleys', floorLabel: '1F' }],
+    defaultCalloutCount: 14,
+    cctvCount: 4,
+    skyColor: [0.36, 0.52, 0.72, 1.0],
+    sunDirection: [-0.52, -0.72, -0.46],
+    sunColor: [1.0, 0.96, 0.88],
+    sunIntensity: 3.05,
+    hemiIntensity: 0.44,
+  },
+  helios_vault: {
+    id: 'helios_vault',
+    name: 'HELIOS // DATA VAULT',
+    subtitle: 'Obsidian Marble Security Atrium · Server-Core Cold Aisles & Mezzanine',
+    floors: ['1F', '2F'],
+    sitePairs: [{ id: 'hv_core', label: 'Vault Rotunda & Datacenter Loops', floorLabel: '1F' }],
+    defaultCalloutCount: 16,
+    cctvCount: 4,
+    skyColor: [0.07, 0.11, 0.18, 1.0],
+    sunDirection: [0.34, -0.86, -0.38],
+    sunColor: [0.92, 0.96, 1.0],
+    sunIntensity: 2.45,
+    hemiIntensity: 0.30,
+  },
+  sandstorm_souk: {
+    id: 'sandstorm_souk',
+    name: 'MIRAGE // DESERT COMPOUND',
+    subtitle: 'Golden-Hour Sandstone Plaza · Shaded Bazaar Arcades & Rooftop Terraces',
+    floors: ['1F', '2F'],
+    sitePairs: [{ id: 'ss_core', label: 'Fountain Courtyard & Parapet Loops', floorLabel: '1F' }],
+    defaultCalloutCount: 16,
+    cctvCount: 4,
+    skyColor: [0.76, 0.62, 0.46, 1.0],
+    sunDirection: [-0.62, -0.58, -0.52],
+    sunColor: [1.0, 0.87, 0.68],
+    sunIntensity: 3.15,
+    hemiIntensity: 0.48,
+  },
   firing_range: {
     id: 'firing_range',
     name: 'FIRING RANGE',
@@ -162,10 +207,16 @@ export const MAP_CATALOG: Record<MapId, MapMetadata> = {
 
 export const TACTICAL_MAP_IDS: readonly MapId[] = [
   'killbox_maze',
+  'cargo_yard',
+  'helios_vault',
+  'sandstorm_souk',
 ] as const;
 
 export const ALL_MAP_IDS: readonly MapId[] = [
   'killbox_maze',
+  'cargo_yard',
+  'helios_vault',
+  'sandstorm_souk',
   'firing_range',
   'suburban_compound',
   'embassy_vault',

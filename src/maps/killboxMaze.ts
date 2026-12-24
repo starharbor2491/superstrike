@@ -7,6 +7,7 @@ import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
 import {
+  createWallStencilSignFaceUV,
   createWallStencilSignMaterial,
   forgeMultiChannelPbrMaterial,
 } from '../engine/pbrMaterialForge';
@@ -294,7 +295,11 @@ export function buildKillboxMazeMap(
   ): void => {
     const sign = createWallStencilSignMaterial(scene, `kb_sign_${name}`, title, subtitle, accentHex, true);
     b.registerMaterial(sign.material, [sign.texture], false);
-    const panel = MeshBuilder.CreateBox(`kb_sign_mesh_${name}`, { width: 2.05, height: 0.74, depth: 0.05 }, scene);
+    const panel = MeshBuilder.CreateBox(
+      `kb_sign_mesh_${name}`,
+      { width: 2.05, height: 0.74, depth: 0.05, faceUV: createWallStencilSignFaceUV() },
+      scene,
+    );
     panel.position.set(x, y, z);
     panel.rotation.y = yawRad;
     panel.material = sign.material;
@@ -396,6 +401,165 @@ export function buildKillboxMazeMap(
     b.addDeco(`beam_x_${offset}`, -19.6, H - 0.34, offset - 0.14, 19.6, H, offset + 0.14, steelDark);
     b.addDeco(`beam_z_${offset}`, offset - 0.14, H - 0.34, -19.6, offset + 0.14, H, 19.6, steelDark);
   }
+
+  // Industrial overhead coolant pipe conduits & steel ceiling cable trays (batched into steelDark -> 0 extra draw calls!)
+  // 1) Central Atrium Clerestory perimeter conduit & cable tray gallery at y = 5.45m (cleanly inset 0.02m off +-7.40 walls)
+  for (const [tag, sign] of [
+    ['n', -1],
+    ['s', 1],
+  ] as const) {
+    const zNear = sign < 0 ? -7.38 : 7.06;
+    const zFar = sign < 0 ? -7.06 : 7.38;
+    const zLip0 = sign < 0 ? -7.10 : 7.06;
+    const zLip1 = sign < 0 ? -7.06 : 7.10;
+    const zPipe0 = sign < 0 ? -7.36 : 7.24;
+    const zPipe1 = sign < 0 ? -7.24 : 7.36;
+    const zBrk0 = sign < 0 ? -7.39 : 7.04;
+    const zBrk1 = sign < 0 ? -7.04 : 7.39;
+    b.addDeco(`clere_tray_${tag}`, -7.12, 5.38, zNear, 7.12, 5.44, zFar, steelDark);
+    b.addDeco(`clere_tray_lip_${tag}`, -7.12, 5.44, zLip0, 7.12, 5.51, zLip1, steelDark);
+    b.addDeco(`clere_pipe_hi_${tag}`, -7.12, 5.56, zPipe0, 7.12, 5.66, zPipe1, steelDark);
+    b.addDeco(`clere_pipe_lo_${tag}`, -7.12, 5.20, zPipe0, 7.12, 5.30, zPipe1, steelDark);
+    for (const bx of [-5.0, 0.0, 5.0]) {
+      b.addDeco(`clere_brk_${tag}_${bx}`, bx - 0.06, 5.15, zBrk0, bx + 0.06, 5.72, zBrk1, steelDark);
+    }
+  }
+  for (const [tag, sign] of [
+    ['w', -1],
+    ['e', 1],
+  ] as const) {
+    const xNear = sign < 0 ? -7.38 : 7.06;
+    const xFar = sign < 0 ? -7.06 : 7.38;
+    const xLip0 = sign < 0 ? -7.10 : 7.06;
+    const xLip1 = sign < 0 ? -7.06 : 7.10;
+    const xPipe0 = sign < 0 ? -7.36 : 7.24;
+    const xPipe1 = sign < 0 ? -7.24 : 7.36;
+    const xBrk0 = sign < 0 ? -7.39 : 7.04;
+    const xBrk1 = sign < 0 ? -7.04 : 7.39;
+    b.addDeco(`clere_tray_${tag}`, xNear, 5.38, -7.04, xFar, 5.44, 7.04, steelDark);
+    b.addDeco(`clere_tray_lip_${tag}`, xLip0, 5.44, -7.04, xLip1, 5.51, 7.04, steelDark);
+    b.addDeco(`clere_pipe_hi_${tag}`, xPipe0, 5.56, -7.04, xPipe1, 5.66, 7.04, steelDark);
+    b.addDeco(`clere_pipe_lo_${tag}`, xPipe0, 5.20, -7.04, xPipe1, 5.30, 7.04, steelDark);
+    for (const bz of [-4.8, 0.0, 4.8]) {
+      b.addDeco(`clere_brk_${tag}_${bz}`, xBrk0, 5.15, bz - 0.06, xBrk1, 5.72, bz + 0.06, steelDark);
+    }
+  }
+
+  // 2) Outer Perimeter Bay overhead coolant conduits & steel ceiling cable trays suspended cleanly below ceiling I-beams (y = 4.08..4.22m)
+  for (const [tag, sign] of [
+    ['n', -1],
+    ['s', 1],
+  ] as const) {
+    const zTray0 = sign < 0 ? -19.12 : 18.80;
+    const zTray1 = sign < 0 ? -18.80 : 19.12;
+    const zLipA0 = sign < 0 ? -19.12 : 18.80;
+    const zLipA1 = sign < 0 ? -19.08 : 18.84;
+    const zLipB0 = sign < 0 ? -18.84 : 19.08;
+    const zLipB1 = sign < 0 ? -18.80 : 19.12;
+    const zPipe0 = sign < 0 ? -19.32 : 19.20;
+    const zPipe1 = sign < 0 ? -19.20 : 19.32;
+    const zHng0 = sign < 0 ? -19.34 : 18.78;
+    const zHng1 = sign < 0 ? -18.78 : 19.34;
+    b.addDeco(`perim_tray_${tag}`, -18.70, 4.08, zTray0, 18.70, 4.13, zTray1, steelDark);
+    b.addDeco(`perim_tray_la_${tag}`, -18.70, 4.13, zLipA0, 18.70, 4.21, zLipA1, steelDark);
+    b.addDeco(`perim_tray_lb_${tag}`, -18.70, 4.13, zLipB0, 18.70, 4.21, zLipB1, steelDark);
+    b.addDeco(`perim_coolant_${tag}`, -18.70, 4.11, zPipe0, 18.70, 4.22, zPipe1, steelDark);
+    for (const hx of [-15.0, -8.0, 0.0, 8.0, 15.0]) {
+      b.addDeco(`perim_hng_${tag}_${hx}`, hx - 0.05, 4.06, zHng0, hx + 0.05, 4.58, zHng1, steelDark);
+    }
+  }
+  for (const [tag, sign] of [
+    ['w', -1],
+    ['e', 1],
+  ] as const) {
+    const xTray0 = sign < 0 ? -19.12 : 18.80;
+    const xTray1 = sign < 0 ? -18.80 : 19.12;
+    const xLipA0 = sign < 0 ? -19.12 : 18.80;
+    const xLipA1 = sign < 0 ? -19.08 : 18.84;
+    const xLipB0 = sign < 0 ? -18.84 : 19.08;
+    const xLipB1 = sign < 0 ? -18.80 : 19.12;
+    const xPipe0 = sign < 0 ? -19.32 : 19.20;
+    const xPipe1 = sign < 0 ? -19.20 : 19.32;
+    const xHng0 = sign < 0 ? -19.34 : 18.78;
+    const xHng1 = sign < 0 ? -18.78 : 19.34;
+    b.addDeco(`perim_tray_${tag}`, xTray0, 4.08, -18.66, xTray1, 4.13, 18.66, steelDark);
+    b.addDeco(`perim_tray_la_${tag}`, xLipA0, 4.13, -18.66, xLipA1, 4.21, 18.66, steelDark);
+    b.addDeco(`perim_tray_lb_${tag}`, xLipB0, 4.13, -18.66, xLipB1, 4.21, 18.66, steelDark);
+    b.addDeco(`perim_coolant_${tag}`, xPipe0, 4.11, -18.66, xPipe1, 4.22, 18.66, steelDark);
+    for (const hz of [-15.0, -8.0, 0.0, 8.0, 15.0]) {
+      b.addDeco(`perim_hng_${tag}_${hz}`, xHng0, 4.06, hz - 0.05, xHng1, 4.58, hz + 0.05, steelDark);
+    }
+  }
+
+  // 3) Wall-mounted steel conduit risers on the 4 mid-perimeter seam pilasters (inset 0.02m proud of +-19.41 faces -> zero Z-fighting!)
+  for (const [tag, sign] of [
+    ['n', -1],
+    ['s', 1],
+  ] as const) {
+    const z0 = sign < 0 ? -19.39 : 19.34;
+    const z1 = sign < 0 ? -19.34 : 19.39;
+    const zc0 = sign < 0 ? -19.40 : 19.325;
+    const zc1 = sign < 0 ? -19.325 : 19.40;
+    b.addDeco(`seam_riser_${tag}_l`, -0.15, 0.36, z0, -0.09, 4.24, z1, steelDark);
+    b.addDeco(`seam_riser_${tag}_r`, 0.09, 0.36, z0, 0.15, 4.24, z1, steelDark);
+    for (const cy of [0.85, 1.90, 2.95, 3.90]) {
+      b.addDeco(`seam_clamp_${tag}_${cy}`, -0.18, cy - 0.03, zc0, 0.18, cy + 0.03, zc1, steelDark);
+    }
+  }
+  for (const [tag, sign] of [
+    ['w', -1],
+    ['e', 1],
+  ] as const) {
+    const x0 = sign < 0 ? -19.39 : 19.34;
+    const x1 = sign < 0 ? -19.34 : 19.39;
+    const xc0 = sign < 0 ? -19.40 : 19.325;
+    const xc1 = sign < 0 ? -19.325 : 19.40;
+    b.addDeco(`seam_riser_${tag}_l`, x0, 0.36, -0.15, x1, 4.24, -0.09, steelDark);
+    b.addDeco(`seam_riser_${tag}_r`, x0, 0.36, 0.09, x1, 4.24, 0.15, steelDark);
+    for (const cy of [0.85, 1.90, 2.95, 3.90]) {
+      b.addDeco(`seam_clamp_${tag}_${cy}`, xc0, cy - 0.03, -0.18, xc1, cy + 0.03, 0.18, steelDark);
+    }
+  }
+
+  // 4) Crisp wall-mounted steel ventilation louver grilles & upper conduit feeders on perimeter bay walls (y = 2.98..3.82m, inset 0.02m!)
+  const addPerimeterLouverX = (id: string, cx: number, wallSignZ: -1 | 1): void => {
+    const z0 = wallSignZ < 0 ? -19.58 : 19.50;
+    const z1 = wallSignZ < 0 ? -19.50 : 19.58;
+    const zs0 = wallSignZ < 0 ? -19.57 : 19.515;
+    const zs1 = wallSignZ < 0 ? -19.515 : 19.57;
+    b.addDeco(`${id}_top`, cx - 0.92, 3.74, z0, cx + 0.92, 3.82, z1, steelDark);
+    b.addDeco(`${id}_bot`, cx - 0.92, 2.98, z0, cx + 0.92, 3.06, z1, steelDark);
+    b.addDeco(`${id}_l`, cx - 0.92, 3.06, z0, cx - 0.84, 3.74, z1, steelDark);
+    b.addDeco(`${id}_r`, cx + 0.84, 3.06, z0, cx + 0.92, 3.74, z1, steelDark);
+    for (const sy of [3.14, 3.27, 3.40, 3.53, 3.66]) {
+      b.addDeco(`${id}_s_${sy}`, cx - 0.82, sy - 0.028, zs0, cx + 0.82, sy + 0.028, zs1, steelDark);
+    }
+    b.addDeco(`${id}_fl`, cx - 0.65, 3.82, zs0, cx - 0.59, 4.24, zs1, steelDark);
+    b.addDeco(`${id}_fr`, cx + 0.59, 3.82, zs0, cx + 0.65, 4.24, zs1, steelDark);
+  };
+  const addPerimeterLouverZ = (id: string, cz: number, wallSignX: -1 | 1): void => {
+    const x0 = wallSignX < 0 ? -19.58 : 19.50;
+    const x1 = wallSignX < 0 ? -19.50 : 19.58;
+    const xs0 = wallSignX < 0 ? -19.57 : 19.515;
+    const xs1 = wallSignX < 0 ? -19.515 : 19.57;
+    b.addDeco(`${id}_top`, x0, 3.74, cz - 0.92, x1, 3.82, cz + 0.92, steelDark);
+    b.addDeco(`${id}_bot`, x0, 2.98, cz - 0.92, x1, 3.06, cz + 0.92, steelDark);
+    b.addDeco(`${id}_l`, x0, 3.06, cz - 0.92, x1, 3.74, cz - 0.84, steelDark);
+    b.addDeco(`${id}_r`, x0, 3.06, cz + 0.84, x1, 3.74, cz + 0.92, steelDark);
+    for (const sy of [3.14, 3.27, 3.40, 3.53, 3.66]) {
+      b.addDeco(`${id}_s_${sy}`, xs0, sy - 0.028, cz - 0.82, xs1, sy + 0.028, cz + 0.82, steelDark);
+    }
+    b.addDeco(`${id}_fl`, xs0, 3.82, cz - 0.65, xs1, 4.24, cz - 0.59, steelDark);
+    b.addDeco(`${id}_fr`, xs0, 3.82, cz + 0.59, xs1, 4.24, cz + 0.65, steelDark);
+  };
+  addPerimeterLouverX('louver_nw_n', -12.8, -1);
+  addPerimeterLouverX('louver_ne_n', 12.8, -1);
+  addPerimeterLouverX('louver_sw_s', -12.8, 1);
+  addPerimeterLouverX('louver_se_s', 12.8, 1);
+  addPerimeterLouverZ('louver_nw_w', -12.8, -1);
+  addPerimeterLouverZ('louver_sw_w', 12.8, -1);
+  addPerimeterLouverZ('louver_ne_e', -12.8, 1);
+  addPerimeterLouverZ('louver_se_e', 12.8, 1);
 
   // =========================================================================
   // 3. CONTINUOUS-LOOP INNER MAZE WALLS (4 COLOR-CODED INTERLOCKING QUADRANTS)
@@ -830,6 +994,37 @@ export function buildKillboxMazeMap(
   b.addClutter('kb_mon_alpha', 'monitor', new Vector3(-13.4, 0.85, -9.2), Math.PI * 0.5);
   b.addTacticalDeskOrTable('kb_desk_delta', 12.4, 0, 8.8, 14.4, 0.85, 9.6, steelDark, wallConcrete, 'z');
   b.addClutter('kb_mon_delta', 'monitor', new Vector3(13.4, 0.85, 9.2), -Math.PI * 0.5);
+
+  // =========================================================================
+  // 5b. BLENDER-SURGERIZED CC-BY SKETCHFAB QUADRANT PROPS (Thin-Instanced!)
+  // =========================================================================
+  // Delta Server Core (SE quadrant): 4x Data Center Server Racks (0.85m W x 2.15m H x 1.05m D, +Z front)
+  // Twin cabinet pair inside Delta Core facing +Z south into the room + twin pair along SE teal perimeter wall facing -Z north
+  b.addSketchfabServerRack('kb_delta_rack_1', 9.40, 0, 12.56, 0, 1.0);
+  b.addSketchfabServerRack('kb_delta_rack_2', 10.32, 0, 12.56, 0, 1.0);
+  b.addSketchfabServerRack('kb_delta_rack_3', 12.20, 0, 19.01, Math.PI, 1.0);
+  b.addSketchfabServerRack('kb_delta_rack_4', 13.12, 0, 19.01, Math.PI, 1.0);
+
+  // Alpha Cryo Lab (NW quadrant) + 2F Overlook: 2x Sci-Fi Security Terminals (1.35m W x 1.30m H x 0.85m D, +Z cyan screens)
+  // 1) Tucked flush against NW Alpha east interior wall facing -X west into Cryo Lab (y = 0)
+  b.addSketchfabSecurityTerminal('kb_alpha_term_1', -8.28, 0, -12.68, -Math.PI * 0.5, 1.0);
+  // 2) Tucked cleanly at the closed East overlook end of 2F catwalk_north_bridge (y = CAT_Y = 2.80m, full 2.0m bridge stays open!)
+  b.addSketchfabSecurityTerminal('kb_overlook_term_2', 4.34, CAT_Y, -6.22, -Math.PI * 0.5, 1.0);
+
+  // Bravo Foundry (NE quadrant): 4x Ribbed Steel Oil Drums (0.60m dia x 0.90m H) + 2x Wooden Pallet Crate Stacks (1.25m x 0.95m x 1.15m)
+  b.addSketchfabPalletCrates('kb_bravo_pallet_1', 13.55, 0, -8.44, Math.PI, 1.0, true);
+  b.addSketchfabPalletCrates('kb_bravo_pallet_2', 12.60, 0, -18.96, 0, 1.0, true);
+  b.addSketchfabOilDrum('kb_bravo_drum_1', 8.78, 0, -12.40, 0.25, 1.0);
+  b.addSketchfabOilDrum('kb_bravo_drum_2', 9.54, 0, -12.40, -0.22, 1.0);
+  b.addSketchfabOilDrum('kb_bravo_drum_3', 13.72, 0, -19.18, 0.25, 1.0);
+  b.addSketchfabOilDrum('kb_bravo_drum_4', 14.48, 0, -19.18, -0.20, 1.0);
+
+  // Charlie Armory (SW quadrant): 2x Pallet Crate Stacks + 2x Oil Drums + 1x Vaultable Tactical Sandbag Firing-Line Cover (2.10m x 1.02m x 0.72m)
+  b.addSketchfabPalletCrates('kb_charlie_pallet_1', -13.55, 0, 8.44, 0, 1.0, true);
+  b.addSketchfabPalletCrates('kb_charlie_pallet_2', -14.25, 0, 18.96, Math.PI, 1.0, true);
+  b.addSketchfabOilDrum('kb_charlie_drum_1', -8.78, 0, 12.20, 0.25, 1.0);
+  b.addSketchfabOilDrum('kb_charlie_drum_2', -9.54, 0, 12.20, -0.22, 1.0);
+  b.addSketchfabSandbags('kb_charlie_sandbags_1', -11.95, 0, 18.46, Math.PI * 0.5, 1.0, true);
 
   // =========================================================================
   // 6. HIGH-CONTRAST 4-WING COLOR-CODED CLUSTERED LIGHTING (18 Practical Fixtures)

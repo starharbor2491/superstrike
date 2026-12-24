@@ -40,7 +40,7 @@ import type { GadgetHudSnapshot } from '../gadgets/gadgetSystem';
 import type { IntelHudSnapshot } from '../intel/droneAndCameras';
 import type { KillcamPlaybackSnapshot } from '../match/killcam';
 import type { GameMode, MatchHudSnapshot } from '../match/roundManager';
-import { MAP_CATALOG, type MapId } from '../maps/mapTypes';
+import { MAP_CATALOG, TACTICAL_MAP_IDS, type MapId } from '../maps/mapTypes';
 import type {
   P2pLobbyConfig,
   P2pSessionSnapshot,
@@ -82,11 +82,12 @@ export interface RangeHudCallbacks {
   onStartBombMatch?: () => void;
   onStartGameMode?: (mode: GameMode) => void;
   onMainMenuPlay?: (mode: GameMode, mapId: MapId, side: TeamSide) => void;
+  onSelectLobbyMap?: (mapId: MapId) => void;
   onSkipPrepPhase?: () => void;
   onReturnToSandbox?: () => void;
   onSelectCameraId?: (camId: string) => void;
   onSelectMap?: (mapId: MapId, sitePairIndex?: number) => void;
-  onP2pCreateRoom?: (transport: P2pTransportMode) => void;
+  onP2pCreateRoom?: (transport: P2pTransportMode, mapId?: MapId) => void;
   onP2pJoinRoom?: (roomCode: string, transport: P2pTransportMode) => void;
   onP2pLeaveRoom?: () => void;
   onP2pToggleTeam?: () => void;
@@ -120,6 +121,7 @@ export interface ObjectiveHudMarker {
 }
 
 export interface MinimapHudData {
+  mapId?: MapId;
   playerX: number;
   playerZ: number;
   playerYawRad: number;
@@ -201,64 +203,396 @@ const MELEE_STAT_META: Array<{ key: keyof GunsmithStatBars; label: string }> = [
 
 const COMPASS_TICK_PX = 32; // 15 degrees per tick
 
-// Pre-allocated static KILLBOX // SECTOR-09 architectural radar footprints (zero per-frame allocations)
-const RADAR_QUADRANTS: ReadonlyArray<{ rect: readonly [number, number, number, number]; fill: string }> = [
-  { rect: [-19.6, -19.6, -7.5, -7.5], fill: 'rgba(56, 189, 248, 0.14)' }, // NW Alpha Cryo
-  { rect: [7.5, -19.6, 19.6, -7.5], fill: 'rgba(245, 158, 11, 0.14)' }, // NE Bravo Foundry
-  { rect: [-19.6, 7.5, -7.5, 19.6], fill: 'rgba(244, 63, 94, 0.14)' }, // SW Charlie Armory
-  { rect: [7.5, 7.5, 19.6, 19.6], fill: 'rgba(20, 184, 166, 0.14)' }, // SE Delta Core
-  { rect: [-7.5, -7.5, 7.5, 7.5], fill: 'rgba(226, 236, 248, 0.16)' }, // Central Atrium
-];
+interface LobbyMapPresentation {
+  readonly id: MapId;
+  readonly shortName: string;
+  readonly tag: string;
+  readonly sizeLabel: string;
+  readonly kicker: string;
+  readonly desc: string;
+}
 
-const RADAR_CONTAINERS: ReadonlyArray<{ rect: readonly [number, number, number, number]; fill: string }> = [
-  { rect: [-11.8, -11.8, -8.4, -9.8], fill: 'rgba(56, 189, 248, 0.48)' },
-  { rect: [8.4, -12.0, 11.8, -9.8], fill: 'rgba(245, 158, 11, 0.50)' },
-  { rect: [-11.8, 9.8, -8.4, 11.8], fill: 'rgba(244, 63, 94, 0.48)' },
-  { rect: [8.4, 9.8, 11.8, 12.0], fill: 'rgba(20, 184, 166, 0.48)' },
-  { rect: [-2.1, -1.25, 2.1, 1.25], fill: 'rgba(245, 184, 61, 0.54)' },
-];
+const LOBBY_MAP_META: Record<string, LobbyMapPresentation> = {
+  killbox_maze: {
+    id: 'killbox_maze',
+    shortName: 'KILLBOX',
+    tag: 'INDUSTRIAL',
+    sizeLabel: '48M',
+    kicker: 'CONTINUOUS CQB MAZE ARENA · 48×48M',
+    desc: 'Zero dead ends. Four color-coded sectors, two-level open skylight atrium, destructible drywall shortcuts, variable-zoom snipers, tactical knives, and unrestricted run-lean-slide gunplay.',
+  },
+  cargo_yard: {
+    id: 'cargo_yard',
+    shortName: 'CARGO',
+    tag: 'DOCKYARD',
+    sizeLabel: '52M',
+    kicker: 'OPEN-AIR MARITIME CONTAINER ARENA · 52×52M',
+    desc: 'Sunlit waterfront dockyard packed with interlocking shipping-container alleys, elevated gantry crane catwalks, armored staging yards, and high-tempo multi-angle flanking lanes.',
+  },
+  helios_vault: {
+    id: 'helios_vault',
+    shortName: 'HELIOS',
+    tag: 'DATACENTER',
+    sizeLabel: '48M',
+    kicker: 'OBSIDIAN MARBLE SECURITY VAULT · 48×48M',
+    desc: 'Octagonal central vault rotunda ringed by four precision server-core cold aisles, glass observation corridors, mezzanine overlooks, and rapid vertical flank loops.',
+  },
+  sandstorm_souk: {
+    id: 'sandstorm_souk',
+    shortName: 'MIRAGE',
+    tag: 'DESERT',
+    sizeLabel: '50M',
+    kicker: 'GOLDEN-HOUR SANDSTONE COMPOUND · 50×50M',
+    desc: 'Sun-baked desert bazaar centered on a historic fountain courtyard, linked by four shaded market arcades, fortified sandbag chokepoints, and elevated rooftop terraces.',
+  },
+};
 
-const RADAR_WALLS: ReadonlyArray<readonly [number, number, number, number]> = [
-  // NW Alpha L-walls
-  [-15.4, -15.4, -10.4, -14.8],
-  [-15.4, -14.8, -14.8, -10.4],
-  [-7.8, -14.8, -7.2, -11.4],
-  [-15.2, -7.8, -12.9, -7.2],
-  // NE Bravo L-walls
-  [10.4, -15.4, 15.4, -14.8],
-  [14.8, -14.8, 15.4, -10.4],
-  [7.2, -14.8, 7.8, -11.4],
-  [12.9, -7.8, 15.2, -7.2],
-  // SW Charlie L-walls
-  [-15.4, 14.8, -10.4, 15.4],
-  [-15.4, 10.4, -14.8, 14.8],
-  [-7.8, 11.4, -7.2, 14.8],
-  [-15.2, 7.2, -12.9, 7.8],
-  // SE Delta L-walls
-  [10.4, 14.8, 15.4, 15.4],
-  [14.8, 10.4, 15.4, 14.8],
-  [7.2, 11.4, 7.8, 14.8],
-  [12.9, 7.2, 15.2, 7.8],
-  // Cardinal sightline baffles + corner pillars
-  [-1.8, -15.6, 1.8, -14.6],
-  [-1.8, 14.6, 1.8, 15.6],
-  [-15.6, -1.8, -14.6, 1.8],
-  [14.6, -1.8, 15.6, 1.8],
-  [-17.95, -17.95, -17.05, -17.05],
-  [17.05, -17.95, 17.95, -17.05],
-  [-17.95, 17.05, -17.05, 17.95],
-  [17.05, 17.05, 17.95, 17.95],
-];
+function getLobbyMapPresentation(mapId: MapId): LobbyMapPresentation {
+  return (
+    LOBBY_MAP_META[mapId] ?? {
+      id: mapId,
+      shortName: (MAP_CATALOG[mapId]?.name ?? 'KILLBOX').split(' ')[0],
+      tag: 'ARENA',
+      sizeLabel: '48M',
+      kicker: 'CONTINUOUS CQB ARENA',
+      desc: MAP_CATALOG[mapId]?.subtitle ?? LOBBY_MAP_META.killbox_maze.desc,
+    }
+  );
+}
 
-const RADAR_CATWALKS: ReadonlyArray<readonly [number, number, number, number]> = [
-  [-7.2, -7.2, -5.0, -0.6],
-  [-5.0, -7.2, 5.0, -5.2],
-  [5.0, 0.6, 7.2, 7.2],
-  [-5.0, 5.2, 5.0, 7.2],
-  [-1.2, -5.2, 1.2, 5.2],
-  [-7.0, -0.6, -5.15, 4.8],
-  [5.15, -4.8, 7.0, 0.6],
-];
+// Pre-allocated static per-map architectural radar blueprints (zero per-frame allocations)
+type RadarRect = readonly [number, number, number, number];
+type RadarPoly = ReadonlyArray<readonly [number, number]>;
+interface RadarCircle {
+  readonly cx: number;
+  readonly cz: number;
+  readonly r: number;
+  readonly fill: string;
+  readonly stroke: string;
+}
+interface RadarMapBlueprint {
+  readonly scale: number;
+  readonly perimeter: RadarRect;
+  readonly bgFill: string;
+  readonly borderStroke: string;
+  readonly wallFill: string;
+  readonly wallStroke: string;
+  readonly zones: ReadonlyArray<{ readonly rect: RadarRect; readonly fill: string }>;
+  readonly polygons?: ReadonlyArray<{
+    readonly pts: RadarPoly;
+    readonly fill: string;
+    readonly stroke: string;
+    readonly lineWidth?: number;
+  }>;
+  readonly circles?: ReadonlyArray<RadarCircle>;
+  readonly walls: ReadonlyArray<RadarRect>;
+  readonly cover: ReadonlyArray<{ readonly rect: RadarRect; readonly fill: string }>;
+  readonly upperLevel: ReadonlyArray<RadarRect>;
+}
+
+function makeRegularOctagon(r: number): RadarPoly {
+  const pts: Array<readonly [number, number]> = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 + Math.PI / 8;
+    pts.push([Number((Math.cos(a) * r).toFixed(2)), Number((Math.sin(a) * r).toFixed(2))]);
+  }
+  return pts;
+}
+
+const HELIOS_ROTUNDA_OUTER = makeRegularOctagon(8.8);
+const HELIOS_ROTUNDA_MEZZ = makeRegularOctagon(6.6);
+
+const RADAR_BLUEPRINTS: Partial<Record<MapId, RadarMapBlueprint>> = {
+  // 1. KILLBOX // SECTOR-09 (48x48m outer / 40x40m core industrial CQB maze)
+  killbox_maze: {
+    scale: 3.45,
+    perimeter: [-24, -24, 24, 24],
+    bgFill: 'rgba(16, 24, 36, 0.74)',
+    borderStroke: 'rgba(218, 232, 248, 0.52)',
+    wallFill: 'rgba(226, 236, 248, 0.42)',
+    wallStroke: 'rgba(244, 248, 255, 0.56)',
+    zones: [
+      { rect: [-23.4, -23.4, -7.5, -7.5], fill: 'rgba(56, 189, 248, 0.14)' }, // NW Alpha Cryo
+      { rect: [7.5, -23.4, 23.4, -7.5], fill: 'rgba(245, 158, 11, 0.14)' }, // NE Bravo Foundry
+      { rect: [-23.4, 7.5, -7.5, 23.4], fill: 'rgba(244, 63, 94, 0.14)' }, // SW Charlie Armory
+      { rect: [7.5, 7.5, 23.4, 23.4], fill: 'rgba(20, 184, 166, 0.14)' }, // SE Delta Core
+      { rect: [-7.5, -7.5, 7.5, 7.5], fill: 'rgba(226, 236, 248, 0.17)' }, // Central Atrium
+    ],
+    walls: [
+      // NW Alpha L-walls
+      [-15.4, -15.4, -10.4, -14.8],
+      [-15.4, -14.8, -14.8, -10.4],
+      [-7.8, -14.8, -7.2, -11.4],
+      [-15.2, -7.8, -12.9, -7.2],
+      // NE Bravo L-walls
+      [10.4, -15.4, 15.4, -14.8],
+      [14.8, -14.8, 15.4, -10.4],
+      [7.2, -14.8, 7.8, -11.4],
+      [12.9, -7.8, 15.2, -7.2],
+      // SW Charlie L-walls
+      [-15.4, 14.8, -10.4, 15.4],
+      [-15.4, 10.4, -14.8, 14.8],
+      [-7.8, 11.4, -7.2, 14.8],
+      [-15.2, 7.2, -12.9, 7.8],
+      // SE Delta L-walls
+      [10.4, 14.8, 15.4, 15.4],
+      [14.8, 10.4, 15.4, 14.8],
+      [7.2, 11.4, 7.8, 14.8],
+      [12.9, 7.2, 15.2, 7.8],
+      // Cardinal sightline baffles + corner pillars
+      [-1.8, -15.6, 1.8, -14.6],
+      [-1.8, 14.6, 1.8, 15.6],
+      [-15.6, -1.8, -14.6, 1.8],
+      [14.6, -1.8, 15.6, 1.8],
+      [-17.95, -17.95, -17.05, -17.05],
+      [17.05, -17.95, 17.95, -17.05],
+      [-17.95, 17.05, -17.05, 17.95],
+      [17.05, 17.05, 17.95, 17.95],
+    ],
+    cover: [
+      { rect: [-11.8, -11.8, -8.4, -9.8], fill: 'rgba(56, 189, 248, 0.48)' },
+      { rect: [8.4, -12.0, 11.8, -9.8], fill: 'rgba(245, 158, 11, 0.50)' },
+      { rect: [-11.8, 9.8, -8.4, 11.8], fill: 'rgba(244, 63, 94, 0.48)' },
+      { rect: [8.4, 9.8, 11.8, 12.0], fill: 'rgba(20, 184, 166, 0.48)' },
+      { rect: [-2.1, -1.25, 2.1, 1.25], fill: 'rgba(245, 184, 61, 0.54)' },
+    ],
+    upperLevel: [
+      [-7.2, -7.2, -5.0, -0.6],
+      [-5.0, -7.2, 5.0, -5.2],
+      [5.0, 0.6, 7.2, 7.2],
+      [-5.0, 5.2, 5.0, 7.2],
+      [-1.2, -5.2, 1.2, 5.2],
+      [-7.0, -0.6, -5.15, 4.8],
+      [5.15, -4.8, 7.0, 0.6],
+    ],
+  },
+
+  // 2. CARGO // DOCKYARD-7 (52x52m: x,z in [-26, +26] exact container blocks, harbor booth & central crane bay)
+  cargo_yard: {
+    scale: 3.15,
+    perimeter: [-26, -26, 26, 26],
+    bgFill: 'rgba(14, 26, 40, 0.78)',
+    borderStroke: 'rgba(142, 206, 248, 0.58)',
+    wallFill: 'rgba(196, 214, 232, 0.42)',
+    wallStroke: 'rgba(232, 244, 255, 0.56)',
+    zones: [
+      { rect: [-25.6, -25.6, 25.6, -18.4], fill: 'rgba(56, 189, 248, 0.12)' }, // North Harbor Quay
+      { rect: [-25.6, -18.4, 0, 0], fill: 'rgba(56, 189, 248, 0.08)' }, // NW North Berth
+      { rect: [0, -18.4, 25.6, 0], fill: 'rgba(245, 158, 11, 0.08)' }, // NE Customs Yard
+      { rect: [-25.6, 0, 0, 25.6], fill: 'rgba(244, 63, 94, 0.08)' }, // SW Fuel Depot
+      { rect: [0, 0, 25.6, 25.6], fill: 'rgba(20, 184, 166, 0.08)' }, // SE Loading Bay
+      { rect: [-7.4, -7.4, 7.4, 7.4], fill: 'rgba(245, 184, 61, 0.15)' }, // Central Crane Bay
+    ],
+    walls: [
+      // Harbor Master Control Booth on North Quay (`x in [-4.2..+4.2], z in [-25.5..-21.1]`)
+      [-4.24, -25.55, 4.24, -21.06],
+      // South Quay Checkpost (`[-1.4..1.4, 20.4..22.4]`)
+      [-1.4, 20.4, 1.4, 22.4],
+      // 4 Gantry Crane Portal Legs (`+-7.72`)
+      [-8.0, -8.0, -7.44, -7.44],
+      [7.44, -8.0, 8.0, -7.44],
+      [-8.0, 7.44, -7.44, 8.0],
+      [7.44, 7.44, 8.0, 8.0],
+      // 4 Central Crane Inner Support Pilings (`+-4.45`)
+      [-4.9, -4.9, -4.0, -4.0],
+      [4.0, -4.9, 4.9, -4.0],
+      [-4.9, 4.0, -4.0, 4.9],
+      [4.0, 4.0, 4.9, 4.9],
+      // Central Crane Bay Shearable Blast Barriers + Mid-Lane Concrete Sightline Walls
+      [-2.45, -2.65, 0.55, -1.90],
+      [-0.55, 1.90, 2.45, 2.65],
+      [-1.9, -14.2, 1.9, -13.4],
+      [-1.9, 13.4, 1.9, 14.2],
+    ],
+    cover: [
+      // Exact 8 Ground-Level (+ 2 Double-Stacked) Sketchfab Shipping Containers (6.0m x 2.45m)
+      { rect: [-19.0, -18.0, -13.0, -15.6], fill: 'rgba(37, 99, 184, 0.62)' }, // NW Double-Stack
+      { rect: [-13.4, -13.4, -11.0, -7.4], fill: 'rgba(217, 119, 6, 0.56)' }, // NW Inner
+      { rect: [16.2, -18.4, 18.6, -12.4], fill: 'rgba(220, 58, 72, 0.56)' }, // NE Outer
+      { rect: [7.6, -12.2, 13.6, -9.8], fill: 'rgba(245, 158, 11, 0.56)' }, // NE Inner
+      { rect: [-18.6, 9.8, -16.2, 15.8], fill: 'rgba(20, 184, 166, 0.56)' }, // SW Outer
+      { rect: [-13.4, 14.4, -7.4, 16.8], fill: 'rgba(220, 58, 72, 0.56)' }, // SW Inner
+      { rect: [13.2, 15.8, 19.2, 18.2], fill: 'rgba(245, 158, 11, 0.62)' }, // SE Double-Stack
+      { rect: [11.0, 7.4, 13.4, 13.4], fill: 'rgba(37, 99, 184, 0.56)' }, // SE Inner
+      // Parked SWAT BearCat in SW Dock Entrance (`-19.8, 22.0`)
+      { rect: [-22.4, 20.8, -17.2, 23.2], fill: 'rgba(96, 165, 250, 0.62)' },
+    ],
+    upperLevel: [
+      // Continuous 360-deg 2F Catwalk Loop (`outer +-7.4`, `inner +-4.3`) + Control Alcove + Twin Stairs
+      [-7.4, -7.4, 7.4, -4.3],
+      [-7.4, 4.3, 7.4, 7.4],
+      [-7.4, -4.3, -4.3, 4.3],
+      [4.3, -4.3, 7.4, 4.3],
+      [-2.4, -9.4, 2.4, -7.4], // North Crane Control Alcove
+      [-9.4, -4.4, -7.4, 4.4], // West Stair & Landing
+      [7.4, -4.4, 9.4, 4.4], // East Stair & Landing
+    ],
+  },
+
+  // 3. HELIOS // DATA VAULT (48x48m: x,z in [-24, +24] exact vault rotunda, bank door & 4 server wings)
+  helios_vault: {
+    scale: 3.35,
+    perimeter: [-24, -24, 24, 24],
+    bgFill: 'rgba(11, 16, 26, 0.80)',
+    borderStroke: 'rgba(148, 210, 255, 0.56)',
+    wallFill: 'rgba(204, 224, 246, 0.42)',
+    wallStroke: 'rgba(186, 230, 253, 0.62)',
+    zones: [
+      { rect: [-19.4, -19.4, -9.6, -9.6], fill: 'rgba(56, 189, 248, 0.15)' }, // NW Server Core Alpha
+      { rect: [9.6, -19.4, 19.4, -9.6], fill: 'rgba(99, 102, 241, 0.15)' }, // NE Biometric Ops
+      { rect: [-19.4, 9.6, -9.6, 19.4], fill: 'rgba(245, 184, 61, 0.14)' }, // SW Executive Lounge
+      { rect: [9.6, 9.6, 19.4, 19.4], fill: 'rgba(20, 184, 166, 0.15)' }, // SE Server Core Omega
+    ],
+    polygons: [
+      {
+        pts: HELIOS_ROTUNDA_OUTER,
+        fill: 'rgba(218, 236, 255, 0.18)',
+        stroke: 'rgba(148, 210, 255, 0.72)',
+        lineWidth: 1.5,
+      },
+      {
+        pts: HELIOS_ROTUNDA_MEZZ,
+        fill: 'rgba(14, 22, 36, 0.18)',
+        stroke: 'rgba(245, 184, 61, 0.46)',
+        lineWidth: 1.0,
+      },
+    ],
+    circles: [
+      {
+        cx: -1.3,
+        cz: -7.1,
+        r: 1.35,
+        fill: 'rgba(245, 184, 61, 0.48)',
+        stroke: 'rgba(255, 242, 200, 0.90)',
+      },
+    ],
+    walls: [
+      // Monumental North Bank Vault Bulkhead (`[-3.2..4.0, -7.9..-7.4]`)
+      [-3.2, -7.9, 4.0, -7.4],
+      // 4 Shearable Marble Rotunda Columns (`+-4.4`)
+      [-4.85, -4.85, -3.95, -3.95],
+      [3.95, -4.85, 4.85, -3.95],
+      [-4.85, 3.95, -3.95, 4.85],
+      [3.95, 3.95, 4.85, 4.85],
+      // 4 Interconnected Wing Partition Enclosures (`+-9.6` to `+-19.4`)
+      [-19.5, -19.5, -16.4, -19.1],
+      [-19.5, -9.8, -15.6, -9.4],
+      [-9.8, -19.5, -9.4, -15.6],
+      [16.4, -19.5, 19.5, -19.1],
+      [15.6, -9.8, 19.5, -9.4],
+      [9.4, -19.5, 9.8, -15.6],
+      [-19.5, 19.1, -16.4, 19.5],
+      [-19.5, 9.4, -15.6, 9.8],
+      [-9.8, 15.6, -9.4, 19.5],
+      [16.4, 19.1, 19.5, 19.5],
+      [15.6, 9.4, 19.5, 9.8],
+      [9.4, 15.6, 9.8, 19.5],
+    ],
+    cover: [
+      // NW Server Core Alpha Cold-Aisle Racks
+      { rect: [-17.4, -17.8, -16.0, -11.6], fill: 'rgba(56, 189, 248, 0.56)' },
+      { rect: [-13.2, -17.8, -11.8, -11.6], fill: 'rgba(56, 189, 248, 0.56)' },
+      // SE Server Core Omega Cold-Aisle Racks
+      { rect: [11.8, 11.6, 13.2, 17.8], fill: 'rgba(45, 212, 191, 0.56)' },
+      { rect: [16.0, 11.6, 17.4, 17.8], fill: 'rgba(45, 212, 191, 0.56)' },
+      // NE Biometric Ops Console & SW Executive Lounge Sofas
+      { rect: [12.8, -16.2, 16.4, -13.6], fill: 'rgba(129, 140, 248, 0.54)' },
+      { rect: [-16.6, 13.4, -12.6, 15.6], fill: 'rgba(245, 184, 61, 0.52)' },
+      // Rotunda South Security Desks & West/East Marble Planters
+      { rect: [-2.6, 1.0, -0.8, 1.72], fill: 'rgba(226, 236, 248, 0.54)' },
+      { rect: [0.8, 1.0, 2.6, 1.72], fill: 'rgba(226, 236, 248, 0.54)' },
+      { rect: [-6.08, -1.5, -5.12, 1.5], fill: 'rgba(245, 184, 61, 0.48)' },
+      { rect: [5.12, -1.5, 6.08, 1.5], fill: 'rgba(245, 184, 61, 0.48)' },
+    ],
+    upperLevel: [
+      // Continuous 360-deg 2F Mezzanine Ring (`outer +-9.38`, `inner +-7.0`) + Twin Architectural Stairs
+      [-9.38, -9.38, 9.38, -7.0],
+      [-9.38, 7.0, 9.38, 9.38],
+      [-9.38, -7.0, -7.0, 7.0],
+      [7.0, -7.0, 9.38, 7.0],
+      [-11.55, -3.8, -9.38, 4.4],
+      [9.38, -4.4, 11.55, 3.8],
+    ],
+  },
+
+  // 4. MIRAGE // DESERT COMPOUND (50x50m: x,z in [-25, +25] exact fountain plaza, 4 bazaar quadrants & 2F parapet)
+  sandstorm_souk: {
+    scale: 3.25,
+    perimeter: [-25, -25, 25, 25],
+    bgFill: 'rgba(42, 31, 20, 0.78)',
+    borderStroke: 'rgba(245, 198, 124, 0.60)',
+    wallFill: 'rgba(232, 196, 146, 0.44)',
+    wallStroke: 'rgba(255, 226, 180, 0.60)',
+    zones: [
+      { rect: [-20.0, -20.0, -12.0, -12.0], fill: 'rgba(234, 88, 12, 0.17)' }, // NW Carpet Souk
+      { rect: [12.0, -20.0, 20.0, -12.0], fill: 'rgba(245, 158, 11, 0.16)' }, // NE Checkpoint Courtyard
+      { rect: [-20.0, 12.0, -12.0, 20.0], fill: 'rgba(180, 83, 9, 0.17)' }, // SW Old Mosque Arcade
+      { rect: [12.0, 12.0, 20.0, 20.0], fill: 'rgba(217, 119, 6, 0.16)' }, // SE Supply Bazaar
+      { rect: [-8.4, -8.4, 8.4, 8.4], fill: 'rgba(253, 224, 158, 0.18)' }, // Central Fountain Plaza
+    ],
+    circles: [
+      {
+        cx: 0,
+        cz: 0,
+        r: 3.2,
+        fill: 'rgba(217, 174, 118, 0.46)',
+        stroke: 'rgba(255, 232, 188, 0.80)',
+      },
+      {
+        cx: 0,
+        cz: 0,
+        r: 2.1,
+        fill: 'rgba(34, 211, 238, 0.50)',
+        stroke: 'rgba(165, 243, 252, 0.84)',
+      },
+    ],
+    walls: [
+      // 4 Bazaar Courtyard Sandstone Enclosure Walls (`+-12..+-20`)
+      [-20.2, -12.2, -18.5, -11.8],
+      [-16.4, -12.2, -12.0, -11.8],
+      [-12.2, -20.2, -11.8, -16.4],
+      [12.0, -12.2, 16.4, -11.8],
+      [18.5, -12.2, 20.2, -11.8],
+      [11.8, -20.2, 12.2, -16.4],
+      [-20.2, 11.8, -18.5, 12.2],
+      [-16.4, 11.8, -12.0, 12.2],
+      [-12.2, 16.4, -11.8, 20.2],
+      [12.0, 11.8, 16.4, 12.2],
+      [18.5, 11.8, 20.2, 12.2],
+      [11.8, 16.4, 12.2, 20.2],
+      // 4 Corner Citadel Watchtowers (`+-23.4`)
+      [-24.8, -24.8, -22.0, -22.0],
+      [22.0, -24.8, 24.8, -22.0],
+      [-24.8, 22.0, -22.0, 24.8],
+      [22.0, 22.0, 24.8, 24.8],
+    ],
+    cover: [
+      // NE Checkpoint Yard & SE Supply Bazaar Shipping Containers
+      { rect: [13.3, -16.5, 18.7, -14.3], fill: 'rgba(217, 119, 6, 0.58)' },
+      { rect: [15.1, 13.1, 17.3, 18.5], fill: 'rgba(20, 168, 148, 0.56)' },
+      // NW Carpet Souk & SW Mosque Arcade Crate/Pallet Cover
+      { rect: [-19.4, -19.4, -17.8, -17.8], fill: 'rgba(220, 68, 55, 0.56)' },
+      { rect: [-19.6, 18.2, -18.2, 19.6], fill: 'rgba(180, 132, 68, 0.56)' },
+      // 4 Diagonal Sandbag Bunker Arcs flanking Fountain Plaza (`+-5.2, +-5.2`)
+      { rect: [-6.1, -6.1, -4.3, -4.3], fill: 'rgba(214, 182, 126, 0.64)' },
+      { rect: [4.3, -6.1, 6.1, -4.3], fill: 'rgba(214, 182, 126, 0.64)' },
+      { rect: [-6.1, 4.3, -4.3, 6.1], fill: 'rgba(214, 182, 126, 0.64)' },
+      { rect: [4.3, 4.3, 6.1, 6.1], fill: 'rgba(214, 182, 126, 0.64)' },
+      // North & South Alley Sandbag Fighting Positions
+      { rect: [-5.8, -16.5, -3.4, -15.5], fill: 'rgba(214, 182, 126, 0.60)' },
+      { rect: [3.4, 15.5, 5.8, 16.5], fill: 'rgba(214, 182, 126, 0.60)' },
+    ],
+    upperLevel: [
+      // Continuous 360-deg 2F Parapet Terrace (`outer +-12.0`, `inner +-8.4`) + Twin Stone Stairs
+      [-12.0, -12.0, 12.0, -8.4],
+      [-12.0, 8.4, 12.0, 12.0],
+      [-12.0, -8.4, -8.4, 8.4],
+      [8.4, -8.4, 12.0, 8.4],
+      [-14.2, -8.4, -12.0, 0.4],
+      [12.0, -0.4, 14.2, 8.4],
+    ],
+  },
+};
 
 function formatClock(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
@@ -314,6 +648,7 @@ export class RangeHud {
   private selectedMode: 'ffa' | 'tdm' = 'ffa';
   private selectedSide: TeamSide = 'attacker';
   private currentMapId: MapId = 'killbox_maze';
+  private loadingLobbyMapId: MapId | null = null;
   private pauseMenuOpen = false;
   private scoreboardOpen = false;
   private settingsTab: SettingsTabId = 'controls';
@@ -376,6 +711,7 @@ export class RangeHud {
 
   // Shell & Modal Elements
   private shellEl!: HTMLElement;
+  private brandSubEl!: HTMLElement;
   private topNavEl!: HTMLElement;
   private shellContentEl!: HTMLElement;
   private scoreboardEl!: HTMLElement;
@@ -634,7 +970,7 @@ export class RangeHud {
         <header class="fps-topbar">
           <div class="fps-brand-group">
             <div class="fps-brand-title">SUPERSTRIKE</div>
-            <div class="fps-brand-sub">KILLBOX // SECTOR-09</div>
+            <div class="fps-brand-sub" id="fps-brand-sub">${escapeHtml(MAP_CATALOG[this.currentMapId]?.name ?? 'KILLBOX // SECTOR-09')}</div>
           </div>
           <nav class="fps-nav-tabs" id="fps-nav-tabs"></nav>
           <div class="fps-topbar-right" id="fps-topbar-right"></div>
@@ -671,6 +1007,7 @@ export class RangeHud {
     `;
 
     this.shellEl = this.uiRoot.querySelector('#fps-shell')!;
+    this.brandSubEl = this.uiRoot.querySelector('#fps-brand-sub')!;
     this.topNavEl = this.uiRoot.querySelector('#fps-nav-tabs')!;
     this.shellContentEl = this.uiRoot.querySelector('#fps-shell-content')!;
     this.scoreboardEl = this.uiRoot.querySelector('#fps-scoreboard')!;
@@ -829,6 +1166,13 @@ export class RangeHud {
   // PLAY LOBBY (ONLY FFA, TDM, AND CUSTOM LOBBY)
   // =========================================================================
 
+  private syncTopbarMapName(mapId: MapId): void {
+    const mapName = MAP_CATALOG[mapId]?.name ?? 'KILLBOX // SECTOR-09';
+    if (this.brandSubEl) {
+      this.brandSubEl.textContent = mapName;
+    }
+  }
+
   private renderPlayLobby(): void {
     const spec = WEAPONS[this.loadout.weaponId];
     const isKnife = isMeleeWeapon(this.loadout.weaponId);
@@ -836,42 +1180,69 @@ export class RangeHud {
     const camoName = WEAPON_CAMOS[this.loadout.camo ?? 'matte_black'].name;
     const showSquadPicker = this.selectedMode === 'tdm';
     const gsKey = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.gunsmith));
+    const mapMeta = MAP_CATALOG[this.currentMapId] ?? MAP_CATALOG.killbox_maze;
+    const mapPres = getLobbyMapPresentation(this.currentMapId);
+    this.syncTopbarMapName(this.currentMapId);
+
+    const mapTilesHtml = TACTICAL_MAP_IDS.map((mid) => {
+      const pres = getLobbyMapPresentation(mid);
+      const isSelected = this.currentMapId === mid;
+      const isLoading = this.loadingLobbyMapId === mid;
+      return `
+        <button
+          type="button"
+          class="lobby-map-tile ${isSelected ? 'selected' : ''} ${isLoading ? 'is-loading' : ''}"
+          data-map-id="${mid}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+        >
+          <div class="lobby-map-tile-top">
+            <span class="lobby-map-tile-tag">${escapeHtml(isLoading ? 'LOADING...' : pres.tag)}</span>
+            <span class="lobby-map-tile-size">${escapeHtml(pres.sizeLabel)}</span>
+          </div>
+          <div class="lobby-map-tile-name">${escapeHtml(pres.shortName)}</div>
+        </button>`;
+    }).join('');
 
     this.shellContentEl.innerHTML = `
       <div class="lobby-body">
         <div class="lobby-hero-copy">
-          <div class="lobby-map-tag">CONTINUOUS CQB MAZE ARENA</div>
-          <h1 class="lobby-map-title">KILLBOX // SECTOR-09</h1>
-          <p class="lobby-map-desc">
-            Zero dead ends. Four color-coded sectors, two-level open skylight atrium, destructible drywall shortcuts, variable-zoom snipers, tactical knives, and unrestricted run-lean-slide gunplay.
-          </p>
+          <div class="lobby-map-tag" id="lobby-map-tag">${escapeHtml(mapPres.kicker)}</div>
+          <h1 class="lobby-map-title" id="lobby-map-title">${escapeHtml(mapMeta.name)}</h1>
+          <p class="lobby-map-desc" id="lobby-map-desc">${escapeHtml(mapPres.desc)}</p>
         </div>
 
         <div class="lobby-bottom-row">
-          <div class="playlist-strip">
-            <button type="button" class="playlist-tile ${this.selectedMode === 'ffa' ? 'selected' : ''}" data-mode="ffa">
-              <div>
-                <div class="playlist-kicker">10 PLAYERS · EVERY OPERATOR FOR THEMSELVES</div>
-                <div class="playlist-name">FREE-FOR-ALL</div>
-              </div>
-              <div class="playlist-meta">10 MIN · FIRST TO 50 KILLS · INSTANT RESPAWN</div>
-            </button>
+          <div class="lobby-left-col">
+            <div class="lobby-map-strip-label">ARENA SELECT // 4 CONTINUOUS-LOOP MAPS</div>
+            <div class="lobby-map-strip" id="lobby-map-strip" role="group" aria-label="Arena Map Selector">
+              ${mapTilesHtml}
+            </div>
 
-            <button type="button" class="playlist-tile ${this.selectedMode === 'tdm' ? 'selected' : ''}" data-mode="tdm">
-              <div>
-                <div class="playlist-kicker">5V5 SQUAD COMBAT · CONTINUOUS FLOW</div>
-                <div class="playlist-name">TEAM DEATHMATCH</div>
-              </div>
-              <div class="playlist-meta">10 MIN · FIRST TO 85 KILLS · INSTANT RESPAWN</div>
-            </button>
+            <div class="playlist-strip">
+              <button type="button" class="playlist-tile ${this.selectedMode === 'ffa' ? 'selected' : ''}" data-mode="ffa">
+                <div>
+                  <div class="playlist-kicker">10 PLAYERS · EVERY OPERATOR FOR THEMSELVES</div>
+                  <div class="playlist-name">FREE-FOR-ALL</div>
+                </div>
+                <div class="playlist-meta">10 MIN · FIRST TO 50 KILLS · INSTANT RESPAWN</div>
+              </button>
 
-            <button type="button" class="playlist-tile" data-open-custom="1">
-              <div>
-                <div class="playlist-kicker">WEBRTC P2P · SHAREABLE ROOM CODE</div>
-                <div class="playlist-name">CUSTOM LOBBY</div>
-              </div>
-              <div class="playlist-meta">HOST OR JOIN FFA / TDM WITH FRIENDS</div>
-            </button>
+              <button type="button" class="playlist-tile ${this.selectedMode === 'tdm' ? 'selected' : ''}" data-mode="tdm">
+                <div>
+                  <div class="playlist-kicker">5V5 SQUAD COMBAT · CONTINUOUS FLOW</div>
+                  <div class="playlist-name">TEAM DEATHMATCH</div>
+                </div>
+                <div class="playlist-meta">10 MIN · FIRST TO 85 KILLS · INSTANT RESPAWN</div>
+              </button>
+
+              <button type="button" class="playlist-tile" data-open-custom="1">
+                <div>
+                  <div class="playlist-kicker">WEBRTC P2P · SHAREABLE ROOM CODE</div>
+                  <div class="playlist-name">CUSTOM LOBBY</div>
+                </div>
+                <div class="playlist-meta">HOST OR JOIN FFA / TDM WITH FRIENDS</div>
+              </button>
+            </div>
           </div>
 
           <div class="lobby-deploy-cluster">
@@ -899,6 +1270,23 @@ export class RangeHud {
       </div>
     `;
 
+    this.shellContentEl.querySelectorAll<HTMLButtonElement>('#lobby-map-strip [data-map-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMapId = btn.dataset.mapId as MapId | undefined;
+        if (!nextMapId || !MAP_CATALOG[nextMapId]) return;
+        const changed = this.currentMapId !== nextMapId;
+        this.currentMapId = nextMapId;
+        this.syncTopbarMapName(nextMapId);
+        this.renderPlayLobby();
+        if (changed) {
+          if (this.callbacks.onSelectLobbyMap) {
+            this.callbacks.onSelectLobbyMap(nextMapId);
+          } else {
+            this.callbacks.onSelectMap?.(nextMapId, 0);
+          }
+        }
+      });
+    });
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedMode = btn.dataset.mode === 'tdm' ? 'tdm' : 'ffa';
@@ -1465,10 +1853,45 @@ export class RangeHud {
     const connected = Boolean(snap?.connected);
     const isHost = Boolean(snap?.isHost);
     const mode = snap?.config.mode === 'tdm' ? 'tdm' : 'ffa';
+    const activeMapId: MapId =
+      connected && snap?.config.mapId && MAP_CATALOG[snap.config.mapId]
+        ? snap.config.mapId
+        : this.currentMapId;
+    const activeMapName = MAP_CATALOG[activeMapId]?.name ?? 'KILLBOX // SECTOR-09';
+    const canPickMap = !connected || isHost;
+
+    const p2pMapTilesHtml = TACTICAL_MAP_IDS.map((mid) => {
+      const pres = getLobbyMapPresentation(mid);
+      const isSelected = activeMapId === mid;
+      return `
+        <button
+          type="button"
+          class="lobby-map-tile ${isSelected ? 'selected' : ''}"
+          data-p2p-map-id="${mid}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+          ${canPickMap ? '' : 'disabled'}
+        >
+          <div class="lobby-map-tile-top">
+            <span class="lobby-map-tile-tag">${escapeHtml(pres.tag)}</span>
+            <span class="lobby-map-tile-size">${escapeHtml(pres.sizeLabel)}</span>
+          </div>
+          <div class="lobby-map-tile-name">${escapeHtml(pres.shortName)}</div>
+        </button>`;
+    }).join('');
+
+    const mapPickerHtml = `
+      <div class="p2p-map-block">
+        <div class="p2p-map-label">ARENA MAP ${connected && !isHost ? '· HOST SELECTED' : '· 4 CONTINUOUS-LOOP ARENAS'}</div>
+        <div class="p2p-map-strip" id="p2p-map-strip" role="group" aria-label="Custom Lobby Map Selector">
+          ${p2pMapTilesHtml}
+        </div>
+      </div>
+    `;
 
     let bodyHtml = '';
     if (!connected) {
       bodyHtml = `
+        ${mapPickerHtml}
         <div class="p2p-row">
           <button type="button" class="deploy-cta-btn" id="p2p-create" style="font-size:18px;padding:11px 28px;">CREATE ROOM</button>
           <input type="text" class="fps-input" id="p2p-code-input" placeholder="ROOM CODE" value="${escapeHtml(this.p2pJoinCodeInput)}" maxlength="12" />
@@ -1483,6 +1906,7 @@ export class RangeHud {
     } else {
       const members = snap!.members;
       bodyHtml = `
+        ${mapPickerHtml}
         <div class="p2p-row" style="justify-content:space-between;">
           <div>
             <div class="gs-weapon-class">ROOM CODE · ${isHost ? 'HOST' : 'CLIENT'}</div>
@@ -1527,7 +1951,7 @@ export class RangeHud {
         <div class="sb-header">
           <div>
             <div class="sb-title">CUSTOM P2P LOBBY</div>
-            <div class="sb-subtitle">KILLBOX // SECTOR-09 · SERVERLESS WEBRTC</div>
+            <div class="sb-subtitle" id="p2p-map-subtitle">${escapeHtml(activeMapName)} · SERVERLESS WEBRTC</div>
           </div>
           ${!this.gunsmithOpenedMidMatch ? `<button type="button" class="fps-toggle-btn" id="btn-panel-back-lobby">&larr; BACK TO LOBBY</button>` : ''}
         </div>
@@ -1539,12 +1963,34 @@ export class RangeHud {
       this.openShellTab('play');
     });
 
+    this.shellContentEl.querySelectorAll<HTMLButtonElement>('#p2p-map-strip [data-p2p-map-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!canPickMap) return;
+        const nextMapId = btn.dataset.p2pMapId as MapId | undefined;
+        if (!nextMapId || !MAP_CATALOG[nextMapId]) return;
+        const changed = this.currentMapId !== nextMapId;
+        this.currentMapId = nextMapId;
+        this.syncTopbarMapName(nextMapId);
+        if (connected && isHost) {
+          this.callbacks.onP2pUpdateConfig?.({ mapId: nextMapId, sitePairIndex: 0 });
+        }
+        if (changed) {
+          if (this.callbacks.onSelectLobbyMap) {
+            this.callbacks.onSelectLobbyMap(nextMapId);
+          } else {
+            this.callbacks.onSelectMap?.(nextMapId, 0);
+          }
+        }
+        this.renderCustomLobbyView();
+      });
+    });
+
     const codeInput = this.shellContentEl.querySelector<HTMLInputElement>('#p2p-code-input');
     codeInput?.addEventListener('input', () => {
       this.p2pJoinCodeInput = codeInput.value.toUpperCase();
     });
     this.shellContentEl.querySelector('#p2p-create')?.addEventListener('click', () => {
-      this.callbacks.onP2pCreateRoom?.(this.p2pTransport);
+      this.callbacks.onP2pCreateRoom?.(this.p2pTransport, this.currentMapId);
     });
     this.shellContentEl.querySelector('#p2p-join')?.addEventListener('click', () => {
       const code = this.p2pJoinCodeInput.trim();
@@ -1560,7 +2006,7 @@ export class RangeHud {
       btn.addEventListener('click', () => {
         this.callbacks.onP2pUpdateConfig?.({
           mode: btn.dataset.p2pMode === 'tdm' ? 'tdm' : 'ffa',
-          mapId: 'killbox_maze',
+          mapId: activeMapId,
         });
       });
     });
@@ -1939,6 +2385,25 @@ export class RangeHud {
 
   public syncMapSelection(mapId: MapId, _sitePairIndex = 0): void {
     this.currentMapId = mapId;
+    if (this.loadingLobbyMapId === mapId) {
+      this.loadingLobbyMapId = null;
+    }
+    this.syncTopbarMapName(mapId);
+    if (this.shellOpen) {
+      if (this.shellTab === 'play') {
+        this.renderPlayLobby();
+      } else if (this.shellTab === 'lobby') {
+        this.renderCustomLobbyView();
+      }
+    }
+  }
+
+  public setLobbyMapLoading(mapId: MapId | null): void {
+    if (this.loadingLobbyMapId === mapId) return;
+    this.loadingLobbyMapId = mapId;
+    if (this.shellOpen && this.shellTab === 'play') {
+      this.renderPlayLobby();
+    }
   }
 
   public clearDamageArcs(): void {
@@ -1977,7 +2442,8 @@ export class RangeHud {
   }
 
   public setLaunchLoading(loading: boolean, mapId?: MapId): void {
-    const mapName = mapId ? MAP_CATALOG[mapId]?.name ?? 'KILLBOX // SECTOR-09' : 'KILLBOX // SECTOR-09';
+    const resolvedId = mapId ?? this.currentMapId;
+    const mapName = MAP_CATALOG[resolvedId]?.name ?? 'KILLBOX // SECTOR-09';
     this.loadingTitleEl.textContent = 'DEPLOYING';
     this.loadingSubEl.textContent = mapName;
     this.loadingEl.classList.toggle('open', loading);
@@ -2499,7 +2965,9 @@ export class RangeHud {
     const ctx = this.radarCtx;
     const size = 172;
     const half = size * 0.5;
-    const scale = 3.6; // pixels per meter (~48m diameter radar)
+    const mapId = mm.mapId ?? this.currentMapId;
+    const bp = RADAR_BLUEPRINTS[mapId];
+    const scale = bp?.scale ?? 3.4;
 
     ctx.clearRect(0, 0, size, size);
 
@@ -2530,54 +2998,138 @@ export class RangeHud {
       ctx.closePath();
     };
 
-    // 1. Arena playable perimeter slab (`[-20, 20]`)
-    traceRect(-20, -20, 20, 20);
-    ctx.fillStyle = 'rgba(18, 26, 38, 0.72)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(218, 232, 248, 0.50)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    const tracePolygon = (pts: RadarPoly): void => {
+      if (pts.length < 3) return;
+      ctx.beginPath();
+      ctx.moveTo(rxOf(pts[0][0], pts[0][1]), ryOf(pts[0][0], pts[0][1]));
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(rxOf(pts[i][0], pts[i][1]), ryOf(pts[i][0], pts[i][1]));
+      }
+      ctx.closePath();
+    };
 
-    // 2. Color-coded quadrant floor zones + bright central atrium
-    for (let i = 0; i < RADAR_QUADRANTS.length; i++) {
-      const q = RADAR_QUADRANTS[i];
-      traceRect(q.rect[0], q.rect[1], q.rect[2], q.rect[3]);
-      ctx.fillStyle = q.fill;
+    if (bp) {
+      // 1. Arena playable perimeter slab (respect exact map bounds: ±24m Killbox, ±26m Cargo, ±24m Helios, ±25m Mirage)
+      let px0 = bp.perimeter[0];
+      let pz0 = bp.perimeter[1];
+      let px1 = bp.perimeter[2];
+      let pz1 = bp.perimeter[3];
+      if (mapId === 'killbox_maze' && mm.rooms.length > 0) {
+        let maxRoomAbs = 0;
+        for (let i = 0; i < mm.rooms.length; i++) {
+          const r = mm.rooms[i];
+          const a = Math.max(Math.abs(r.minX), Math.abs(r.maxX), Math.abs(r.minZ), Math.abs(r.maxZ));
+          if (a > maxRoomAbs) maxRoomAbs = a;
+        }
+        if (maxRoomAbs > 1 && maxRoomAbs <= 20.5) {
+          px0 = -20;
+          pz0 = -20;
+          px1 = 20;
+          pz1 = 20;
+        }
+      }
+      traceRect(px0, pz0, px1, pz1);
+      ctx.fillStyle = bp.bgFill;
       ctx.fill();
-    }
-
-    // 3. Structural walls, L-corners, cardinal baffles & pillars
-    ctx.fillStyle = 'rgba(226, 236, 248, 0.42)';
-    ctx.strokeStyle = 'rgba(244, 248, 255, 0.56)';
-    ctx.lineWidth = 0.8;
-    for (let i = 0; i < RADAR_WALLS.length; i++) {
-      const w = RADAR_WALLS[i];
-      traceRect(w[0], w[1], w[2], w[3]);
-      ctx.fill();
+      ctx.strokeStyle = bp.borderStroke;
+      ctx.lineWidth = 2;
       ctx.stroke();
-    }
 
-    // 4. Five tactical shipping containers (sector-tinted solid silhouettes)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < RADAR_CONTAINERS.length; i++) {
-      const c = RADAR_CONTAINERS[i];
-      traceRect(c.rect[0], c.rect[1], c.rect[2], c.rect[3]);
-      ctx.fillStyle = c.fill;
-      ctx.fill();
-      ctx.stroke();
-    }
+      // 1b. Subtle acoustic room corridor contours matching the live map floorplan
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 0.7;
+      for (let i = 0; i < mm.rooms.length; i++) {
+        const r = mm.rooms[i];
+        if (r.floor !== mm.playerFloor && mm.playerFloor !== '2F') continue;
+        traceRect(r.minX, r.minZ, r.maxX, r.maxZ);
+        ctx.stroke();
+      }
 
-    // 5. 2F Steel Catwalk Overlook & Twin Staircases (highlighted brighter when on 2F)
-    const onUpper = mm.playerFloor === '2F';
-    ctx.fillStyle = onUpper ? 'rgba(245, 184, 61, 0.30)' : 'rgba(200, 216, 234, 0.14)';
-    ctx.strokeStyle = onUpper ? 'rgba(245, 184, 61, 0.72)' : 'rgba(200, 216, 234, 0.34)';
-    ctx.lineWidth = onUpper ? 1.2 : 0.8;
-    for (let i = 0; i < RADAR_CATWALKS.length; i++) {
-      const cw = RADAR_CATWALKS[i];
-      traceRect(cw[0], cw[1], cw[2], cw[3]);
-      ctx.fill();
-      ctx.stroke();
+      // 2. Per-map architectural floor zones (quadrants, crane bay, server wings, bazaar courtyards)
+      for (let i = 0; i < bp.zones.length; i++) {
+        const z = bp.zones[i];
+        const zx0 = Math.max(px0 + 0.4, z.rect[0]);
+        const zz0 = Math.max(pz0 + 0.4, z.rect[1]);
+        const zx1 = Math.min(px1 - 0.4, z.rect[2]);
+        const zz1 = Math.min(pz1 - 0.4, z.rect[3]);
+        if (zx1 <= zx0 || zz1 <= zz0) continue;
+        traceRect(zx0, zz0, zx1, zz1);
+        ctx.fillStyle = z.fill;
+        ctx.fill();
+      }
+
+      // 2b. Signature polygonal landmarks (e.g., Helios Vault octagonal central rotunda)
+      if (bp.polygons) {
+        for (let i = 0; i < bp.polygons.length; i++) {
+          const poly = bp.polygons[i];
+          tracePolygon(poly.pts);
+          ctx.fillStyle = poly.fill;
+          ctx.fill();
+          ctx.strokeStyle = poly.stroke;
+          ctx.lineWidth = poly.lineWidth ?? 1.2;
+          ctx.stroke();
+        }
+      }
+
+      // 2c. Signature circular landmarks (e.g., Helios core & Mirage central turquoise fountain)
+      if (bp.circles) {
+        for (let i = 0; i < bp.circles.length; i++) {
+          const circ = bp.circles[i];
+          ctx.beginPath();
+          ctx.arc(rxOf(circ.cx, circ.cz), ryOf(circ.cx, circ.cz), circ.r * scale, 0, Math.PI * 2);
+          ctx.fillStyle = circ.fill;
+          ctx.fill();
+          ctx.strokeStyle = circ.stroke;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+      }
+
+      // 3. Structural walls, archways, stanchions & sightline baffles
+      ctx.fillStyle = bp.wallFill;
+      ctx.strokeStyle = bp.wallStroke;
+      ctx.lineWidth = 0.8;
+      for (let i = 0; i < bp.walls.length; i++) {
+        const w = bp.walls[i];
+        traceRect(w[0], w[1], w[2], w[3]);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 4. Solid tactical cover silhouettes (containers, server racks, market stalls, sandbags)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < bp.cover.length; i++) {
+        const c = bp.cover[i];
+        traceRect(c.rect[0], c.rect[1], c.rect[2], c.rect[3]);
+        ctx.fillStyle = c.fill;
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 5. 2F Elevated Catwalks / Gantry Bridge / Mezzanine / Rooftop Terraces
+      const onUpper = mm.playerFloor === '2F';
+      ctx.fillStyle = onUpper ? 'rgba(245, 184, 61, 0.30)' : 'rgba(200, 216, 234, 0.14)';
+      ctx.strokeStyle = onUpper ? 'rgba(245, 184, 61, 0.74)' : 'rgba(200, 216, 234, 0.34)';
+      ctx.lineWidth = onUpper ? 1.2 : 0.8;
+      for (let i = 0; i < bp.upperLevel.length; i++) {
+        const cw = bp.upperLevel[i];
+        traceRect(cw[0], cw[1], cw[2], cw[3]);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      // Dynamic acoustic-room fallback for legacy / custom maps
+      for (let i = 0; i < mm.rooms.length; i++) {
+        const r = mm.rooms[i];
+        const sameFloor = r.floor === mm.playerFloor;
+        traceRect(r.minX, r.minZ, r.maxX, r.maxZ);
+        ctx.fillStyle = sameFloor ? 'rgba(38, 56, 78, 0.48)' : 'rgba(18, 26, 38, 0.24)';
+        ctx.fill();
+        ctx.strokeStyle = sameFloor ? 'rgba(218, 232, 248, 0.44)' : 'rgba(148, 163, 184, 0.18)';
+        ctx.lineWidth = sameFloor ? 1.2 : 0.7;
+        ctx.stroke();
+      }
     }
 
     // 6. Draw TDM allies (blue dots)

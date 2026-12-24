@@ -45,10 +45,17 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(hudSrc).not.toMatch(/PREP PHASE/i);
   });
 
-  it('registers KILLBOX // SECTOR-09 as the primary continuous-loop tactical map', () => {
-    expect(TACTICAL_MAP_IDS).toContain('killbox_maze');
-    expect(TACTICAL_MAP_IDS[0]).toBe('killbox_maze');
+  it('registers all 4 continuous-loop tactical maps (KILLBOX, CARGO, HELIOS, MIRAGE) in TACTICAL_MAP_IDS and MAP_CATALOG', () => {
+    expect(TACTICAL_MAP_IDS).toEqual([
+      'killbox_maze',
+      'cargo_yard',
+      'helios_vault',
+      'sandstorm_souk',
+    ]);
     expect(MAP_CATALOG.killbox_maze.name).toContain('KILLBOX');
+    expect(MAP_CATALOG.cargo_yard.name).toContain('CARGO');
+    expect(MAP_CATALOG.helios_vault.name).toContain('HELIOS');
+    expect(MAP_CATALOG.sandstorm_souk.name).toContain('MIRAGE');
   });
 
   it('computes bounded, monotonic MWIII Gunsmith 7-bar stats across all 12 weapons and attachments', () => {
@@ -306,5 +313,48 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(fpsSrc).toContain("this.setStance('standing')");
     expect(wepSrc).toContain('private infiniteAmmo = true');
     expect(hudSrc).toContain("weapon.infiniteAmmo ? '∞'");
+  });
+
+  it('locks in V2 Update 2 4-Map Registry, Play/P2P Lobby Map Selector, Per-Map Radar, Lobby Vistas & Boosted Clutter Physics', () => {
+    const regSrc = readFileSync(resolve(ROOT, 'src/maps/mapRegistry.ts'), 'utf8');
+    const hudSrc = readFileSync(resolve(ROOT, 'src/ui/rangeHud.ts'), 'utf8');
+    const mainSrc = readFileSync(resolve(ROOT, 'src/main.ts'), 'utf8');
+    const physSrc = readFileSync(resolve(ROOT, 'src/destruction/worldPhysics.ts'), 'utf8');
+
+    // 1. All 4 continuous-loop maps wired in mapRegistry.ts
+    expect(regSrc).toContain('buildKillboxMazeMap');
+    expect(regSrc).toContain('buildCargoYardMap');
+    expect(regSrc).toContain('buildHeliosVaultMap');
+    expect(regSrc).toContain('buildSandstormSoukMap');
+
+    // 2. Play Lobby & Custom P2P Lobby 4-map selectors
+    expect(hudSrc).toContain('id="lobby-map-strip"');
+    expect(hudSrc).toContain('id="lobby-map-title"');
+    expect(hudSrc).toContain('id="lobby-map-desc"');
+    expect(hudSrc).toContain('id="p2p-map-strip"');
+    expect(hudSrc).toContain('onSelectLobbyMap');
+    expect(hudSrc).toContain('INDUSTRIAL');
+    expect(hudSrc).toContain('DOCKYARD');
+    expect(hudSrc).toContain('DATACENTER');
+    expect(hudSrc).toContain('DESERT');
+
+    // 3. Per-map rotating tactical radar blueprints for all 4 maps
+    expect(hudSrc).toContain('RADAR_BLUEPRINTS');
+    for (const id of TACTICAL_MAP_IDS) {
+      expect(hudSrc).toContain(`${id}:`);
+    }
+
+    // 4. Per-map asset preloading & unobstructed Lobby hero vistas + startMatch({ mapId })
+    for (const id of TACTICAL_MAP_IDS) {
+      expect(mainSrc).toContain(`mapId === '${id}'`);
+      expect(mainSrc).toContain(`${id}: {`);
+    }
+    expect(mainSrc).toContain('LOBBY_HERO_VISTAS');
+    expect(mainSrc).toContain('onSelectLobbyMap:');
+    expect(mainSrc).toContain('minimapDataScratch.mapId = range.mapId');
+
+    // 5. Boosted Havok clutter linear + angular spin/tumble impulses with safe velocity clamp
+    expect(physSrc).toContain('applyAngularImpulse');
+    expect(physSrc).toContain('clampSafeVelocity');
   });
 });

@@ -353,3 +353,7 @@
 ## V2.1-UPDATE-1.5-REMEDIATION — Dual Critic P1/P2 Fixes (2026-12-24)
 - **Summary:** Resolved all 5 P1 findings and key P2 notes from Critic A & Critic B (`72a3e89`): 6-face world-space concrete UVs eliminating 12.5x stretching & dark ledges, 0px bezel-bleed circular-clipped LPVO/Sniper reticles, fixed-reference 3D avatar camera (zero crouch head clipping + clear crouch drop + 3/4 prone orbit + low-HP vignette mask + async background weapon refresh), ergonomic 1P Bayonet/Hatchet/Karambit grips, hidden orphan stance tag in scope ADS, botManager ragdoll telemetry, and `adsWanted` wheel-zoom guard.
 - **Gate Results:** 55/55 GLBs PASS | `tsc` PASS | 60/60 unit tests PASS | 24.81 MB `dist/` PASS | 7/7 gridded remediation proofs visually inspected (`0` errors).
+
+## V2.1-UPDATE-2 — Four Continuous-Loop Arenas, Upgraded Killbox, 4-Map Lobby/P2P & Per-Map Radar (2026-12-24)
+- **Summary:** Built 3 new continuous-loop FFA/TDM maps (`cargo_yard`, `helios_vault`, `sandstorm_souk`) and upgraded `killbox_maze` with Thin-Instanced CC-BY Sketchfab environment props, 12–14 shearable 3D voxel concrete volumes per map, upright double-face wall sign UVs, 4-map Play & Custom P2P Lobby selector with live 3D map switching, per-map rotating tactical radars, and boosted Havok dynamic clutter impulses.
+- **Gate Results:** 55/55 GLBs PASS | `tsc` PASS | 61/61 unit tests PASS | 24.91 MB `dist/` PASS | 12/12 calibrated 4-map visual grid shots inspected (`0` errors, `0` warnings, `0` NaN, `151–174` live DC, `cpuP99 <= 3.0ms`).

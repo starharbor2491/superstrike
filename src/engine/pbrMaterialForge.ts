@@ -5,6 +5,7 @@ import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Constants } from '@babylonjs/core/Engines/constants';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Vector4 } from '@babylonjs/core/Maths/math.vector';
 
 export type ForgeMaterialKind =
   | 'wet_concrete_floor'
@@ -468,4 +469,21 @@ export function createWallStencilSignMaterial(
     mat.emissiveColor = new Color3(1.15, 1.15, 1.15);
   }
   return { material: mat, texture: tex };
+}
+
+/**
+ * Right-handed Babylon.js `MeshBuilder.CreateBox` flips Face 1 (`-Z`) UVs 180° relative to Face 0 (`+Z`).
+ * Pass this `faceUV` array so BOTH front (`+Z`) and back (`-Z`) faces of every stencil sign read upright
+ * left-to-right at any `yawRad`, while the 4 thin edges sample clean dark matte frame steel.
+ */
+export function createWallStencilSignFaceUV(): Vector4[] {
+  const edge = new Vector4(0, 0, 0.04, 0.04);
+  return [
+    new Vector4(0, 0, 1, 1), // +Z upright left-to-right
+    new Vector4(1, 1, 0, 0), // -Z upright left-to-right (undoes Babylon's 180° Face 1 flip)
+    edge,
+    edge,
+    edge,
+    edge,
+  ];
 }
