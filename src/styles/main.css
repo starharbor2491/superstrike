@@ -804,6 +804,47 @@ body {
   background: radial-gradient(circle at 50% 50%, transparent 18%, rgba(4, 7, 12, 0.48) 32%, rgba(2, 4, 8, 0.86) 66%, rgba(1, 2, 5, 0.94) 100%);
 }
 
+/* Variable-Zoom Scope Magnification Telemetry (MWIII / BF2042 Optic Ring Readout — ZERO left-border box) */
+.hud-scope-zoom {
+  position: absolute;
+  left: 50%;
+  bottom: 24%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 12px;
+  background: rgba(6, 10, 16, 0.56);
+  border-top: 1px solid rgba(245, 184, 61, 0.48);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.hud-scope-zoom.visible {
+  opacity: 1;
+}
+
+.hud-scope-zoom-val {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--fps-gold);
+  text-shadow: var(--shadow-hud);
+}
+
+.hud-scope-zoom-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(244, 247, 251, 0.82);
+  text-transform: uppercase;
+}
+
 /* Low-HP Screen Edge Pulse */
 .hud-low-hp-vignette {
   position: absolute;
@@ -1777,15 +1818,15 @@ body {
   flex: 0 1 auto;
   display: flex;
   flex-direction: column;
-  max-width: 960px;
-  max-height: calc(100vh - 132px);
-  width: calc(100% - 72px);
+  max-width: 1080px;
+  max-height: calc(100vh - 118px);
+  width: calc(100% - 56px);
   margin: auto;
   background: rgba(10, 14, 20, 0.92);
   border-top: 2px solid var(--fps-gold);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(12px);
-  padding: 24px 28px 26px 28px;
+  padding: 20px 26px 22px 26px;
   overflow-y: auto;
   box-shadow: var(--shadow-elev);
 }
@@ -1853,6 +1894,28 @@ body {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 16px 26px;
+}
+
+.settings-grid.keybinds-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 18px;
+}
+
+.settings-grid.keybinds-grid .setting-row {
+  padding: 6px 0;
+  gap: 4px;
+}
+
+.settings-grid.keybinds-grid .setting-label {
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  line-height: 1.15;
+}
+
+.settings-grid.keybinds-grid .fps-toggle-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+  flex-shrink: 0;
 }
 
 .setting-row {

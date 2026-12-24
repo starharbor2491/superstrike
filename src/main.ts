@@ -29,15 +29,18 @@ import {
   type WeaponHudSnapshot,
 } from './weapons/weaponController';
 import {
+  FIREARM_WEAPON_IDS,
   WEAPONS,
   WEAPON_IDS,
   computeGunsmithStats,
+  isMeleeWeapon,
   type GunsmithStatBars,
   type ReticleColorId,
   type WeaponCamoId,
   type WeaponId,
   type WeaponLoadout,
 } from './weapons/weaponData';
+import { CUSTOM_SCULPTED_WEAPONS } from './weapons/customWeaponSculpt';
 import { GunsmithShowcaseRig, type GunsmithFocusSlot } from './weapons/gunsmithShowcase';
 import { computeBallisticDamage, computeWeaponTtk, stepFireClock } from './weapons/ballisticsMath';
 import { TacticalAudio } from './audio/weaponAudio';
@@ -290,7 +293,7 @@ export interface SuperstrikeDebugHandle {
     secondaryGadgetId?: SecondaryGadgetId,
   ) => OperatorSelectionState;
   setOperatorSelectOpen: (open: boolean) => void;
-  equipWeaponSlot: (slot: 'primary' | 'secondary') => void;
+  equipWeaponSlot: (slot: 'primary' | 'secondary' | 'melee') => void;
   startMatch: (
     mode: GameMode,
     options?: { localTeam?: TeamSide; roundsToWin?: number; sideSwapAfterRound?: number },
@@ -396,7 +399,7 @@ export interface SuperstrikeDebugHandle {
   triggerP2pSoftWallBreach: (wallId?: string) => boolean;
   setTdmScoreLimit: (kills: number) => void;
   getViewmodelVisible: () => boolean;
-  damageLocalPlayerForTest: (damage: number, killerCallsign?: string) => boolean;
+  damageLocalPlayerForTest: (damage: number, killerCallsign?: string, bypassReduction?: boolean) => boolean;
   advanceSimSeconds: (seconds: number) => Promise<number>;
   findClearViewpointNear: (
     tx: number,
@@ -422,6 +425,7 @@ export interface SuperstrikeDebugHandle {
   isGunsmithOpen: () => boolean;
   setWeaponCamo: (camo: WeaponCamoId) => void;
   setReticleColor: (color: ReticleColorId) => void;
+  adjustVariableZoom: (steps: number) => boolean;
   requestInstantRespawn: () => boolean;
   setFfaScoreLimit: (kills: number) => void;
   getGunsmithStats: () => GunsmithStatBars;
@@ -491,7 +495,9 @@ function getRequiredAssetsForMap(
 ): string[] {
   const list = [...CORE_BOOT_ASSETS];
   for (const wid of extraWeaponIds) {
-    list.push(`weapons/${wid}.glb`);
+    if (!CUSTOM_SCULPTED_WEAPONS.has(wid)) {
+      list.push(`weapons/${wid}.glb`);
+    }
   }
   if (mapId === 'suburban_compound') {
     list.push(
@@ -1127,6 +1133,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   let firingRangeNavMeshPromise: Promise<boolean> | null = null;
 
   const ensureWeaponAssetLoaded = (weaponId: WeaponId): void => {
+    if (CUSTOM_SCULPTED_WEAPONS.has(weaponId)) return;
     const rel = `weapons/${weaponId}.glb`;
     if (assets.hasContainer(rel)) return;
     void assets.loadContainer(rel).then((container) => {
@@ -1146,23 +1153,29 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     });
   };
 
-  const switchWeaponSlot = (targetSlot: 'primary' | 'secondary'): void => {
+  const switchWeaponSlot = (targetSlot: 'primary' | 'secondary' | 'melee'): void => {
     // Re-pressing the already-active slot is a strict no-op (prevents reload-cancel / ammo-refill / recoil-reset exploits!)
     if (operatorSelection.activeSlot === targetSlot) return;
-    const currentAmmo = weapon.getAmmoState();
-    slotAmmo[operatorSelection.activeSlot] = currentAmmo;
-    const sharedSidearm =
-      operatorSelection.primaryLoadout.weaponId === operatorSelection.secondaryLoadout.weaponId;
-    if (sharedSidearm) {
-      // AEGIS shares a single P226 MK25 between [1] Shield and [2] Stowed Sidearm (no doubled ammo pool!)
-      slotAmmo[targetSlot] = currentAmmo;
+    if (operatorSelection.activeSlot === 'primary' || operatorSelection.activeSlot === 'secondary') {
+      const currentAmmo = weapon.getAmmoState();
+      slotAmmo[operatorSelection.activeSlot] = currentAmmo;
+      const sharedSidearm =
+        operatorSelection.primaryLoadout.weaponId === operatorSelection.secondaryLoadout.weaponId;
+      if (sharedSidearm && (targetSlot === 'primary' || targetSlot === 'secondary')) {
+        // AEGIS shares a single P226 MK25 between [1] Shield and [2] Stowed Sidearm (no doubled ammo pool!)
+        slotAmmo[targetSlot] = currentAmmo;
+      }
     }
     operatorSelection.activeSlot = targetSlot;
-    gadgets.setShieldStowed(targetSlot === 'secondary');
+    gadgets.setShieldStowed(targetSlot !== 'primary');
     weapon.setFireBlocked(targetSlot === 'primary' && gadgets.isShieldExtended());
     const nextLoadout =
-      targetSlot === 'primary' ? operatorSelection.primaryLoadout : operatorSelection.secondaryLoadout;
-    const saved = slotAmmo[targetSlot];
+      targetSlot === 'primary'
+        ? operatorSelection.primaryLoadout
+        : targetSlot === 'secondary'
+          ? operatorSelection.secondaryLoadout
+          : operatorSelection.knifeLoadout;
+    const saved = targetSlot === 'melee' ? null : slotAmmo[targetSlot];
     const preserved =
       saved && saved.weaponId === nextLoadout.weaponId
         ? { ammoInMag: saved.ammoInMag, reserveAmmo: saved.reserveAmmo }
@@ -1170,6 +1183,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     weapon.equipLoadout(nextLoadout, preserved, true);
     ensureWeaponAssetLoaded(nextLoadout.weaponId);
     hud?.syncLoadout(nextLoadout);
+    hud?.syncOperatorSelection(operatorSelection);
     fg.refreshObjectLists();
   };
 
@@ -1195,6 +1209,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         : op.primaryOptions[0];
     const samePrimary = sameOp && operatorSelection.primaryLoadout.weaponId === targetPrimaryId;
     const nextSel = createDefaultOperatorSelection(operatorId);
+    nextSel.knifeLoadout = { ...operatorSelection.knifeLoadout };
     if (samePrimary) {
       // Preserve player-customized Optic/Barrel/Grip attachments when toggling Secondary Gadget on the same weapon!
       nextSel.primaryLoadout = { ...operatorSelection.primaryLoadout };
@@ -2203,10 +2218,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   weapon.reloadKeyCode = settings.keybinds.reload;
   weapon.meleeKeyCode = settings.keybinds.melee;
   weapon.adsAltKeyCode = settings.keybinds.adsAlt;
-  weapon.onWheelSwap = () => {
-    if (hud.isAnyModalOpen() || isModalMatchPhase() || intel.getMode() !== 'fps') return;
-    switchWeaponSlot(operatorSelection.activeSlot === 'primary' ? 'secondary' : 'primary');
-  };
   weapon.onFireBlockedAttempt = (isAds) => {
     if (gadgets.isShieldExtended()) {
       if (isAds) {
@@ -2283,13 +2294,26 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       fps.requestPointerLock();
     },
     onSelectLoadout: (nextLoadout) => {
-      if (operatorSelection.activeSlot === 'primary') {
-        operatorSelection.primaryLoadout = { ...nextLoadout };
+      if (isMeleeWeapon(nextLoadout.weaponId)) {
+        operatorSelection.knifeLoadout = { ...nextLoadout };
+        operatorSelection.activeSlot = 'melee';
+        gadgets.setShieldStowed(true);
+        weapon.setFireBlocked(false);
       } else {
-        operatorSelection.secondaryLoadout = { ...nextLoadout };
+        if (operatorSelection.activeSlot === 'melee') {
+          operatorSelection.activeSlot = 'primary';
+        }
+        if (operatorSelection.activeSlot === 'primary') {
+          operatorSelection.primaryLoadout = { ...nextLoadout };
+        } else {
+          operatorSelection.secondaryLoadout = { ...nextLoadout };
+        }
+        gadgets.setShieldStowed(operatorSelection.activeSlot !== 'primary');
+        weapon.setFireBlocked(operatorSelection.activeSlot === 'primary' && gadgets.isShieldExtended());
       }
       weapon.equipLoadout(nextLoadout);
       gunsmithShowcase.setLoadout(nextLoadout);
+      hud.syncOperatorSelection(operatorSelection);
       ensureWeaponAssetLoaded(nextLoadout.weaponId);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
@@ -2896,7 +2920,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     if (inMatch && !roundManager.isLocalPlayerAlive()) {
       if (
         !e.repeat &&
-        e.code === 'Space' &&
+        (e.code === kb.jump || e.code === 'Space') &&
         (roundManager.getMode() === 'ffa' || roundManager.getMode() === 'tdm')
       ) {
         e.preventDefault();
@@ -2941,16 +2965,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       if (!inMatch || curTeam === 'defender') applyCameraFeedMode('cctv');
     } else if (e.code === kb.ping) {
       intel.placeYellowPing(aim.origin, aim.direction);
-    } else if (e.code === 'Digit1') {
+    } else if (e.code === kb.slotPrimary) {
       switchWeaponSlot('primary');
-    } else if (e.code === 'Digit2') {
+    } else if (e.code === kb.slotSecondary) {
       switchWeaponSlot('secondary');
-    } else if (e.code === 'Digit3') {
-      tagExplosiveWeapon(OPERATORS[operatorSelection.operatorId].signatureGadget.id);
-      gadgets.activateSignatureGadget(aim.origin, aim.direction, footPos);
-      weapon.setFireBlocked(gadgets.isShieldExtended());
-    } else if (e.code === 'KeyG') {
-      // Unified across Sandbox & Match: [G] deploys operator secondary gadget (with hold-to-cook for Frag Grenades!)
+    } else if (e.code === kb.slotKnife) {
+      switchWeaponSlot('melee');
+    } else if (e.code === kb.frag) {
+      // Unified across Sandbox & Match: [G] (customizable) deploys operator secondary gadget (hold-to-cook Frag!)
       const secId = gadgets.getSecondaryGadgetId();
       tagExplosiveWeapon(secId);
       if (secId === 'frag') {
@@ -2988,7 +3010,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     intel.setDroneKey(e.code, false);
     if (e.code === settings.keybinds.interact) {
       holdingInteractKey = false;
-    } else if (e.code === 'KeyG' && cookingSecondaryFrag) {
+    } else if (e.code === settings.keybinds.frag && cookingSecondaryFrag) {
       cookingSecondaryFrag = false;
       tagExplosiveWeapon('frag');
       const aim = fps.getAimRay();
@@ -3060,7 +3082,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       return { weaponId: wid, expected10s, fps30, fps60, fps144, withinTolerance };
     });
 
-    const bodyTtk110HpNear = WEAPON_IDS.map((wid) => {
+    const bodyTtk110HpNear = FIREARM_WEAPON_IDS.map((wid) => {
       const res = computeWeaponTtk(WEAPONS[wid], 110, 5, 'torso');
       return {
         weaponId: wid,
@@ -3070,7 +3092,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       };
     });
 
-    const headshotOneShotAudit = WEAPON_IDS.filter(
+    const headshotOneShotAudit = FIREARM_WEAPON_IDS.filter(
       (wid) => WEAPONS[wid].weaponClass !== 'shotgun',
     ).map((wid) => {
       const w = WEAPONS[wid];
@@ -3602,12 +3624,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     setTdmScoreLimit: (kills) => roundManager.setTdmTargetKills(kills),
     getViewmodelVisible: () => viewmodel.isVisible(),
-    damageLocalPlayerForTest: (damage, killerCallsign = 'VOLT') => {
+    damageLocalPlayerForTest: (damage, killerCallsign = 'VOLT', bypassReduction = true) => {
       const killerTeam: TeamSide = roundManager.getLocalTeam() === 'attacker' ? 'defender' : 'attacker';
       const res = roundManager.applyDamageToLocalPlayer(damage, {
         killerCallsign,
         killerTeam,
         weaponName: killerTeam === 'attacker' ? 'M4-CQB' : 'MP7A2',
+        bypassDamageReduction: bypassReduction,
       });
       syncInputLock();
       return !res.alive;
@@ -3618,6 +3641,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       while (remaining > 0) {
         const batch = Math.min(20, remaining);
         for (let s = 0; s < batch; s++) {
+          scene.getPhysicsEngine()?._step(FIXED_DT);
           stepFixedSimulation(FIXED_DT);
         }
         if (navMeshSyncPending) {
@@ -3711,7 +3735,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     isGunsmithOpen: () => hud.isGunsmithOpen(),
     setWeaponCamo: (camo: WeaponCamoId) => {
       const next: WeaponLoadout = { ...weapon.getLoadout(), camo };
-      operatorSelection.primaryLoadout = { ...next };
+      if (isMeleeWeapon(next.weaponId) || operatorSelection.activeSlot === 'melee') {
+        operatorSelection.knifeLoadout = { ...next };
+      } else if (operatorSelection.activeSlot === 'secondary') {
+        operatorSelection.secondaryLoadout = { ...next };
+      } else {
+        operatorSelection.primaryLoadout = { ...next };
+      }
       weapon.equipLoadout(next);
       gunsmithShowcase.setLoadout(next);
       hud.syncLoadout(next);
@@ -3720,11 +3750,16 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     setReticleColor: (color: ReticleColorId) => {
       const next: WeaponLoadout = { ...weapon.getLoadout(), reticleColor: color };
-      operatorSelection.primaryLoadout = { ...next };
+      if (operatorSelection.activeSlot === 'secondary') {
+        operatorSelection.secondaryLoadout = { ...next };
+      } else if (!isMeleeWeapon(next.weaponId)) {
+        operatorSelection.primaryLoadout = { ...next };
+      }
       weapon.equipLoadout(next);
       gunsmithShowcase.setLoadout(next);
       hud.syncLoadout(next);
     },
+    adjustVariableZoom: (steps: number) => weapon.adjustVariableZoom(steps),
     requestInstantRespawn: () => roundManager.requestInstantRespawn(),
     setFfaScoreLimit: (kills: number) => roundManager.setFfaTargetKills(kills),
     getGunsmithStats: () => computeGunsmithStats(weapon.getLoadout()),

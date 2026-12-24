@@ -81,7 +81,7 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
 
     expect(Object.keys(WEAPON_CAMOS).length).toBeGreaterThanOrEqual(7);
     expect(Object.keys(RETICLE_COLORS).length).toBeGreaterThanOrEqual(4);
-    expect(Object.keys(OPTICS).length).toBe(6);
+    expect(Object.keys(OPTICS).length).toBe(8);
     expect(Object.keys(BARRELS).length).toBe(5);
     expect(Object.keys(GRIPS).length).toBe(3);
   });
@@ -97,16 +97,29 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     const startSnap = rm.getSnapshot();
     expect(startSnap.mode).toBe('ffa');
     expect(startSnap.phase).toBe('action_phase');
+    expect(startSnap.phaseTimeRemainingSec).toBeCloseTo(600, 0);
     expect(startSnap.roster.length).toBe(10);
     expect(startSnap.roster.filter((r) => r.isLocalPlayer).length).toBe(1);
 
-    // Local player gets killed -> instant respawn works cleanly
+    // Player takes 70% LESS incoming combat damage (40 raw damage -> 12 effective damage -> 88 HP)
+    const chipped = rm.applyDamageToLocalPlayer(40, {
+      killerSlotId: 'ffa_1',
+      killerCallsign: startSnap.roster[1].callsign,
+      killerTeam: startSnap.roster[1].team,
+      weaponName: 'MP7A2',
+      distanceM: 9.5,
+    });
+    expect(chipped.alive).toBe(true);
+    expect(chipped.hp).toBe(88);
+
+    // Local player gets killed (bypassing reduction for lethal test check) -> instant respawn works cleanly
     rm.applyDamageToLocalPlayer(120, {
       killerSlotId: 'ffa_1',
       killerCallsign: startSnap.roster[1].callsign,
       killerTeam: startSnap.roster[1].team,
       weaponName: 'MP7A2',
       distanceM: 9.5,
+      bypassDamageReduction: true,
     });
     const deadSnap = rm.getSnapshot();
     expect(deadSnap.roster.find((r) => r.isLocalPlayer)?.alive).toBe(false);
@@ -144,6 +157,59 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(fpsSrc).not.toContain('this.leanTarget = 0; // Siege rule');
     expect(wepSrc).not.toContain('suppressSprintForFire(');
     expect(wepSrc).not.toContain('this.sprintOutTimer > 0');
+  });
+
+  it('enforces V2.1 Hold-to-Lean, Keybind Customization, 10-Min Matches, Variable Scopes (No Scroll Swap), Snipers/Knives & Articulated Ragdolls', async () => {
+    const { DEFAULT_PLAYER_SETTINGS, DEFAULT_KEYBINDS, V2_ACTIVE_KEYBIND_ACTIONS } = await import(
+      '../src/player/inputSettings'
+    );
+    const mainSrc = readFileSync(resolve(ROOT, 'src/main.ts'), 'utf8');
+    const ragSrc = readFileSync(resolve(ROOT, 'src/destruction/ragdoll.ts'), 'utf8');
+    const rigSrc = readFileSync(resolve(ROOT, 'src/operators/operatorRig.ts'), 'utf8');
+
+    // Hold-to-Lean default + customizable jump/slots/frag/gunsmith keybinds
+    expect(DEFAULT_PLAYER_SETTINGS.toggleLean).toBe(false);
+    expect(DEFAULT_KEYBINDS.jump).toBe('Space');
+    expect(DEFAULT_KEYBINDS.slotKnife).toBe('Digit3');
+    expect(DEFAULT_KEYBINDS.gunsmith).toBe('KeyB');
+    expect(V2_ACTIVE_KEYBIND_ACTIONS).toContain('jump');
+    expect(V2_ACTIVE_KEYBIND_ACTIONS).toContain('slotKnife');
+    expect(V2_ACTIVE_KEYBIND_ACTIONS).toContain('gunsmith');
+    expect(V2_ACTIVE_KEYBIND_ACTIONS).toContain('frag');
+
+    // 10-minute default matches with 50/85 kill caps
+    const rmFfa = new TacticalRoundManager({});
+    rmFfa.startMatch('ffa');
+    expect(rmFfa.getSnapshot().phaseTimeRemainingSec).toBeCloseTo(600, 0);
+    expect(rmFfa.getSnapshot().ffaTargetKills).toBe(50);
+    const rmTdm = new TacticalRoundManager({});
+    rmTdm.startMatch('tdm');
+    expect(rmTdm.getSnapshot().phaseTimeRemainingSec).toBeCloseTo(600, 0);
+    expect(rmTdm.getSnapshot().tdmTargetKills).toBe(85);
+
+    // Variable-zoom scopes + ZERO scroll-wheel firearm switching
+    expect(OPTICS.lpvo_1_6x.minMagnification).toBe(1.5);
+    expect(OPTICS.lpvo_1_6x.maxMagnification).toBe(6.0);
+    expect(OPTICS.sniper_4_10x.minMagnification).toBe(4.0);
+    expect(OPTICS.sniper_4_10x.maxMagnification).toBe(10.0);
+    expect(mainSrc).not.toContain('weapon.onWheelSwap');
+
+    // Snipers, LMG, Heavy Sidearm & 4 Equippable Knives present
+    expect(WEAPONS.awm_338.weaponClass).toBe('sniper');
+    expect(WEAPONS.barrett_50.weaponClass).toBe('sniper');
+    expect(WEAPONS.m249_saw.weaponClass).toBe('lmg');
+    expect(WEAPONS.deagle_50.weaponClass).toBe('sidearm');
+    expect(WEAPONS.knife_karambit.weaponClass).toBe('melee');
+    expect(WEAPONS.knife_bayonet.weaponClass).toBe('melee');
+    expect(WEAPONS.knife_butterfly.weaponClass).toBe('melee');
+    expect(WEAPONS.knife_hatchet.weaponClass).toBe('melee');
+
+    // Articulated 11-body skeletal ragdolls (NOT pelvis-only brick clamping)
+    expect(ragSrc).toContain("name: 'forearmL'");
+    expect(ragSrc).toContain("name: 'forearmR'");
+    expect(ragSrc).toContain('syncFromArticulatedRagdoll');
+    expect(rigSrc).toContain('syncFromArticulatedRagdoll');
+    expect(rigSrc).not.toContain('const groundedY =');
   });
 
   it('enforces Pass 1 Settings, Keybind, Radar, and Uniform-HP invariants', async () => {

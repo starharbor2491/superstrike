@@ -201,6 +201,9 @@ export class TacticalBotManager {
   private staticAabbBounds = new Float32Array(0);
   private staticAabbMeshes: AbstractMesh[] = [];
   private complexOccluders: AbstractMesh[] = [];
+  private lastLocalPlayerX = Number.NaN;
+  private lastLocalPlayerZ = Number.NaN;
+  private localPlayerSpeedHoriz = 0;
 
   constructor(
     scene: Scene,
@@ -1101,7 +1104,7 @@ export class TacticalBotManager {
           visualRig: bot.rig,
           hitZone: zone,
           impulseDir: impulseDir.clone(),
-          impulseStrength: zone === 'head' ? 14 : 10,
+          impulseStrength: Math.min(36, Math.max(14, damage * 0.24 + (zone === 'head' ? 9 : 4))),
         });
       }
 
@@ -1275,7 +1278,7 @@ export class TacticalBotManager {
     }
 
     // Build unified combatant target list (zero extra allocations via reused array)
-    this.buildTargetList();
+    this.buildTargetList(dt);
 
     this.aiStepCounter += 1;
     const isPrepPhase = this.activePhase === 'prep_phase';
@@ -1447,9 +1450,19 @@ export class TacticalBotManager {
     this.aiTickSamples += 1;
   }
 
-  private buildTargetList(): void {
+  private buildTargetList(dt = 1 / 60): void {
     this.allTargetsScratch.length = 0;
     const local = this.callbacks.getLocalPlayerState();
+    if (Number.isFinite(this.lastLocalPlayerX) && Number.isFinite(this.lastLocalPlayerZ) && dt > 1e-4) {
+      const moved = Math.hypot(
+        local.footPos.x - this.lastLocalPlayerX,
+        local.footPos.z - this.lastLocalPlayerZ,
+      );
+      const instSpeed = moved > 5.0 ? 0 : moved / dt; // Ignore respawn teleports
+      this.localPlayerSpeedHoriz += (instSpeed - this.localPlayerSpeedHoriz) * Math.min(1, dt * 10);
+    }
+    this.lastLocalPlayerX = local.footPos.x;
+    this.lastLocalPlayerZ = local.footPos.z;
     this.allTargetsScratch.push({
       id: local.slotId,
       callsign: local.callsign,
@@ -1540,9 +1553,10 @@ export class TacticalBotManager {
       bot.visibleTargetId = bestTarget.id;
       bot.visibleTargetPos.copyFrom(bestTarget.footPos);
       if (switched) {
-        // Human-fair acquisition delay (0.20s - 0.34s) — snappy CQB without aimbot!
-        bot.reactionTimerSec =
-          (this.activeMode === 'ffa' ? 0.20 : 0.24) + Math.random() * 0.14;
+        // Human-fair acquisition delay: slower realistic reaction vs local player (0.42s - 0.66s) — ZERO aimbot snap!
+        bot.reactionTimerSec = bestTarget.isLocalPlayer
+          ? 0.42 + Math.random() * 0.24
+          : (this.activeMode === 'ffa' ? 0.24 : 0.28) + Math.random() * 0.18;
       }
       bb.reportEnemySighting(bestTarget.id, bestTarget.footPos, 'visual');
     } else {
@@ -2638,7 +2652,9 @@ export class TacticalBotManager {
     bot.burstShotsLeft -= 1;
     bot.magAmmo -= 1;
     if (bot.burstShotsLeft <= 0) {
-      bot.burstCooldownSec = 0.38 + Math.random() * 0.28;
+      bot.burstCooldownSec = target.isLocalPlayer
+        ? 0.58 + Math.random() * 0.44
+        : 0.40 + Math.random() * 0.30;
     }
     this.botShotsFired += 1;
 
@@ -2647,16 +2663,29 @@ export class TacticalBotManager {
     this.notifySoundEvent(bot.team, muzzleOrigin, 'gunshot');
     this.callbacks.onGunshotRadarBlip?.(muzzleOrigin.x, muzzleOrigin.z, bot.team, bot.slotId);
 
-    // Compute fair hit probability & zone based on range (prevents aimbot laser-beams!)
-    const hitChance = Math.max(0.24, Math.min(0.76, 0.78 - dist * 0.017));
+    // Human-fair accuracy curve: eliminate aimbot lasers against the player, reward movement/strafing/sliding!
+    let hitChance: number;
+    if (target.isLocalPlayer) {
+      const baseChance = Math.max(0.12, Math.min(0.38, 0.40 - dist * 0.013));
+      const movePenalty =
+        this.localPlayerSpeedHoriz > 4.2
+          ? 0.68
+          : this.localPlayerSpeedHoriz > 1.8
+            ? 0.80
+            : 1.0;
+      hitChance = baseChance * movePenalty;
+    } else {
+      hitChance = Math.max(0.22, Math.min(0.62, 0.64 - dist * 0.016));
+    }
     const didHit = Math.random() < hitChance;
 
     // Compute exact tracer endpoint, clipped strictly against solid world geometry so tracers NEVER pierce walls!
     const aimEnd = aimTarget.clone();
     if (!didHit) {
-      aimEnd.x += (Math.random() - 0.5) * 0.65;
-      aimEnd.y += (Math.random() - 0.5) * 0.42;
-      aimEnd.z += (Math.random() - 0.5) * 0.65;
+      const missSpread = target.isLocalPlayer ? 1.15 : 0.72;
+      aimEnd.x += (Math.random() - 0.5) * missSpread;
+      aimEnd.y += (Math.random() - 0.5) * (missSpread * 0.65);
+      aimEnd.z += (Math.random() - 0.5) * missSpread;
     }
     const shotDelta = aimEnd.subtract(muzzleOrigin);
     const shotDist = Math.max(0.25, shotDelta.length());
@@ -2670,14 +2699,15 @@ export class TacticalBotManager {
     if (!didHit || (wallClip && wallClip.distance < shotDist - 0.12)) return;
 
     const rZone = Math.random();
-    const zone: HitZone = rZone < 0.14 ? 'head' : rZone < 0.80 ? 'torso' : 'limb';
-    // Slightly soften bot-vs-player headshot lethality on local player so 1v5 gunfights stay crisp & fair while bot-vs-bot uses full ballistics
+    const hsRate = target.isLocalPlayer ? 0.05 : 0.12;
+    const zone: HitZone = rZone < hsRate ? 'head' : rZone < 0.74 ? 'torso' : 'limb';
+    // Keep bot-vs-player gunfights fair & fun (paired with 70% player incoming damage reduction in RoundManager)
     const botLoadout = {
       weaponId: bot.weaponSpec.id,
       ...bot.weaponSpec.defaultAttachments,
     };
     const rawDamage = computeBallisticDamage(bot.weaponSpec, dist, zone, botLoadout, 1.0);
-    const appliedDamage = target.isLocalPlayer && zone === 'head' ? Math.min(rawDamage, 62) : rawDamage;
+    const appliedDamage = target.isLocalPlayer && zone === 'head' ? Math.min(rawDamage, 50) : rawDamage;
 
     const rayDir = new Vector3(dirX, dirY, dirZ);
     if (target.isLocalPlayer) {

@@ -118,6 +118,7 @@ export class FpsController {
   private stance: Stance = 'standing';
   private activeCapsuleStance: Stance = 'standing';
   private currentEyeHeight = STANCE_SPECS.standing.eyeOffset;
+  private smoothedFootY = Number.NaN;
   private leanTarget: -1 | 0 | 1 = 0;
   private leanAlpha = 0;
   private currentRollRad = 0;
@@ -423,6 +424,7 @@ export class FpsController {
     this.stance = 'standing';
     this.applyCapsuleStance('standing', false);
     this.currentEyeHeight = STANCE_SPECS.standing.eyeOffset;
+    this.smoothedFootY = pos.y;
     this.leanTarget = 0;
     this.leanAlpha = 0;
     this.lastSafeFootPos.copyFrom(pos);
@@ -585,7 +587,19 @@ export class FpsController {
     if (pressed) {
       this.keys.add(code);
       if (!wasPressed && this.inputEnabled) {
-        if (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed())) {
+        if (code === kb.leanLeft) {
+          if (this.settings.toggleLean) {
+            this.leanTarget = this.leanTarget === -1 ? 0 : -1;
+          } else {
+            this.leanTarget = -1;
+          }
+        } else if (code === kb.leanRight) {
+          if (this.settings.toggleLean) {
+            this.leanTarget = this.leanTarget === 1 ? 0 : 1;
+          } else {
+            this.leanTarget = 1;
+          }
+        } else if (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed())) {
           if (this.activeRappel) {
             this.toggleRappelInvert();
           } else if (this.tryStartSlide()) {
@@ -601,7 +615,7 @@ export class FpsController {
           } else {
             this.setStance('prone');
           }
-        } else if (code === 'Space') {
+        } else if (code === kb.jump) {
           if (this.activeRappel || this.findNearestVaultZone() || this.findNearestRappelZone()) {
             this.tryVaultOrRappel();
           } else {
@@ -611,12 +625,20 @@ export class FpsController {
       }
     } else {
       this.keys.delete(code);
+      if (!this.settings.toggleLean && (code === kb.leanLeft || code === kb.leanRight)) {
+        const qDown = this.keys.has(kb.leanLeft);
+        const eDown = this.keys.has(kb.leanRight);
+        this.leanTarget = qDown ? -1 : eDown ? 1 : 0;
+      }
       if (
         wasPressed &&
         !this.settings.toggleCrouch &&
         (code === kb.crouch || (code === 'ControlLeft' && this.isControlLeftFallbackAllowed()))
       ) {
         if (this.stance === 'crouched') this.setStance('standing');
+      }
+      if (wasPressed && !this.settings.toggleProne && code === kb.prone) {
+        if (this.stance === 'prone') this.setStance('standing');
       }
     }
   }
@@ -668,7 +690,7 @@ export class FpsController {
     const kb = this.settings.keybinds;
     // Register held key BEFORE e.repeat check so holding W/A/S/D across menu/phase transitions moves immediately
     this.keys.add(code);
-    if (code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
+    if (code === 'Space' || code === kb.jump || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
       e.preventDefault();
     }
     if (e.repeat) return;
@@ -701,7 +723,7 @@ export class FpsController {
       } else {
         this.setStance('prone');
       }
-    } else if (code === 'Space') {
+    } else if (code === kb.jump) {
       if (this.activeRappel || this.findNearestVaultZone() || this.findNearestRappelZone()) {
         this.tryVaultOrRappel();
       } else {
@@ -1262,14 +1284,14 @@ export class FpsController {
     const standEye = this.slideRemainingSec > 0 ? 0.86 : STANCE_SPECS[this.stance].eyeOffset;
     const targetEye = standEye + (0.42 - standEye) * this.downedAlpha;
     const stanceRate = 1 / Math.max(0.08, this.crouchTransitionDuration);
-    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, stanceRate * 3.0 * dt);
+    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * (1 - Math.exp(-stanceRate * 3.1 * dt));
 
     // Smooth landing dip decay
-    this.landingDip *= Math.exp(-14 * dt);
+    this.landingDip *= Math.exp(-13.5 * dt);
 
-    // Snappy critically-damped lean transition — works concurrently with sprint, slide, jump, ADS, and firing!
-    const leanSpeed = 1 / 0.13;
-    this.leanAlpha += (this.leanTarget - this.leanAlpha) * Math.min(1, leanSpeed * dt * 2.6);
+    // Snappy frame-rate-independent exponential lean transition — works concurrently with sprint, slide, jump, ADS, and firing!
+    const leanBlend = 1 - Math.exp(-19.5 * dt);
+    this.leanAlpha += (this.leanTarget - this.leanAlpha) * leanBlend;
     if (Math.abs(this.leanAlpha) < 0.002 && this.leanTarget === 0) {
       this.leanAlpha = 0;
     }
@@ -1277,11 +1299,18 @@ export class FpsController {
     this.computeHorizontalBasis();
     const foot = this.getFootPositionToRef(this.tmpFoot);
 
+    // Smooth small stair step-ups (<= 0.45m) so climbing staircases feels silky instead of snapping vertically
+    if (!Number.isFinite(this.smoothedFootY) || Math.abs(foot.y - this.smoothedFootY) > 0.55) {
+      this.smoothedFootY = foot.y;
+    } else {
+      this.smoothedFootY += (foot.y - this.smoothedFootY) * (1 - Math.exp(-22 * dt));
+    }
+
     // Clamp lateral lean distance if a wall is directly beside the player's shoulder
     let effectiveLeanDist = this.leanAlpha * LEAN_LATERAL_M;
     if (Math.abs(effectiveLeanDist) > 0.01) {
       const sign = Math.sign(effectiveLeanDist);
-      this.tmpRay.origin.set(foot.x, foot.y + this.currentEyeHeight, foot.z);
+      this.tmpRay.origin.set(foot.x, this.smoothedFootY + this.currentEyeHeight, foot.z);
       this.tmpRay.direction.set(this.tmpRight.x * sign, 0, this.tmpRight.z * sign);
       this.tmpRay.length = Math.abs(effectiveLeanDist) + 0.22;
       const hit = this.scene.pickWithRay(
@@ -1306,7 +1335,7 @@ export class FpsController {
 
     this.tmpEye.set(
       foot.x + this.tmpLeanOffset.x,
-      foot.y + this.currentEyeHeight + this.tmpLeanOffset.y + invertHangDropY,
+      this.smoothedFootY + this.currentEyeHeight + this.tmpLeanOffset.y + invertHangDropY,
       foot.z + this.tmpLeanOffset.z,
     );
     this.camera.position.copyFrom(this.tmpEye);

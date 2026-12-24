@@ -514,7 +514,8 @@ export interface OperatorSelectionState {
   operatorId: OperatorId;
   primaryLoadout: WeaponLoadout;
   secondaryLoadout: WeaponLoadout;
-  activeSlot: 'primary' | 'secondary';
+  knifeLoadout: WeaponLoadout;
+  activeSlot: 'primary' | 'secondary' | 'melee';
   secondaryGadget: SecondaryGadgetId;
 }
 
@@ -523,6 +524,7 @@ export function createDefaultOperatorSelection(operatorId: OperatorId): Operator
   const primaryId = op.primaryOptions[0];
   const primarySpec = WEAPONS[primaryId];
   const secSpec = WEAPONS[op.secondaryWeapon];
+  const knifeSpec = WEAPONS.knife_karambit;
   return {
     operatorId,
     primaryLoadout: {
@@ -534,6 +536,10 @@ export function createDefaultOperatorSelection(operatorId: OperatorId): Operator
       optic: secSpec.defaultAttachments.optic,
       barrel: op.secondarySuppressedDefault ? 'suppressor' : secSpec.defaultAttachments.barrel,
       grip: secSpec.defaultAttachments.grip,
+    },
+    knifeLoadout: {
+      weaponId: 'knife_karambit',
+      ...knifeSpec.defaultAttachments,
     },
     activeSlot: 'primary',
     secondaryGadget: op.secondaryGadgetOptions[0],

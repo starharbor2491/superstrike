@@ -21,6 +21,10 @@ import {
   type OpticSpec,
 } from './weaponData';
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
+import {
+  buildCustomSculptedWeapon,
+  CUSTOM_SCULPTED_WEAPONS,
+} from './customWeaponSculpt';
 
 export interface ViewmodelAnimInput {
   dt: number;
@@ -39,6 +43,10 @@ export interface ViewmodelAnimInput {
   isDryReload: boolean;
   inspectProgress: number;
   meleeProgress?: number;
+  meleeMode?: 'quick' | 'fast' | 'heavy';
+  equipProgress?: number;
+  boltCycleProgress?: number;
+  opticZoomAlpha?: number;
 }
 
 export interface ViewmodelSurgeryAudit {
@@ -65,10 +73,8 @@ const REQUIRED_SOCKETS = [
 /**
  * First-person tactical weapon & sculpted gloved arms viewmodel rendered
  * in the FrameGraph depth-cleared pass (zero wall-clipping).
- * Instantiates Blender-edited Sketchfab GLB firearms with real separated
- * child sockets (`bolt_carrier`, `charging_handle`, `magazine`, `trigger`,
- * `muzzle_socket`, `ejection_port`, `optic_rail_socket`, `underbarrel_socket`)
- * and edited 1P tactical gloves (`viewmodel/fp_gloves.glb`).
+ * Instantiates Blender-edited Sketchfab GLB firearms and CNC-sculpted snipers/LMG/knives
+ * with real separated child sockets and edited 1P tactical gloves (`viewmodel/fp_gloves.glb`).
  */
 export class FirstPersonViewmodel {
   public readonly root: TransformNode;
@@ -95,9 +101,15 @@ export class FirstPersonViewmodel {
   private bobPhase = 0;
   private swaySmoothX = 0;
   private swaySmoothY = 0;
+  private sprintSmooth = 0;
+  private tacStanceSmooth = 0;
+  private leanSmooth = 0;
   private muzzleFlashMesh: AbstractMesh | null = null;
   private muzzleFlashTimer = 0;
   private opticReticleMat: StandardMaterial | null = null;
+  private opticThrowLever: TransformNode | null = null;
+  private balisongHandleL: TransformNode | null = null;
+  private balisongHandleR: TransformNode | null = null;
   private gunmetalTex: DynamicTexture | null = null;
   private camoTex: DynamicTexture | null = null;
   private sleeveTex: DynamicTexture | null = null;
@@ -194,6 +206,9 @@ export class FirstPersonViewmodel {
   public rebuildWeapon(loadout: WeaponLoadout): void {
     this.currentLoadout = { ...loadout };
     this.opticReticleMat = null;
+    this.opticThrowLever = null;
+    this.balisongHandleL = null;
+    this.balisongHandleR = null;
     for (const inst of this.activeInstantiations) {
       inst.dispose();
     }
@@ -225,6 +240,7 @@ export class FirstPersonViewmodel {
     }
 
     const spec = WEAPONS[loadout.weaponId];
+    const isMelee = spec.weaponClass === 'melee';
     const safeOpticId = spec.allowedOptics.includes(loadout.optic)
       ? loadout.optic
       : spec.defaultAttachments.optic;
@@ -243,11 +259,17 @@ export class FirstPersonViewmodel {
       grip: safeGripId,
     };
 
-    // Class-tuned COD/R6S hipfire framing: weapon angled naturally toward bottom-right with BOTH gloved hands & diagonal forearms visible!
-    if (spec.weaponClass === 'sidearm') {
+    // Class-tuned COD/R6S/CS2 hipfire framing
+    if (isMelee) {
+      this.hipPos.set(0.145, -0.118, -0.34);
+    } else if (spec.weaponClass === 'sidearm') {
       this.hipPos.set(0.112, -0.098, -0.445);
     } else if (spec.weaponClass === 'machine_pistol') {
       this.hipPos.set(0.132, -0.118, -0.375);
+    } else if (spec.weaponClass === 'sniper') {
+      this.hipPos.set(0.148, -0.132, -0.33);
+    } else if (spec.weaponClass === 'lmg') {
+      this.hipPos.set(0.152, -0.138, -0.34);
     } else if (spec.weaponClass === 'shotgun') {
       this.hipPos.set(0.138, -0.118, -0.342);
     } else {
@@ -258,13 +280,11 @@ export class FirstPersonViewmodel {
     steelMat.albedoTexture = this.gunmetalTex;
     steelMat.environmentIntensity = 0.76;
     steelMat.directIntensity = 0.98;
-    // Sleek dark rubberized Cerakote armor for EOTech/Reflex/Scope bodies (zero bright grey plastic!)
     const opticBodyMat = this.makePbr('vm_optic_mat', [0.078, 0.084, 0.094], 0.80, 0.18);
     opticBodyMat.albedoTexture = this.gunmetalTex;
     opticBodyMat.environmentIntensity = 0.30;
     opticBodyMat.directIntensity = 0.62;
     opticBodyMat.specularIntensity = 0.18;
-    // Ultra-matte anti-glare optical deck directly beneath Holo/Reflex glass (eliminates white overhead reflection bar!)
     const opticAntiGlareMat = this.makePbr('vm_optic_antiglare_mat', [0.036, 0.039, 0.045], 0.96, 0.02);
     opticAntiGlareMat.environmentIntensity = 0.12;
     opticAntiGlareMat.directIntensity = 0.28;
@@ -286,8 +306,11 @@ export class FirstPersonViewmodel {
       return mesh;
     };
 
+    const useCustomSculpt = CUSTOM_SCULPTED_WEAPONS.has(loadout.weaponId);
     const weaponRel = `weapons/${loadout.weaponId}.glb`;
-    const inst = this.assetRegistry?.instantiate(weaponRel, `vm_${loadout.weaponId}`, true, true) ?? null;
+    const inst = useCustomSculpt
+      ? null
+      : (this.assetRegistry?.instantiate(weaponRel, `vm_${loadout.weaponId}`, true, true) ?? null);
 
     let rightGripSocketPos: Vector3 | null = null;
     let leftGripSocketPos: Vector3 | null = null;
@@ -300,7 +323,63 @@ export class FirstPersonViewmodel {
       this.camoTex = this.createWeaponCamoTexture(camoSpec);
     }
 
-    if (inst && inst.rootNodes.length > 0) {
+    if (useCustomSculpt) {
+      this.usingEditedGlb = true;
+      const bodyMat = this.makePbr(
+        `vm_sculpt_rec_${loadout.weaponId}`,
+        customCamoActive ? [1, 1, 1] : spec.modelDimensions.bodyColor,
+        customCamoActive ? camoSpec.roughness : 0.44,
+        customCamoActive ? camoSpec.metallic : 0.56,
+      );
+      bodyMat.albedoTexture = customCamoActive ? this.camoTex : this.gunmetalTex;
+      const accentMat = this.makePbr(
+        `vm_sculpt_acc_${loadout.weaponId}`,
+        spec.modelDimensions.accentColor,
+        0.58,
+        0.24,
+      );
+      accentMat.albedoTexture = this.gunmetalTex;
+      const bladeMat = this.makePbr(
+        `vm_sculpt_blade_${loadout.weaponId}`,
+        customCamoActive ? [1, 1, 1] : [0.68, 0.72, 0.78],
+        customCamoActive ? Math.max(0.22, camoSpec.roughness * 0.75) : 0.22,
+        customCamoActive ? Math.max(0.55, camoSpec.metallic) : 0.90,
+      );
+      bladeMat.albedoTexture = customCamoActive ? this.camoTex : this.gunmetalTex;
+      bladeMat.environmentIntensity = 1.05;
+      const brassMat = this.makePbr(`vm_sculpt_brass_${loadout.weaponId}`, [0.78, 0.62, 0.24], 0.28, 0.88);
+      this.clonedWeaponMaterials.push(bodyMat, accentMat, bladeMat, brassMat);
+
+      const sockets = buildCustomSculptedWeapon(
+        this.scene,
+        loadout.weaponId,
+        this.weaponPivot,
+        {
+          receiverMat: bodyMat,
+          steelMat,
+          polymerMat: opticBodyMat,
+          accentMat,
+          bladeMat,
+          brassMat,
+        },
+        (mesh, targetParent, mat) => {
+          mesh.material = mat;
+          addPart(mesh, targetParent);
+        },
+      );
+      this.boltCarrier = sockets.boltCarrier;
+      this.chargingHandle = sockets.chargingHandle;
+      this.magazine = sockets.magazine;
+      this.trigger = sockets.trigger;
+      this.muzzleSocket = sockets.muzzleSocket;
+      this.ejectionPort = sockets.ejectionPort;
+      this.opticRailSocket = sockets.opticRailSocket;
+      this.underbarrelSocket = sockets.underbarrelSocket;
+      rightGripSocketPos = sockets.rightHandGripPos;
+      leftGripSocketPos = sockets.leftHandGripPos;
+      this.balisongHandleL = sockets.balisongHandleL ?? null;
+      this.balisongHandleR = sockets.balisongHandleR ?? null;
+    } else if (inst && inst.rootNodes.length > 0) {
       this.usingEditedGlb = true;
       this.activeInstantiations.push(inst);
 
@@ -493,7 +572,7 @@ export class FirstPersonViewmodel {
     this.adsPos.set(-opticXOffset, -opticOpticalY, -0.27 + optic.eyeReliefOffsetZ + extraReliefZ);
 
     // Mount sculpted swappable 1P muzzle devices (merged into <= 2 draw calls, matching Gunsmith hardware!)
-    if (safeBarrelId !== 'standard') {
+    if (!isMelee && safeBarrelId !== 'standard') {
       const mParts: Mesh[] = [];
       const collar = MeshBuilder.CreateCylinder(
         'vm_muzzle_collar',
@@ -598,36 +677,39 @@ export class FirstPersonViewmodel {
       }
     }
 
-    // Volumetric multi-fin star muzzle flash (merged into 1 draw call, additive blending)
-    const flashTex = this.createMuzzleFlashTexture();
-    const flashMat = new StandardMaterial('vm_muzzle_flash_mat', this.scene);
-    flashMat.emissiveTexture = flashTex;
-    flashMat.opacityTexture = flashTex;
-    flashMat.diffuseColor = Color3.Black();
-    flashMat.specularColor = Color3.Black();
-    flashMat.disableLighting = true;
-    flashMat.backFaceCulling = false;
-    flashMat.alphaMode = 2; // ALPHA_ADD
+    // Volumetric multi-fin star muzzle flash + sculpted optic housing (skipped on melee weapons!)
+    if (!isMelee) {
+      const flashTex = this.createMuzzleFlashTexture();
+      const flashMat = new StandardMaterial('vm_muzzle_flash_mat', this.scene);
+      flashMat.emissiveTexture = flashTex;
+      flashMat.opacityTexture = flashTex;
+      flashMat.diffuseColor = Color3.Black();
+      flashMat.specularColor = Color3.Black();
+      flashMat.disableLighting = true;
+      flashMat.backFaceCulling = false;
+      flashMat.alphaMode = 2; // ALPHA_ADD
 
-    const flashZ = -Math.max(0.028, barrel.lengthOffset + 0.022);
-    const flashFront = MeshBuilder.CreatePlane('vm_mf_front', { size: 0.14 }, this.scene);
-    flashFront.position.set(0, 0, flashZ);
-    const flashSideH = MeshBuilder.CreatePlane('vm_mf_h', { width: 0.17, height: 0.085 }, this.scene);
-    flashSideH.rotation.y = Math.PI * 0.5;
-    flashSideH.position.set(0, 0, flashZ - 0.055);
-    const flashSideV = MeshBuilder.CreatePlane('vm_mf_v', { width: 0.17, height: 0.085 }, this.scene);
-    flashSideV.rotation.x = Math.PI * 0.5;
-    flashSideV.rotation.y = Math.PI * 0.5;
-    flashSideV.position.set(0, 0, flashZ - 0.055);
-    for (const p of [flashFront, flashSideH, flashSideV]) p.bakeCurrentTransformIntoVertices();
-    const flash = Mesh.MergeMeshes([flashFront, flashSideH, flashSideV], true, true, undefined, false, false)!;
-    flash.name = 'vm_muzzle_flash';
-    flash.material = flashMat;
-    flash.setEnabled(false);
-    this.muzzleFlashMesh = addPart(flash, this.muzzleSocket);
+      const flashZ = -Math.max(0.028, barrel.lengthOffset + 0.022);
+      const flashFront = MeshBuilder.CreatePlane('vm_mf_front', { size: 0.14 }, this.scene);
+      flashFront.position.set(0, 0, flashZ);
+      const flashSideH = MeshBuilder.CreatePlane('vm_mf_h', { width: 0.17, height: 0.085 }, this.scene);
+      flashSideH.rotation.y = Math.PI * 0.5;
+      flashSideH.position.set(0, 0, flashZ - 0.055);
+      const flashSideV = MeshBuilder.CreatePlane('vm_mf_v', { width: 0.17, height: 0.085 }, this.scene);
+      flashSideV.rotation.x = Math.PI * 0.5;
+      flashSideV.rotation.y = Math.PI * 0.5;
+      flashSideV.position.set(0, 0, flashZ - 0.055);
+      for (const p of [flashFront, flashSideH, flashSideV]) p.bakeCurrentTransformIntoVertices();
+      const flash = Mesh.MergeMeshes([flashFront, flashSideH, flashSideV], true, true, undefined, false, false)!;
+      flash.name = 'vm_muzzle_flash';
+      flash.material = flashMat;
+      flash.setEnabled(false);
+      this.muzzleFlashMesh = addPart(flash, this.muzzleSocket);
 
-    // Mount sculpted multi-part swappable 3D optic housing onto optic_rail_socket
-    this.buildOpticHousing(optic, opticBodyMat, steelMat, opticAntiGlareMat, addPart);
+      this.buildOpticHousing(optic, opticBodyMat, steelMat, opticAntiGlareMat, addPart);
+    } else {
+      this.muzzleFlashMesh = null;
+    }
 
     // Mount swappable foregrip onto underbarrel_socket and compute exact ergonomic support-hand anchor
     const underPos = this.underbarrelSocket.position;
@@ -635,13 +717,10 @@ export class FirstPersonViewmodel {
       leftGripSocketPos?.clone() ?? new Vector3(-0.002, underPos.y - 0.004, underPos.z);
 
     const isPumpShotgun = loadout.weaponId === 'm870_breach' || loadout.weaponId === 'super_shorty';
-    if (safeGripId === 'vertical_grip') {
+    if (!isMelee && safeGripId === 'vertical_grip') {
       if ((loadout.weaponId === 'mp7_sd' || loadout.weaponId === 'vector_45' || isPumpShotgun) && leftGripSocketPos) {
-        // MP7A2 and Vector .45 have integrated foregrips and pump shotguns use sculpted pump forends —
-        // wrap support hand directly on the native weapon grip with zero extra hanging cylinder.
         leftHandGripPos = leftGripSocketPos.clone();
       } else if (!isPumpShotgun) {
-        // Flush-mounted stubby polymer tactical foregrip tucked right into the bottom rail (zero gap!)
         const mountCollar = MeshBuilder.CreateBox(
           'vm_vgrip_collar',
           { width: 0.024, height: 0.012, depth: 0.038 },
@@ -665,10 +744,9 @@ export class FirstPersonViewmodel {
         vgrip.name = 'vm_vertical_grip';
         vgrip.material = gripMat;
         addPart(vgrip, this.underbarrelSocket);
-        // High tactical grip snug against the handguard so glove wraps the shaft cleanly with zero protruding stump
         leftHandGripPos = new Vector3(0.0, underPos.y - 0.020, underPos.z + 0.004);
       }
-    } else if (safeGripId === 'angled_grip' && !isPumpShotgun) {
+    } else if (!isMelee && safeGripId === 'angled_grip' && !isPumpShotgun) {
       const agrip = MeshBuilder.CreateBox(
         'vm_angled_grip',
         { width: 0.022, height: 0.016, depth: 0.078 },
@@ -718,19 +796,15 @@ export class FirstPersonViewmodel {
         }
       }
 
-      // Move ONLY the quantize-safe parent pivots (`right_arm_pivot`, `left_arm_pivot`) so Meshopt
-      // quantization offsets on child meshes stay 100% locked to the exact (0,0,0) palm grip origin!
       const gloveNodes = [glovesRoot, ...glovesRoot.getChildTransformNodes(false)];
       const rightPivot = gloveNodes.find((n) => n.name.includes('right_arm_pivot'));
       const leftPivot = gloveNodes.find((n) => n.name.includes('left_arm_pivot'));
-      const armScale = spec.weaponClass === 'sidearm' ? 0.86 : 0.93;
+      const armScale = isMelee ? 0.88 : spec.weaponClass === 'sidearm' ? 0.86 : 0.93;
 
       if (rightPivot) {
         rightPivot.rotationQuaternion = null;
         const rightFinalPos = rightHandPos.clone();
         if (isPumpShotgun) {
-          // Traditional walnut shotgun stock wrist: wrap hand cleanly from the right side (+X)
-          // and angle forearm outward-right (+rot.y) and downward (+rot.x) so sleeve clears buttstock by >5cm (ZERO clipping!)
           rightFinalPos.set(
             0.024,
             Math.min(-0.044, rightHandPos.y - 0.008),
@@ -739,8 +813,11 @@ export class FirstPersonViewmodel {
           rightPivot.position.copyFrom(rightFinalPos);
           rightPivot.rotation.set(0.22, 0.36, -0.18);
           rightPivot.scaling.set(0.88, 0.88, 0.88);
+        } else if (isMelee) {
+          rightPivot.position.set(rightFinalPos.x + 0.006, rightFinalPos.y - 0.008, rightFinalPos.z + 0.020);
+          rightPivot.rotation.set(0.08, 0.12, -0.06);
+          rightPivot.scaling.set(armScale, armScale * 0.94, armScale);
         } else {
-          // Seat firing hand tightly flush on pistol grip & trigger guard with continuous natural wrist-to-edge line
           rightFinalPos.y += spec.weaponClass === 'sidearm' ? 0.004 : 0.011;
           rightFinalPos.z -= spec.weaponClass === 'sidearm' ? 0.0 : 0.013;
           rightPivot.position.copyFrom(rightFinalPos);
@@ -753,21 +830,23 @@ export class FirstPersonViewmodel {
         }
       }
       if (leftPivot) {
-        leftPivot.rotationQuaternion = null;
-        const leftFinalPos = leftHandGripPos.clone();
-        if (isPumpShotgun) {
-          // Seat support palm cleanly around the sculpted walnut shotgun pump forend with zero clip
-          leftFinalPos.y -= 0.008;
-          leftFinalPos.z += 0.014;
+        if (isMelee) {
+          leftPivot.setEnabled(false);
+        } else {
+          leftPivot.rotationQuaternion = null;
+          const leftFinalPos = leftHandGripPos.clone();
+          if (isPumpShotgun) {
+            leftFinalPos.y -= 0.008;
+            leftFinalPos.z += 0.014;
+          }
+          leftPivot.position.copyFrom(leftFinalPos);
+          leftPivot.rotation.set(
+            spec.weaponClass === 'sidearm' ? 0.02 : 0.06,
+            spec.weaponClass === 'sidearm' ? -0.02 : 0.09,
+            spec.weaponClass === 'sidearm' ? 0.02 : 0.08,
+          );
+          leftPivot.scaling.set(armScale * 0.96, armScale * 0.86, armScale);
         }
-        leftPivot.position.copyFrom(leftFinalPos);
-        // Tuck support forearm anatomically inward & slightly flatter along Y (zero straight cone silhouette!)
-        leftPivot.rotation.set(
-          spec.weaponClass === 'sidearm' ? 0.02 : 0.06,
-          spec.weaponClass === 'sidearm' ? -0.02 : 0.09,
-          spec.weaponClass === 'sidearm' ? 0.02 : 0.08,
-        );
-        leftPivot.scaling.set(armScale * 0.96, armScale * 0.86, armScale);
       }
     } else {
       this.hasEditedGloves = false;
@@ -782,16 +861,18 @@ export class FirstPersonViewmodel {
       addPart(rightGlove);
       this.buildConnectedLimb('vm_right_arm', rightHandPos, rightShoulderPos, 0.048, sleeveMat, cuffMat, addPart);
 
-      const leftGlove = MeshBuilder.CreateBox(
-        'vm_left_glove',
-        { width: 0.048, height: 0.050, depth: 0.062 },
-        this.scene,
-      );
-      leftGlove.position.copyFrom(leftHandGripPos);
-      leftGlove.material = gloveMat;
-      addPart(leftGlove);
-      const leftElbowPos = new Vector3(-0.24, -0.26, 0.12);
-      this.buildConnectedLimb('vm_left_arm', leftHandGripPos, leftElbowPos, 0.048, sleeveMat, cuffMat, addPart);
+      if (!isMelee) {
+        const leftGlove = MeshBuilder.CreateBox(
+          'vm_left_glove',
+          { width: 0.048, height: 0.050, depth: 0.062 },
+          this.scene,
+        );
+        leftGlove.position.copyFrom(leftHandGripPos);
+        leftGlove.material = gloveMat;
+        addPart(leftGlove);
+        const leftElbowPos = new Vector3(-0.24, -0.26, 0.12);
+        this.buildConnectedLimb('vm_left_arm', leftHandGripPos, leftElbowPos, 0.048, sleeveMat, cuffMat, addPart);
+      }
     }
   }
 
@@ -1066,21 +1147,59 @@ export class FirstPersonViewmodel {
       return clampH;
     };
 
-    const isMagnifiedTube = optic.id === 'scope_1_5x' || optic.id === 'acog_2_5x';
+    const isLpvo = optic.id === 'lpvo_1_6x';
+    const isSniperScope = optic.id === 'sniper_4_10x';
+    const isVariableScope = isLpvo || isSniperScope;
+    const isMagnifiedTube =
+      optic.id === 'scope_1_5x' || optic.id === 'acog_2_5x' || isVariableScope;
     const isMicroTubeDot = optic.id === 'red_dot';
 
     if (isMagnifiedTube || isMicroTubeDot) {
       const isAcog = optic.id === 'acog_2_5x';
-      const rRearIn = isAcog ? 0.0172 : optic.id === 'scope_1_5x' ? 0.0170 : 0.0132;
+      const rRearIn = isSniperScope
+        ? 0.0182
+        : isLpvo
+          ? 0.0178
+          : isAcog
+            ? 0.0172
+            : optic.id === 'scope_1_5x'
+              ? 0.0170
+              : 0.0132;
       const rRearOut = rRearIn + (isMicroTubeDot ? 0.0022 : 0.0018);
       const rMidOut = isMicroTubeDot ? rRearOut - 0.0004 : rRearIn + 0.0014;
-      const rFrontIn = isAcog ? 0.0206 : optic.id === 'scope_1_5x' ? 0.0196 : 0.0144;
+      const rFrontIn = isSniperScope
+        ? 0.0235
+        : isLpvo
+          ? 0.0205
+          : isAcog
+            ? 0.0206
+            : optic.id === 'scope_1_5x'
+              ? 0.0196
+              : 0.0144;
       const rFrontOut = rFrontIn + (isMicroTubeDot ? 0.0022 : 0.0020);
-      // Sleek 11cm tapered ACOG / 9.4cm 1.5x scope silhouette (zero squat coffee-can cylinder!)
-      const yRear = isAcog ? 0.036 : optic.id === 'scope_1_5x' ? 0.032 : 0.018;
-      const yFront = isAcog ? -0.072 : optic.id === 'scope_1_5x' ? -0.060 : -0.022;
+      const yRear = isSniperScope
+        ? 0.044
+        : isLpvo
+          ? 0.040
+          : isAcog
+            ? 0.036
+            : optic.id === 'scope_1_5x'
+              ? 0.032
+              : 0.018;
+      const yFront = isSniperScope
+        ? -0.135
+        : isLpvo
+          ? -0.105
+          : isAcog
+            ? -0.072
+            : optic.id === 'scope_1_5x'
+              ? -0.060
+              : -0.022;
 
-      const clampH = mountQdRailClamp(isMicroTubeDot ? 0.032 : 0.056, 0.021);
+      const clampH = mountQdRailClamp(
+        isSniperScope ? 0.095 : isLpvo ? 0.078 : isMicroTubeDot ? 0.032 : 0.056,
+        0.021,
+      );
       const tubeBottomY = centerY - rRearOut;
       const postH = Math.max(0.004, tubeBottomY - clampH + 0.003);
 
@@ -1093,7 +1212,6 @@ export class FirstPersonViewmodel {
         riserBody.position.set(0, clampH + Math.max(0.003, postH - 0.001) * 0.5, -0.006);
         bodyParts.push(riserBody);
 
-        // Seat TA51 saddle strictly BELOW outer tube bottom so zero geometry ever protrudes into the sight picture!
         const cradle = MeshBuilder.CreateBox(
           'vm_acog_cradle',
           { width: 0.021, height: 0.0048, depth: 0.050 },
@@ -1102,7 +1220,13 @@ export class FirstPersonViewmodel {
         cradle.position.set(0, tubeBottomY - 0.0032, -0.006);
         steelParts.push(cradle);
       } else {
-        const ringZs = isMicroTubeDot ? [-0.008, 0.006] : [-0.024, 0.010];
+        const ringZs = isSniperScope
+          ? [-0.044, 0.016]
+          : isLpvo
+            ? [-0.036, 0.014]
+            : isMicroTubeDot
+              ? [-0.008, 0.006]
+              : [-0.024, 0.010];
         for (const rz of ringZs) {
           const post = MeshBuilder.CreateBox(
             'vm_scope_ring_post',
@@ -1115,7 +1239,7 @@ export class FirstPersonViewmodel {
           const collarR = rMidOut + 0.0014;
           const collar = MeshBuilder.CreateTorus(
             'vm_scope_ring_collar',
-            { diameter: collarR * 2, thickness: 0.0030, tessellation: 24 },
+            { diameter: collarR * 2, thickness: 0.0032, tessellation: 24 },
             this.scene,
           );
           collar.rotation.x = Math.PI * 0.5;
@@ -1124,7 +1248,6 @@ export class FirstPersonViewmodel {
         }
       }
 
-      // Stepped eyepiece bell -> sleek waisted tube -> flared objective bell (wide-open circular inner bore!)
       const profile = isMicroTubeDot
         ? [
             new Vector3(rRearIn, yRear, 0),
@@ -1140,12 +1263,12 @@ export class FirstPersonViewmodel {
         : [
             new Vector3(rRearIn, yRear, 0),
             new Vector3(rRearOut + 0.0012, yRear, 0),
-            new Vector3(rRearOut + 0.0012, yRear - 0.012, 0),
-            new Vector3(rMidOut, yRear - 0.018, 0),
-            new Vector3(rMidOut, yFront + 0.024, 0),
-            new Vector3(rFrontOut, yFront + 0.010, 0),
-            new Vector3(rFrontOut + 0.0010, yFront + 0.008, 0),
-            new Vector3(rFrontOut + 0.0010, yFront, 0),
+            new Vector3(rRearOut + 0.0012, yRear - 0.014, 0),
+            new Vector3(rMidOut, yRear - 0.020, 0),
+            new Vector3(rMidOut, yFront + 0.028, 0),
+            new Vector3(rFrontOut, yFront + 0.012, 0),
+            new Vector3(rFrontOut + 0.0012, yFront + 0.008, 0),
+            new Vector3(rFrontOut + 0.0012, yFront, 0),
             new Vector3(rFrontIn, yFront, 0),
             new Vector3(rRearIn, yRear, 0),
           ];
@@ -1164,22 +1287,57 @@ export class FirstPersonViewmodel {
 
       const topTurret = MeshBuilder.CreateCylinder(
         'vm_scope_elev_turret',
-        { diameter: isMicroTubeDot ? 0.0072 : 0.0092, height: 0.0065, tessellation: 16 },
+        { diameter: isVariableScope ? 0.012 : isMicroTubeDot ? 0.0072 : 0.0092, height: isVariableScope ? 0.010 : 0.0065, tessellation: 16 },
         this.scene,
       );
-      topTurret.position.set(0, centerY + rMidOut + 0.0024, -0.008);
+      topTurret.position.set(0, centerY + rMidOut + (isVariableScope ? 0.004 : 0.0024), -0.010);
       steelParts.push(topTurret);
 
       const sideTurret = MeshBuilder.CreateCylinder(
         'vm_scope_wind_turret',
-        { diameter: isMicroTubeDot ? 0.0068 : 0.0082, height: 0.006, tessellation: 16 },
+        { diameter: isVariableScope ? 0.011 : isMicroTubeDot ? 0.0068 : 0.0082, height: isVariableScope ? 0.009 : 0.006, tessellation: 16 },
         this.scene,
       );
       sideTurret.rotation.z = Math.PI * 0.5;
-      sideTurret.position.set(rMidOut + 0.0022, centerY, -0.008);
+      sideTurret.position.set(rMidOut + (isVariableScope ? 0.0035 : 0.0022), centerY, -0.010);
       steelParts.push(sideTurret);
 
+      if (isVariableScope) {
+        const parallaxTurret = MeshBuilder.CreateCylinder(
+          'vm_scope_parallax_turret',
+          { diameter: 0.011, height: 0.0085, tessellation: 16 },
+          this.scene,
+        );
+        parallaxTurret.rotation.z = Math.PI * 0.5;
+        parallaxTurret.position.set(-(rMidOut + 0.0035), centerY, -0.010);
+        steelParts.push(parallaxTurret);
+      }
+
       flushOpticBatches();
+
+      // Animated rotating magnification ring + throw-lever for scroll-wheel variable optics!
+      if (isVariableScope) {
+        const leverPivot = new TransformNode('vm_optic_throw_lever', this.scene);
+        leverPivot.parent = this.opticRailSocket;
+        leverPivot.position.set(0, centerY, -0.004 + yRear - 0.016);
+        const knurlRing = MeshBuilder.CreateTorus(
+          'vm_zoom_knurl_ring',
+          { diameter: rRearOut * 2 + 0.0028, thickness: 0.0034, tessellation: 28 },
+          this.scene,
+        );
+        knurlRing.rotation.x = Math.PI * 0.5;
+        knurlRing.material = steelMat;
+        addPart(knurlRing, leverPivot);
+        const leverPin = MeshBuilder.CreateCylinder(
+          'vm_zoom_lever_pin',
+          { diameter: 0.0042, height: 0.013, tessellation: 10 },
+          this.scene,
+        );
+        leverPin.position.set(0, rRearOut + 0.006, 0);
+        leverPin.material = steelMat;
+        addPart(leverPin, leverPivot);
+        this.opticThrowLever = leverPivot;
+      }
 
       if (isAcog) {
         const fiberMat = new StandardMaterial('vm_acog_fiber_mat', this.scene);
@@ -1697,6 +1855,87 @@ export class FirstPersonViewmodel {
       ctx.lineTo(cx, cy);
       ctx.lineTo(cx + 11, cy + 11);
       ctx.stroke();
+    } else if (optic.reticleStyle === 'lpvo_ffp') {
+      // Vortex Razor FFP LPVO: crisp black outer stadia bars + BDC drop hash ladder + illuminated horseshoe & center dot
+      ctx.strokeStyle = 'rgba(12, 16, 20, 0.92)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 116, cy);
+      ctx.lineTo(cx - 32, cy);
+      ctx.moveTo(cx + 32, cy);
+      ctx.lineTo(cx + 116, cy);
+      ctx.moveTo(cx, cy + 28);
+      ctx.lineTo(cx, cy + 112);
+      ctx.moveTo(cx, cy - 112);
+      ctx.lineTo(cx, cy - 42);
+      for (let d = 38; d <= 92; d += 14) {
+        const w = Math.max(5, 16 - d * 0.10);
+        ctx.moveTo(cx - w, cy + d);
+        ctx.lineTo(cx + w, cy + d);
+      }
+      for (const hx of [-64, -46, 46, 64]) {
+        ctx.moveTo(cx + hx, cy - 5);
+        ctx.lineTo(cx + hx, cy + 5);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = retColorHex;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 22, -Math.PI * 0.78, Math.PI * 0.22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 22, Math.PI * 0.78, Math.PI * 1.22);
+      ctx.stroke();
+      ctx.fillStyle = retColorHex;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (optic.reticleStyle === 'sniper_mil') {
+      // Precision Nightforce / Horus Mil-Dot Sniper Reticle: ultra-fine hairlines, heavy outer duplex posts, mil-dot windage & BDC tree!
+      ctx.strokeStyle = 'rgba(10, 14, 18, 0.96)';
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 124, cy);
+      ctx.lineTo(cx - 72, cy);
+      ctx.moveTo(cx + 72, cy);
+      ctx.lineTo(cx + 124, cy);
+      ctx.moveTo(cx, cy + 72);
+      ctx.lineTo(cx, cy + 124);
+      ctx.moveTo(cx, cy - 124);
+      ctx.lineTo(cx, cy - 78);
+      ctx.stroke();
+
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 72, cy);
+      ctx.lineTo(cx + 72, cy);
+      ctx.moveTo(cx, cy - 78);
+      ctx.lineTo(cx, cy + 72);
+      for (const m of [-56, -42, -28, -14, 14, 28, 42, 56]) {
+        ctx.moveTo(cx + m, cy - 4);
+        ctx.lineTo(cx + m, cy + 4);
+      }
+      for (let d = 14; d <= 68; d += 14) {
+        const span = 6 + d * 0.24;
+        ctx.moveTo(cx - span, cy + d);
+        ctx.lineTo(cx + span, cy + d);
+      }
+      ctx.stroke();
+
+      // Illuminated crisp center aiming cross + dot
+      ctx.strokeStyle = retColorHex;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy);
+      ctx.lineTo(cx + 10, cy);
+      ctx.moveTo(cx, cy - 10);
+      ctx.lineTo(cx, cy + 10);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.0, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     tex.update(invertY);
@@ -1731,22 +1970,38 @@ export class FirstPersonViewmodel {
       reloadProgress,
       isDryReload,
       inspectProgress,
+      meleeMode = 'quick',
+      equipProgress = 1,
+      boltCycleProgress = 0,
+      opticZoomAlpha = 0,
     } = input;
 
-    const bobWeight = (isMoving && !isSliding ? Math.min(1, speedHoriz / 4.6) : 0) * (1 - adsAlpha * 0.88);
-    this.bobPhase += dt * (isMoving ? 4.4 + speedHoriz * 1.45 : 1.5);
-    const bobX = Math.cos(this.bobPhase) * 0.008 * bobWeight;
+    const spec = WEAPONS[this.currentLoadout.weaponId];
+    const isMelee = spec.weaponClass === 'melee';
+    const meleeKind = spec.meleeKind;
+
+    // Silky frame-rate-independent exponential smoothing for stance, sprint, lean, and sway transitions!
+    const bobWeight = (isMoving && !isSliding ? Math.min(1, speedHoriz / 4.6) : 0) * (1 - adsAlpha * 0.90);
+    this.bobPhase += dt * (isMoving ? 4.4 + speedHoriz * 1.48 : 1.55);
+    const bobX = Math.cos(this.bobPhase) * 0.0075 * bobWeight;
     const bobY =
-      Math.abs(Math.sin(this.bobPhase)) * -0.009 * bobWeight +
-      Math.sin(this.bobPhase * 0.5) * 0.0012 * (1 - adsAlpha);
+      Math.abs(Math.sin(this.bobPhase)) * -0.0085 * bobWeight +
+      Math.sin(this.bobPhase * 0.5) * 0.0014 * (1 - adsAlpha);
 
-    const swayGain = 1 - adsAlpha * 0.85;
-    this.swaySmoothX += (input.swayX * swayGain - this.swaySmoothX) * Math.min(1, 12 * dt);
-    this.swaySmoothY += (input.swayY * swayGain - this.swaySmoothY) * Math.min(1, 12 * dt);
+    const swayGain = 1 - adsAlpha * 0.86;
+    const swayAlpha = 1 - Math.exp(-14 * dt);
+    this.swaySmoothX += (input.swayX * swayGain - this.swaySmoothX) * swayAlpha;
+    this.swaySmoothY += (input.swayY * swayGain - this.swaySmoothY) * swayAlpha;
 
-    // MW3 Tac-Stance: when sprinting+firing or sliding, keep barrel level & cant 20deg instead of dipping down!
-    const tacStanceBlend = (isSliding || (isSprinting && isFiring)) && reloadProgress === 0 ? 1 - adsAlpha : 0;
-    const sprintBlend = isSprinting && !isFiring && !isSliding && reloadProgress === 0 ? 1 - adsAlpha : 0;
+    const targetTacStance = !isMelee && (isSliding || (isSprinting && isFiring)) && reloadProgress === 0 ? 1 - adsAlpha : 0;
+    const targetSprint = isSprinting && !isFiring && !isSliding && reloadProgress === 0 ? 1 - adsAlpha : 0;
+    const blendRate = 1 - Math.exp(-15 * dt);
+    this.tacStanceSmooth += (targetTacStance - this.tacStanceSmooth) * blendRate;
+    this.sprintSmooth += (targetSprint - this.sprintSmooth) * blendRate;
+    this.leanSmooth += (leanAlpha - this.leanSmooth) * (1 - Math.exp(-18 * dt));
+
+    const tacStanceBlend = this.tacStanceSmooth;
+    const sprintBlend = this.sprintSmooth;
 
     const baseX = this.hipPos.x + (this.adsPos.x - this.hipPos.x) * adsAlpha;
     const baseY = this.hipPos.y + (this.adsPos.y - this.hipPos.y) * adsAlpha;
@@ -1757,14 +2012,40 @@ export class FirstPersonViewmodel {
     let posZ = baseZ + (this.sprintPos.z - baseZ) * sprintBlend + tacStanceBlend * 0.025 + input.recoilKickZ;
 
     const hipWeight = (1 - adsAlpha) * (1 - sprintBlend);
-    let rotX = input.recoilKickPitch * (1 - adsAlpha * 0.35) - sprintBlend * 0.22 - this.swaySmoothY * 1.2;
-    let rotY = hipWeight * 0.036 + sprintBlend * 0.40 - this.swaySmoothX * 2.2;
+    let rotX = input.recoilKickPitch * (1 - adsAlpha * 0.35) - sprintBlend * (isMelee ? 0.12 : 0.22) - this.swaySmoothY * 1.15;
+    let rotY = hipWeight * (isMelee ? 0.22 : 0.036) + sprintBlend * (isMelee ? 0.16 : 0.38) - this.swaySmoothX * 2.1;
     let rotZ =
-      hipWeight * -0.022 +
-      sprintBlend * -0.18 +
+      hipWeight * (isMelee ? 0.16 : -0.022) +
+      sprintBlend * -0.16 +
       tacStanceBlend * 0.36 +
-      leanAlpha * (1 - adsAlpha) * 0.09 +
-      this.swaySmoothX * 1.4;
+      this.leanSmooth * (1 - adsAlpha) * 0.09 +
+      this.swaySmoothX * 1.35;
+
+    // Smooth weapon draw / equip sweep (plus Karambit ring-spin & Balisong fan-open on draw!)
+    if (equipProgress < 0.999) {
+      const eOut = 1 - Math.pow(1 - Math.max(0, Math.min(1, equipProgress)), 3);
+      const rem = 1 - eOut;
+      posY -= rem * 0.16;
+      posZ += rem * 0.08;
+      rotX -= rem * 0.42;
+      if (isMelee && meleeKind === 'karambit') {
+        rotX += rem * Math.PI * 2.0;
+      } else if (isMelee && meleeKind === 'butterfly') {
+        rotZ += Math.sin(equipProgress * Math.PI) * 1.1;
+      }
+    }
+
+    // Articulated Balisong twin-handle fan-open during draw & inspect!
+    if (this.balisongHandleL && this.balisongHandleR) {
+      let fanAngle = 0;
+      if (equipProgress < 0.999) {
+        fanAngle = Math.sin(equipProgress * Math.PI) * 2.35;
+      } else if (inspectProgress > 0) {
+        fanAngle = Math.abs(Math.sin(inspectProgress * Math.PI * 2)) * 2.55;
+      }
+      this.balisongHandleL.rotation.x = fanAngle;
+      this.balisongHandleR.rotation.x = -fanAngle;
+    }
 
     if (reloadProgress > 0) {
       const tilt = Math.sin(reloadProgress * Math.PI);
@@ -1795,26 +2076,68 @@ export class FirstPersonViewmodel {
         const arc = Math.sin(inspectProgress * Math.PI);
         posX -= arc * 0.05;
         posY += arc * 0.03;
-        rotY += arc * 0.55;
-        rotZ += arc * 0.42;
+        if (isMelee && meleeKind === 'karambit') {
+          rotX += inspectProgress * Math.PI * 4;
+          rotY += arc * 0.35;
+        } else {
+          rotY += arc * 0.55;
+          rotZ += arc * 0.42;
+        }
       }
+    }
+
+    // Crisp bolt-action sniper manual bolt-cycling animation (lift handle -> pull back -> push forward -> lock down!)
+    if (boltCycleProgress > 0 && reloadProgress === 0) {
+      const swayTilt = Math.sin(boltCycleProgress * Math.PI);
+      rotZ -= swayTilt * 0.16 * (1 - adsAlpha * 0.65);
+      rotX += swayTilt * 0.05 * (1 - adsAlpha * 0.65);
+      const lift =
+        boltCycleProgress < 0.22
+          ? boltCycleProgress / 0.22
+          : boltCycleProgress > 0.78
+            ? (1 - boltCycleProgress) / 0.22
+            : 1;
+      const pull =
+        boltCycleProgress > 0.22 && boltCycleProgress < 0.78
+          ? Math.sin(((boltCycleProgress - 0.22) / 0.56) * Math.PI)
+          : 0;
+      this.boltCarrier.rotation.z = lift * 0.95;
+      this.boltCarrier.position.z = this.boltRestPos.z + pull * 0.072;
+    } else if (this.boltBlowback > 0) {
+      this.boltBlowback = Math.max(0, this.boltBlowback - dt * 16);
+      this.boltCarrier.rotation.z = 0;
+      this.boltCarrier.position.z = this.boltRestPos.z + this.boltBlowback * 0.048;
+    } else if (reloadProgress === 0) {
+      this.boltCarrier.rotation.z = 0;
+      this.boltCarrier.position.z = this.boltRestPos.z;
     }
 
     const meleeProgress = input.meleeProgress ?? 0;
     if (meleeProgress > 0) {
       const thrust = Math.sin(meleeProgress * Math.PI);
-      posZ -= thrust * 0.22;
-      posX -= thrust * 0.14;
-      posY += thrust * 0.025;
-      rotY += thrust * 0.62;
-      rotZ += thrust * 0.34;
-    }
-
-    if (this.boltBlowback > 0) {
-      this.boltBlowback = Math.max(0, this.boltBlowback - dt * 16);
-      this.boltCarrier.position.z = this.boltRestPos.z + this.boltBlowback * 0.048;
-    } else if (reloadProgress === 0) {
-      this.boltCarrier.position.z = this.boltRestPos.z;
+      if (isMelee && meleeMode === 'fast') {
+        // Snappy horizontal-diagonal tactical knife slash across center screen
+        const sweep = Math.sin(meleeProgress * Math.PI * 1.15);
+        posX -= sweep * 0.26;
+        posZ -= thrust * 0.14;
+        posY += Math.sin(meleeProgress * Math.PI * 2) * 0.03;
+        rotY += sweep * 1.05;
+        rotZ += sweep * 0.85;
+      } else if (isMelee && meleeMode === 'heavy') {
+        // Powerful overhead/forward lunge stab or breaching tomahawk chop!
+        const windup = meleeProgress < 0.28 ? -(meleeProgress / 0.28) : Math.sin(((meleeProgress - 0.28) / 0.72) * Math.PI);
+        posZ -= windup * 0.24;
+        posX -= Math.max(0, windup) * 0.16;
+        posY += windup < 0 ? -windup * 0.07 : -windup * 0.05;
+        rotX -= windup * (meleeKind === 'hatchet' ? 1.15 : 0.72);
+        rotZ += Math.max(0, windup) * 0.48;
+      } else {
+        posZ -= thrust * 0.22;
+        posX -= thrust * 0.14;
+        posY += thrust * 0.025;
+        rotY += thrust * 0.62;
+        rotZ += thrust * 0.34;
+      }
     }
 
     if (this.triggerPull > 0) {
@@ -1822,6 +2145,11 @@ export class FirstPersonViewmodel {
       this.trigger.position.z = this.triggerRestPos.z + this.triggerPull * 0.006;
     } else {
       this.trigger.position.z = this.triggerRestPos.z;
+    }
+
+    if (this.opticThrowLever) {
+      // Smoothly pivot LPVO / Sniper magnification throw-lever across 115 deg arc as player scrolls zoom!
+      this.opticThrowLever.rotation.z = -0.95 + opticZoomAlpha * 2.0;
     }
 
     if (this.muzzleFlashTimer > 0 && this.muzzleFlashMesh) {

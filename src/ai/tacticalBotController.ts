@@ -202,14 +202,14 @@ export class TacticalBotController {
     this.root.position.copyFrom(this.footPos);
     this.root.rotation.y = this.yawRad;
 
-    // Multi-zone hitboxes matching player ballistics (1-shot headshots, distinct torso/limb multipliers!)
+    // Generous multi-zone hitboxes slightly larger than visual mesh for crisp, forgiving CQB hit registration
     this.headMesh = MeshBuilder.CreateSphere(
       `ai_bot_${this.slotId}_head`,
-      { diameter: 0.28, segments: 8 },
+      { diameter: 0.38, segments: 8 },
       scene,
     );
     this.headMesh.parent = this.root;
-    this.headMesh.position.set(0, 1.62, 0);
+    this.headMesh.position.set(0, 1.63, 0);
     this.headMesh.isVisible = false;
     this.headMesh.isPickable = true;
     this.headMesh.metadata = {
@@ -221,7 +221,7 @@ export class TacticalBotController {
 
     this.torsoMesh = MeshBuilder.CreateBox(
       `ai_bot_${this.slotId}_torso`,
-      { width: 0.46, height: 0.64, depth: 0.30 },
+      { width: 0.60, height: 0.74, depth: 0.42 },
       scene,
     );
     this.torsoMesh.parent = this.root;
@@ -237,11 +237,11 @@ export class TacticalBotController {
 
     this.legsMesh = MeshBuilder.CreateBox(
       `ai_bot_${this.slotId}_legs`,
-      { width: 0.44, height: 0.86, depth: 0.30 },
+      { width: 0.54, height: 0.90, depth: 0.38 },
       scene,
     );
     this.legsMesh.parent = this.root;
-    this.legsMesh.position.set(0, 0.43, 0);
+    this.legsMesh.position.set(0, 0.45, 0);
     this.legsMesh.isVisible = false;
     this.legsMesh.isPickable = true;
     this.legsMesh.metadata = {

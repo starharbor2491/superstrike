@@ -39,12 +39,15 @@ describe('Milestone 7 — Persistent Settings, Per-Optic ADS, Keybinds & Asset C
     };
   });
 
-  it('provides deep-cloned defaults for all 19 keybinds and MacBook Air balanced profile', () => {
+  it('provides deep-cloned defaults for all 25 keybinds and MacBook Air balanced profile', () => {
     const a = cloneDefaultSettings();
     const b = cloneDefaultSettings();
-    expect(Object.keys(KEYBIND_LABELS)).toHaveLength(19);
-    expect(Object.keys(DEFAULT_KEYBINDS)).toHaveLength(19);
+    expect(Object.keys(KEYBIND_LABELS)).toHaveLength(25);
+    expect(Object.keys(DEFAULT_KEYBINDS)).toHaveLength(25);
     expect(a.keybinds.adsAlt).toBe('KeyX');
+    expect(a.keybinds.slotKnife).toBe('Digit3');
+    expect(a.keybinds.gunsmith).toBe('KeyB');
+    expect(a.toggleLean).toBe(false);
     expect(a.invertY).toBe(false);
     expect(a.graphicsPreset).toBe('macbook_air_balanced');
     expect(a.ads1xMultiplier).toBe(1.0);
@@ -84,7 +87,7 @@ describe('Milestone 7 — Persistent Settings, Per-Optic ADS, Keybinds & Asset C
 
     // Verify out-of-range values are clamped cleanly
     storage.setItem(
-      'superstrike_settings_v2',
+      'superstrike_settings_v2_1',
       JSON.stringify({
         fovHorizontalDeg: 999,
         ads25xMultiplier: 0.01,
@@ -101,15 +104,16 @@ describe('Milestone 7 — Persistent Settings, Per-Optic ADS, Keybinds & Asset C
     expect(clamped.graphicsPreset).toBe('macbook_air_balanced');
   });
 
-  it('migrates legacy superstrike_settings_v1 payloads while filling new v2 defaults', () => {
+  it('migrates legacy superstrike_settings_v1 and v2 payloads while adopting v2.1 Hold-to-Lean default', () => {
     storage.setItem(
       'superstrike_settings_v1',
-      JSON.stringify({ fovHorizontalDeg: 84, hipSensitivity: 0.003, masterVolume: 0.6 }),
+      JSON.stringify({ fovHorizontalDeg: 84, hipSensitivity: 0.003, masterVolume: 0.6, toggleLean: true }),
     );
     const migrated = loadPlayerSettings();
     expect(migrated.fovHorizontalDeg).toBe(84);
     expect(migrated.hipSensitivity).toBe(0.003);
     expect(migrated.masterVolume).toBe(0.6);
+    expect(migrated.toggleLean).toBe(false);
     expect(migrated.ads15xMultiplier).toBe(1.0);
     expect(migrated.keybinds.reload).toBe('KeyR');
   });

@@ -278,6 +278,7 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
       killerCallsign: 'VOLT',
       killerTeam: 'defender',
       weaponName: 'MP7-SD',
+      bypassDamageReduction: true,
     });
     const endSnap = rm.getSnapshot();
     expect(endSnap.phase).toBe('match_victory');
@@ -310,6 +311,7 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
       weaponName: 'MP7-SD',
       headshot: true,
       distanceM: 4.2,
+      bypassDamageReduction: true,
     });
 
     const hostSnap = hostRm.getSnapshot();
@@ -559,6 +561,7 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
       killerCallsign: 'VOLT',
       killerTeam: 'defender',
       weaponName: 'MP7A2',
+      bypassDamageReduction: true,
     });
     expect(dmgRes.alive).toBe(true);
     expect(dmgRes.hp).toBe(hpBefore - 40);
@@ -796,6 +799,7 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
       killerTeam: 'defender',
       weaponName: 'MP7A2',
       headshot: false,
+      bypassDamageReduction: true,
     });
     expect(dmgRes.hp).toBe(0);
     expect(dmgRes.alive).toBe(false);

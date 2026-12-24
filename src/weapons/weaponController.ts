@@ -15,6 +15,7 @@ import {
   OPTICS,
   WEAPONS,
   type BarrelId,
+  type WeaponClass,
   type WeaponId,
   type WeaponLoadout,
   type WeaponSpec,
@@ -74,9 +75,12 @@ export interface TargetHitHandler {
 export interface WeaponHudSnapshot {
   weaponId: WeaponId;
   weaponName: string;
+  weaponClass: WeaponClass;
+  isMeleeWeapon: boolean;
   caliber: string;
   opticName: string;
   opticMagnification: number;
+  opticVariableRange?: [number, number];
   barrelName: string;
   gripName: string;
   ammoInMag: number;
@@ -121,6 +125,8 @@ export class WeaponController {
   private semiLocked = false;
   private adsWanted = false;
   private adsAlpha = 0;
+  private targetVariableZoom = 1.0;
+  private currentVariableZoom = 1.0;
   private sprintOutTimer = 0;
   private hipSpreadRad = 0;
 
@@ -133,8 +139,16 @@ export class WeaponController {
   private inspectElapsed = 0;
   private readonly inspectDuration = 1.45;
 
+  private equipElapsed = 0;
+  private readonly equipDuration = 0.28;
+
+  private boltCycleElapsed = 0;
+  private readonly boltCycleDuration = 0.68;
+  private boltCycleClicked = false;
+
   private meleeElapsed = 0;
-  private readonly meleeDuration = 0.34;
+  private meleeDuration = 0.34;
+  private meleeStrikeMode: 'quick' | 'fast' | 'heavy' = 'quick';
   private meleeCooldown = 0;
 
   private recoilKickZ = 0;
@@ -182,7 +196,6 @@ export class WeaponController {
   public onGadgetOrDroneHit?: (mesh: AbstractMesh, isMelee?: boolean) => boolean;
   public onCctvDestroyed?: (cctvId: string) => void;
   public onGunshotFired?: (muzzlePos: Vector3, weapon: WeaponSpec, suppressed: boolean) => void;
-  public onWheelSwap?: (dir: 1 | -1) => void;
   public onFireBlockedAttempt?: (isAds: boolean) => void;
   public isNetworkClientAuthority = false;
   public onBallisticRayFired?: (
@@ -221,7 +234,7 @@ export class WeaponController {
   private screenShakeStrength = 1.0;
   private inputEnabled = true;
   private fireBlocked = false;
-  private lastWheelSwapMs = 0;
+  private lastWheelZoomMs = 0;
 
   constructor(
     scene: Scene,
@@ -241,9 +254,13 @@ export class WeaponController {
 
     this.loadout = { ...initialLoadout };
     const spec = WEAPONS[this.loadout.weaponId];
+    const initOptic = OPTICS[this.loadout.optic] ?? OPTICS.iron;
+    this.targetVariableZoom = initOptic.magnification;
+    this.currentVariableZoom = initOptic.magnification;
     this.ammoInMag = spec.magSize + (spec.canChamberPlusOne ? 1 : 0);
     this.reserveAmmo = spec.reserveAmmo;
     this.hipSpreadRad = spec.hipSpreadBaseRad;
+    this.fps.setExternalSpeedMultiplier(spec.moveSpeedMult ?? 1.0);
 
     // Pooled bullet impact discs via Thin Instances (1 draw call)
     const impact = MeshBuilder.CreateDisc(
@@ -290,12 +307,13 @@ export class WeaponController {
     this.onMouseUpBound = this.handleMouseUp.bind(this);
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
+    // Scroll wheel ONLY controls variable-zoom optics (NEVER swaps firearms!)
     this.onWheelBound = (e: WheelEvent) => {
-      if (!this.inputEnabled || Math.abs(e.deltaY) < 4) return;
+      if (!this.inputEnabled || Math.abs(e.deltaY) < 2) return;
       const now = performance.now();
-      if (now - this.lastWheelSwapMs < 180) return;
-      this.lastWheelSwapMs = now;
-      this.onWheelSwap?.(e.deltaY > 0 ? 1 : -1);
+      if (now - this.lastWheelZoomMs < 48) return;
+      this.lastWheelZoomMs = now;
+      this.adjustVariableZoom(e.deltaY < 0 ? 1 : -1);
     };
     this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
     this.onBlurBound = () => {
@@ -312,6 +330,32 @@ export class WeaponController {
     window.addEventListener('wheel', this.onWheelBound, { passive: true });
     window.addEventListener('contextmenu', this.onContextMenuBound);
     window.addEventListener('blur', this.onBlurBound);
+  }
+
+  /** Adjusts magnification on variable-zoom scopes (e.g. LPVO 1.5-6x, Sniper 4-10x) via scroll wheel. */
+  public adjustVariableZoom(stepDirection: number): boolean {
+    const optic = OPTICS[this.loadout.optic];
+    if (!optic || optic.minMagnification === undefined || optic.maxMagnification === undefined) {
+      return false;
+    }
+    const step = optic.zoomStep ?? 0.5;
+    const prev = this.targetVariableZoom;
+    const next = Math.max(
+      optic.minMagnification,
+      Math.min(optic.maxMagnification, Math.round((prev + stepDirection * step) * 10) / 10),
+    );
+    if (Math.abs(next - prev) < 1e-4) return false;
+    this.targetVariableZoom = next;
+    this.audio.playMechanicalClick('mag_in');
+    return true;
+  }
+
+  public getCurrentOpticMagnification(): number {
+    const optic = OPTICS[this.loadout.optic] ?? OPTICS.iron;
+    if (optic.minMagnification !== undefined && optic.maxMagnification !== undefined) {
+      return this.currentVariableZoom;
+    }
+    return optic.magnification;
   }
 
   public setPreferences(toggleAds: boolean, screenShakeStrength: number): void {
@@ -332,8 +376,26 @@ export class WeaponController {
     preservedAmmo?: { ammoInMag: number; reserveAmmo: number },
     isSlotSwap = false,
   ): void {
-    this.loadout = { ...loadout };
     const spec = WEAPONS[loadout.weaponId];
+    const safeOptic = spec.allowedOptics.includes(loadout.optic)
+      ? loadout.optic
+      : spec.defaultAttachments.optic;
+    const safeBarrel = spec.allowedBarrels.includes(loadout.barrel)
+      ? loadout.barrel
+      : spec.defaultAttachments.barrel;
+    const safeGrip = spec.allowedGrips.includes(loadout.grip)
+      ? loadout.grip
+      : spec.defaultAttachments.grip;
+    const sanitized: WeaponLoadout = {
+      ...loadout,
+      optic: safeOptic,
+      barrel: safeBarrel,
+      grip: safeGrip,
+    };
+    this.loadout = sanitized;
+    const optic = OPTICS[sanitized.optic] ?? OPTICS.iron;
+    this.targetVariableZoom = optic.magnification;
+    this.currentVariableZoom = optic.magnification;
     if (preservedAmmo) {
       this.ammoInMag = Math.max(0, Math.min(spec.magSize + (spec.canChamberPlusOne ? 1 : 0), preservedAmmo.ammoInMag));
       this.reserveAmmo = Math.max(0, Math.min(spec.reserveAmmo, preservedAmmo.reserveAmmo));
@@ -344,19 +406,27 @@ export class WeaponController {
     this.isReloading = false;
     this.reloadElapsed = 0;
     this.inspectElapsed = 0;
+    this.boltCycleElapsed = 0;
+    this.boltCycleClicked = false;
+    this.equipElapsed = 0.001;
     this.triggerDown = false;
     this.queuedTriggerPress = false;
     this.semiLocked = false;
+    if (spec.weaponClass === 'melee') {
+      this.adsWanted = false;
+      this.adsAlpha = 0;
+    }
     if (isSlotSwap) {
       // Realistic weapon-draw swap delay prevents instant [2]->[1] recoil-reset fire exploits
-      this.sprintOutTimer = Math.max(this.sprintOutTimer, 0.28);
+      this.sprintOutTimer = Math.max(this.sprintOutTimer, 0.24);
     } else {
       this.recoil.offsetPitchDeg = 0;
       this.recoil.offsetYawDeg = 0;
       this.recoil.shotIndex = 0;
     }
     this.hipSpreadRad = spec.hipSpreadBaseRad;
-    this.viewmodel.rebuildWeapon(loadout);
+    this.fps.setExternalSpeedMultiplier(spec.moveSpeedMult ?? 1.0);
+    this.viewmodel.rebuildWeapon(sanitized);
   }
 
   /** Rebuilds the viewmodel mesh for the current loadout without resetting ammo, recoil, or reload state. */
@@ -457,12 +527,15 @@ export class WeaponController {
   }
 
   /**
-   * Tactical CQB Melee Strike (`V`):
+   * Tactical CQB Melee Strike (`V` quick melee, or LMB fast slash / RMB heavy stab when holding a Tactical Knife):
    * - Punches jagged ~0.42m murder holes through soft walls (leaving wood studs exposed)
    * - Breaks barricades plank-by-plank (1st peek gap -> 2nd vaultable -> 3rd full collapse)
-   * - Shatters glass & lights, flings clutter props, or deals 125 lethal damage to targets
+   * - Shatters glass & lights, flings clutter props, or deals lethal damage to targets
    */
-  public performMelee(forceIgnoreCooldown = false): {
+  public performMelee(
+    forceIgnoreCooldown = false,
+    strikeMode: 'quick' | 'fast' | 'heavy' = 'quick',
+  ): {
     hit: boolean;
     kind: string;
     detail?: string;
@@ -473,12 +546,26 @@ export class WeaponController {
     if (!forceIgnoreCooldown && this.meleeCooldown > 0) {
       return { hit: false, kind: 'cooldown' };
     }
-    this.meleeCooldown = 0.46;
+    const spec = WEAPONS[this.loadout.weaponId];
+    const isKnifeEquipped = spec.weaponClass === 'melee';
+    this.meleeStrikeMode = strikeMode;
+    this.meleeDuration = strikeMode === 'fast' ? 0.28 : strikeMode === 'heavy' ? 0.44 : 0.34;
+    this.meleeCooldown = strikeMode === 'fast' ? 0.30 : strikeMode === 'heavy' ? 0.50 : 0.46;
     this.meleeElapsed = 0.001;
     this.isReloading = false;
     this.reloadElapsed = 0;
     this.inspectElapsed = 0;
     this.audio.playMeleeSwing();
+
+    const reachM = isKnifeEquipped
+      ? (spec.meleeRangeM ?? 2.6) + (strikeMode === 'heavy' ? 0.25 : 0)
+      : 2.25;
+    const meleeDamage = isKnifeEquipped
+      ? strikeMode === 'heavy'
+        ? (spec.meleeHeavyDamage ?? 155)
+        : spec.damageNear
+      : 125;
+    const meleeImpulse = strikeMode === 'heavy' ? 34 : 26;
 
     this.fps.getAimRayToRef(this.scratchAimOrigin, this.scratchAimDir);
     const camQ = this.fps.camera.rotationQuaternion!;
@@ -506,7 +593,7 @@ export class WeaponController {
         this.scratchAimOrigin.z + this.scratchRight.z * ox + this.scratchUp.z * oy,
       );
       this.scratchRay.direction.copyFrom(this.scratchAimDir);
-      this.scratchRay.length = 2.15;
+      this.scratchRay.length = reachM;
       const cand = this.scene.pickWithRay(this.scratchRay, pred);
       if (cand && cand.hit && cand.pickedMesh && cand.pickedPoint) {
         pick = cand;
@@ -530,41 +617,40 @@ export class WeaponController {
       zone &&
       (meta.isRemotePeer === true || (meta.isAiBot === true && this.isNetworkClientAuthority))
     ) {
-      // P2P remote peer or Client->AI-bot melee: route through Host-authoritative lag-compensated melee RPC (<=2.4m, 125 DMG)!
-      // Suppress unconfirmed optimistic kill flash/hitmarker so HUD waits cleanly for Host hit_confirm.
       this.onBallisticRayFired?.(
         this.scratchAimOrigin,
         this.scratchAimDir,
         this.loadout.weaponId,
-        Math.min(2.4, pick.distance + 0.35),
+        Math.min(reachM + 0.2, pick.distance + 0.35),
         this.loadout.barrel,
         true,
       );
       return { hit: true, kind: 'target', detail: String(meta.peerId ?? meta.targetId ?? 'net_target') };
     }
     if (zone && this.hitHandler) {
+      const appliedDmg = zone === 'head' && isKnifeEquipped ? Math.max(meleeDamage, 155) : meleeDamage;
       const result = this.hitHandler.onBulletHit(
         mesh,
         zone,
-        125,
+        appliedDmg,
         pick.distance,
         point,
         this.scratchAimDir,
         false,
-        28,
+        meleeImpulse,
       );
       if (result) {
         const report: HitReport = {
           targetId: result.targetId,
           zone,
-          damage: 125,
+          damage: appliedDmg,
           distance: Number(pick.distance.toFixed(1)),
           killed: result.killed,
           point: point.clone(),
           melee: true,
         };
         this.lastShotHit = report;
-        this.audio.playHitmarker(false, result.killed);
+        this.audio.playHitmarker(zone === 'head', result.killed);
         this.onHitReport?.(report);
         return { hit: true, kind: 'target', detail: result.targetId };
       }
@@ -618,7 +704,7 @@ export class WeaponController {
     const clutterProp = meta.clutterProp as DynamicClutterProp | undefined;
     if (clutterProp) {
       const wasRuptured = clutterProp.isRuptured();
-      clutterProp.applyBulletImpulse(point, this.scratchAimDir, 26);
+      clutterProp.applyBulletImpulse(point, this.scratchAimDir, 28);
       if (clutterProp.kind === 'extinguisher' && !wasRuptured && clutterProp.isRuptured()) {
         this.audio.playExtinguisherHiss();
       } else if (clutterProp.kind === 'monitor') {
@@ -680,6 +766,10 @@ export class WeaponController {
 
   private tryFireImmediate(): boolean {
     const spec = WEAPONS[this.loadout.weaponId];
+    if (spec.weaponClass === 'melee') {
+      this.performMelee(false, 'fast');
+      return true;
+    }
     const fpsState = this.fps.getState();
     const canFire =
       !this.fireBlocked &&
@@ -743,6 +833,19 @@ export class WeaponController {
       return;
     }
 
+    const spec = WEAPONS[this.loadout.weaponId];
+    if (spec.weaponClass === 'melee') {
+      if (e.button === 0) {
+        this.inspectElapsed = 0;
+        this.performMelee(false, 'fast');
+      } else if (e.button === 2) {
+        e.preventDefault();
+        this.inspectElapsed = 0;
+        this.performMelee(false, 'heavy');
+      }
+      return;
+    }
+
     if (e.button === 0) {
       // Instant reload cancel on trigger pull when at least 1 round remains in mag
       if (this.isReloading && this.ammoInMag > 0) {
@@ -781,10 +884,13 @@ export class WeaponController {
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.inputEnabled || e.repeat) return;
     if (e.code === this.reloadKeyCode) {
-      this.startReload();
+      if (WEAPONS[this.loadout.weaponId].weaponClass !== 'melee') {
+        this.startReload();
+      }
     } else if (e.code === this.meleeKeyCode) {
-      this.performMelee();
+      this.performMelee(false, WEAPONS[this.loadout.weaponId].weaponClass === 'melee' ? 'heavy' : 'quick');
     } else if (e.code === this.adsAltKeyCode) {
+      if (WEAPONS[this.loadout.weaponId].weaponClass === 'melee') return;
       if (this.fireBlocked) {
         this.onFireBlockedAttempt?.(true);
         return;
@@ -809,16 +915,66 @@ export class WeaponController {
   public update(dt: number): void {
     this.simTime += dt;
     const spec = WEAPONS[this.loadout.weaponId];
-    const optic = OPTICS[this.loadout.optic];
+    const optic = OPTICS[this.loadout.optic] ?? OPTICS.iron;
+    const isMeleeEquipped = spec.weaponClass === 'melee';
+
+    // Smooth variable-zoom interpolation (for LPVO 1.5-6x & Sniper 4-10x scroll scopes)
+    if (optic.minMagnification !== undefined && optic.maxMagnification !== undefined) {
+      const clampedTarget = Math.max(
+        optic.minMagnification,
+        Math.min(optic.maxMagnification, this.targetVariableZoom),
+      );
+      this.currentVariableZoom +=
+        (clampedTarget - this.currentVariableZoom) * (1 - Math.exp(-16 * dt));
+    } else {
+      this.currentVariableZoom = optic.magnification;
+      this.targetVariableZoom = optic.magnification;
+    }
+    const activeMag = this.currentVariableZoom;
+    const zoomAlpha =
+      optic.minMagnification !== undefined &&
+      optic.maxMagnification !== undefined &&
+      optic.maxMagnification > optic.minMagnification
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              (activeMag - optic.minMagnification) /
+                (optic.maxMagnification - optic.minMagnification),
+            ),
+          )
+        : 0;
 
     // Concurrent multi-action: firing/ADSing NEVER cancels sprint or lean!
-    const wantsFire = this.triggerDown || this.queuedTriggerPress;
+    const wantsFire = !isMeleeEquipped && (this.triggerDown || this.queuedTriggerPress);
     if (wantsFire && !this.fireBlocked && this.isReloading && this.ammoInMag > 0) {
       this.isReloading = false;
       this.reloadElapsed = 0;
     }
 
     const fpsState = this.fps.getState();
+
+    // Weapon equip draw sweep timer
+    if (this.equipElapsed > 0) {
+      this.equipElapsed += dt;
+      if (this.equipElapsed >= this.equipDuration) {
+        this.equipElapsed = 0;
+      }
+    }
+
+    // Bolt-action sniper manual cycling timer
+    if (this.boltCycleElapsed > 0) {
+      this.boltCycleElapsed += dt;
+      const bp = this.boltCycleElapsed / this.boltCycleDuration;
+      if (!this.boltCycleClicked && bp >= 0.36) {
+        this.boltCycleClicked = true;
+        this.audio.playMechanicalClick('bolt_rack');
+      }
+      if (this.boltCycleElapsed >= this.boltCycleDuration) {
+        this.boltCycleElapsed = 0;
+        this.boltCycleClicked = false;
+      }
+    }
 
     // Melee timers
     if (this.meleeCooldown > 0) {
@@ -834,8 +990,9 @@ export class WeaponController {
     // Zero artificial sprint-out lockout — players can fire smoothly out of sprint/slide/lean immediately!
     this.sprintOutTimer = 0;
 
-    // ADS works concurrently with sprint, lean, jump, and slide
+    // ADS works concurrently with sprint, lean, jump, and slide (disabled for melee knives)
     const canAds =
+      !isMeleeEquipped &&
       !this.fireBlocked &&
       !fpsState.isVaulting &&
       !this.isReloading &&
@@ -850,7 +1007,7 @@ export class WeaponController {
     }
 
     const easedAds = this.adsAlpha * this.adsAlpha * (3 - 2 * this.adsAlpha);
-    this.fps.setAdsState(targetAds > 0.5, easedAds, optic.magnification);
+    this.fps.setAdsState(targetAds > 0.5, easedAds, activeMag);
 
     // Reload timer (works concurrently while sprinting, leaning, sliding, or jumping!)
     if (this.isReloading) {
@@ -902,6 +1059,7 @@ export class WeaponController {
 
     // Frame-independent concurrent fire clock (zero sprint-out lockout!)
     const canFire =
+      !isMeleeEquipped &&
       !this.fireBlocked &&
       !this.isReloading &&
       !fpsState.isVaulting &&
@@ -952,7 +1110,7 @@ export class WeaponController {
     );
 
     // Viewmodel kickback decay
-    const kickDecay = Math.exp(-20 * dt);
+    const kickDecay = Math.exp(-19 * dt);
     this.recoilKickZ *= kickDecay;
     this.recoilKickPitch *= kickDecay;
 
@@ -974,6 +1132,10 @@ export class WeaponController {
       isDryReload: this.isDryReload,
       inspectProgress: this.inspectElapsed > 0 ? this.inspectElapsed / this.inspectDuration : 0,
       meleeProgress: this.meleeElapsed > 0 ? this.meleeElapsed / this.meleeDuration : 0,
+      meleeMode: this.meleeStrikeMode,
+      equipProgress: this.equipElapsed > 0 ? this.equipElapsed / this.equipDuration : 1,
+      boltCycleProgress: this.boltCycleElapsed > 0 ? this.boltCycleElapsed / this.boltCycleDuration : 0,
+      opticZoomAlpha: zoomAlpha,
     });
 
     // Update short tracer beams
@@ -993,9 +1155,13 @@ export class WeaponController {
     this.ammoInMag = Math.max(0, this.ammoInMag - 1);
     this.shotsFiredTotal += 1;
 
-    // 1. Audio + viewmodel bolt impulse
+    // 1. Audio + viewmodel bolt impulse (and bolt-action manual cycling for AWM .338!)
     this.audio.playGunshot(spec, barrel.suppressor);
     this.viewmodel.triggerShotImpulse(barrel.suppressor);
+    if (spec.isBoltAction && this.ammoInMag > 0) {
+      this.boltCycleElapsed = 0.001;
+      this.boltCycleClicked = false;
+    }
 
     // 2. Eject physical brass shell casing from ejection_port socket
     this.viewmodel.ejectionPort.computeWorldMatrix(true);
@@ -1023,7 +1189,14 @@ export class WeaponController {
     this.onGunshotFired?.(muzzleWorld, spec, barrel.suppressor);
     const pelletCount = spec.pellets;
     const isShotgun = spec.weaponClass === 'shotgun';
-    const impulseStrength = isShotgun ? 28 : spec.weaponClass === 'dmr' ? 22 : 16;
+    const impulseStrength =
+      spec.weaponClass === 'sniper'
+        ? 36
+        : isShotgun
+          ? 28
+          : spec.weaponClass === 'dmr'
+            ? 24
+            : 18;
 
     this.touchedSoftWalls.clear();
     this.touchedFloors.clear();
@@ -1522,14 +1695,22 @@ export class WeaponController {
 
   public getHudSnapshot(): WeaponHudSnapshot {
     const spec = WEAPONS[this.loadout.weaponId];
-    const optic = OPTICS[this.loadout.optic];
-    const barrel = BARRELS[this.loadout.barrel];
+    const optic = OPTICS[this.loadout.optic] ?? OPTICS.iron;
+    const barrel = BARRELS[this.loadout.barrel] ?? BARRELS.standard;
+    const hasVarZoom =
+      optic.minMagnification !== undefined && optic.maxMagnification !== undefined;
+    const activeMag = hasVarZoom ? Number(this.currentVariableZoom.toFixed(1)) : optic.magnification;
     return {
       weaponId: this.loadout.weaponId,
       weaponName: spec.name,
+      weaponClass: spec.weaponClass,
+      isMeleeWeapon: spec.weaponClass === 'melee',
       caliber: spec.caliber,
       opticName: optic.name,
-      opticMagnification: optic.magnification,
+      opticMagnification: activeMag,
+      opticVariableRange: hasVarZoom
+        ? [optic.minMagnification!, optic.maxMagnification!]
+        : undefined,
       barrelName: barrel.name,
       gripName: this.loadout.grip.replace('_', ' ').toUpperCase(),
       ammoInMag: this.ammoInMag,

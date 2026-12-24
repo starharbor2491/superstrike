@@ -5,6 +5,7 @@ export type KeybindAction =
   | 'moveBack'
   | 'moveLeft'
   | 'moveRight'
+  | 'jump'
   | 'sprint'
   | 'crouch'
   | 'prone'
@@ -12,6 +13,11 @@ export type KeybindAction =
   | 'leanRight'
   | 'reload'
   | 'melee'
+  | 'frag'
+  | 'slotPrimary'
+  | 'slotSecondary'
+  | 'slotKnife'
+  | 'gunsmith'
   | 'interact'
   | 'adsAlt'
   | 'ping'
@@ -28,13 +34,19 @@ export const KEYBIND_LABELS: Record<KeybindAction, string> = {
   moveBack: 'Move Backward',
   moveLeft: 'Strafe Left',
   moveRight: 'Strafe Right',
+  jump: 'Jump / Vault / Respawn',
   sprint: 'Sprint',
   crouch: 'Crouch / Tactical Slide',
   prone: 'Prone',
   leanLeft: 'Lean Left',
   leanRight: 'Lean Right',
   reload: 'Reload',
-  melee: 'Melee Strike',
+  melee: 'Quick Melee Strike',
+  frag: 'Frag Grenade',
+  slotPrimary: 'Primary Weapon (Slot 1)',
+  slotSecondary: 'Sidearm (Slot 2)',
+  slotKnife: 'Tactical Knife (Slot 3)',
+  gunsmith: 'Gunsmith / Loadout',
   interact: 'Interact',
   adsAlt: 'Aim Down Sights (Keyboard / Trackpad)',
   ping: 'Tactical Ping',
@@ -50,6 +62,7 @@ export const V2_ACTIVE_KEYBIND_ACTIONS: readonly KeybindAction[] = [
   'moveBack',
   'moveLeft',
   'moveRight',
+  'jump',
   'sprint',
   'crouch',
   'prone',
@@ -57,6 +70,11 @@ export const V2_ACTIVE_KEYBIND_ACTIONS: readonly KeybindAction[] = [
   'leanRight',
   'reload',
   'melee',
+  'frag',
+  'slotPrimary',
+  'slotSecondary',
+  'slotKnife',
+  'gunsmith',
   'adsAlt',
   'scoreboard',
   'p2pLobby',
@@ -67,6 +85,7 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   moveBack: 'KeyS',
   moveLeft: 'KeyA',
   moveRight: 'KeyD',
+  jump: 'Space',
   sprint: 'ShiftLeft',
   crouch: 'KeyC',
   prone: 'KeyZ',
@@ -74,6 +93,11 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   leanRight: 'KeyE',
   reload: 'KeyR',
   melee: 'KeyV',
+  frag: 'KeyG',
+  slotPrimary: 'Digit1',
+  slotSecondary: 'Digit2',
+  slotKnife: 'Digit3',
+  gunsmith: 'KeyB',
   interact: 'KeyF',
   adsAlt: 'KeyX',
   ping: 'KeyT',
@@ -117,7 +141,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   toggleAds: false,
   toggleCrouch: true,
   toggleProne: true,
-  toggleLean: true,
+  toggleLean: false,
   graphicsPreset: 'macbook_air_balanced',
   renderScale: 1.0,
   dynamicResolution: false,
@@ -128,7 +152,8 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   keybinds: { ...DEFAULT_KEYBINDS },
 };
 
-const STORAGE_KEY = 'superstrike_settings_v2';
+const STORAGE_KEY = 'superstrike_settings_v2_1';
+const LEGACY_V2_STORAGE_KEY = 'superstrike_settings_v2';
 const LEGACY_STORAGE_KEY = 'superstrike_settings_v1';
 
 export function formatKeyCodeLabel(code: string): string {
@@ -139,9 +164,14 @@ export function formatKeyCodeLabel(code: string): string {
   if (code === 'ControlLeft') return 'L-CTRL';
   if (code === 'ControlRight') return 'R-CTRL';
   if (code === 'AltLeft') return 'L-ALT';
+  if (code === 'AltRight') return 'R-ALT';
   if (code === 'Space') return 'SPACE';
   if (code === 'Backquote') return '`';
   if (code === 'Tab') return 'TAB';
+  if (code === 'ArrowUp') return 'UP';
+  if (code === 'ArrowDown') return 'DOWN';
+  if (code === 'ArrowLeft') return 'LEFT';
+  if (code === 'ArrowRight') return 'RIGHT';
   return code.toUpperCase();
 }
 
@@ -154,8 +184,12 @@ export function cloneDefaultSettings(): PlayerSettings {
 
 export function loadPlayerSettings(): PlayerSettings {
   try {
-    const raw =
-      window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    const rawV21 = window.localStorage.getItem(STORAGE_KEY);
+    const rawLegacy =
+      rawV21 === null
+        ? window.localStorage.getItem(LEGACY_V2_STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY)
+        : null;
+    const raw = rawV21 ?? rawLegacy;
     if (!raw) return cloneDefaultSettings();
     const parsed = JSON.parse(raw) as Partial<PlayerSettings>;
     const mergedKeybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
@@ -169,9 +203,12 @@ export function loadPlayerSettings(): PlayerSettings {
     }
     const preset: GraphicsPreset =
       parsed.graphicsPreset === 'high_fidelity' ? 'high_fidelity' : 'macbook_air_balanced';
+    // Migrate older v1/v2 profiles cleanly to the new Hold-to-Lean default unless saved in v2.1+
+    const toggleLean = rawV21 !== null ? Boolean(parsed.toggleLean ?? false) : false;
     return {
       ...DEFAULT_PLAYER_SETTINGS,
       ...parsed,
+      toggleLean,
       graphicsPreset: preset,
       invertY: Boolean(parsed.invertY ?? false),
       fovHorizontalDeg: clamp(parsed.fovHorizontalDeg ?? 90, 70, 105),

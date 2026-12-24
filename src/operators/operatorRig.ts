@@ -44,11 +44,33 @@ export interface OperatorRigTelemetry {
   hasHeldWeapon: boolean;
 }
 
+export interface ArticulatedRagdollPose {
+  pelvisPos: Vector3;
+  pelvis: Quaternion;
+  torso: Quaternion;
+  head: Quaternion;
+  armL: Quaternion;
+  forearmL: Quaternion;
+  armR: Quaternion;
+  forearmR: Quaternion;
+  thighL: Quaternion;
+  shinL: Quaternion;
+  thighR: Quaternion;
+  shinR: Quaternion;
+}
+
+interface RagdollBoneBinding {
+  node: TransformNode;
+  restWorldQuat: Quaternion;
+  restLocalQuat: Quaternion;
+}
+
 /**
  * Third-person rigged tactical operator driven by Babylon.js 9 `AnimatorAvatar`
  * Animation Retargeting (`retargetAnimationGroup`) from the unified `tactical_anims.glb`
  * skeletal library onto normalized 1.80m CC-BY Sketchfab S.W.A.T. / FSB operator rigs,
- * armed with a real edited Sketchfab 3P rifle aligned cleanly between RightHand & LeftHand.
+ * armed with a real edited Sketchfab 3P rifle aligned cleanly between RightHand & LeftHand,
+ * with real articulated Havok skeletal ragdoll driving on elimination.
  */
 export class TacticalOperatorRig {
   public readonly id: string;
@@ -69,6 +91,9 @@ export class TacticalOperatorRig {
   private downedGroup: AnimationGroup | null = null;
   private activeState: OperatorAnimState = 'idle';
   private activeGroup: AnimationGroup | null = null;
+  private prevBlendGroup: AnimationGroup | null = null;
+  private blendElapsedSec = 1;
+  private static readonly ANIM_BLEND_DURATION_SEC = 0.18;
   private visible = true;
   private ragdollMode = false;
   private ragdollSuspendedForKillcam = false;
@@ -77,7 +102,14 @@ export class TacticalOperatorRig {
   private readonly preRagdollPos = new Vector3();
   private preRagdollRotY = 0;
 
-  // Pre-allocated scratch vectors/matrices for zero-GC 3P weapon-to-hand & ragdoll pelvis sync
+  // Articulated skeletal ragdoll bindings (captured at identity standing bind pose!)
+  private readonly ragBones = new Map<string, RagdollBoneBinding>();
+  private readonly hipsRestWorldPos = new Vector3(0, 0.939, -0.027);
+  private readonly hipsRestLocalPos = new Vector3();
+  private hasHipsRestLocalPos = false;
+  private readonly rootJointRestWorldQuat = Quaternion.Identity();
+
+  // Pre-allocated scratch vectors/matrices/quaternions for zero-GC 3P weapon, blending & articulated ragdoll sync
   private readonly scratchR = new Vector3();
   private readonly scratchL = new Vector3();
   private readonly scratchDir = new Vector3();
@@ -89,6 +121,13 @@ export class TacticalOperatorRig {
   private readonly scratchRagHipLocal = new Vector3(0, 0.90, 0);
   private readonly scratchRagHipRotated = new Vector3();
   private readonly scratchRagMat = new Matrix();
+  private readonly scratchBoneDelta = new Quaternion();
+  private readonly scratchBoneTargetWorld = new Quaternion();
+  private readonly scratchParentInv = new Quaternion();
+  private readonly scratchHipsWorld = new Quaternion();
+  private readonly scratchSpine2World = new Quaternion();
+  private readonly scratchCurParentWorld = new Quaternion();
+  private readonly scratchDecompScale = new Vector3();
 
   // Verified right-handed metric 3P carbine socket constants:
   // m4_cqb right_hand_grip sits at local (0, -0.046, +0.033); at 1.18x scale, offsetting by
@@ -202,11 +241,12 @@ export class TacticalOperatorRig {
         }
       }
 
-      // Initialize Babylon.js 9 AnimatorAvatar & retarget unified tactical_anims.glb library AT IDENTITY WORLD POSE!
+      // Initialize Babylon.js 9 AnimatorAvatar & capture standing rest bone poses AT IDENTITY WORLD POSE!
       this.root.computeWorldMatrix(true);
       modelRoot.computeWorldMatrix(true);
       this.avatar = new AnimatorAvatar(`avatar_${opts.id}`, modelRoot, false, false);
       this.avatar.showWarnings = false;
+      this.captureRagdollRestBones();
 
       const animLib = TacticalOperatorRig.animSourceContainer;
       if (animLib && this.avatar.skeletons.size > 0) {
@@ -262,17 +302,92 @@ export class TacticalOperatorRig {
               this.weaponMeshes.push(wm);
             }
           }
-          this.weaponSyncObserver = scene.onBeforeRenderObservable.add(() => {
-            this.syncWeaponToHands();
-          });
         }
       }
+
+      this.weaponSyncObserver = scene.onBeforeRenderObservable.add(() => {
+        if (this.prevBlendGroup) {
+          const dt = Math.min(0.05, Math.max(0.001, scene.getEngine().getDeltaTime() * 0.001));
+          this.stepAnimBlend(dt);
+        }
+        if (this.weaponHolder) {
+          this.syncWeaponToHands();
+        }
+      });
     } else if (opts.parent) {
       this.root.parent = opts.parent;
     }
 
     this.playState(opts.initialState ?? 'idle', true);
     this.syncWeaponToHands();
+  }
+
+  private captureRagdollRestBones(): void {
+    if (!this.avatar) return;
+    const boneNames = [
+      'Hips',
+      'Spine',
+      'Spine1',
+      'Spine2',
+      'Neck',
+      'Head',
+      'LeftShoulder',
+      'LeftArm',
+      'LeftForeArm',
+      'RightShoulder',
+      'RightArm',
+      'RightForeArm',
+      'LeftUpLeg',
+      'LeftLeg',
+      'RightUpLeg',
+      'RightLeg',
+    ];
+    for (const name of boneNames) {
+      const bone =
+        this.avatar.findBoneByTransformNode(`op_${this.id}__${name}`) ??
+        this.avatar.findBoneByName(name);
+      const node = bone?.getTransformNode();
+      if (!node) continue;
+      const wm = node.computeWorldMatrix(true);
+      const restWorldQuat = new Quaternion();
+      const restWorldPos = new Vector3();
+      wm.decompose(this.scratchDecompScale, restWorldQuat, restWorldPos);
+      restWorldQuat.normalize();
+      const restLocalQuat = node.rotationQuaternion
+        ? node.rotationQuaternion.clone().normalize()
+        : Quaternion.FromEulerAngles(node.rotation.x, node.rotation.y, node.rotation.z);
+      this.ragBones.set(name, { node, restWorldQuat, restLocalQuat });
+      if (name === 'Hips') {
+        this.hipsRestWorldPos.copyFrom(restWorldPos);
+        this.hipsRestLocalPos.copyFrom(node.position);
+        this.hasHipsRestLocalPos = true;
+        const parentNode = node.parent as TransformNode | null;
+        if (parentNode && typeof parentNode.computeWorldMatrix === 'function') {
+          const pwm = parentNode.computeWorldMatrix(true);
+          pwm.decompose(this.scratchDecompScale, this.rootJointRestWorldQuat, restWorldPos);
+          this.rootJointRestWorldQuat.normalize();
+        }
+      }
+    }
+  }
+
+  private stepAnimBlend(dt: number): void {
+    if (!this.prevBlendGroup) return;
+    this.blendElapsedSec += dt;
+    const t = Math.min(1, this.blendElapsedSec / TacticalOperatorRig.ANIM_BLEND_DURATION_SEC);
+    const smooth = t * t * (3 - 2 * t);
+    if (this.activeGroup) {
+      this.activeGroup.setWeightForAllAnimatables(smooth);
+    }
+    this.prevBlendGroup.setWeightForAllAnimatables(1 - smooth);
+    if (t >= 1) {
+      this.prevBlendGroup.stop();
+      this.prevBlendGroup.setWeightForAllAnimatables(1);
+      this.prevBlendGroup = null;
+      if (this.activeGroup) {
+        this.activeGroup.setWeightForAllAnimatables(1);
+      }
+    }
   }
 
   private computeHandWeaponPose(outPos: Vector3, outQuat: Quaternion): boolean {
@@ -541,10 +656,63 @@ export class TacticalOperatorRig {
     return this.ragdollMode;
   }
 
+  private stopAllAnimGroups(): void {
+    if (this.prevBlendGroup) {
+      this.prevBlendGroup.stop();
+      this.prevBlendGroup.setWeightForAllAnimatables(1);
+      this.prevBlendGroup = null;
+    }
+    if (this.activeGroup) {
+      this.activeGroup.stop();
+      this.activeGroup.setWeightForAllAnimatables(1);
+    }
+    if (this.downedGroup) {
+      this.downedGroup.stop();
+      this.downedGroup.setWeightForAllAnimatables(1);
+    }
+    this.blendElapsedSec = 1;
+  }
+
+  private restoreRestBones(): void {
+    for (const [name, b] of this.ragBones) {
+      if (b.node.isDisposed()) continue;
+      if (b.node.rotationQuaternion) {
+        b.node.rotationQuaternion.copyFrom(b.restLocalQuat);
+      } else {
+        b.node.rotationQuaternion = b.restLocalQuat.clone();
+      }
+      if (name === 'Hips' && this.hasHipsRestLocalPos) {
+        b.node.position.copyFrom(this.hipsRestLocalPos);
+      }
+    }
+  }
+
+  private applyRagdollBone(
+    name: string,
+    havokDeltaWorldQuat: Quaternion,
+    parentWorldQuat: Quaternion,
+    outTargetWorld: Quaternion,
+  ): void {
+    const binding = this.ragBones.get(name);
+    if (!binding || binding.node.isDisposed()) {
+      outTargetWorld.copyFrom(parentWorldQuat);
+      return;
+    }
+    // qTargetWorld = qHavokDelta * qRestWorld; qLocal = conj(qParentWorld) * qTargetWorld
+    havokDeltaWorldQuat.multiplyToRef(binding.restWorldQuat, outTargetWorld);
+    outTargetWorld.normalize();
+    parentWorldQuat.conjugateToRef(this.scratchParentInv);
+    if (!binding.node.rotationQuaternion) {
+      binding.node.rotationQuaternion = new Quaternion();
+    }
+    this.scratchParentInv.multiplyToRef(outTargetWorld, binding.node.rotationQuaternion);
+    binding.node.rotationQuaternion.normalize();
+  }
+
   /**
-   * Transitions this real textured Sketchfab operator rig into Havok ragdoll visual mode:
-   * detaches `root` into world space so dead parent nodes cannot hide it, hides only the held 3P
-   * firearm, relaxes limbs into `Tactical_Downed`, and awaits pelvis transforms via `syncFromRagdollPelvis`.
+   * Transitions this real textured Sketchfab operator rig into live articulated Havok ragdoll mode:
+   * detaches `root` into world space, stops all animation clips (no frozen brick pose!), hides the
+   * held 3P firearm, and prepares all 16 skeleton joints to be driven directly by Havok 6DoF limbs.
    */
   public enterRagdollVisualMode(onExternalExit?: () => void): void {
     if (this.ragdollMode && this.ragdollUnbindCallback && this.ragdollUnbindCallback !== onExternalExit) {
@@ -570,28 +738,102 @@ export class TacticalOperatorRig {
     for (const wm of this.weaponMeshes) {
       wm.setEnabled(false);
     }
-    if (this.activeGroup) {
-      this.activeGroup.stop();
-    }
-    const poseGroup = this.downedGroup ?? this.retargetedGroups.get('idle') ?? null;
-    this.activeGroup = poseGroup;
-    if (poseGroup) {
-      // Let Tactical_Downed play out into collapsed floor pose (not frozen standing at frame 0!)
-      poseGroup.start(false, 1.45, poseGroup.from, poseGroup.to, false);
-    }
+    // Stop ALL animation clips so live Havok rigid bodies own every limb joint freely!
+    this.stopAllAnimGroups();
+    this.restoreRestBones();
   }
 
-  /** Drives this textured operator rig directly from the live Havok ragdoll pelvis rigid body (zero-GC). */
+  /**
+   * Drives ALL 16 major joints of this textured Sketchfab operator skeleton directly from the
+   * 11 articulated Havok physics rigid bodies (`pelvis`, `torso`, `head`, upper/lower arms & legs)
+   * with zero per-frame allocations and zero rigid-brick floor clamping!
+   */
+  public syncFromArticulatedRagdoll(pose: ArticulatedRagdollPose): void {
+    if (!this.ragdollMode || this.ragdollSuspendedForKillcam || this.root.isDisposed()) return;
+    if (this.ragBones.size < 6) {
+      this.syncFromRagdollPelvis(pose.pelvisPos, pose.pelvis);
+      return;
+    }
+
+    // Keep root at world identity rotation & align Hips joint exactly to Havok pelvis world center
+    if (this.root.rotationQuaternion) {
+      this.root.rotationQuaternion.set(0, 0, 0, 1);
+    } else {
+      this.root.rotationQuaternion = Quaternion.Identity();
+    }
+    this.root.position.set(
+      pose.pelvisPos.x - this.hipsRestWorldPos.x,
+      pose.pelvisPos.y - this.hipsRestWorldPos.y,
+      pose.pelvisPos.z - this.hipsRestWorldPos.z,
+    );
+
+    const hipsBinding = this.ragBones.get('Hips');
+    if (hipsBinding && this.hasHipsRestLocalPos) {
+      hipsBinding.node.position.copyFrom(this.hipsRestLocalPos);
+    }
+
+    // 1. Hips (root of articulated chain)
+    this.applyRagdollBone('Hips', pose.pelvis, this.rootJointRestWorldQuat, this.scratchHipsWorld);
+
+    // 2. Spine -> Spine1 -> Spine2 -> Neck -> Head
+    this.scratchCurParentWorld.copyFrom(this.scratchHipsWorld);
+    Quaternion.SlerpToRef(pose.pelvis, pose.torso, 0.35, this.scratchBoneDelta);
+    this.applyRagdollBone('Spine', this.scratchBoneDelta, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+
+    Quaternion.SlerpToRef(pose.pelvis, pose.torso, 0.70, this.scratchBoneDelta);
+    this.applyRagdollBone('Spine1', this.scratchBoneDelta, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+
+    this.applyRagdollBone('Spine2', pose.torso, this.scratchCurParentWorld, this.scratchSpine2World);
+
+    this.scratchCurParentWorld.copyFrom(this.scratchSpine2World);
+    Quaternion.SlerpToRef(pose.torso, pose.head, 0.45, this.scratchBoneDelta);
+    this.applyRagdollBone('Neck', this.scratchBoneDelta, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+    this.applyRagdollBone('Head', pose.head, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+
+    // 3. Left Arm: LeftShoulder -> LeftArm -> LeftForeArm
+    this.scratchCurParentWorld.copyFrom(this.scratchSpine2World);
+    Quaternion.SlerpToRef(pose.torso, pose.armL, 0.30, this.scratchBoneDelta);
+    this.applyRagdollBone('LeftShoulder', this.scratchBoneDelta, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+    this.applyRagdollBone('LeftArm', pose.armL, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+    this.applyRagdollBone('LeftForeArm', pose.forearmL, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+
+    // 4. Right Arm: RightShoulder -> RightArm -> RightForeArm
+    this.scratchCurParentWorld.copyFrom(this.scratchSpine2World);
+    Quaternion.SlerpToRef(pose.torso, pose.armR, 0.30, this.scratchBoneDelta);
+    this.applyRagdollBone('RightShoulder', this.scratchBoneDelta, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+    this.applyRagdollBone('RightArm', pose.armR, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+    this.applyRagdollBone('RightForeArm', pose.forearmR, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+
+    // 5. Left Leg: LeftUpLeg -> LeftLeg
+    this.scratchCurParentWorld.copyFrom(this.scratchHipsWorld);
+    this.applyRagdollBone('LeftUpLeg', pose.thighL, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+    this.applyRagdollBone('LeftLeg', pose.shinL, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+
+    // 6. Right Leg: RightUpLeg -> RightLeg
+    this.scratchCurParentWorld.copyFrom(this.scratchHipsWorld);
+    this.applyRagdollBone('RightUpLeg', pose.thighR, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
+    this.applyRagdollBone('RightLeg', pose.shinR, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+
+    this.root.computeWorldMatrix(true);
+  }
+
+  /** Fallback pelvis-only ragdoll sync used only if skeleton bone nodes are unavailable. */
   public syncFromRagdollPelvis(pelvisPos: Vector3, pelvisQuat: Quaternion): void {
     if (!this.ragdollMode || this.ragdollSuspendedForKillcam || this.root.isDisposed()) return;
     Matrix.FromQuaternionToRef(pelvisQuat, this.scratchRagMat);
     Vector3.TransformNormalToRef(this.scratchRagHipLocal, this.scratchRagMat, this.scratchRagHipRotated);
-    // Keep collapsed rig firmly grounded to the local floor deck (prevents rigid mid-air floating planks)
-    const targetY = pelvisPos.y - this.scratchRagHipRotated.y;
-    const groundedY = pelvisPos.y < 2.2 ? Math.min(0.28, Math.max(-0.04, targetY)) : Math.min(3.08, Math.max(2.74, targetY));
     this.root.position.set(
       pelvisPos.x - this.scratchRagHipRotated.x,
-      groundedY,
+      pelvisPos.y - this.scratchRagHipRotated.y,
       pelvisPos.z - this.scratchRagHipRotated.z,
     );
     if (this.root.rotationQuaternion) {
@@ -607,6 +849,7 @@ export class TacticalOperatorRig {
     if (!this.ragdollMode || this.root.isDisposed()) return;
     if (showAliveStandingPose) {
       this.ragdollSuspendedForKillcam = true;
+      this.restoreRestBones();
       if (this.preRagdollParent && !this.preRagdollParent.isDisposed()) {
         this.root.parent = this.preRagdollParent;
       }
@@ -623,14 +866,8 @@ export class TacticalOperatorRig {
       this.root.parent = null;
       for (const m of this.meshes) m.setEnabled(true);
       for (const wm of this.weaponMeshes) wm.setEnabled(false);
-      if (this.activeGroup) this.activeGroup.stop();
-      const poseGroup = this.downedGroup ?? this.retargetedGroups.get('idle') ?? null;
-      this.activeGroup = poseGroup;
-      if (poseGroup) {
-        poseGroup.start(false, 1.0, poseGroup.from, poseGroup.to, false);
-        poseGroup.goToFrame(poseGroup.from);
-        poseGroup.pause();
-      }
+      this.stopAllAnimGroups();
+      this.restoreRestBones();
     }
   }
 
@@ -641,6 +878,9 @@ export class TacticalOperatorRig {
     this.ragdollUnbindCallback = null;
     this.ragdollMode = false;
     this.ragdollSuspendedForKillcam = false;
+
+    this.stopAllAnimGroups();
+    this.restoreRestBones();
 
     if (!this.root.isDisposed()) {
       if (this.preRagdollParent && !this.preRagdollParent.isDisposed()) {
@@ -654,10 +894,7 @@ export class TacticalOperatorRig {
       this.root.computeWorldMatrix(true);
     }
 
-    if (this.downedGroup && this.activeGroup === this.downedGroup) {
-      this.downedGroup.stop();
-      this.activeGroup = this.retargetedGroups.get(this.activeState) ?? this.retargetedGroups.get('idle') ?? null;
-    }
+    this.activeGroup = this.retargetedGroups.get(this.activeState) ?? this.retargetedGroups.get('idle') ?? null;
 
     // Notify owning HumanoidRagdoll so it drops its reference immediately
     cb?.();
@@ -674,14 +911,37 @@ export class TacticalOperatorRig {
     if (this.ragdollMode && !this.ragdollSuspendedForKillcam) return;
     const next = this.retargetedGroups.get(state) ?? this.retargetedGroups.get('idle') ?? null;
     if (next === this.activeGroup && this.activeState === state) return;
-    if (this.activeGroup) {
-      this.activeGroup.stop();
+
+    const prev = this.activeGroup;
+    if (this.prevBlendGroup && this.prevBlendGroup !== next) {
+      this.prevBlendGroup.stop();
+      this.prevBlendGroup.setWeightForAllAnimatables(1);
+      this.prevBlendGroup = null;
     }
+
     this.activeState = state;
     this.activeGroup = next;
     if (next && this.visible) {
-      next.start(loop, 1.0, next.from, next.to, false);
-      next.goToFrame(next.from);
+      if (prev && prev !== next && prev.isPlaying) {
+        // Smooth 0.18s skeletal crossfade between locomotion / ADS / lean clips!
+        this.prevBlendGroup = prev;
+        this.blendElapsedSec = 0;
+        next.start(loop, 1.0, next.from, next.to, false);
+        next.goToFrame(next.from);
+        next.setWeightForAllAnimatables(0.01);
+        prev.setWeightForAllAnimatables(0.99);
+      } else {
+        prev?.stop();
+        next.start(loop, 1.0, next.from, next.to, false);
+        next.goToFrame(next.from);
+        next.setWeightForAllAnimatables(1);
+        this.prevBlendGroup = null;
+        this.blendElapsedSec = 1;
+      }
+    } else if (prev) {
+      prev.stop();
+      prev.setWeightForAllAnimatables(1);
+      this.prevBlendGroup = null;
     }
   }
 
@@ -704,11 +964,12 @@ export class TacticalOperatorRig {
     for (const wm of this.weaponMeshes) {
       wm.setEnabled(visible);
     }
-    if (!visible && this.activeGroup) {
-      this.activeGroup.stop();
-    } else if (visible && this.activeGroup) {
+    if (!visible) {
+      this.stopAllAnimGroups();
+    } else if (this.activeGroup) {
       this.activeGroup.start(true, 1.0, this.activeGroup.from, this.activeGroup.to, false);
       this.activeGroup.goToFrame(this.activeGroup.from);
+      this.activeGroup.setWeightForAllAnimatables(1);
     }
   }
 

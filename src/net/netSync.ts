@@ -1592,23 +1592,23 @@ export class P2pNetSync {
         : (this.mapWorld.defenderSpawns[1]?.position ?? this.mapWorld.defenderSpawns[0]?.position ?? new Vector3(0, 0, -4));
     root.position.copyFrom(spawnPos);
 
-    const headMesh = MeshBuilder.CreateSphere(`p2p_${peerId}_head`, { diameter: 0.28, segments: 8 }, this.scene);
+    const headMesh = MeshBuilder.CreateSphere(`p2p_${peerId}_head`, { diameter: 0.38, segments: 8 }, this.scene);
     headMesh.parent = root;
-    headMesh.position.set(0, 1.62, 0);
+    headMesh.position.set(0, 1.63, 0);
     headMesh.isVisible = false;
     headMesh.isPickable = true;
     headMesh.metadata = { hitZone: 'head' as HitZone, targetId: peerId, isRemotePeer: true, peerId, peerTeam: team };
 
-    const torsoMesh = MeshBuilder.CreateBox(`p2p_${peerId}_torso`, { width: 0.46, height: 0.64, depth: 0.30 }, this.scene);
+    const torsoMesh = MeshBuilder.CreateBox(`p2p_${peerId}_torso`, { width: 0.60, height: 0.74, depth: 0.42 }, this.scene);
     torsoMesh.parent = root;
     torsoMesh.position.set(0, 1.18, 0);
     torsoMesh.isVisible = false;
     torsoMesh.isPickable = true;
     torsoMesh.metadata = { hitZone: 'torso' as HitZone, targetId: peerId, isRemotePeer: true, peerId, peerTeam: team };
 
-    const legsMesh = MeshBuilder.CreateBox(`p2p_${peerId}_legs`, { width: 0.44, height: 0.86, depth: 0.30 }, this.scene);
+    const legsMesh = MeshBuilder.CreateBox(`p2p_${peerId}_legs`, { width: 0.54, height: 0.90, depth: 0.38 }, this.scene);
     legsMesh.parent = root;
-    legsMesh.position.set(0, 0.43, 0);
+    legsMesh.position.set(0, 0.45, 0);
     legsMesh.isVisible = false;
     legsMesh.isPickable = true;
     legsMesh.metadata = { hitZone: 'limb' as HitZone, targetId: peerId, isRemotePeer: true, peerId, peerTeam: team };

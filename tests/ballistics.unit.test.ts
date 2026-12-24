@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WEAPONS, WEAPON_IDS } from '../src/weapons/weaponData';
+import { FIREARM_WEAPON_IDS, KNIFE_WEAPON_IDS, WEAPONS } from '../src/weapons/weaponData';
 import {
   applyRecoilKick,
   computeAdsSensitivityRatio,
@@ -16,7 +16,7 @@ import {
 describe('SUPERSTRIKE Ballistics & Gunplay Math (M1 Gate 4)', () => {
   it('enforces 1-shot headshots across all non-shotgun firearms against 100/110/125 HP armor bands', () => {
     const hps = [100, 110, 125];
-    for (const id of WEAPON_IDS) {
+    for (const id of FIREARM_WEAPON_IDS) {
       const w = WEAPONS[id];
       if (w.weaponClass === 'shotgun') continue;
       for (const hp of hps) {
@@ -29,12 +29,20 @@ describe('SUPERSTRIKE Ballistics & Gunplay Math (M1 Gate 4)', () => {
     }
   });
 
-  it('keeps near-range body TTK within tactical CQB band (0.0s–0.32s) against 110 HP', () => {
-    for (const id of WEAPON_IDS) {
+  it('keeps near-range body TTK within tactical CQB band (0.0s–0.32s) against 110 HP and validates tactical knives', () => {
+    for (const id of FIREARM_WEAPON_IDS) {
       const w = WEAPONS[id];
       const torso = computeWeaponTtk(w, 110, 5, 'torso');
       expect(torso.ttkSeconds, `${id} torso TTK`).toBeLessThanOrEqual(0.32);
       expect(torso.damagePerTriggerPull).toBeGreaterThan(0);
+    }
+    expect(KNIFE_WEAPON_IDS.length).toBeGreaterThanOrEqual(4);
+    for (const kid of KNIFE_WEAPON_IDS) {
+      const k = WEAPONS[kid];
+      expect(k.weaponClass).toBe('melee');
+      expect(k.damageNear).toBeGreaterThanOrEqual(70);
+      expect(k.meleeHeavyDamage ?? 0).toBeGreaterThanOrEqual(145);
+      expect(k.moveSpeedMult ?? 1).toBeGreaterThan(1.08);
     }
   });
 

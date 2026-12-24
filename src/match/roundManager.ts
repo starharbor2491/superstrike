@@ -137,6 +137,8 @@ export class TacticalRoundManager {
   public static readonly DISARM_CHANNEL_SEC = 7.0;
   public static readonly KILLCAM_SEC = 4.2;
   public static readonly SIDE_SWAP_SEC = 3.5;
+  /** Player takes 70% less incoming combat damage (0.30x multiplier). */
+  public static readonly LOCAL_PLAYER_DAMAGE_TAKEN_MULT = 0.30;
 
   private mode: GameMode = 'sandbox';
   private phase: MatchPhase = 'sandbox';
@@ -144,8 +146,8 @@ export class TacticalRoundManager {
   private roundsToWin = 4;
   private sideSwapAfterRound = 3;
   private sidesSwapped = false;
-  private tdmTargetKills = 40;
-  private ffaTargetKills = 25;
+  private tdmTargetKills = 85;
+  private ffaTargetKills = 50;
   private ffaWinnerCallsign: string | null = null;
   private localStreak = 0;
   private localBestStreak = 0;
@@ -299,8 +301,8 @@ export class TacticalRoundManager {
     this.roundNumber = 1;
     this.roundsToWin = options?.roundsToWin ?? 4;
     this.sideSwapAfterRound = options?.sideSwapAfterRound ?? 3;
-    this.tdmTargetKills = options?.tdmTargetKills ?? 40;
-    this.ffaTargetKills = options?.ffaTargetKills ?? 25;
+    this.tdmTargetKills = options?.tdmTargetKills ?? 85;
+    this.ffaTargetKills = options?.ffaTargetKills ?? 50;
     this.ffaWinnerCallsign = null;
     this.localStreak = 0;
     this.localBestStreak = 0;
@@ -886,12 +888,19 @@ export class TacticalRoundManager {
       headshot?: boolean;
       wallbang?: boolean;
       distanceM?: number;
+      bypassDamageReduction?: boolean;
     },
   ): { hp: number; alive: boolean } {
     const slot = this.getLocalSlot();
     if (!slot || !slot.alive) return { hp: 0, alive: false };
+    const effectiveAmount =
+      source?.bypassDamageReduction === true
+        ? Math.max(0, amount)
+        : amount <= 0
+          ? 0
+          : Math.max(1, Math.round(amount * TacticalRoundManager.LOCAL_PLAYER_DAMAGE_TAKEN_MULT));
     this.localDamageCooldownSec = 3.5;
-    slot.hp = Math.max(0, slot.hp - amount);
+    slot.hp = Math.max(0, slot.hp - effectiveAmount);
     if (slot.hp <= 0) {
       slot.alive = false;
       this.localStreak = 0;

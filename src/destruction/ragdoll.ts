@@ -17,7 +17,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 
 import { CollisionLayer } from '../engine/physics';
-import type { TacticalOperatorRig } from '../operators/operatorRig';
+import type { ArticulatedRagdollPose, TacticalOperatorRig } from '../operators/operatorRig';
 import type { HitZone } from '../weapons/ballisticsMath';
 
 export interface RagdollSpawnOptions {
@@ -27,13 +27,13 @@ export interface RagdollSpawnOptions {
   yawRad: number;
   /** Team uniform palette matching op_attacker_base (SWAT Navy) or op_defender_base (FSB Olive). */
   team?: 'attacker' | 'defender';
-  /** Optional real textured 3P operator rig driven by Havok pelvis physics (suppresses primitive capsule visuals!). */
+  /** Optional real textured 3P operator rig driven by all 11 articulated Havok rigid bodies! */
   visualRig?: TacticalOperatorRig | null;
   /** Killing hit zone so impulse applies cleanly to the exact struck part (head/torso/limb). */
   hitZone: HitZone;
   /** World-space impulse direction (normalized). */
   impulseDir: Vector3;
-  /** Impulse magnitude (e.g. 14 for rifle, 32 for shotgun/explosive). */
+  /** Impulse magnitude (e.g. 16 for rifle, 32+ for sniper/shotgun/explosive). */
   impulseStrength: number;
   torsoColor?: [number, number, number];
   headColor?: [number, number, number];
@@ -96,17 +96,19 @@ interface SharedRagdollResources {
 
 const SHARED_RAGDOLL_RES = new WeakMap<Scene, SharedRagdollResources>();
 
-// 9 anatomically proportioned body segments matching our 1.80m real-world metric operator rig
+// 11 anatomically proportioned articulated Havok bodies matching our 1.80m real-world metric operator rig
 const PART_SPECS: ReadonlyArray<RagdollPartSpec> = [
-  { name: 'pelvis', w: 0.34, h: 0.21, d: 0.23, lx: 0, ly: 0.90, lz: 0, mass: 14, matKind: 'limb', shapeKind: 'pelvis' },
-  { name: 'torso', w: 0.42, h: 0.46, d: 0.26, lx: 0, ly: 1.24, lz: 0, mass: 24, matKind: 'torso', shapeKind: 'torso' },
-  { name: 'head', w: 0.23, h: 0.26, d: 0.25, lx: 0, ly: 1.62, lz: 0, mass: 5.5, matKind: 'head', shapeKind: 'helmet' },
-  { name: 'armL', w: 0.12, h: 0.52, d: 0.12, lx: -0.28, ly: 1.18, lz: 0, mass: 4.5, matKind: 'limb', shapeKind: 'capsule' },
-  { name: 'armR', w: 0.12, h: 0.52, d: 0.12, lx: 0.28, ly: 1.18, lz: 0, mass: 4.5, matKind: 'limb', shapeKind: 'capsule' },
-  { name: 'thighL', w: 0.155, h: 0.39, d: 0.155, lx: -0.115, ly: 0.62, lz: 0, mass: 8, matKind: 'limb', shapeKind: 'capsule' },
-  { name: 'shinL', w: 0.13, h: 0.39, d: 0.13, lx: -0.115, ly: 0.22, lz: 0, mass: 5.5, matKind: 'limb', shapeKind: 'capsule' },
-  { name: 'thighR', w: 0.155, h: 0.39, d: 0.155, lx: 0.115, ly: 0.62, lz: 0, mass: 8, matKind: 'limb', shapeKind: 'capsule' },
-  { name: 'shinR', w: 0.13, h: 0.39, d: 0.13, lx: 0.115, ly: 0.22, lz: 0, mass: 5.5, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'pelvis', w: 0.32, h: 0.20, d: 0.22, lx: 0, ly: 0.93, lz: 0, mass: 13.0, matKind: 'limb', shapeKind: 'pelvis' },
+  { name: 'torso', w: 0.40, h: 0.44, d: 0.24, lx: 0, ly: 1.26, lz: 0, mass: 22.0, matKind: 'torso', shapeKind: 'torso' },
+  { name: 'head', w: 0.22, h: 0.24, d: 0.24, lx: 0, ly: 1.62, lz: 0, mass: 4.8, matKind: 'head', shapeKind: 'helmet' },
+  { name: 'armL', w: 0.11, h: 0.27, d: 0.11, lx: -0.25, ly: 1.32, lz: 0, mass: 2.8, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'forearmL', w: 0.095, h: 0.27, d: 0.095, lx: -0.27, ly: 1.04, lz: 0, mass: 2.0, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'armR', w: 0.11, h: 0.27, d: 0.11, lx: 0.25, ly: 1.32, lz: 0, mass: 2.8, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'forearmR', w: 0.095, h: 0.27, d: 0.095, lx: 0.27, ly: 1.04, lz: 0, mass: 2.0, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'thighL', w: 0.15, h: 0.40, d: 0.15, lx: -0.11, ly: 0.66, lz: 0, mass: 7.5, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'shinL', w: 0.125, h: 0.41, d: 0.125, lx: -0.11, ly: 0.24, lz: 0, mass: 5.0, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'thighR', w: 0.15, h: 0.40, d: 0.15, lx: 0.11, ly: 0.66, lz: 0, mass: 7.5, matKind: 'limb', shapeKind: 'capsule' },
+  { name: 'shinR', w: 0.125, h: 0.41, d: 0.125, lx: 0.11, ly: 0.24, lz: 0, mass: 5.0, matKind: 'limb', shapeKind: 'capsule' },
 ];
 
 const ZERO_VEC = Vector3.Zero();
@@ -472,11 +474,11 @@ export function prewarmRagdollResources(scene: Scene): void {
 }
 
 /**
- * Poolable 9-body anatomically-constrained Havok physics humanoid ragdoll:
- * `pelvis`, `torso`, `head`, `armL`, `armR`, `thighL`, `shinL`, `thighR`, `shinR`
- * joined via 8 `Physics6DoFConstraint`s with real anatomical angular limits so corpses
- * collapse naturally while driving the victim's real textured Sketchfab `TacticalOperatorRig`
- * (falling back to Thin-Instanced geometry only in rig-free headless/unit contexts).
+ * Poolable 11-body anatomically-constrained Havok physics humanoid ragdoll:
+ * `pelvis`, `torso`, `head`, `armL`, `forearmL`, `armR`, `forearmR`, `thighL`, `shinL`, `thighR`, `shinR`
+ * joined via 10 `Physics6DoFConstraint`s with real right-handed anatomical angular limits so corpses
+ * tumble, bend knees/elbows, and sprawl naturally while driving all 16 major joints of the victim's
+ * real textured Sketchfab `TacticalOperatorRig` (zero brick stiffness!).
  */
 export class HumanoidRagdoll {
   public id: string;
@@ -488,7 +490,22 @@ export class HumanoidRagdoll {
   private readonly scratchPos = new Vector3();
   private readonly scratchQuat = new Quaternion();
   private readonly scratchImp = new Vector3();
+  private readonly scratchAngVel = new Vector3();
   private readonly scratchDiff = new Vector3();
+  private readonly scratchArticulatedPose: ArticulatedRagdollPose = {
+    pelvisPos: new Vector3(),
+    pelvis: Quaternion.Identity(),
+    torso: Quaternion.Identity(),
+    head: Quaternion.Identity(),
+    armL: Quaternion.Identity(),
+    forearmL: Quaternion.Identity(),
+    armR: Quaternion.Identity(),
+    forearmR: Quaternion.Identity(),
+    thighL: Quaternion.Identity(),
+    shinL: Quaternion.Identity(),
+    thighR: Quaternion.Identity(),
+    shinR: Quaternion.Identity(),
+  };
   private boundVisualRig: TacticalOperatorRig | null = null;
   private active = false;
   private visualVisible = true;
@@ -505,7 +522,7 @@ export class HumanoidRagdoll {
     shared.instances.add(this);
 
     const makePart = (spec: RagdollPartSpec): RagdollPart => {
-      // Invisible lightweight Havok physics transform proxy — visual rendering drives bound TacticalOperatorRig!
+      // Invisible lightweight Havok physics rigid body driving real skinned TacticalOperatorRig bones!
       const m = MeshBuilder.CreateBox(`rag_slot${slotIndex}_${spec.name}`, { size: 1.0 }, scene);
       m.setEnabled(true);
       m.isVisible = false;
@@ -524,11 +541,12 @@ export class HumanoidRagdoll {
       const agg = new PhysicsAggregate(
         m,
         PhysicsShapeType.BOX,
-        { mass: spec.mass, friction: 0.82, restitution: 0.06 },
+        { mass: spec.mass, friction: 0.64, restitution: 0.14 },
         scene,
       );
-      agg.body.setLinearDamping(0.95);
-      agg.body.setAngularDamping(3.4);
+      // Responsive fluid ragdoll damping (limbs swing, fold, and settle naturally instead of stiffening!)
+      agg.body.setLinearDamping(0.28);
+      agg.body.setAngularDamping(0.72);
       agg.body.setPrestepType(PhysicsPrestepType.TELEPORT);
       agg.body.disablePreStep = true;
       // Collide ONLY with world architecture (never self-collide ragdoll limbs or trap player capsule!)
@@ -550,7 +568,9 @@ export class HumanoidRagdoll {
     const torso = byName.get('torso')!;
     const head = byName.get('head')!;
     const armL = byName.get('armL')!;
+    const forearmL = byName.get('forearmL')!;
     const armR = byName.get('armR')!;
+    const forearmR = byName.get('forearmR')!;
     const thighL = byName.get('thighL')!;
     const shinL = byName.get('shinL')!;
     const thighR = byName.get('thighR')!;
@@ -590,15 +610,20 @@ export class HumanoidRagdoll {
       this.constraints.push(c);
     };
 
-    // Spine, neck, shoulders, hips, and single-hinge knees (real human angular limits prevent implosion!)
-    linkAnatomical(pelvis, torso, new Vector3(0, 0.11, 0), new Vector3(0, -0.23, 0), [-0.35, 0.45], [-0.30, 0.30], [-0.28, 0.28]);
-    linkAnatomical(torso, head, new Vector3(0, 0.24, 0), new Vector3(0, -0.13, 0), [-0.45, 0.45], [-0.45, 0.45], [-0.32, 0.32]);
-    linkAnatomical(torso, armL, new Vector3(-0.24, 0.17, 0), new Vector3(0, 0.25, 0), [-0.85, 0.85], [-0.45, 0.45], [-0.25, 1.15]);
-    linkAnatomical(torso, armR, new Vector3(0.24, 0.17, 0), new Vector3(0, 0.25, 0), [-0.85, 0.85], [-0.45, 0.45], [-1.15, 0.25]);
-    linkAnatomical(pelvis, thighL, new Vector3(-0.115, -0.10, 0), new Vector3(0, 0.19, 0), [-0.95, 0.35], [-0.25, 0.25], [-0.15, 0.35]);
-    linkAnatomical(thighL, shinL, new Vector3(0, -0.20, 0), new Vector3(0, 0.20, 0), [0.0, 1.45], [-0.08, 0.08], [-0.08, 0.08]);
-    linkAnatomical(pelvis, thighR, new Vector3(0.115, -0.10, 0), new Vector3(0, 0.19, 0), [-0.95, 0.35], [-0.25, 0.25], [-0.35, 0.15]);
-    linkAnatomical(thighR, shinR, new Vector3(0, -0.20, 0), new Vector3(0, 0.20, 0), [0.0, 1.45], [-0.08, 0.08], [-0.08, 0.08]);
+    // Verified right-handed anatomical joint limits (Forward = -Z, Right = +X, Up = +Y):
+    // - Spine: -X bends chest forward, +X arches backward
+    // - Shoulders: full ball-socket sprawl; Elbows: +X bends forearm forward toward -Z
+    // - Hips: +X lifts thigh forward toward -Z; Knees: -X bends shin backward toward +Z!
+    linkAnatomical(pelvis, torso, new Vector3(0, 0.11, 0), new Vector3(0, -0.22, 0), [-0.85, 0.65], [-0.55, 0.55], [-0.52, 0.52]);
+    linkAnatomical(torso, head, new Vector3(0, 0.23, 0), new Vector3(0, -0.13, 0), [-0.75, 0.72], [-0.75, 0.75], [-0.55, 0.55]);
+    linkAnatomical(torso, armL, new Vector3(-0.23, 0.17, 0), new Vector3(0, 0.13, 0), [-1.45, 1.85], [-0.95, 0.95], [-1.75, 0.45]);
+    linkAnatomical(armL, forearmL, new Vector3(0, -0.14, 0), new Vector3(0, 0.14, 0), [0.0, 2.05], [-0.25, 0.25], [-0.15, 0.15]);
+    linkAnatomical(torso, armR, new Vector3(0.23, 0.17, 0), new Vector3(0, 0.13, 0), [-1.45, 1.85], [-0.95, 0.95], [-0.45, 1.75]);
+    linkAnatomical(armR, forearmR, new Vector3(0, -0.14, 0), new Vector3(0, 0.14, 0), [0.0, 2.05], [-0.25, 0.25], [-0.15, 0.15]);
+    linkAnatomical(pelvis, thighL, new Vector3(-0.11, -0.09, 0), new Vector3(0, 0.20, 0), [-0.55, 1.60], [-0.45, 0.45], [-0.75, 0.25]);
+    linkAnatomical(thighL, shinL, new Vector3(0, -0.21, 0), new Vector3(0, 0.21, 0), [-2.15, 0.05], [-0.12, 0.12], [-0.10, 0.10]);
+    linkAnatomical(pelvis, thighR, new Vector3(0.11, -0.09, 0), new Vector3(0, 0.20, 0), [-0.55, 1.60], [-0.45, 0.45], [-0.25, 0.75]);
+    linkAnatomical(thighR, shinR, new Vector3(0, -0.21, 0), new Vector3(0, 0.21, 0), [-2.15, 0.05], [-0.12, 0.12], [-0.10, 0.10]);
 
     if (initialOpts) {
       this.activate(initialOpts);
@@ -631,20 +656,33 @@ export class HumanoidRagdoll {
     rig.exitRagdollVisualMode(false);
   }
 
-  /** Synchronizes the bound textured Sketchfab operator rig to the Havok pelvis rigid body (zero-GC). */
+  /** Synchronizes all 16 major skeleton joints of the bound operator rig from all 11 live Havok bodies (zero-GC). */
   public syncBoundVisualRig(): void {
     if (!this.active || !this.boundVisualRig || !this.visualVisible) return;
-    const pelvis = this.parts[0];
-    if (!pelvis) return;
-    pelvis.mesh.computeWorldMatrix(true);
-    const quat = pelvis.mesh.rotationQuaternion ?? this.scratchQuat;
-    this.boundVisualRig.syncFromRagdollPelvis(pelvis.mesh.position, quat);
+    if (this.parts.length < 11) return;
+
+    const p = this.parts;
+    const pose = this.scratchArticulatedPose;
+    pose.pelvisPos.copyFrom(p[0].mesh.position);
+    if (p[0].mesh.rotationQuaternion) pose.pelvis.copyFrom(p[0].mesh.rotationQuaternion);
+    if (p[1].mesh.rotationQuaternion) pose.torso.copyFrom(p[1].mesh.rotationQuaternion);
+    if (p[2].mesh.rotationQuaternion) pose.head.copyFrom(p[2].mesh.rotationQuaternion);
+    if (p[3].mesh.rotationQuaternion) pose.armL.copyFrom(p[3].mesh.rotationQuaternion);
+    if (p[4].mesh.rotationQuaternion) pose.forearmL.copyFrom(p[4].mesh.rotationQuaternion);
+    if (p[5].mesh.rotationQuaternion) pose.armR.copyFrom(p[5].mesh.rotationQuaternion);
+    if (p[6].mesh.rotationQuaternion) pose.forearmR.copyFrom(p[6].mesh.rotationQuaternion);
+    if (p[7].mesh.rotationQuaternion) pose.thighL.copyFrom(p[7].mesh.rotationQuaternion);
+    if (p[8].mesh.rotationQuaternion) pose.shinL.copyFrom(p[8].mesh.rotationQuaternion);
+    if (p[9].mesh.rotationQuaternion) pose.thighR.copyFrom(p[9].mesh.rotationQuaternion);
+    if (p[10].mesh.rotationQuaternion) pose.shinR.copyFrom(p[10].mesh.rotationQuaternion);
+
+    this.boundVisualRig.syncFromArticulatedRagdoll(pose);
   }
 
   /**
    * Teleports this pooled ragdoll directly into the eliminated operator's exact metric pose,
-   * wakes its 9 Havok bodies, binds the real textured operator rig if supplied, and applies
-   * the killing-shot momentum in <0.3ms (zero allocations).
+   * wakes its 11 Havok bodies, binds the real textured operator rig if supplied, and applies
+   * visceral killing-shot linear + angular torque momentum so limbs fold and tumble authentically!
    */
   public activate(opts: RagdollSpawnOptions): void {
     if (this.disposed) return;
@@ -686,29 +724,64 @@ export class HumanoidRagdoll {
         body.setPrestepType(PhysicsPrestepType.DISABLED);
         plugin.setActivationControl(body, PhysicsActivationControl.SIMULATION_CONTROLLED);
       }
-      this.scratchPos.set(0, -0.15, 0);
+      // Subtle asymmetric initial collapse jitter so legs buckle and arms separate naturally on frame 1!
+      const limbJitter = i >= 3 ? ((i % 2 === 0 ? 1 : -1) * 0.42) : 0;
+      this.scratchPos.set(
+        opts.impulseDir.x * 0.65 + limbJitter * cosY,
+        -0.25,
+        opts.impulseDir.z * 0.65 - limbJitter * sinY,
+      );
       body.setLinearVelocity(this.scratchPos);
       body.setAngularVelocity(ZERO_VEC);
     }
 
-    const head = this.parts[2];
+    const pelvis = this.parts[0];
     const torso = this.parts[1];
-    const thighL = this.parts[5];
-    const targetPart = opts.hitZone === 'head' ? head : opts.hitZone === 'limb' ? thighL : torso;
+    const head = this.parts[2];
+    const armL = this.parts[3];
+    const armR = this.parts[5];
+    const thighL = this.parts[7];
+    const shinL = this.parts[8];
+    const shinR = this.parts[10];
 
+    const strength = Math.max(10, opts.impulseStrength);
+    const dir = opts.impulseDir;
+    const hitPart = opts.hitZone === 'head' ? head : opts.hitZone === 'limb' ? thighL : torso;
+
+    // 1. Primary impact impulse on exact struck body zone (with slight upward kick so bodies fly back realistically)
+    const primaryScale = opts.hitZone === 'head' ? 0.95 : 1.15;
     this.scratchImp.set(
-      opts.impulseDir.x * opts.impulseStrength * 0.55,
-      Math.min(0, opts.impulseDir.y) * opts.impulseStrength * 0.35 - opts.impulseStrength * 0.14,
-      opts.impulseDir.z * opts.impulseStrength * 0.55,
+      dir.x * strength * primaryScale,
+      Math.max(0.08, dir.y * 0.45 + 0.16) * strength * 0.45,
+      dir.z * strength * primaryScale,
     );
-    targetPart.agg.body.applyImpulse(this.scratchImp, targetPart.mesh.position);
+    hitPart.agg.body.applyImpulse(this.scratchImp, hitPart.mesh.position);
 
+    // 2. Follow-through chest/pelvis momentum + opposing leg buckle so corpse folds instead of tipping like a statue!
     this.scratchImp.set(
-      opts.impulseDir.x * opts.impulseStrength * 0.40,
-      Math.min(0, opts.impulseDir.y) * opts.impulseStrength * 0.25 - opts.impulseStrength * 0.18,
-      opts.impulseDir.z * opts.impulseStrength * 0.40,
+      dir.x * strength * 0.78,
+      Math.max(0.04, dir.y * 0.30 + 0.10) * strength * 0.28,
+      dir.z * strength * 0.78,
     );
     torso.agg.body.applyImpulse(this.scratchImp, torso.mesh.position);
+
+    // Counter-drag on shins sweeps feet underneath the falling torso so knees fold dramatically
+    this.scratchImp.set(-dir.x * strength * 0.16, 0.35, -dir.z * strength * 0.16);
+    shinL.agg.body.applyImpulse(this.scratchImp, shinL.mesh.position);
+    shinR.agg.body.applyImpulse(this.scratchImp, shinR.mesh.position);
+
+    // Outward arm fling + chest spin torque so every elimination produces a distinct organic silhouette
+    const spinSign = ((base.x * 13.7 + base.z * 7.3) % 2 >= 0 ? 1 : -1);
+    this.scratchAngVel.set(-dir.z * 3.8, spinSign * 2.6, dir.x * 3.8);
+    torso.agg.body.setAngularVelocity(this.scratchAngVel);
+    this.scratchAngVel.set(-dir.z * 5.2, spinSign * 3.4, dir.x * 5.2);
+    head.agg.body.setAngularVelocity(this.scratchAngVel);
+    this.scratchAngVel.set(1.6, -2.2, -3.6);
+    armL.agg.body.setAngularVelocity(this.scratchAngVel);
+    this.scratchAngVel.set(1.6, 2.2, 3.6);
+    armR.agg.body.setAngularVelocity(this.scratchAngVel);
+    this.scratchAngVel.set(-dir.z * 1.4, -spinSign * 1.1, dir.x * 1.4);
+    pelvis.agg.body.setAngularVelocity(this.scratchAngVel);
 
     if (opts.visualRig) {
       const rig = opts.visualRig;

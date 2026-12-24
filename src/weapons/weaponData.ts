@@ -2,13 +2,24 @@ export type WeaponClass =
   | 'assault_rifle'
   | 'smg'
   | 'dmr'
+  | 'sniper'
+  | 'lmg'
   | 'shotgun'
   | 'sidearm'
-  | 'machine_pistol';
+  | 'machine_pistol'
+  | 'melee';
 
 export type FireMode = 'auto' | 'semi';
 
-export type OpticId = 'iron' | 'red_dot' | 'reflex' | 'holo' | 'scope_1_5x' | 'acog_2_5x';
+export type OpticId =
+  | 'iron'
+  | 'red_dot'
+  | 'reflex'
+  | 'holo'
+  | 'scope_1_5x'
+  | 'acog_2_5x'
+  | 'lpvo_1_6x'
+  | 'sniper_4_10x';
 export type BarrelId = 'standard' | 'suppressor' | 'flash_hider' | 'compensator' | 'muzzle_brake';
 export type GripId = 'none' | 'vertical_grip' | 'angled_grip';
 export type WeaponCamoId =
@@ -116,8 +127,20 @@ export interface OpticSpec {
   id: OpticId;
   name: string;
   magnification: number;
+  /** Optional scroll-wheel variable magnification bounds (e.g. LPVO 1.5-6x, Sniper 4-10x). */
+  minMagnification?: number;
+  maxMagnification?: number;
+  zoomStep?: number;
   reticleColor: string;
-  reticleStyle: 'iron' | 'dot' | 'triangle' | 'holo_ring' | 'cross_1_5' | 'acog_chevron';
+  reticleStyle:
+    | 'iron'
+    | 'dot'
+    | 'triangle'
+    | 'holo_ring'
+    | 'cross_1_5'
+    | 'acog_chevron'
+    | 'lpvo_ffp'
+    | 'sniper_mil';
   housingHeight: number;
   housingWidth: number;
   eyeReliefOffsetZ: number;
@@ -171,11 +194,19 @@ export type WeaponId =
   | 'vector_45'
   | 'mp5_k'
   | 'hk417_dmr'
+  | 'awm_338'
+  | 'barrett_50'
+  | 'm249_saw'
   | 'm870_breach'
   | 'sasg_auto'
   | 'p226_tac'
+  | 'deagle_50'
   | 'smg11_sec'
-  | 'super_shorty';
+  | 'super_shorty'
+  | 'knife_karambit'
+  | 'knife_bayonet'
+  | 'knife_butterfly'
+  | 'knife_hatchet';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -214,6 +245,14 @@ export interface WeaponSpec {
   moveSpreadAddRad: number;
   penetrationPower: number;
   destructionRadius: number;
+  /** True for bolt-action sniper rifles (triggers crisp manual bolt-cycle animation after each shot). */
+  isBoltAction?: boolean;
+  /** Movement speed multiplier when equipped (e.g. 1.13 for tactical knives, 0.92 for heavy LMGs). */
+  moveSpeedMult?: number;
+  /** Melee reach & heavy attack damage for equippable melee weapons. */
+  meleeRangeM?: number;
+  meleeHeavyDamage?: number;
+  meleeKind?: 'karambit' | 'bayonet' | 'butterfly' | 'hatchet';
   allowedOptics: readonly OpticId[];
   allowedBarrels: readonly BarrelId[];
   allowedGrips: readonly GripId[];
@@ -222,7 +261,7 @@ export interface WeaponSpec {
     barrel: BarrelId;
     grip: GripId;
   };
-  /** Visual proportions for procedural fallback / socket alignment before M3 GLB swap. */
+  /** Visual proportions for procedural sculpted models & socket alignment. */
   modelDimensions: {
     receiverLen: number;
     barrelLen: number;
@@ -302,6 +341,34 @@ export const OPTICS: Record<OpticId, OpticSpec> = {
     housingWidth: 0.038,
     eyeReliefOffsetZ: 0.088,
     adsYOffset: 0.076,
+  },
+  lpvo_1_6x: {
+    id: 'lpvo_1_6x',
+    name: 'Vortex LPVO 1.5–6x',
+    magnification: 1.5,
+    minMagnification: 1.5,
+    maxMagnification: 6.0,
+    zoomStep: 0.5,
+    reticleColor: '#ff3b30',
+    reticleStyle: 'lpvo_ffp',
+    housingHeight: 0.040,
+    housingWidth: 0.040,
+    eyeReliefOffsetZ: 0.090,
+    adsYOffset: 0.076,
+  },
+  sniper_4_10x: {
+    id: 'sniper_4_10x',
+    name: 'Ballistic 4–10x',
+    magnification: 4.0,
+    minMagnification: 4.0,
+    maxMagnification: 10.0,
+    zoomStep: 1.0,
+    reticleColor: '#ff3b30',
+    reticleStyle: 'sniper_mil',
+    housingHeight: 0.044,
+    housingWidth: 0.044,
+    eyeReliefOffsetZ: 0.096,
+    adsYOffset: 0.078,
   },
 };
 
@@ -396,6 +463,22 @@ const ALL_RIFLE_OPTICS: readonly OpticId[] = [
   'holo',
   'scope_1_5x',
   'acog_2_5x',
+  'lpvo_1_6x',
+];
+const DMR_OPTICS: readonly OpticId[] = [
+  'iron',
+  'red_dot',
+  'holo',
+  'scope_1_5x',
+  'acog_2_5x',
+  'lpvo_1_6x',
+  'sniper_4_10x',
+];
+const SNIPER_OPTICS: readonly OpticId[] = [
+  'iron',
+  'acog_2_5x',
+  'lpvo_1_6x',
+  'sniper_4_10x',
 ];
 const CQB_OPTICS: readonly OpticId[] = ['iron', 'red_dot', 'reflex', 'holo', 'scope_1_5x'];
 const SHOTGUN_OPTICS: readonly OpticId[] = ['iron', 'red_dot', 'reflex', 'holo'];
@@ -733,10 +816,10 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     moveSpreadAddRad: 0.026,
     penetrationPower: 1.6,
     destructionRadius: 0.14,
-    allowedOptics: ALL_RIFLE_OPTICS,
+    allowedOptics: DMR_OPTICS,
     allowedBarrels: ['standard', 'suppressor', 'muzzle_brake'],
     allowedGrips: ALL_GRIPS,
-    defaultAttachments: { optic: 'acog_2_5x', barrel: 'muzzle_brake', grip: 'vertical_grip' },
+    defaultAttachments: { optic: 'lpvo_1_6x', barrel: 'muzzle_brake', grip: 'vertical_grip' },
     modelDimensions: {
       receiverLen: 0.44,
       barrelLen: 0.42,
@@ -744,6 +827,154 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
       accentColor: [0.28, 0.31, 0.27],
     },
     audioProfile: { baseFreqHz: 92, crackGain: 1.12, tailMs: 360 },
+  },
+  awm_338: {
+    id: 'awm_338',
+    name: 'AWM .338 LAPUA',
+    weaponClass: 'sniper',
+    caliber: '.338 Lapua Mag',
+    fireMode: 'semi',
+    damageNear: 120,
+    damageFar: 98,
+    falloffStart: 45,
+    falloffEnd: 90,
+    headshotMult: 40,
+    limbMult: 0.72,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 52,
+    magSize: 5,
+    canChamberPlusOne: false,
+    reserveAmmo: 35,
+    tacticalReloadTime: 2.65,
+    dryReloadTime: 3.35,
+    adsTime: 0.34,
+    sprintOutTime: 0.28,
+    fsrm: 1.4,
+    verticalKickDeg: 3.2,
+    horizontalDiamondDeg: 0.22,
+    horizontalPatternDeg: [0.02, -0.02, 0.03, -0.02],
+    recoilResetRateDegPerSec: 12.0,
+    hipSpreadBaseRad: 0.056,
+    hipSpreadBloomPerShotRad: 0.03,
+    hipSpreadMaxRad: 0.13,
+    hipSpreadDecayPerSec: 0.18,
+    crouchSpreadMult: 0.65,
+    proneSpreadMult: 0.42,
+    moveSpreadAddRad: 0.034,
+    penetrationPower: 2.15,
+    destructionRadius: 0.24,
+    isBoltAction: true,
+    moveSpeedMult: 0.96,
+    allowedOptics: SNIPER_OPTICS,
+    allowedBarrels: ['standard', 'suppressor', 'muzzle_brake'],
+    allowedGrips: ['none'],
+    defaultAttachments: { optic: 'sniper_4_10x', barrel: 'muzzle_brake', grip: 'none' },
+    modelDimensions: {
+      receiverLen: 0.48,
+      barrelLen: 0.56,
+      bodyColor: [0.28, 0.34, 0.24],
+      accentColor: [0.14, 0.15, 0.17],
+    },
+    audioProfile: { baseFreqHz: 68, crackGain: 1.32, tailMs: 490 },
+  },
+  barrett_50: {
+    id: 'barrett_50',
+    name: 'M82A1 .50 BMG',
+    weaponClass: 'sniper',
+    caliber: '.50 BMG',
+    fireMode: 'semi',
+    damageNear: 135,
+    damageFar: 115,
+    falloffStart: 55,
+    falloffEnd: 110,
+    headshotMult: 40,
+    limbMult: 0.80,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 110,
+    magSize: 5,
+    canChamberPlusOne: true,
+    reserveAmmo: 30,
+    tacticalReloadTime: 3.1,
+    dryReloadTime: 3.8,
+    adsTime: 0.42,
+    sprintOutTime: 0.32,
+    fsrm: 1.55,
+    verticalKickDeg: 4.1,
+    horizontalDiamondDeg: 0.32,
+    horizontalPatternDeg: [0.04, -0.04, 0.05, -0.03],
+    recoilResetRateDegPerSec: 11.5,
+    hipSpreadBaseRad: 0.068,
+    hipSpreadBloomPerShotRad: 0.035,
+    hipSpreadMaxRad: 0.145,
+    hipSpreadDecayPerSec: 0.16,
+    crouchSpreadMult: 0.65,
+    proneSpreadMult: 0.40,
+    moveSpreadAddRad: 0.04,
+    penetrationPower: 3.0,
+    destructionRadius: 0.44,
+    moveSpeedMult: 0.90,
+    allowedOptics: SNIPER_OPTICS,
+    allowedBarrels: ['standard', 'muzzle_brake'],
+    allowedGrips: ['none'],
+    defaultAttachments: { optic: 'sniper_4_10x', barrel: 'standard', grip: 'none' },
+    modelDimensions: {
+      receiverLen: 0.56,
+      barrelLen: 0.58,
+      bodyColor: [0.16, 0.18, 0.20],
+      accentColor: [0.24, 0.26, 0.28],
+    },
+    audioProfile: { baseFreqHz: 54, crackGain: 1.45, tailMs: 560 },
+  },
+  m249_saw: {
+    id: 'm249_saw',
+    name: 'M249 SAW',
+    weaponClass: 'lmg',
+    caliber: '5.56x45mm Belt',
+    fireMode: 'auto',
+    damageNear: 39,
+    damageFar: 28,
+    falloffStart: 28,
+    falloffEnd: 46,
+    headshotMult: 40,
+    limbMult: 0.75,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 800,
+    magSize: 100,
+    canChamberPlusOne: false,
+    reserveAmmo: 300,
+    tacticalReloadTime: 3.55,
+    dryReloadTime: 4.25,
+    adsTime: 0.42,
+    sprintOutTime: 0.30,
+    fsrm: 1.50,
+    verticalKickDeg: 0.60,
+    horizontalDiamondDeg: 0.32,
+    horizontalPatternDeg: [0.04, 0.07, -0.05, -0.08, 0.06, 0.09, -0.07, -0.05],
+    recoilResetRateDegPerSec: 11.5,
+    hipSpreadBaseRad: 0.036,
+    hipSpreadBloomPerShotRad: 0.007,
+    hipSpreadMaxRad: 0.115,
+    hipSpreadDecayPerSec: 0.12,
+    crouchSpreadMult: 0.65,
+    proneSpreadMult: 0.45,
+    moveSpreadAddRad: 0.025,
+    penetrationPower: 1.25,
+    destructionRadius: 0.13,
+    moveSpeedMult: 0.92,
+    allowedOptics: ALL_RIFLE_OPTICS,
+    allowedBarrels: ALL_BARRELS,
+    allowedGrips: ALL_GRIPS,
+    defaultAttachments: { optic: 'lpvo_1_6x', barrel: 'flash_hider', grip: 'vertical_grip' },
+    modelDimensions: {
+      receiverLen: 0.42,
+      barrelLen: 0.36,
+      bodyColor: [0.18, 0.20, 0.22],
+      accentColor: [0.30, 0.35, 0.25],
+    },
+    audioProfile: { baseFreqHz: 132, crackGain: 1.05, tailMs: 310 },
   },
   m870_breach: {
     id: 'm870_breach',
@@ -889,6 +1120,54 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     },
     audioProfile: { baseFreqHz: 235, crackGain: 0.72, tailMs: 170 },
   },
+  deagle_50: {
+    id: 'deagle_50',
+    name: 'DEAGLE .50 AE',
+    weaponClass: 'sidearm',
+    caliber: '.50 Action Express',
+    fireMode: 'semi',
+    damageNear: 68,
+    damageFar: 42,
+    falloffStart: 18,
+    falloffEnd: 34,
+    headshotMult: 40,
+    limbMult: 0.78,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 260,
+    magSize: 7,
+    canChamberPlusOne: true,
+    reserveAmmo: 49,
+    tacticalReloadTime: 1.75,
+    dryReloadTime: 2.25,
+    adsTime: 0.21,
+    sprintOutTime: 0.16,
+    fsrm: 1.65,
+    verticalKickDeg: 2.25,
+    horizontalDiamondDeg: 0.28,
+    horizontalPatternDeg: [0.03, -0.03, 0.04, -0.03],
+    recoilResetRateDegPerSec: 15.0,
+    hipSpreadBaseRad: 0.025,
+    hipSpreadBloomPerShotRad: 0.016,
+    hipSpreadMaxRad: 0.098,
+    hipSpreadDecayPerSec: 0.16,
+    crouchSpreadMult: 0.7,
+    proneSpreadMult: 0.55,
+    moveSpreadAddRad: 0.018,
+    penetrationPower: 1.45,
+    destructionRadius: 0.16,
+    allowedOptics: ['iron', 'red_dot', 'reflex', 'scope_1_5x'],
+    allowedBarrels: ['standard', 'muzzle_brake', 'compensator', 'suppressor'],
+    allowedGrips: ['none'],
+    defaultAttachments: { optic: 'iron', barrel: 'muzzle_brake', grip: 'none' },
+    modelDimensions: {
+      receiverLen: 0.24,
+      barrelLen: 0.12,
+      bodyColor: [0.58, 0.60, 0.64],
+      accentColor: [0.14, 0.15, 0.17],
+    },
+    audioProfile: { baseFreqHz: 98, crackGain: 1.18, tailMs: 320 },
+  },
   smg11_sec: {
     id: 'smg11_sec',
     name: 'SMG-11',
@@ -985,26 +1264,258 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     },
     audioProfile: { baseFreqHz: 82, crackGain: 1.1, tailMs: 320 },
   },
+  knife_karambit: {
+    id: 'knife_karambit',
+    name: 'KARAMBIT // CARBON',
+    weaponClass: 'melee',
+    caliber: 'CURVED TALON',
+    fireMode: 'semi',
+    damageNear: 78,
+    damageFar: 78,
+    falloffStart: 2.5,
+    falloffEnd: 2.6,
+    headshotMult: 2.0,
+    limbMult: 1.0,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 175,
+    magSize: 0,
+    canChamberPlusOne: false,
+    reserveAmmo: 0,
+    tacticalReloadTime: 0,
+    dryReloadTime: 0,
+    adsTime: 0.12,
+    sprintOutTime: 0.08,
+    fsrm: 1.0,
+    verticalKickDeg: 0,
+    horizontalDiamondDeg: 0,
+    horizontalPatternDeg: [0],
+    recoilResetRateDegPerSec: 20,
+    hipSpreadBaseRad: 0.008,
+    hipSpreadBloomPerShotRad: 0,
+    hipSpreadMaxRad: 0.012,
+    hipSpreadDecayPerSec: 0.2,
+    crouchSpreadMult: 1.0,
+    proneSpreadMult: 1.0,
+    moveSpreadAddRad: 0,
+    penetrationPower: 0.2,
+    destructionRadius: 0.44,
+    moveSpeedMult: 1.13,
+    meleeRangeM: 2.6,
+    meleeHeavyDamage: 155,
+    meleeKind: 'karambit',
+    allowedOptics: ['iron'],
+    allowedBarrels: ['standard'],
+    allowedGrips: ['none'],
+    defaultAttachments: { optic: 'iron', barrel: 'standard', grip: 'none' },
+    modelDimensions: {
+      receiverLen: 0.18,
+      barrelLen: 0.12,
+      bodyColor: [0.14, 0.16, 0.20],
+      accentColor: [0.68, 0.72, 0.78],
+    },
+    audioProfile: { baseFreqHz: 420, crackGain: 0.45, tailMs: 110 },
+  },
+  knife_bayonet: {
+    id: 'knife_bayonet',
+    name: 'M9 BAYONET // TAC',
+    weaponClass: 'melee',
+    caliber: 'CLIP-POINT',
+    fireMode: 'semi',
+    damageNear: 82,
+    damageFar: 82,
+    falloffStart: 2.65,
+    falloffEnd: 2.7,
+    headshotMult: 2.0,
+    limbMult: 1.0,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 160,
+    magSize: 0,
+    canChamberPlusOne: false,
+    reserveAmmo: 0,
+    tacticalReloadTime: 0,
+    dryReloadTime: 0,
+    adsTime: 0.12,
+    sprintOutTime: 0.08,
+    fsrm: 1.0,
+    verticalKickDeg: 0,
+    horizontalDiamondDeg: 0,
+    horizontalPatternDeg: [0],
+    recoilResetRateDegPerSec: 20,
+    hipSpreadBaseRad: 0.008,
+    hipSpreadBloomPerShotRad: 0,
+    hipSpreadMaxRad: 0.012,
+    hipSpreadDecayPerSec: 0.2,
+    crouchSpreadMult: 1.0,
+    proneSpreadMult: 1.0,
+    moveSpreadAddRad: 0,
+    penetrationPower: 0.2,
+    destructionRadius: 0.46,
+    moveSpeedMult: 1.12,
+    meleeRangeM: 2.75,
+    meleeHeavyDamage: 155,
+    meleeKind: 'bayonet',
+    allowedOptics: ['iron'],
+    allowedBarrels: ['standard'],
+    allowedGrips: ['none'],
+    defaultAttachments: { optic: 'iron', barrel: 'standard', grip: 'none' },
+    modelDimensions: {
+      receiverLen: 0.20,
+      barrelLen: 0.16,
+      bodyColor: [0.18, 0.21, 0.17],
+      accentColor: [0.64, 0.68, 0.72],
+    },
+    audioProfile: { baseFreqHz: 390, crackGain: 0.48, tailMs: 120 },
+  },
+  knife_butterfly: {
+    id: 'knife_butterfly',
+    name: 'BALISONG // APEX',
+    weaponClass: 'melee',
+    caliber: 'SPEAR-POINT',
+    fireMode: 'semi',
+    damageNear: 74,
+    damageFar: 74,
+    falloffStart: 2.5,
+    falloffEnd: 2.6,
+    headshotMult: 2.0,
+    limbMult: 1.0,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 190,
+    magSize: 0,
+    canChamberPlusOne: false,
+    reserveAmmo: 0,
+    tacticalReloadTime: 0,
+    dryReloadTime: 0,
+    adsTime: 0.10,
+    sprintOutTime: 0.07,
+    fsrm: 1.0,
+    verticalKickDeg: 0,
+    horizontalDiamondDeg: 0,
+    horizontalPatternDeg: [0],
+    recoilResetRateDegPerSec: 20,
+    hipSpreadBaseRad: 0.008,
+    hipSpreadBloomPerShotRad: 0,
+    hipSpreadMaxRad: 0.012,
+    hipSpreadDecayPerSec: 0.2,
+    crouchSpreadMult: 1.0,
+    proneSpreadMult: 1.0,
+    moveSpreadAddRad: 0,
+    penetrationPower: 0.2,
+    destructionRadius: 0.42,
+    moveSpeedMult: 1.15,
+    meleeRangeM: 2.55,
+    meleeHeavyDamage: 150,
+    meleeKind: 'butterfly',
+    allowedOptics: ['iron'],
+    allowedBarrels: ['standard'],
+    allowedGrips: ['none'],
+    defaultAttachments: { optic: 'iron', barrel: 'standard', grip: 'none' },
+    modelDimensions: {
+      receiverLen: 0.19,
+      barrelLen: 0.15,
+      bodyColor: [0.16, 0.20, 0.28],
+      accentColor: [0.74, 0.78, 0.84],
+    },
+    audioProfile: { baseFreqHz: 480, crackGain: 0.44, tailMs: 105 },
+  },
+  knife_hatchet: {
+    id: 'knife_hatchet',
+    name: 'TOMAHAWK // BREACH',
+    weaponClass: 'melee',
+    caliber: 'BREACH AXE',
+    fireMode: 'semi',
+    damageNear: 95,
+    damageFar: 95,
+    falloffStart: 2.85,
+    falloffEnd: 2.95,
+    headshotMult: 2.2,
+    limbMult: 1.0,
+    pellets: 1,
+    pelletSpreadRad: 0,
+    rpm: 130,
+    magSize: 0,
+    canChamberPlusOne: false,
+    reserveAmmo: 0,
+    tacticalReloadTime: 0,
+    dryReloadTime: 0,
+    adsTime: 0.15,
+    sprintOutTime: 0.10,
+    fsrm: 1.0,
+    verticalKickDeg: 0,
+    horizontalDiamondDeg: 0,
+    horizontalPatternDeg: [0],
+    recoilResetRateDegPerSec: 20,
+    hipSpreadBaseRad: 0.008,
+    hipSpreadBloomPerShotRad: 0,
+    hipSpreadMaxRad: 0.012,
+    hipSpreadDecayPerSec: 0.2,
+    crouchSpreadMult: 1.0,
+    proneSpreadMult: 1.0,
+    moveSpreadAddRad: 0,
+    penetrationPower: 0.35,
+    destructionRadius: 0.62,
+    moveSpeedMult: 1.10,
+    meleeRangeM: 2.90,
+    meleeHeavyDamage: 175,
+    meleeKind: 'hatchet',
+    allowedOptics: ['iron'],
+    allowedBarrels: ['standard'],
+    allowedGrips: ['none'],
+    defaultAttachments: { optic: 'iron', barrel: 'standard', grip: 'none' },
+    modelDimensions: {
+      receiverLen: 0.26,
+      barrelLen: 0.16,
+      bodyColor: [0.22, 0.20, 0.18],
+      accentColor: [0.58, 0.62, 0.68],
+    },
+    audioProfile: { baseFreqHz: 290, crackGain: 0.62, tailMs: 150 },
+  },
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
+export const KNIFE_WEAPON_IDS: readonly WeaponId[] = WEAPON_IDS.filter(
+  (id) => WEAPONS[id].weaponClass === 'melee',
+);
+export const FIREARM_WEAPON_IDS: readonly WeaponId[] = WEAPON_IDS.filter(
+  (id) => WEAPONS[id].weaponClass !== 'melee',
+);
+
+export function isMeleeWeapon(id: WeaponId): boolean {
+  return WEAPONS[id]?.weaponClass === 'melee';
+}
 
 export function computeGunsmithStats(loadout: WeaponLoadout): GunsmithStatBars {
   const w = WEAPONS[loadout.weaponId];
-  const b = BARRELS[loadout.barrel];
-  const g = GRIPS[loadout.grip];
-  const o = OPTICS[loadout.optic];
+  const b = BARRELS[loadout.barrel] ?? BARRELS.standard;
+  const g = GRIPS[loadout.grip] ?? GRIPS.none;
+  const o = OPTICS[loadout.optic] ?? OPTICS.iron;
   const clamp100 = (n: number): number => Math.max(8, Math.min(100, Math.round(n)));
 
+  if (w.weaponClass === 'melee') {
+    const heavy = w.meleeHeavyDamage ?? 150;
+    return {
+      damage: clamp100((heavy / 175) * 100),
+      fireRate: clamp100((w.rpm / 200) * 100),
+      range: clamp100(((w.meleeRangeM ?? 2.6) / 3.0) * 100),
+      accuracy: 98,
+      recoilControl: 100,
+      mobility: clamp100(((w.moveSpeedMult ?? 1.12) - 0.85) * 320),
+      handling: 98,
+    };
+  }
+
   const effectiveDmg = w.damageNear * b.damageMult * (w.pellets > 1 ? 2.4 : 1);
-  const damage = clamp100((effectiveDmg / 75) * 100);
+  const damage = clamp100((effectiveDmg / 135) * 100);
   const fireRate = clamp100((w.rpm / 1200) * 100);
-  const range = clamp100(((w.falloffEnd * (o.magnification >= 1.5 ? 1.15 : 1.0)) / 42) * 100);
+  const peakMag = o.maxMagnification ?? o.magnification;
+  const range = clamp100(((w.falloffEnd * (peakMag >= 4 ? 1.25 : peakMag >= 1.5 ? 1.14 : 1.0)) / 95) * 100);
   const accuracy = clamp100(
-    100 - (w.hipSpreadBaseRad * 1100) + (o.magnification > 1 ? 10 : o.id === 'iron' ? 0 : 6) + (b.horizontalMult < 1 ? 8 : 0),
+    100 - (w.hipSpreadBaseRad * 1000) + (peakMag > 1 ? 12 : o.id === 'iron' ? 0 : 6) + (b.horizontalMult < 1 ? 8 : 0),
   );
   const recoilScore =
-    100 - (w.verticalKickDeg * b.verticalMult * g.verticalMult * 22) - (w.horizontalDiamondDeg * b.horizontalMult * 18);
+    100 - (w.verticalKickDeg * b.verticalMult * g.verticalMult * 18) - (w.horizontalDiamondDeg * b.horizontalMult * 18);
   const recoilControl = clamp100(recoilScore);
   const baseMob =
     w.weaponClass === 'sidearm' || w.weaponClass === 'machine_pistol'
@@ -1015,7 +1526,9 @@ export function computeGunsmithStats(loadout: WeaponLoadout): GunsmithStatBars {
           ? 76
           : w.weaponClass === 'assault_rifle'
             ? 70
-            : 58;
+            : w.weaponClass === 'lmg'
+              ? 48
+              : 54;
   const mobility = clamp100(baseMob + (b.suppressor ? -4 : 0) + (g.id === 'angled_grip' ? 4 : 0));
   const effAds = w.adsTime * g.adsTimeMult;
   const handling = clamp100(118 - effAds * 185 - w.tacticalReloadTime * 11);

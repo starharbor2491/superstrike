@@ -1,12 +1,14 @@
 import {
   BARRELS,
+  FIREARM_WEAPON_IDS,
   GRIPS,
+  KNIFE_WEAPON_IDS,
   OPTICS,
   RETICLE_COLORS,
   WEAPONS,
   WEAPON_CAMOS,
-  WEAPON_IDS,
   computeGunsmithStats,
+  isMeleeWeapon,
   type BarrelId,
   type GripId,
   type GunsmithStatBars,
@@ -48,7 +50,7 @@ import type { GunsmithFocusSlot, GunsmithProjectedNode } from '../weapons/gunsmi
 
 export type SettingsTabId = 'controls' | 'display' | 'keybinds';
 export type ShellTabId = 'play' | 'gunsmith' | 'lobby' | 'settings';
-export type GunsmithSlotCategory = 'weapon' | 'optic' | 'barrel' | 'grip' | 'camo' | 'reticle';
+export type GunsmithSlotCategory = 'weapon' | 'knife' | 'optic' | 'barrel' | 'grip' | 'camo' | 'reticle';
 
 export interface GunshotRadarBlip {
   x: number;
@@ -154,7 +156,16 @@ export interface M4HudFrameData {
   minimap?: MinimapHudData;
 }
 
-const OPTIC_IDS: OpticId[] = ['iron', 'red_dot', 'reflex', 'holo', 'scope_1_5x', 'acog_2_5x'];
+const OPTIC_IDS: OpticId[] = [
+  'iron',
+  'red_dot',
+  'reflex',
+  'holo',
+  'scope_1_5x',
+  'acog_2_5x',
+  'lpvo_1_6x',
+  'sniper_4_10x',
+];
 const BARREL_IDS: BarrelId[] = ['standard', 'suppressor', 'flash_hider', 'compensator', 'muzzle_brake'];
 const GRIP_IDS: GripId[] = ['none', 'vertical_grip', 'angled_grip'];
 const CAMO_IDS: WeaponCamoId[] = [
@@ -300,6 +311,8 @@ export class RangeHud {
   private loadout: WeaponLoadout;
   private previewLoadout: WeaponLoadout | null = null;
   private settings: PlayerSettings;
+  private equippedKnifeId: WeaponId = 'knife_karambit';
+  private lastEquippedFirearmId: WeaponId = 'm4_cqb';
 
   // Shell & Overlay State
   private shellOpen = false;
@@ -342,12 +355,20 @@ export class RangeHud {
   private hpFillEl!: HTMLElement;
   private streakChipEl!: HTMLElement;
   private ammoMagEl!: HTMLElement;
+  private ammoSlashEl!: HTMLElement;
   private ammoResEl!: HTMLElement;
   private weaponMetaNameEl!: HTMLElement;
   private weaponMetaTagEl!: HTMLElement;
   private slot1El!: HTMLElement;
   private slot2El!: HTMLElement;
+  private slot3El!: HTMLElement;
   private slotFragEl!: HTMLElement;
+  private slotGunsmithEl!: HTMLElement;
+  private scopeZoomEl!: HTMLElement;
+  private scopeZoomValEl!: HTMLElement;
+  private scopeZoomHintEl!: HTMLElement;
+  private btnInstantRespawnEl!: HTMLElement;
+  private btnDeathGunsmithEl!: HTMLElement;
   private crosshairEl!: HTMLElement;
   private hitmarkerEl!: HTMLElement;
   private scorePopupsEl!: HTMLElement;
@@ -404,6 +425,9 @@ export class RangeHud {
       reticleColor: 'red',
       ...initialLoadout,
     };
+    if (!isMeleeWeapon(initialLoadout.weaponId)) {
+      this.lastEquippedFirearmId = initialLoadout.weaponId;
+    }
     this.settings = {
       ...initialSettings,
       keybinds: { ...initialSettings.keybinds },
@@ -412,6 +436,7 @@ export class RangeHud {
 
     this.buildInGameHudDom();
     this.buildShellAndModalsDom();
+    this.syncDynamicHudKeycaps();
 
     this.keydownHandler = (e: KeyboardEvent) => this.handleWindowKeyDown(e);
     this.keyupHandler = (e: KeyboardEvent) => this.handleWindowKeyUp(e);
@@ -427,6 +452,10 @@ export class RangeHud {
     this.hudRoot.innerHTML = `
       <div class="hud-live-layer" id="hud-live-layer">
         <div class="hud-scope-vignette" id="hud-scope-vignette"></div>
+        <div class="hud-scope-zoom" id="hud-scope-zoom">
+          <span class="hud-scope-zoom-val" id="hud-scope-zoom-val">1.5X</span>
+          <span class="hud-scope-zoom-hint" id="hud-scope-zoom-hint">SCROLL · 1.5–6.0X</span>
+        </div>
         <div class="hud-low-hp-vignette" id="hud-low-hp-vignette"></div>
         <div class="hud-iff-layer" id="hud-iff-layer"></div>
 
@@ -514,7 +543,7 @@ export class RangeHud {
         <div class="hud-bottom-right">
           <div class="hud-ammo-readout">
             <span class="hud-ammo-mag" id="hud-ammo-mag">30</span>
-            <span class="hud-ammo-slash">/</span>
+            <span class="hud-ammo-slash" id="hud-ammo-slash">/</span>
             <span class="hud-ammo-reserve" id="hud-ammo-res">150</span>
           </div>
           <div class="hud-weapon-meta">
@@ -524,8 +553,9 @@ export class RangeHud {
           <div class="hud-keycap-strip">
             <span class="hud-slot-pill active" id="hud-slot-1"><span class="hud-keycap">1</span>PRIMARY</span>
             <span class="hud-slot-pill" id="hud-slot-2"><span class="hud-keycap">2</span>SIDEARM</span>
+            <span class="hud-slot-pill" id="hud-slot-3"><span class="hud-keycap">3</span>KNIFE</span>
             <span class="hud-slot-pill" id="hud-slot-frag"><span class="hud-keycap">G</span>FRAG</span>
-            <span class="hud-slot-pill"><span class="hud-keycap">B</span>GUNSMITH</span>
+            <span class="hud-slot-pill" id="hud-slot-gunsmith"><span class="hud-keycap">B</span>GUNSMITH</span>
           </div>
         </div>
       </div>
@@ -549,12 +579,20 @@ export class RangeHud {
     this.hpFillEl = this.hudRoot.querySelector('#hud-hp-fill')!;
     this.streakChipEl = this.hudRoot.querySelector('#hud-streak-chip')!;
     this.ammoMagEl = this.hudRoot.querySelector('#hud-ammo-mag')!;
+    this.ammoSlashEl = this.hudRoot.querySelector('#hud-ammo-slash')!;
     this.ammoResEl = this.hudRoot.querySelector('#hud-ammo-res')!;
     this.weaponMetaNameEl = this.hudRoot.querySelector('#hud-weapon-name')!;
     this.weaponMetaTagEl = this.hudRoot.querySelector('#hud-weapon-tag')!;
     this.slot1El = this.hudRoot.querySelector('#hud-slot-1')!;
     this.slot2El = this.hudRoot.querySelector('#hud-slot-2')!;
+    this.slot3El = this.hudRoot.querySelector('#hud-slot-3')!;
     this.slotFragEl = this.hudRoot.querySelector('#hud-slot-frag')!;
+    this.slotGunsmithEl = this.hudRoot.querySelector('#hud-slot-gunsmith')!;
+    this.scopeZoomEl = this.hudRoot.querySelector('#hud-scope-zoom')!;
+    this.scopeZoomValEl = this.hudRoot.querySelector('#hud-scope-zoom-val')!;
+    this.scopeZoomHintEl = this.hudRoot.querySelector('#hud-scope-zoom-hint')!;
+    this.btnInstantRespawnEl = this.hudRoot.querySelector('#btn-instant-respawn')!;
+    this.btnDeathGunsmithEl = this.hudRoot.querySelector('#btn-death-gunsmith')!;
     this.crosshairEl = this.hudRoot.querySelector('#hud-crosshair')!;
     this.hitmarkerEl = this.hudRoot.querySelector('#hud-hitmarker')!;
     this.scorePopupsEl = this.hudRoot.querySelector('#hud-score-popups')!;
@@ -568,11 +606,11 @@ export class RangeHud {
     this.deathMetaEl = this.hudRoot.querySelector('#death-meta')!;
     this.deathBarFillEl = this.hudRoot.querySelector('#death-bar-fill')!;
 
-    this.hudRoot.querySelector('#btn-instant-respawn')?.addEventListener('click', () => {
+    this.btnInstantRespawnEl.addEventListener('click', () => {
       this.callbacks.onRequestInstantRespawn?.();
       this.callbacks.onRequestLock();
     });
-    this.hudRoot.querySelector('#btn-death-gunsmith')?.addEventListener('click', () => {
+    this.btnDeathGunsmithEl.addEventListener('click', () => {
       this.openGunsmith(true);
     });
 
@@ -756,8 +794,9 @@ export class RangeHud {
 
     const rightEl = this.uiRoot.querySelector('#fps-topbar-right')!;
     if (this.gunsmithOpenedMidMatch) {
-      const resumeKey = this.shellTab === 'settings' ? 'ESC' : 'B';
-      rightEl.innerHTML = `<button type="button" class="fps-back-match-btn" id="btn-back-to-match">RESUME MATCH [${resumeKey}]</button>`;
+      const resumeKey =
+        this.shellTab === 'settings' ? 'ESC' : formatKeyCodeLabel(this.settings.keybinds.gunsmith);
+      rightEl.innerHTML = `<button type="button" class="fps-back-match-btn" id="btn-back-to-match">RESUME MATCH [${escapeHtml(resumeKey)}]</button>`;
       rightEl.querySelector('#btn-back-to-match')?.addEventListener('click', () => {
         this.closeGunsmithAndResume();
       });
@@ -776,15 +815,33 @@ export class RangeHud {
     }
   }
 
+  private syncDynamicHudKeycaps(): void {
+    const kb = this.settings.keybinds;
+    const k1 = escapeHtml(formatKeyCodeLabel(kb.slotPrimary));
+    const k2 = escapeHtml(formatKeyCodeLabel(kb.slotSecondary));
+    const k3 = escapeHtml(formatKeyCodeLabel(kb.slotKnife));
+    const kGs = escapeHtml(formatKeyCodeLabel(kb.gunsmith));
+    const kJump = formatKeyCodeLabel(kb.jump);
+    const kGsRaw = formatKeyCodeLabel(kb.gunsmith);
+    if (this.slot1El) this.slot1El.innerHTML = `<span class="hud-keycap">${k1}</span>PRIMARY`;
+    if (this.slot2El) this.slot2El.innerHTML = `<span class="hud-keycap">${k2}</span>SIDEARM`;
+    if (this.slot3El) this.slot3El.innerHTML = `<span class="hud-keycap">${k3}</span>KNIFE`;
+    if (this.slotGunsmithEl) this.slotGunsmithEl.innerHTML = `<span class="hud-keycap">${kGs}</span>GUNSMITH`;
+    if (this.btnInstantRespawnEl) this.btnInstantRespawnEl.textContent = `[${kJump}] RESPAWN`;
+    if (this.btnDeathGunsmithEl) this.btnDeathGunsmithEl.textContent = `[${kGsRaw}] GUNSMITH`;
+  }
+
   // =========================================================================
   // PLAY LOBBY (ONLY FFA, TDM, AND CUSTOM LOBBY)
   // =========================================================================
 
   private renderPlayLobby(): void {
     const spec = WEAPONS[this.loadout.weaponId];
-    const opticName = OPTICS[this.loadout.optic].name;
+    const isKnife = isMeleeWeapon(this.loadout.weaponId);
+    const opticName = isKnife ? 'TACTICAL BLADE' : OPTICS[this.loadout.optic].name;
     const camoName = WEAPON_CAMOS[this.loadout.camo ?? 'matte_black'].name;
     const showSquadPicker = this.selectedMode === 'tdm';
+    const gsKey = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.gunsmith));
 
     this.shellContentEl.innerHTML = `
       <div class="lobby-body">
@@ -792,7 +849,7 @@ export class RangeHud {
           <div class="lobby-map-tag">CONTINUOUS CQB MAZE ARENA</div>
           <h1 class="lobby-map-title">KILLBOX // SECTOR-09</h1>
           <p class="lobby-map-desc">
-            Zero dead ends. Four color-coded sectors, two-level open skylight atrium, destructible drywall shortcuts, and unrestricted run-lean-slide gunplay.
+            Zero dead ends. Four color-coded sectors, two-level open skylight atrium, destructible drywall shortcuts, variable-zoom snipers, tactical knives, and unrestricted run-lean-slide gunplay.
           </p>
         </div>
 
@@ -803,7 +860,7 @@ export class RangeHud {
                 <div class="playlist-kicker">10 PLAYERS · EVERY OPERATOR FOR THEMSELVES</div>
                 <div class="playlist-name">FREE-FOR-ALL</div>
               </div>
-              <div class="playlist-meta">FIRST TO 25 KILLS · INSTANT RESPAWN</div>
+              <div class="playlist-meta">10 MIN · FIRST TO 50 KILLS · INSTANT RESPAWN</div>
             </button>
 
             <button type="button" class="playlist-tile ${this.selectedMode === 'tdm' ? 'selected' : ''}" data-mode="tdm">
@@ -811,7 +868,7 @@ export class RangeHud {
                 <div class="playlist-kicker">5V5 SQUAD COMBAT · CONTINUOUS FLOW</div>
                 <div class="playlist-name">TEAM DEATHMATCH</div>
               </div>
-              <div class="playlist-meta">FIRST TO 40 KILLS · INSTANT RESPAWN</div>
+              <div class="playlist-meta">10 MIN · FIRST TO 85 KILLS · INSTANT RESPAWN</div>
             </button>
 
             <button type="button" class="playlist-tile" data-open-custom="1">
@@ -829,7 +886,7 @@ export class RangeHud {
                 <div class="loadout-chip-title">${escapeHtml(spec.name)}</div>
                 <div class="loadout-chip-sub">${escapeHtml(opticName)} · ${escapeHtml(camoName)}</div>
               </div>
-              <div class="loadout-chip-cta">GUNSMITH [B] →</div>
+              <div class="loadout-chip-cta">GUNSMITH [${gsKey}] →</div>
             </button>
 
             <div class="lobby-deploy-row">
@@ -867,7 +924,7 @@ export class RangeHud {
       });
     });
     this.shellContentEl.querySelector('#btn-deploy-now')?.addEventListener('click', () => {
-      this.callbacks.onMainMenuPlay?.(this.selectedMode, 'killbox_maze', this.selectedSide);
+      this.callbacks.onMainMenuPlay?.(this.selectedMode, this.currentMapId, this.selectedSide);
     });
   }
 
@@ -876,7 +933,24 @@ export class RangeHud {
   // =========================================================================
 
   private compactSlotValue(slot: GunsmithSlotCategory, active: WeaponLoadout): string {
-    if (slot === 'weapon') return WEAPONS[active.weaponId].name;
+    const isKnife = isMeleeWeapon(active.weaponId);
+    if (slot === 'weapon') {
+      const firearmId = isKnife ? this.lastEquippedFirearmId : active.weaponId;
+      return WEAPONS[firearmId].name;
+    }
+    if (slot === 'knife') {
+      const knifeId = isKnife ? active.weaponId : this.equippedKnifeId;
+      const shortMap: Partial<Record<WeaponId, string>> = {
+        knife_karambit: 'KARAMBIT',
+        knife_bayonet: 'M9 BAYONET',
+        knife_butterfly: 'BALISONG',
+        knife_hatchet: 'TOMAHAWK',
+      };
+      return shortMap[knifeId] ?? WEAPONS[knifeId].name;
+    }
+    if (isKnife && (slot === 'optic' || slot === 'barrel' || slot === 'grip' || slot === 'reticle')) {
+      return 'N/A';
+    }
     if (slot === 'optic') {
       const map: Record<OpticId, string> = {
         iron: 'IRON SIGHTS',
@@ -885,6 +959,8 @@ export class RangeHud {
         holo: 'HOLO 1X',
         scope_1_5x: '1.5X SCOPE',
         acog_2_5x: '2.5X ACOG',
+        lpvo_1_6x: 'LPVO 1.5–6X',
+        sniper_4_10x: 'SNIPER 4–10X',
       };
       return map[active.optic] ?? OPTICS[active.optic].name;
     }
@@ -938,26 +1014,37 @@ export class RangeHud {
     barrels: BarrelId[];
     grips: GripId[];
     hasUnderbarrelRail: boolean;
+    isMelee: boolean;
   } {
     const spec = WEAPONS[this.loadout.weaponId];
+    const isMelee = spec.weaponClass === 'melee';
     const optics = OPTIC_IDS.filter((id) => spec.allowedOptics.includes(id));
     const barrels = BARREL_IDS.filter((id) => spec.allowedBarrels.includes(id));
     const grips = GRIP_IDS.filter((id) => spec.allowedGrips.includes(id));
-    const hasUnderbarrelRail = !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
-    return { optics, barrels, grips, hasUnderbarrelRail };
+    const hasUnderbarrelRail = !isMelee && !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
+    return { optics, barrels, grips, hasUnderbarrelRail, isMelee };
   }
 
   private renderGunsmithView(): void {
     const active = this.loadout;
     const allowed = this.getAllowedForActiveWeapon();
-    if (!allowed.hasUnderbarrelRail && this.activeGunsmithSlot === 'grip') {
+    if (
+      allowed.isMelee &&
+      (this.activeGunsmithSlot === 'optic' ||
+        this.activeGunsmithSlot === 'barrel' ||
+        this.activeGunsmithSlot === 'grip' ||
+        this.activeGunsmithSlot === 'reticle')
+    ) {
+      this.activeGunsmithSlot = 'knife';
+    } else if (!allowed.hasUnderbarrelRail && this.activeGunsmithSlot === 'grip') {
       this.activeGunsmithSlot = 'weapon';
     }
 
     const slots: Array<{ id: GunsmithSlotCategory; key: string; val: string; disabled?: boolean }> = [
       { id: 'weapon', key: 'FIREARM', val: this.compactSlotValue('weapon', active) },
-      { id: 'optic', key: 'OPTIC', val: this.compactSlotValue('optic', active) },
-      { id: 'barrel', key: 'MUZZLE', val: this.compactSlotValue('barrel', active) },
+      { id: 'knife', key: 'MELEE [3]', val: this.compactSlotValue('knife', active) },
+      { id: 'optic', key: 'OPTIC', val: this.compactSlotValue('optic', active), disabled: allowed.isMelee },
+      { id: 'barrel', key: 'MUZZLE', val: this.compactSlotValue('barrel', active), disabled: allowed.isMelee },
       {
         id: 'grip',
         key: 'UNDERBARREL',
@@ -965,11 +1052,12 @@ export class RangeHud {
         disabled: !allowed.hasUnderbarrelRail,
       },
       { id: 'camo', key: 'FINISH', val: this.compactSlotValue('camo', active) },
-      { id: 'reticle', key: 'RETICLE', val: this.compactSlotValue('reticle', active) },
+      { id: 'reticle', key: 'RETICLE', val: this.compactSlotValue('reticle', active), disabled: allowed.isMelee },
     ];
 
     const trayMeta: Record<GunsmithSlotCategory, { label: string; count: number }> = {
-      weapon: { label: 'FIREARMS', count: WEAPON_IDS.length },
+      weapon: { label: 'FIREARMS (AR · SMG · SNIPER · LMG · SHOTGUN · PISTOL)', count: FIREARM_WEAPON_IDS.length },
+      knife: { label: 'TACTICAL KNIVES (SLOT 3)', count: KNIFE_WEAPON_IDS.length },
       optic: { label: 'COMPATIBLE OPTICS', count: allowed.optics.length },
       barrel: { label: 'COMPATIBLE MUZZLES', count: allowed.barrels.length },
       grip: { label: 'COMPATIBLE UNDERBARRELS', count: allowed.grips.length },
@@ -1019,14 +1107,16 @@ export class RangeHud {
     this.gsCalloutPins.clear();
     const calloutLayer = this.shellContentEl.querySelector<HTMLElement>('#gs-callout-layer');
     if (calloutLayer) {
-      const pinDefs: Array<{ slot: 'optic' | 'barrel' | 'grip' | 'camo'; label: string }> = [
-        { slot: 'optic', label: `OPTIC · ${this.compactSlotValue('optic', active)}` },
-        { slot: 'barrel', label: `MUZZLE · ${this.compactSlotValue('barrel', active)}` },
-        ...(allowed.hasUnderbarrelRail
-          ? [{ slot: 'grip' as const, label: `GRIP · ${this.compactSlotValue('grip', active)}` }]
-          : []),
-        { slot: 'camo', label: `FINISH · ${this.compactSlotValue('camo', active)}` },
-      ];
+      const pinDefs: Array<{ slot: 'optic' | 'barrel' | 'grip' | 'camo'; label: string }> = allowed.isMelee
+        ? [{ slot: 'camo', label: `FINISH · ${this.compactSlotValue('camo', active)}` }]
+        : [
+            { slot: 'optic', label: `OPTIC · ${this.compactSlotValue('optic', active)}` },
+            { slot: 'barrel', label: `MUZZLE · ${this.compactSlotValue('barrel', active)}` },
+            ...(allowed.hasUnderbarrelRail
+              ? [{ slot: 'grip' as const, label: `GRIP · ${this.compactSlotValue('grip', active)}` }]
+              : []),
+            { slot: 'camo', label: `FINISH · ${this.compactSlotValue('camo', active)}` },
+          ];
       for (const p of pinDefs) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1075,7 +1165,7 @@ export class RangeHud {
       if (this.gunsmithOpenedMidMatch) {
         this.closeGunsmithAndResume();
       } else {
-        this.callbacks.onMainMenuPlay?.(this.selectedMode, 'killbox_maze', this.selectedSide);
+        this.callbacks.onMainMenuPlay?.(this.selectedMode, this.currentMapId, this.selectedSide);
       }
     });
   }
@@ -1084,8 +1174,8 @@ export class RangeHud {
     if (!this.isGunsmithOpen() || this.gsCalloutPins.size === 0) return;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
-    const minX = 376; // Stay cleanly right of the 304px stats panel
-    const maxX = Math.max(minX + 120, vw - 92);
+    const minX = 448; // Stay cleanly right of the 304px stats panel even for wide 180px muzzle callout pills
+    const maxX = Math.max(minX + 120, vw - 110);
     const minY = 112;
     const maxY = Math.max(minY + 120, vh - 238); // Stay cleanly above bottom option tray
 
@@ -1149,6 +1239,7 @@ export class RangeHud {
     const compareLoadout = isPreviewing && p ? p : this.loadout;
     const nextStats = computeGunsmithStats(compareLoadout);
     const spec = WEAPONS[compareLoadout.weaponId];
+    const isKnife = spec.weaponClass === 'melee';
 
     const rowsHtml = STAT_META.map(({ key, label }) => {
       const base = baseStats[key];
@@ -1171,16 +1262,23 @@ export class RangeHud {
         </div>`;
     }).join('');
 
-    const hasRail = !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
+    const hasRail = !isKnife && !(spec.allowedGrips.length === 1 && spec.allowedGrips[0] === 'none');
     const gripMeta = hasRail ? ` · ${escapeHtml(GRIPS[compareLoadout.grip].name)}` : '';
+    const speedPct = Math.round(((spec.moveSpeedMult ?? 1.12) - 1) * 100);
+    const headerKicker = isKnife
+      ? `MELEE SLOT [3] · +${speedPct}% MOVE SPEED`
+      : `${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM · ${spec.magSize} RND`;
+    const metaSubtitle = isKnife
+      ? `LMB SLASH ${spec.damageNear} DMG · RMB HEAVY ${spec.meleeHeavyDamage ?? 150} DMG · ${escapeHtml(WEAPON_CAMOS[compareLoadout.camo ?? 'matte_black'].name)}`
+      : `${escapeHtml(OPTICS[compareLoadout.optic].name)} · ${escapeHtml(BARRELS[compareLoadout.barrel].name)}${gripMeta}`;
 
     panel.innerHTML = `
       <div class="gs-stats-header-row">
-        <div class="gs-weapon-class">${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM · ${spec.magSize} RND</div>
+        <div class="gs-weapon-class">${headerKicker}</div>
         ${isPreviewing ? '<span class="gs-preview-badge">PREVIEWING</span>' : ''}
       </div>
       <div class="gs-weapon-name">${escapeHtml(spec.name)}</div>
-      <div class="gs-weapon-meta">${escapeHtml(OPTICS[compareLoadout.optic].name)} · ${escapeHtml(BARRELS[compareLoadout.barrel].name)}${gripMeta}</div>
+      <div class="gs-weapon-meta">${metaSubtitle}</div>
       <div class="gs-stat-list">${rowsHtml}</div>
     `;
   }
@@ -1194,23 +1292,40 @@ export class RangeHud {
     let html = '';
 
     if (slot === 'weapon') {
-      html = WEAPON_IDS.map((wid) => {
+      html = FIREARM_WEAPON_IDS.map((wid) => {
         const w = WEAPONS[wid];
         const eq = this.loadout.weaponId === wid;
+        const classTag = w.weaponClass.replace(/_/g, ' ').toUpperCase();
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${wid}">
-            <span class="gs-opt-kicker">${w.weaponClass.replace(/_/g, ' ').toUpperCase()} · ${w.rpm} RPM</span>
+            <span class="gs-opt-kicker">${classTag} · ${w.rpm} RPM</span>
             <span class="gs-opt-name">${escapeHtml(w.name)}</span>
-            <span class="gs-opt-desc">DMG ${w.damageNear} · MAG ${w.magSize}</span>
+            <span class="gs-opt-desc">DMG ${w.damageNear} · MAG ${w.magSize}${w.isBoltAction ? ' · BOLT' : ''}</span>
+          </button>`;
+      }).join('');
+    } else if (slot === 'knife') {
+      html = KNIFE_WEAPON_IDS.map((wid) => {
+        const w = WEAPONS[wid];
+        const eq = this.loadout.weaponId === wid || (!isMeleeWeapon(this.loadout.weaponId) && this.equippedKnifeId === wid);
+        const speedPct = Math.round(((w.moveSpeedMult ?? 1.12) - 1) * 100);
+        return `
+          <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${wid}">
+            <span class="gs-opt-kicker">MELEE · +${speedPct}% SPEED</span>
+            <span class="gs-opt-name">${escapeHtml(w.name)}</span>
+            <span class="gs-opt-desc">SLASH ${w.damageNear} · HEAVY ${w.meleeHeavyDamage ?? 150} · ${(w.meleeRangeM ?? 2.3).toFixed(1)}M</span>
           </button>`;
       }).join('');
     } else if (slot === 'optic') {
       html = allowed.optics.map((oid) => {
         const o = OPTICS[oid];
         const eq = this.loadout.optic === oid;
+        const zoomTag =
+          o.minMagnification !== undefined && o.maxMagnification !== undefined
+            ? `${o.minMagnification.toFixed(1)}–${o.maxMagnification.toFixed(1)}X SCROLL ZOOM`
+            : `${o.magnification.toFixed(1)}X MAGNIFICATION`;
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${oid}">
-            <span class="gs-opt-kicker">${o.magnification.toFixed(1)}X MAGNIFICATION</span>
+            <span class="gs-opt-kicker">${zoomTag}</span>
             <span class="gs-opt-name">${escapeHtml(o.name)}</span>
             <span class="gs-opt-desc">${o.reticleStyle.replace(/_/g, ' ').toUpperCase()} RETICLE</span>
           </button>`;
@@ -1267,7 +1382,7 @@ export class RangeHud {
     tray.innerHTML = html;
 
     const buildCandidate = (val: string): WeaponLoadout => {
-      if (slot === 'weapon') {
+      if (slot === 'weapon' || slot === 'knife') {
         const w = WEAPONS[val as WeaponId];
         return {
           ...this.loadout,
@@ -1300,6 +1415,11 @@ export class RangeHud {
       btn.addEventListener('click', () => {
         const next = buildCandidate(val);
         this.loadout = next;
+        if (isMeleeWeapon(next.weaponId)) {
+          this.equippedKnifeId = next.weaponId;
+        } else {
+          this.lastEquippedFirearmId = next.weaponId;
+        }
         this.previewLoadout = null;
         this.callbacks.onPreviewLoadout?.(null);
         this.callbacks.onSelectLoadout({ ...next });
@@ -1465,7 +1585,7 @@ export class RangeHud {
           </div>
           <div class="setting-row">
             <div class="setting-row-top">
-              <span class="setting-label">TOGGLE LEAN (Q / E)</span>
+              <span class="setting-label">LEAN MODE (${escapeHtml(formatKeyCodeLabel(s.keybinds.leanLeft))} / ${escapeHtml(formatKeyCodeLabel(s.keybinds.leanRight))})</span>
               <button type="button" class="fps-toggle-btn ${s.toggleLean ? 'on' : ''}" data-bool="toggleLean">${s.toggleLean ? 'TOGGLE' : 'HOLD'}</button>
             </div>
           </div>
@@ -1537,7 +1657,7 @@ export class RangeHud {
       `;
     } else {
       bodyHtml = `
-        <div class="settings-grid">
+        <div class="settings-grid keybinds-grid">
           ${V2_ACTIVE_KEYBIND_ACTIONS.map((act) => {
             const listening = this.capturingKeybindAction === act;
             return `
@@ -1552,12 +1672,10 @@ export class RangeHud {
           }).join('')}
         </div>
         <div class="settings-fixed-footer">
-          <span class="settings-fixed-label">FIXED SHORTCUTS</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">B</span>GUNSMITH LOADOUT</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">SPACE</span>JUMP / INSTANT RESPAWN</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">1 / 2</span>PRIMARY / SIDEARM</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">G</span>FRAG GRENADE</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">ESC</span>PAUSE MENU</span>
+          <span class="settings-fixed-label">MOUSE &amp; SYSTEM</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">SCROLL</span>VARIABLE SCOPE ZOOM (LPVO / SNIPER)</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">LMB / RMB</span>FIRE (OR KNIFE SLASH / HEAVY) · ADS</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">ESC</span>PAUSE MENU / BACK</span>
         </div>
       `;
     }
@@ -1639,12 +1757,13 @@ export class RangeHud {
       this.capturingKeybindAction = null;
       this.settings = cloneDefaultSettings();
       this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
+      this.syncDynamicHudKeycaps();
       this.renderSettingsView();
     });
   }
 
   // =========================================================================
-  // GLOBAL HOTKEYS (B = GUNSMITH, TAB = SCOREBOARD, ESC = PAUSE / BACK)
+  // GLOBAL HOTKEYS (GUNSMITH, SCOREBOARD, ESC = PAUSE / BACK)
   // =========================================================================
 
   private handleWindowKeyDown(e: KeyboardEvent): void {
@@ -1657,6 +1776,7 @@ export class RangeHud {
           keybinds: { ...this.settings.keybinds, [this.capturingKeybindAction]: e.code },
         };
         this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
+        this.syncDynamicHudKeycaps();
       }
       this.capturingKeybindAction = null;
       this.renderSettingsView();
@@ -1666,7 +1786,8 @@ export class RangeHud {
     const activeTag = (document.activeElement?.tagName ?? '').toLowerCase();
     if (activeTag === 'input' || activeTag === 'textarea') return;
 
-    if (e.code === 'Tab' && !this.shellOpen && !this.pauseMenuOpen) {
+    const scoreboardKey = this.settings.keybinds.scoreboard;
+    if (e.code === scoreboardKey && !this.shellOpen && !this.pauseMenuOpen) {
       e.preventDefault();
       if (!this.scoreboardOpen) {
         this.setScoreboardOpen(true);
@@ -1676,7 +1797,7 @@ export class RangeHud {
 
     if (e.repeat) return;
 
-    if (e.code === 'KeyB') {
+    if (e.code === this.settings.keybinds.gunsmith) {
       e.preventDefault();
       if (this.shellOpen && this.shellTab === 'gunsmith') {
         this.closeGunsmithAndResume();
@@ -1710,7 +1831,7 @@ export class RangeHud {
   }
 
   private handleWindowKeyUp(e: KeyboardEvent): void {
-    if (e.code === 'Tab' && this.scoreboardOpen) {
+    if (e.code === this.settings.keybinds.scoreboard && this.scoreboardOpen) {
       e.preventDefault();
       this.setScoreboardOpen(false);
     }
@@ -1726,6 +1847,11 @@ export class RangeHud {
       reticleColor: this.loadout.reticleColor ?? 'red',
       ...loadout,
     };
+    if (isMeleeWeapon(loadout.weaponId)) {
+      this.equippedKnifeId = loadout.weaponId;
+    } else {
+      this.lastEquippedFirearmId = loadout.weaponId;
+    }
     if (this.shellOpen) {
       if (this.shellTab === 'gunsmith') this.renderGunsmithView();
       else if (this.shellTab === 'play') this.renderPlayLobby();
@@ -1734,13 +1860,17 @@ export class RangeHud {
 
   public syncSettings(next: PlayerSettings): void {
     this.settings = { ...next, keybinds: { ...next.keybinds } };
+    this.syncDynamicHudKeycaps();
     if (this.shellOpen && this.shellTab === 'settings') {
       this.renderSettingsView();
     }
   }
 
-  public syncOperatorSelection(_sel: OperatorSelectionState): void {
-    // V2 removes the pre-match Operator Select wall; Gunsmith manages full weapon & visual customization.
+  public syncOperatorSelection(sel: OperatorSelectionState): void {
+    this.equippedKnifeId = sel.knifeLoadout.weaponId;
+    if (!isMeleeWeapon(sel.primaryLoadout.weaponId)) {
+      this.lastEquippedFirearmId = sel.primaryLoadout.weaponId;
+    }
   }
 
   public syncP2pSnapshot(snap: P2pSessionSnapshot): void {
@@ -2038,9 +2168,17 @@ export class RangeHud {
     const vignetteOp = isDeadNow ? 0.42 : hp < 55 ? ((55 - hp) / 55) * 0.85 : 0;
     this.lowHpVignetteEl.style.opacity = vignetteOp.toFixed(2);
 
-    const isMagnified = weapon.opticMagnification >= 1.5;
+    const isMagnified = weapon.opticMagnification >= 1.5 && !weapon.isMeleeWeapon;
     const scopeVig = isMagnified && !isDeadNow ? Math.max(0, (weapon.adsAlpha - 0.5) / 0.5) * 0.88 : 0;
     this.scopeVignetteEl.style.opacity = scopeVig.toFixed(2);
+
+    const varRange = weapon.opticVariableRange;
+    const showScopeZoom = Boolean(varRange && !weapon.isMeleeWeapon && weapon.adsAlpha > 0.52 && !isDeadNow);
+    this.scopeZoomEl.classList.toggle('visible', showScopeZoom);
+    if (showScopeZoom && varRange) {
+      this.scopeZoomValEl.textContent = `${weapon.opticMagnification.toFixed(1)}X`;
+      this.scopeZoomHintEl.textContent = `SCROLL · ${varRange[0].toFixed(1)}–${varRange[1].toFixed(1)}X`;
+    }
 
     const streak = match?.localStreak ?? 0;
     this.streakChipEl.textContent = streak >= 2 ? `${streak} STREAK` : '';
@@ -2066,39 +2204,59 @@ export class RangeHud {
     // 6. Ammo, Weapon Meta & Keycap Strip
     const mag = weapon.ammoInMag;
     const magMax = Math.max(1, weapon.magCapacity);
-    this.ammoMagEl.textContent = weapon.isReloading ? 'RLD' : String(mag);
-    this.ammoMagEl.classList.toggle('empty', mag === 0 && !weapon.isReloading);
-    this.ammoMagEl.classList.toggle('low', mag > 0 && mag / magMax <= 0.28 && !weapon.isReloading);
-    this.ammoResEl.textContent = String(weapon.reserveAmmo);
-    this.weaponMetaNameEl.textContent = weapon.weaponName;
-    const barrelTag = weapon.barrelName && weapon.barrelName !== 'Standard Barrel' ? ` · ${weapon.barrelName.toUpperCase()}` : '';
-    this.weaponMetaTagEl.textContent = `${weapon.opticName.toUpperCase()}${barrelTag}`;
+    if (weapon.isMeleeWeapon) {
+      this.ammoMagEl.textContent = 'MELEE';
+      this.ammoMagEl.classList.remove('empty', 'low');
+      this.ammoSlashEl.style.display = 'none';
+      this.ammoResEl.style.display = 'none';
+      this.weaponMetaNameEl.textContent = weapon.weaponName;
+      this.weaponMetaTagEl.textContent = 'LMB SLASH · RMB HEAVY';
+    } else {
+      this.ammoMagEl.textContent = weapon.isReloading ? 'RLD' : String(mag);
+      this.ammoMagEl.classList.toggle('empty', mag === 0 && !weapon.isReloading);
+      this.ammoMagEl.classList.toggle('low', mag > 0 && mag / magMax <= 0.28 && !weapon.isReloading);
+      this.ammoSlashEl.style.display = '';
+      this.ammoResEl.style.display = '';
+      this.ammoResEl.textContent = String(weapon.reserveAmmo);
+      this.weaponMetaNameEl.textContent = weapon.weaponName;
+      const zoomTag = varRange ? ` ${weapon.opticMagnification.toFixed(1)}X` : '';
+      const barrelTag =
+        weapon.barrelName && weapon.barrelName !== 'Standard Barrel'
+          ? ` · ${weapon.barrelName.toUpperCase()}`
+          : '';
+      this.weaponMetaTagEl.textContent = `${weapon.opticName.toUpperCase()}${zoomTag}${barrelTag}`;
+    }
 
-    const activeSlot = m4?.operatorSelection.activeSlot ?? 'primary';
+    const activeSlot = m4?.operatorSelection.activeSlot ?? (weapon.isMeleeWeapon ? 'melee' : 'primary');
     this.slot1El.classList.toggle('active', activeSlot === 'primary');
     this.slot2El.classList.toggle('active', activeSlot === 'secondary');
+    this.slot3El.classList.toggle('active', activeSlot === 'melee');
     const fragsLeft = explosives?.fragCount ?? m4?.gadgets.secondaryCharges ?? 2;
-    this.slotFragEl.innerHTML = `<span class="hud-keycap">G</span>FRAG ×${fragsLeft}`;
+    const fragKey = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.frag));
+    this.slotFragEl.innerHTML = `<span class="hud-keycap">${fragKey}</span>FRAG ×${fragsLeft}`;
 
     // 7. Dynamic 4-Prong Crosshair (smoothly fades out during ADS)
     const hideXh = weapon.adsAlpha > 0.45 || isDeadNow;
     this.crosshairEl.style.opacity = hideXh ? '0' : (1 - weapon.adsAlpha * 2).toFixed(2);
     const spreadDeg = (weapon.spreadRad * 180) / Math.PI;
-    const spreadGap = Math.round(
-      7 + Math.min(28, spreadDeg * 3.8 + (fps.isSprinting ? 6 : 0) + (fps.isSliding ? 4 : 0)),
-    );
+    const spreadGap = weapon.isMeleeWeapon
+      ? 6
+      : Math.round(
+          7 + Math.min(28, spreadDeg * 3.8 + (fps.isSprinting ? 6 : 0) + (fps.isSliding ? 4 : 0)),
+        );
     this.crosshairEl.style.setProperty('--xh-gap', `${spreadGap}px`);
 
     // 8. Center Prompt (Reload / Click to lock)
     let promptText = '';
     if (isDeadNow) {
       promptText = '';
-    } else if (weapon.isReloading) {
+    } else if (!weapon.isMeleeWeapon && weapon.isReloading) {
       promptText = `RELOADING ${Math.round(weapon.reloadProgress * 100)}%`;
-    } else if (mag === 0 && weapon.reserveAmmo > 0) {
+    } else if (!weapon.isMeleeWeapon && mag === 0 && weapon.reserveAmmo > 0) {
       promptText = `[${formatKeyCodeLabel(this.settings.keybinds.reload)}] RELOAD`;
     } else if (!fps.pointerLocked && !this.suppressEngageHint && !this.isAnyModalOpen()) {
-      promptText = 'CLICK TO AIM · [B] GUNSMITH · [ESC] PAUSE';
+      const gsKey = formatKeyCodeLabel(this.settings.keybinds.gunsmith);
+      promptText = `CLICK TO AIM · [${gsKey}] GUNSMITH · [ESC] PAUSE`;
     }
     this.centerPromptEl.textContent = promptText;
     this.centerPromptEl.classList.toggle('visible', promptText.length > 0);

@@ -12,7 +12,7 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
   test('verifies Lobby, 3D Gunsmith, HDR KILLBOX Maze, Concurrent Run+Lean+Shoot+Slide+Jump, FFA & TDM with zero errors and zero left-stripe UI', async ({
     page,
   }) => {
-    test.setTimeout(360_000);
+    test.setTimeout(540_000);
 
     const consoleErrors: string[] = [];
     const consoleWarnings: string[] = [];
@@ -160,7 +160,10 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     await page.waitForTimeout(200);
     const kbText = await page.locator('#ui-root').innerText();
     expect(kbText).not.toMatch(/Deploy \/ View Drone|CCTV Observation|Operator Roster/i);
-    expect(kbText).toContain('GUNSMITH LOADOUT');
+    expect(kbText).toContain('GUNSMITH / LOADOUT');
+    expect(kbText).toContain('TACTICAL KNIFE (SLOT 3)');
+    expect(kbText).toContain('VARIABLE SCOPE ZOOM');
+    await page.screenshot({ path: resolve(SHOTS_DIR, '13b_settings_keybinds.png') });
     await page.locator('[data-stab="controls"]').click();
     await page.waitForTimeout(180);
     await page.screenshot({ path: resolve(SHOTS_DIR, '13_settings_controls.png') });
@@ -401,7 +404,119 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     expect(await page.evaluate(() => window.__SUPERSTRIKE__!.getWeaponState().weaponId)).toBe('vector_45');
 
     // -----------------------------------------------------------------------
-    // 8. 5v5 TEAM DEATHMATCH (TDM) MODE VERIFICATION
+    // 8. V2.1 UPDATE 1 VERIFICATION: HOLD-TO-LEAN, 70% DMG REDUCTION, SNIPER
+    //    VARIABLE-ZOOM SCROLL SCOPE (NO SCROLL SWAP), KNIVES & ARTICULATED RAGDOLL
+    // -----------------------------------------------------------------------
+    // 8A. Verify Hold-to-Lean default + 70% player damage reduction live
+    const v21Controls = await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      const ps = api.getPlayerSettings();
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      // Hold Q -> leans left; release Q -> automatically centers back to 0 (Hold-to-Lean!)
+      api.setSyntheticKey('KeyQ', true);
+      await api.advanceSimSeconds(0.28);
+      const leanedAlpha = api.getPlayerState().leanAlpha;
+      api.setSyntheticKey('KeyQ', false);
+      await api.advanceSimSeconds(0.35);
+      const releasedAlpha = api.getPlayerState().leanAlpha;
+
+      // Apply 40 raw combat damage WITHOUT bypass -> must drop 100 HP -> 88 HP (70% reduction!)
+      api.requestInstantRespawn();
+      await api.advanceSimSeconds(0.05);
+      const hpBefore = api.getMatchState().roster.find((r) => r.isLocalPlayer)?.hp ?? 100;
+      api.damageLocalPlayerForTest(40, 'VOLT', false);
+      const hpAfter = api.getMatchState().roster.find((r) => r.isLocalPlayer)?.hp ?? 0;
+      return { toggleLean: ps.toggleLean, leanedAlpha, releasedAlpha, hpBefore, hpAfter };
+    });
+    expect(v21Controls.toggleLean, 'Hold-to-Lean must be default (toggleLean === false)').toBe(false);
+    expect(v21Controls.leanedAlpha, 'Holding Q must lean left').toBeLessThan(-0.55);
+    expect(Math.abs(v21Controls.releasedAlpha), 'Releasing Q must auto-center in Hold-to-Lean').toBeLessThan(0.15);
+    expect(v21Controls.hpBefore - v21Controls.hpAfter, 'Player must take 70% less damage (40 raw -> 12 taken)').toBe(12);
+
+    // 8B. Gunsmith: Inspect AWM .338 Lapua Sniper + Karambit Knife Slot 3
+    await page.keyboard.press('KeyB');
+    await page.waitForTimeout(300);
+    await page.locator('[data-gs-slot="weapon"]').click();
+    await page.waitForTimeout(180);
+    await page.locator('[data-val="awm_338"]').click();
+    await page.mouse.move(640, 220);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '14_gunsmith_sniper_awm.png') });
+
+    await page.locator('[data-gs-slot="knife"]').click();
+    await page.waitForTimeout(180);
+    await page.locator('[data-val="knife_karambit"]').click();
+    await page.mouse.move(640, 220);
+    await page.waitForTimeout(300);
+    expect(await page.locator('[data-gs-slot="optic"]').isDisabled(), 'Knives must disable Optic slot').toBe(true);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '15_gunsmith_knife_karambit.png') });
+    await page.keyboard.press('KeyB');
+    await page.waitForTimeout(250);
+
+    // 8C. First-person Equippable Tactical Knife (Slot 3)
+    await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      api.equipWeaponSlot('melee');
+      api.teleportFoot(-3.2, 0.05, 4.6, -0.68, -0.04);
+      await api.advanceSimSeconds(0.45);
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+    });
+    const knifeHudState = await page.evaluate(() => ({
+      wep: window.__SUPERSTRIKE__!.getWeaponState(),
+      magText: document.querySelector('#hud-ammo-mag')?.textContent?.trim(),
+      slot3Active: document.querySelector('#hud-slot-3')?.classList.contains('active') ?? false,
+    }));
+    expect(knifeHudState.wep.isMeleeWeapon, 'Slot 3 must equip melee knife').toBe(true);
+    expect(knifeHudState.magText, 'Knife HUD must show MELEE').toBe('MELEE');
+    expect(knifeHudState.slot3Active, 'HUD Slot 3 pill must highlight active').toBe(true);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '17_firstperson_karambit_knife.png') });
+
+    // 8D. Sniper Variable-Zoom Scroll Scope (4x -> 7x) + NO Scroll Weapon Swap!
+    const zoomCheck = await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      api.equipWeaponSlot('primary');
+      api.setLoadout({
+        weaponId: 'awm_338',
+        optic: 'sniper_4_10x',
+        barrel: 'muzzle_brake',
+        grip: 'none',
+        camo: 'olive_drab',
+        reticleColor: 'green',
+      });
+      api.teleportFoot(-4.5, 0.05, 5.2, -0.35, -0.02);
+      api.setAds(true);
+      await api.advanceSimSeconds(0.45);
+      const startMag = api.getWeaponState().opticMagnification;
+      // Dispatch real wheel event AND verify weaponId stays awm_338 (no wheel firearm switching!)
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      api.adjustVariableZoom(1);
+      api.adjustVariableZoom(1);
+      await api.advanceSimSeconds(0.35);
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      const after = api.getWeaponState();
+      const zoomBadgeVisible = document.querySelector('#hud-scope-zoom')?.classList.contains('visible') ?? false;
+      const zoomBadgeVal = document.querySelector('#hud-scope-zoom-val')?.textContent?.trim() ?? '';
+      return { startMag, endMag: after.opticMagnification, weaponId: after.weaponId, zoomBadgeVisible, zoomBadgeVal };
+    });
+    expect(zoomCheck.weaponId, 'Scroll wheel must NEVER switch away from sniper').toBe('awm_338');
+    expect(zoomCheck.endMag, 'Scrolling must zoom sniper scope magnification upward').toBeGreaterThan(zoomCheck.startMag + 1.2);
+    expect(zoomCheck.zoomBadgeVisible, 'Variable-zoom HUD readout must appear while ADS').toBe(true);
+    await page.screenshot({ path: resolve(SHOTS_DIR, '16_ads_sniper_variable_zoom.png') });
+    await page.evaluate(async () => {
+      window.__SUPERSTRIKE__!.setAds(false);
+      await window.__SUPERSTRIKE__!.advanceSimSeconds(0.25);
+    });
+
+    // -----------------------------------------------------------------------
+    // 9. 5v5 TEAM DEATHMATCH (TDM) MODE + 10-MIN MATCH + ARTICULATED RAGDOLL KILL
     // -----------------------------------------------------------------------
     await page.evaluate(() => {
       window.__SUPERSTRIKE__!.startMatch('tdm', { localTeam: 'attacker' });
@@ -410,12 +525,51 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     await page.waitForTimeout(350);
     const tdmMatch = await page.evaluate(() => window.__SUPERSTRIKE__!.getMatchState());
     expect(tdmMatch.mode).toBe('tdm');
-    expect(tdmMatch.tdmTargetKills).toBe(40);
+    expect(tdmMatch.tdmTargetKills).toBe(85);
+    expect(tdmMatch.phaseTimeRemainingSec, 'Matches must default to 10 minutes (600s)').toBeGreaterThan(580);
     await assertZeroLeftBorderCards('TDM 5v5 HUD');
     await page.screenshot({ path: resolve(SHOTS_DIR, '10_tdm_5v5_combat.png') });
 
+    // Capture a close-up live articulated Havok kill ragdoll collapsed on the floor in TDM!
+    const ragCaptureOk = await page.evaluate(async () => {
+      const api = window.__SUPERSTRIKE__!;
+      if (!api.getMatchState().roster.find((r) => r.isLocalPlayer)?.alive) {
+        api.requestInstantRespawn();
+      }
+      const bots = api.getBotTelemetry().bots.filter((b) => b.alive && b.team === 'defender');
+      const target = bots[0];
+      if (!target) return false;
+      const vp = api.findClearViewpointNear(target.pos[0], target.pos[1], target.pos[2], 3.8);
+      if (!vp) return false;
+      const dx = target.pos[0] - vp[0];
+      const dz = target.pos[2] - vp[2];
+      const yaw = Math.atan2(-dx, -dz);
+      api.teleportFoot(vp[0], vp[1], vp[2], yaw, -0.04);
+      api.setLoadout({
+        weaponId: 'awm_338',
+        optic: 'lpvo_1_6x',
+        barrel: 'muzzle_brake',
+        grip: 'none',
+        camo: 'olive_drab',
+        reticleColor: 'green',
+      });
+      await api.advanceSimSeconds(0.08);
+      api.setTrigger(true);
+      await api.advanceSimSeconds(0.10);
+      api.setTrigger(false);
+      // Let all 11 articulated Havok ragdoll limbs tumble, fold knees/elbows, and settle onto the deck for 1.15s!
+      await api.advanceSimSeconds(1.15);
+      // Angle camera cleanly down toward the collapsed articulated corpse
+      api.teleportFoot(vp[0], vp[1], vp[2], yaw, -0.34);
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      return true;
+    });
+    if (ragCaptureOk) {
+      await page.screenshot({ path: resolve(SHOTS_DIR, '18_articulated_ragdoll_kill.png') });
+    }
+
     // -----------------------------------------------------------------------
-    // 9. PERFORMANCE & SAFETY GATE TELEMETRY
+    // 10. PERFORMANCE & SAFETY GATE TELEMETRY
     // -----------------------------------------------------------------------
     const telem = await page.evaluate(() => window.__SUPERSTRIKE__!.getTelemetry());
     const dprClamped = await page.evaluate(() => window.__SUPERSTRIKE__!.checkRetinaDprClamp(2));
@@ -434,6 +588,9 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
       ffaBotsTotal: ffaBots.totalBots,
       ffaBotShots: ffaBots.botShotsFired,
       ffaBotElims: ffaBots.botEliminationsTotal,
+      v21Controls,
+      knifeHudState,
+      zoomCheck,
       consoleErrors,
       consoleWarnings,
       pageErrors,

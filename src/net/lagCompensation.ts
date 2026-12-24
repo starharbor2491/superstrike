@@ -289,17 +289,17 @@ export class LagCompensationHistory {
     const rightZ = -Math.sin(pose.yawRad);
     const leanOff = pose.prone ? 0 : pose.leanDir * 0.28;
 
-    const headY = pose.footY + (pose.prone ? 0.36 : pose.crouched ? 1.08 : 1.62);
+    const headY = pose.footY + (pose.prone ? 0.36 : pose.crouched ? 1.08 : 1.63);
     const headX = pose.footX + rightX * leanOff;
     const headZ = pose.footZ + rightZ * leanOff;
 
     const torsoCenterY = pose.footY + (pose.prone ? 0.24 : pose.crouched ? 0.72 : 1.18);
-    const torsoHalfH = pose.prone ? 0.20 : pose.crouched ? 0.28 : 0.34;
+    const torsoHalfH = pose.prone ? 0.22 : pose.crouched ? 0.30 : 0.37;
     const torsoX = pose.footX + rightX * (leanOff * 0.55);
     const torsoZ = pose.footZ + rightZ * (leanOff * 0.55);
 
-    const legsCenterY = pose.footY + (pose.prone ? 0.16 : pose.crouched ? 0.28 : 0.42);
-    const legsHalfH = pose.prone ? 0.14 : pose.crouched ? 0.26 : 0.42;
+    const legsCenterY = pose.footY + (pose.prone ? 0.16 : pose.crouched ? 0.28 : 0.45);
+    const legsHalfH = pose.prone ? 0.16 : pose.crouched ? 0.28 : 0.45;
 
     const hitHead = intersectRaySphere(
       ox,
@@ -311,7 +311,7 @@ export class LagCompensationHistory {
       headX,
       headY,
       headZ,
-      0.175,
+      0.195,
       params.maxDistM,
     );
     const hitTorso = intersectRayAabb(
@@ -321,12 +321,12 @@ export class LagCompensationHistory {
       dx,
       dy,
       dz,
-      torsoX - 0.25,
+      torsoX - 0.30,
       torsoCenterY - torsoHalfH,
-      torsoZ - 0.22,
-      torsoX + 0.25,
+      torsoZ - 0.24,
+      torsoX + 0.30,
       torsoCenterY + torsoHalfH,
-      torsoZ + 0.22,
+      torsoZ + 0.24,
       params.maxDistM,
     );
     const hitLegs = intersectRayAabb(
@@ -336,10 +336,10 @@ export class LagCompensationHistory {
       dx,
       dy,
       dz,
-      pose.footX - 0.24,
+      pose.footX - 0.27,
       legsCenterY - legsHalfH,
       pose.footZ - 0.22,
-      pose.footX + 0.24,
+      pose.footX + 0.27,
       legsCenterY + legsHalfH,
       pose.footZ + 0.22,
       params.maxDistM,
