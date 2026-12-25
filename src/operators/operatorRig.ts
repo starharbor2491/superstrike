@@ -284,7 +284,11 @@ export class TacticalOperatorRig {
   private readonly sTmpForeDir = new Vector3();
   private readonly sActualRightGrip = new Vector3();
   private readonly sActualLeftGrip = new Vector3();
+  private readonly sRightHandGripQ = new Quaternion();
   private externalWeaponHolder: TransformNode | null = null;
+
+  /** Operator-local delta quaternion orienting RightHand from bind pose into vertical pistol-grip pronation (knuckles +X, fingers curled around -Z, thumb forward on -X). */
+  private static readonly RIGHT_HAND_PISTOL_GRIP_Q = new Quaternion(0.4624, 0.1377, -0.1387, 0.8649).normalize();
 
   private static readonly WEAPON_3P_RIFLE_SCALE = 0.85;
   private static readonly WEAPON_3P_SMG_SCALE = 0.88;
@@ -569,16 +573,20 @@ export class TacticalOperatorRig {
       this.rightForeRestDir.scaleInPlace(1 / this.rightForeLen);
     }
 
-    // Curl all 4 fingers + thumb into a closed tactical weapon grip (zero flat T-pose jazz-hands!)
-    const fingerCurlQ = Quaternion.FromEulerAngles(0.72, 0, 0);
-    const thumbCurlQ = Quaternion.FromEulerAngles(0.45, 0, 0.25);
+    // Curl all 4 fingers + thumb into a closed tactical weapon grip (vertical pistol grip on RightHand, forend cradle on LeftHand)
+    const leftFingerCurlQ = Quaternion.FromEulerAngles(0.72, 0, 0);
+    const rightFingerCurlQ = Quaternion.FromEulerAngles(0.84, 0, 0);
+    const leftThumbCurlQ = Quaternion.FromEulerAngles(0.35, 0, -0.25);
+    const rightThumbCurlQ = Quaternion.FromEulerAngles(-0.34, 0, 0.44);
     const fingerSpecs = [
       'Index1', 'Index2', 'Index3',
       'Middle1', 'Middle2', 'Middle3',
       'Ring1', 'Ring2', 'Ring3',
       'Pinky1', 'Pinky2', 'Pinky3',
     ];
-    for (const side of ['LeftHand', 'RightHand']) {
+    for (const side of ['LeftHand', 'RightHand'] as const) {
+      const fCurlQ = side === 'RightHand' ? rightFingerCurlQ : leftFingerCurlQ;
+      const tCurlQ = side === 'RightHand' ? rightThumbCurlQ : leftThumbCurlQ;
       for (const f of fingerSpecs) {
         const bone =
           this.avatar.findBoneByTransformNode(`op_${this.id}__${side}${f}`) ??
@@ -588,7 +596,7 @@ export class TacticalOperatorRig {
         const baseQ = tn.rotationQuaternion
           ? tn.rotationQuaternion.clone()
           : Quaternion.FromEulerAngles(tn.rotation.x, tn.rotation.y, tn.rotation.z);
-        tn.rotationQuaternion = baseQ.multiply(fingerCurlQ).normalize();
+        tn.rotationQuaternion = baseQ.multiply(fCurlQ).normalize();
       }
       for (const t of ['Thumb1', 'Thumb2']) {
         const bone =
@@ -599,7 +607,7 @@ export class TacticalOperatorRig {
         const baseQ = tn.rotationQuaternion
           ? tn.rotationQuaternion.clone()
           : Quaternion.FromEulerAngles(tn.rotation.x, tn.rotation.y, tn.rotation.z);
-        tn.rotationQuaternion = baseQ.multiply(thumbCurlQ).normalize();
+        tn.rotationQuaternion = baseQ.multiply(tCurlQ).normalize();
       }
     }
   }
@@ -667,6 +675,7 @@ export class TacticalOperatorRig {
     upperRestDir: Vector3,
     foreRestDir: Vector3,
     palmOffsetM = 0.062,
+    explicitHandDeltaQ?: Quaternion,
   ): void {
     const minDist = Math.abs(upperLen - foreLen) + 0.04;
     const maxDist = (upperLen + foreLen) * 0.985;
@@ -742,7 +751,12 @@ export class TacticalOperatorRig {
     this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
     this.applyOpDeltaBone(foreBoneName, this.sIkForeQ, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
     this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
-    this.applyOpDeltaBone(handBoneName, this.sIkForeQ, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+    this.applyOpDeltaBone(
+      handBoneName,
+      explicitHandDeltaQ ?? this.sIkForeQ,
+      this.scratchCurParentWorld,
+      this.scratchBoneTargetWorld,
+    );
   }
 
   /** Reads the TRUE posed operator-local 3D position of a skeleton bone directly from Babylon's transform hierarchy (zero FK drift!). */
@@ -1151,15 +1165,25 @@ export class TacticalOperatorRig {
         this.sSpine2Pos.z + baseOffZ + this.wSprint * 0.020 + recoilZ,
       );
 
-      // EXACT measured GLB pistol-grip & forend underside centers so curled gloved fingers wrap cleanly
-      // around the angled pistol grips and cradle underneath the handguards (zero fingers floating over top rail!)
+      // EXACT measured GLB pistol-grip centers (`mp5_k`: [0,-0.118,+0.004], `m4_cqb`: [0,-0.068,+0.064])
+      // + exact unscaled vertical-pistol-grip wrist offset (+0.044, +0.024, +0.104) so RightHand's closed curled
+      // fingers wrap squarely around the right/front/left faces of the angled pistol grip and thumb wraps forward!
       if (isSmg) {
-        this.sTmpV1.set(0.006 * this.localWeaponScale, -0.108 * this.localWeaponScale, 0.042 * this.localWeaponScale);
+        this.sTmpV1.set(
+          0.044,
+          -0.118 * this.localWeaponScale + 0.024,
+          0.004 * this.localWeaponScale + 0.104,
+        );
       } else {
-        this.sTmpV1.set(0.006 * this.localWeaponScale, -0.080 * this.localWeaponScale, 0.056 * this.localWeaponScale);
+        this.sTmpV1.set(
+          0.044,
+          -0.068 * this.localWeaponScale + 0.024,
+          0.064 * this.localWeaponScale + 0.104,
+        );
       }
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sRightGripTarget);
+      rightPalmOffset = 0.0; // sRightGripTarget is already the exact wrist coordinate for vertical pistol-grip orientation!
 
       if (isSmg) {
         this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.054 * this.localWeaponScale, -0.195 * this.localWeaponScale);
@@ -1180,6 +1204,17 @@ export class TacticalOperatorRig {
     this.sActualRightGrip.copyFrom(this.sRightGripTarget);
     this.sActualLeftGrip.copyFrom(this.sLeftGripTarget);
 
+    // Orient RightHand explicitly to weapon-space vertical pistol-grip pronation on firearms (zero supinated palm-up grip!)
+    let rightHandOverrideQ: Quaternion | undefined;
+    if (this.weaponHoldStyle !== 'melee') {
+      this.localWeaponQuat.multiplyToRef(
+        TacticalOperatorRig.RIGHT_HAND_PISTOL_GRIP_Q,
+        this.sRightHandGripQ,
+      );
+      this.sRightHandGripQ.normalize();
+      rightHandOverrideQ = this.sRightHandGripQ;
+    }
+
     // Solve BOTH arms cleanly via 3-pass palm-center analytic 2-bone IK!
     this.sPoleRight.set(0.84, -0.50, 0.16).normalize();
     this.sPoleLeft.set(-0.74, -0.62, 0.22).normalize();
@@ -1196,6 +1231,7 @@ export class TacticalOperatorRig {
       this.rightUpperRestDir,
       this.rightForeRestDir,
       rightPalmOffset,
+      rightHandOverrideQ,
     );
     this.solveTwoBonePalmIK(
       'LeftArm',
