@@ -12,7 +12,15 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { CollisionLayer } from '../engine/physics';
 import { greedyMergeGrid, type SurfaceMaterialId } from './materials';
 import { appendExtrudedBox, applyBoxBuffersToMesh, createBoxMeshBuffers } from './extrudedGeometry';
-import type { DestructionDebrisPool } from './debrisPool';
+import type { DestructionDebrisPool, DebrisKind } from './debrisPool';
+
+export type DestructibleMaterialKind =
+  | 'concrete'
+  | 'brick'
+  | 'sandstone'
+  | 'marble'
+  | 'wood'
+  | 'metal';
 
 export interface DestructibleConcreteOptions {
   id: string;
@@ -23,17 +31,128 @@ export interface DestructibleConcreteOptions {
   x1: number;
   y1: number;
   z1: number;
-  /** Shared grounded PBR concrete material from the map's PBR forge. */
+  /** Shared grounded PBR material from the map's PBR forge. */
   material: PBRMaterial;
-  /** Target voxel chunk size in meters (default 0.19m -> crisp shearable concrete chunks). */
+  /** Structural material class controlling voxel HP, debris particles, audio, and internal core (default 'concrete'). */
+  materialKind?: DestructibleMaterialKind;
+  /** Target voxel chunk size in meters (default 0.19m -> crisp shearable chunks). */
   voxelSizeM?: number;
-  /** Per-voxel HP (default 100 -> ~3 rifle rounds or 1-2 heavy sniper rounds to shear off a chunk). */
+  /** Per-voxel HP (defaults by materialKind: wood 36, sandstone 78, brick 95, concrete 115, marble 130, metal 175). */
   voxelHp?: number;
   /** Optional vertical height above which structural top lintel stays anchored (e.g. ceiling capital on tall pillars). */
   solidTopAnchorFromY?: number;
-  /** Whether to include internal dark steel rebar rods exposed as concrete is sheared away. */
+  /** Whether to include internal structural core (rebar, timber studs, brick core, or steel ribs) exposed as voxels shear away. */
   includeRebar?: boolean;
 }
+
+interface MaterialDestructionProfile {
+  voxelHp: number;
+  damageRadiusScale: number;
+  blastRadiusScale: number;
+  blastDamageMult: number;
+  maxCraterR: number;
+  primaryDebris: DebrisKind;
+  secondaryDebris: DebrisKind;
+  coreRgb: readonly [number, number, number];
+  coreRoughness: number;
+  coreMetallic: number;
+  coreRodR: number;
+  coreTieR: number;
+  meleeMode: 'chop' | 'chip' | 'ricochet';
+}
+
+const MATERIAL_PROFILES: Record<DestructibleMaterialKind, MaterialDestructionProfile> = {
+  wood: {
+    voxelHp: 36,
+    damageRadiusScale: 1.05,
+    blastRadiusScale: 1.38,
+    blastDamageMult: 1.45,
+    maxCraterR: 1.25,
+    primaryDebris: 'wood',
+    secondaryDebris: 'wood',
+    coreRgb: [0.42, 0.27, 0.14],
+    coreRoughness: 0.86,
+    coreMetallic: 0.02,
+    coreRodR: 0.024,
+    coreTieR: 0.017,
+    meleeMode: 'chop',
+  },
+  sandstone: {
+    voxelHp: 78,
+    damageRadiusScale: 0.96,
+    blastRadiusScale: 1.12,
+    blastDamageMult: 1.15,
+    maxCraterR: 1.02,
+    primaryDebris: 'sandstone',
+    secondaryDebris: 'drywall',
+    coreRgb: [0.50, 0.40, 0.26],
+    coreRoughness: 0.92,
+    coreMetallic: 0.03,
+    coreRodR: 0.021,
+    coreTieR: 0.014,
+    meleeMode: 'chip',
+  },
+  brick: {
+    voxelHp: 95,
+    damageRadiusScale: 0.94,
+    blastRadiusScale: 1.05,
+    blastDamageMult: 1.06,
+    maxCraterR: 0.94,
+    primaryDebris: 'brick',
+    secondaryDebris: 'drywall',
+    coreRgb: [0.32, 0.20, 0.16],
+    coreRoughness: 0.90,
+    coreMetallic: 0.04,
+    coreRodR: 0.021,
+    coreTieR: 0.014,
+    meleeMode: 'chip',
+  },
+  concrete: {
+    voxelHp: 115,
+    damageRadiusScale: 0.92,
+    blastRadiusScale: 1.00,
+    blastDamageMult: 1.00,
+    maxCraterR: 0.88,
+    primaryDebris: 'concrete',
+    secondaryDebris: 'drywall',
+    coreRgb: [0.20, 0.16, 0.14],
+    coreRoughness: 0.72,
+    coreMetallic: 0.68,
+    coreRodR: 0.014,
+    coreTieR: 0.010,
+    meleeMode: 'ricochet',
+  },
+  marble: {
+    voxelHp: 130,
+    damageRadiusScale: 0.90,
+    blastRadiusScale: 0.94,
+    blastDamageMult: 0.96,
+    maxCraterR: 0.82,
+    primaryDebris: 'marble',
+    secondaryDebris: 'drywall',
+    coreRgb: [0.22, 0.24, 0.27],
+    coreRoughness: 0.48,
+    coreMetallic: 0.78,
+    coreRodR: 0.015,
+    coreTieR: 0.010,
+    meleeMode: 'ricochet',
+  },
+  metal: {
+    voxelHp: 175,
+    damageRadiusScale: 0.84,
+    blastRadiusScale: 0.74,
+    blastDamageMult: 1.24,
+    maxCraterR: 0.62,
+    primaryDebris: 'metal',
+    secondaryDebris: 'spark',
+    coreRgb: [0.16, 0.18, 0.21],
+    coreRoughness: 0.42,
+    coreMetallic: 0.86,
+    coreRodR: 0.020,
+    coreTieR: 0.014,
+    meleeMode: 'ricochet',
+  },
+};
 
 interface MergedBox3D {
   x0: number;
@@ -47,19 +166,24 @@ interface MergedBox3D {
 const IDENTITY_QUAT = Quaternion.Identity();
 const SCRATCH_CENTER = new Vector3();
 const SCRATCH_EXTENTS = new Vector3();
+const SCRATCH_BURST_PT = new Vector3();
+const SCRATCH_OUT_N = new Vector3();
 
 /**
- * True 3D voxel-destructible reinforced concrete pillar / cover barrier:
+ * Universal All-Material 3D Voxel Destruction Engine (`concrete`, `brick`, `sandstone`, `marble`, `wood`, `metal`):
  * - Stores per-voxel HP (`nx x ny x nz`) with ZERO magical full-structure auto-collapse:
- *   unshot concrete ALWAYS stays rock-solid while sustained gunfire gradually chips & shears off
- *   corners, edges, and cover tops chunk-by-chunk into bouncing Havok concrete rubble!
- * - Exposes an internal dark rusted steel rebar cage inside chewed concrete cavities (0 idle draw calls!).
+ *   unshot bulk ALWAYS stays structurally solid while gunfire, melee (on wood/masonry), and blasts
+ *   locally punch shoot-through holes or shear off corners and edges chunk-by-chunk into pooled debris!
+ * - Exposes a material-matched internal core (`rebarMesh`, 0 draw calls while intact):
+ *   rusted steel rebar for concrete, steel bars for marble, timber studs for wood, dark mortar/ochre
+ *   core for brick/sandstone, and dark steel I-ribs for metal.
  * - 3D greedy-merges solid voxels into 1 single draw call (12 tris when intact) and rebuilds a
  *   deferred Havok `PhysicsShapeContainer` compound collider so players & bullets pass right through
  *   sheared-off sections cleanly with zero frame-time spikes.
  */
 export class DestructibleConcreteVolume {
   public readonly id: string;
+  public readonly materialKind: DestructibleMaterialKind;
   public readonly root: TransformNode;
   public readonly width: number;
   public readonly height: number;
@@ -72,11 +196,15 @@ export class DestructibleConcreteVolume {
 
   private readonly scene: Scene;
   private readonly debris: DestructionDebrisPool;
+  private readonly profile: MaterialDestructionProfile;
   private readonly voxelHpMax: number;
   private readonly solidTopRowStart: number;
+  private readonly hasInternalCore: boolean;
   private readonly hpGrid: Uint8Array;
   private readonly solidSlice: Uint8Array;
   private readonly sliceVisited: Uint8Array;
+  private readonly sliceMapA = new Map<number, MergedBox3D>();
+  private readonly sliceMapB = new Map<number, MergedBox3D>();
 
   private readonly rebarMat: PBRMaterial;
   private colliderBody: PhysicsBody | null = null;
@@ -89,26 +217,40 @@ export class DestructibleConcreteVolume {
   private batching = false;
   private pendingMeshRebuild = false;
   private deferredColliderDirty = false;
+  private batchBrokenVoxels = 0;
+  private batchChipped = false;
+  private readonly batchHitPoint = new Vector3();
+  private readonly batchHitNormal = new Vector3();
   private cachedMergedBoxes: MergedBox3D[] = [];
 
   constructor(scene: Scene, debris: DestructionDebrisPool, opts: DestructibleConcreteOptions) {
     this.scene = scene;
     this.debris = debris;
     this.id = opts.id;
-    this.width = Math.max(0.25, opts.x1 - opts.x0);
-    this.height = Math.max(0.25, opts.y1 - opts.y0);
-    this.depth = Math.max(0.25, opts.z1 - opts.z0);
-    this.voxelHpMax = Math.max(20, Math.min(250, Math.round(opts.voxelHp ?? 100)));
+    this.materialKind = opts.materialKind ?? 'concrete';
+    this.profile = MATERIAL_PROFILES[this.materialKind] ?? MATERIAL_PROFILES.concrete;
+
+    const minX = Math.min(opts.x0, opts.x1);
+    const maxX = Math.max(opts.x0, opts.x1);
+    const minY = Math.min(opts.y0, opts.y1);
+    const maxY = Math.max(opts.y0, opts.y1);
+    const minZ = Math.min(opts.z0, opts.z1);
+    const maxZ = Math.max(opts.z0, opts.z1);
+
+    this.width = Math.max(0.08, maxX - minX);
+    this.height = Math.max(0.08, maxY - minY);
+    this.depth = Math.max(0.08, maxZ - minZ);
+    this.voxelHpMax = Math.max(20, Math.min(250, Math.round(opts.voxelHp ?? this.profile.voxelHp)));
 
     const vSize = Math.max(0.14, opts.voxelSizeM ?? 0.19);
-    this.nx = Math.max(2, Math.min(14, Math.round(this.width / vSize)));
-    this.ny = Math.max(2, Math.min(18, Math.round(this.height / vSize)));
-    this.nz = Math.max(2, Math.min(14, Math.round(this.depth / vSize)));
+    this.nx = Math.max(this.width < vSize * 1.4 ? 1 : 2, Math.min(14, Math.round(this.width / vSize)));
+    this.ny = Math.max(this.height < vSize * 1.4 ? 1 : 2, Math.min(18, Math.round(this.height / vSize)));
+    this.nz = Math.max(this.depth < vSize * 1.4 ? 1 : 2, Math.min(14, Math.round(this.depth / vSize)));
     this.totalVoxels = this.nx * this.ny * this.nz;
     this.intactCount = this.totalVoxels;
 
-    if (opts.solidTopAnchorFromY !== undefined && opts.solidTopAnchorFromY < opts.y1) {
-      const frac = Math.max(0.5, Math.min(1.0, (opts.solidTopAnchorFromY - opts.y0) / this.height));
+    if (opts.solidTopAnchorFromY !== undefined && opts.solidTopAnchorFromY < maxY) {
+      const frac = Math.max(0.5, Math.min(1.0, (opts.solidTopAnchorFromY - minY) / this.height));
       this.solidTopRowStart = Math.max(1, Math.min(this.ny, Math.floor(frac * this.ny)));
     } else {
       this.solidTopRowStart = this.ny;
@@ -119,11 +261,22 @@ export class DestructibleConcreteVolume {
     this.solidSlice = new Uint8Array(this.nx * this.nz);
     this.sliceVisited = new Uint8Array(this.nx * this.nz);
 
-    const cx = (opts.x0 + opts.x1) * 0.5;
-    const cz = (opts.z0 + opts.z1) * 0.5;
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
     this.root = new TransformNode(`concrete_vox_${this.id}`, scene);
-    this.root.position.set(cx, opts.y0, cz);
+    this.root.position.set(cx, minY, cz);
     this.root.rotationQuaternion = Quaternion.Identity();
+
+    const surfaceMat: SurfaceMaterialId =
+      this.materialKind === 'wood'
+        ? 'wood_barricade'
+        : this.materialKind === 'metal'
+          ? Math.min(this.width, this.depth) <= 0.45
+            ? 'thin_metal'
+            : 'reinforced_steel'
+          : this.materialKind === 'brick'
+            ? 'brick'
+            : 'concrete';
 
     this.mesh = new Mesh(`${this.id}_concrete_vox`, scene);
     this.mesh.parent = this.root;
@@ -133,17 +286,23 @@ export class DestructibleConcreteVolume {
     this.mesh.checkCollisions = true;
     this.mesh.metadata = {
       isWorldCollider: true,
-      surfaceMaterial: 'concrete' as SurfaceMaterialId,
+      surfaceMaterial: surfaceMat,
       destructibleConcrete: this,
+      destructibleMaterialKind: this.materialKind,
     };
 
-    // Dark rusted structural steel rebar cage (hidden until first concrete chunk shears off -> 0 idle draw calls!)
+    // Material-matched internal structural core (hidden until first voxel shears off -> 0 idle draw calls!)
     this.rebarMat = new PBRMaterial(`${this.id}_rebar_mat`, scene);
-    this.rebarMat.albedoColor = new Color3(0.20, 0.16, 0.14);
-    this.rebarMat.roughness = 0.72;
-    this.rebarMat.metallic = 0.68;
+    this.rebarMat.albedoColor = new Color3(
+      this.profile.coreRgb[0],
+      this.profile.coreRgb[1],
+      this.profile.coreRgb[2],
+    );
+    this.rebarMat.roughness = this.profile.coreRoughness;
+    this.rebarMat.metallic = this.profile.coreMetallic;
     this.rebarMat.usePhysicalLightFalloff = false;
 
+    this.hasInternalCore = opts.includeRebar !== false;
     this.rebarMesh = new Mesh(`${this.id}_concrete_rebar`, scene);
     this.rebarMesh.parent = this.root;
     this.rebarMesh.material = this.rebarMat;
@@ -151,7 +310,7 @@ export class DestructibleConcreteVolume {
     this.rebarMesh.checkCollisions = false;
     this.rebarMesh.isVisible = false;
     this.rebarMesh.metadata = { isWorldCollider: false };
-    if (opts.includeRebar !== false) {
+    if (this.hasInternalCore) {
       this.buildInternalRebarCage();
     }
 
@@ -170,25 +329,45 @@ export class DestructibleConcreteVolume {
     const buf = createBoxMeshBuffers();
     const hw = this.width * 0.5;
     const hd = this.depth * 0.5;
-    const rodR = 0.014;
+    const minHalf = Math.min(hw, hd);
+    const rodR = Math.min(this.profile.coreRodR, minHalf * 0.28);
+    const rT = Math.min(this.profile.coreTieR, minHalf * 0.24);
     const insetX = Math.min(0.14, hw * 0.42);
     const insetZ = Math.min(0.14, hd * 0.42);
 
-    // Vertical corner/perimeter steel rebar bars anchored safely inside the concrete shell
-    const xCount = this.width >= 1.4 ? Math.min(4, Math.max(2, Math.round(this.width / 0.68))) : 2;
-    const zCount = this.depth >= 1.4 ? Math.min(4, Math.max(2, Math.round(this.depth / 0.68))) : 2;
+    // Vertical corner/perimeter structural bars/studs/ribs anchored safely inside the outer voxel shell
+    const xCount =
+      this.width < 0.24
+        ? 1
+        : this.width >= 1.4
+          ? Math.min(4, Math.max(2, Math.round(this.width / 0.68)))
+          : 2;
+    const zCount =
+      this.depth < 0.24
+        ? 1
+        : this.depth >= 1.4
+          ? Math.min(4, Math.max(2, Math.round(this.depth / 0.68)))
+          : 2;
     const xs: number[] = [];
     const zs: number[] = [];
     for (let i = 0; i < xCount; i++) {
-      const t = xCount === 1 ? 0.5 : i / (xCount - 1);
-      xs.push(-hw + insetX + t * Math.max(0.04, this.width - insetX * 2));
+      if (xCount === 1) {
+        xs.push(0);
+      } else {
+        const t = i / (xCount - 1);
+        xs.push(-hw + insetX + t * Math.max(0.04, this.width - insetX * 2));
+      }
     }
     for (let k = 0; k < zCount; k++) {
-      const t = zCount === 1 ? 0.5 : k / (zCount - 1);
-      zs.push(-hd + insetZ + t * Math.max(0.04, this.depth - insetZ * 2));
+      if (zCount === 1) {
+        zs.push(0);
+      } else {
+        const t = k / (zCount - 1);
+        zs.push(-hd + insetZ + t * Math.max(0.04, this.depth - insetZ * 2));
+      }
     }
 
-    const topY = Math.max(0.15, this.height - 0.08);
+    const topY = Math.max(0.10, this.height - 0.06);
     for (let i = 0; i < xs.length; i++) {
       for (let k = 0; k < zs.length; k++) {
         // Perimeter bars only on wide blocks
@@ -197,19 +376,26 @@ export class DestructibleConcreteVolume {
       }
     }
 
-    // Horizontal steel tie-stirrups every ~0.55m vertically
+    // Horizontal cross-ties / timber rails / steel flange ribs every ~0.62m vertically
     const tieCount = Math.max(1, Math.min(5, Math.floor(this.height / 0.62)));
+    const xMin = xs[0];
+    const xMax = xs[xs.length - 1];
+    const zMin = zs[0];
+    const zMax = zs[zs.length - 1];
     for (let ti = 1; ti <= tieCount; ti++) {
       const ty = (ti / (tieCount + 1)) * topY;
-      const xMin = xs[0];
-      const xMax = xs[xs.length - 1];
-      const zMin = zs[0];
-      const zMax = zs[zs.length - 1];
-      const rT = 0.010;
-      appendExtrudedBox(buf, xMin, ty - rT, zMin - rT, xMax, ty + rT, zMin + rT);
-      appendExtrudedBox(buf, xMin, ty - rT, zMax - rT, xMax, ty + rT, zMax + rT);
-      appendExtrudedBox(buf, xMin - rT, ty - rT, zMin, xMin + rT, ty + rT, zMax);
-      appendExtrudedBox(buf, xMax - rT, ty - rT, zMin, xMax + rT, ty + rT, zMax);
+      if (xMax - xMin > 0.02) {
+        appendExtrudedBox(buf, xMin, ty - rT, zMin - rT, xMax, ty + rT, zMin + rT);
+        if (zMax - zMin > 0.02) {
+          appendExtrudedBox(buf, xMin, ty - rT, zMax - rT, xMax, ty + rT, zMax + rT);
+        }
+      }
+      if (zMax - zMin > 0.02) {
+        appendExtrudedBox(buf, xMin - rT, ty - rT, zMin, xMin + rT, ty + rT, zMax);
+        if (xMax - xMin > 0.02) {
+          appendExtrudedBox(buf, xMax - rT, ty - rT, zMin, xMax + rT, ty + rT, zMax);
+        }
+      }
     }
 
     applyBoxBuffersToMesh(buf, this.rebarMesh);
@@ -229,6 +415,8 @@ export class DestructibleConcreteVolume {
 
   public beginBatch(): void {
     this.batching = true;
+    this.batchBrokenVoxels = 0;
+    this.batchChipped = false;
   }
 
   public flushBatch(): void {
@@ -239,6 +427,11 @@ export class DestructibleConcreteVolume {
       this.rebuildVisualMesh();
       this.deferredColliderDirty = true;
     }
+    if (this.batchBrokenVoxels > 0 || this.batchChipped) {
+      this.emitImpactDebris(this.batchHitPoint, this.batchHitNormal, this.batchBrokenVoxels);
+      this.batchBrokenVoxels = 0;
+      this.batchChipped = false;
+    }
   }
 
   public flushPendingCollider(): void {
@@ -247,13 +440,82 @@ export class DestructibleConcreteVolume {
     this.rebuildHavokCollider();
   }
 
+  private emitImpactDebris(worldPoint: Vector3, hitNormal: Vector3, brokenVoxels: number): void {
+    const floorY = this.root.position.y + 0.02;
+    const kind = this.materialKind;
+
+    if (brokenVoxels > 0) {
+      if (kind === 'metal') {
+        this.debris.spawnBurst(
+          'metal',
+          worldPoint,
+          hitNormal,
+          Math.min(14, 4 + brokenVoxels * 3),
+          5.2,
+          floorY,
+          1.12,
+        );
+        this.debris.spawnBurst(
+          'spark',
+          worldPoint,
+          hitNormal,
+          Math.min(20, 8 + brokenVoxels * 4),
+          6.8,
+          floorY,
+          1.15,
+        );
+      } else if (kind === 'wood') {
+        this.debris.spawnBurst(
+          'wood',
+          worldPoint,
+          hitNormal,
+          Math.min(18, 6 + brokenVoxels * 3),
+          4.8,
+          floorY,
+          1.15,
+        );
+        this.debris.spawnBurst('wood', worldPoint, hitNormal, 3, 2.6, floorY, 0.65);
+      } else {
+        this.debris.spawnBurst(
+          this.profile.primaryDebris,
+          worldPoint,
+          hitNormal,
+          Math.min(16, 5 + brokenVoxels * 3),
+          kind === 'marble' ? 4.7 : 4.4,
+          floorY,
+          1.15,
+        );
+        this.debris.spawnBurst(
+          this.profile.secondaryDebris,
+          worldPoint,
+          hitNormal,
+          3,
+          2.2,
+          floorY,
+          0.82,
+        );
+      }
+      return;
+    }
+
+    // Surface chipping / spall / hot sparks before voxel fully breaks off
+    if (kind === 'metal') {
+      this.debris.spawnBurst('spark', worldPoint, hitNormal, 7, 5.6, floorY, 0.95);
+      this.debris.spawnBurst('metal', worldPoint, hitNormal, 2, 3.4, floorY, 0.68);
+    } else if (kind === 'wood') {
+      this.debris.spawnBurst('wood', worldPoint, hitNormal, 4, 3.2, floorY, 0.78);
+    } else {
+      this.debris.spawnBurst(this.profile.primaryDebris, worldPoint, hitNormal, 3, 3.1, floorY, 0.72);
+    }
+  }
+
   /**
-   * Localized ballistic concrete chipping & corner shearing:
+   * Localized ballistic voxel chipping & corner shearing across all materials:
    * - Nudges hit slightly inward along -hitNormal so surface rays land squarely inside the struck outer voxel.
-   * - Applies full damage to struck voxel + softer falloff to immediate neighbors within `radiusM`.
-   * - Only voxels whose HP hits 0 actually break off — NEVER magically collapses the rest of the pillar!
+   * - Applies full damage to struck voxel + softer falloff to immediate neighbors within material-scaled `radiusM`.
+   * - Only voxels whose HP hits 0 actually break off — NEVER magically collapses the rest of the structure!
    */
-  public applyBallisticDamage(
+  public applyBulletDamage(
     worldPoint: Vector3,
     hitNormal: Vector3,
     voxelDamage: number,
@@ -265,12 +527,13 @@ export class DestructibleConcreteVolume {
     const hw = this.width * 0.5;
     const hd = this.depth * 0.5;
 
-    // Step 3.5cm inside the surface along -hitNormal so grazing corner hits select the exact corner voxel
-    const lx = worldPoint.x - this.root.position.x - hitNormal.x * 0.035;
-    const ly = worldPoint.y - this.root.position.y - hitNormal.y * 0.035;
-    const lz = worldPoint.z - this.root.position.z - hitNormal.z * 0.035;
+    // Step gently inside the surface along -hitNormal (clamped for thin wood/metal sheets)
+    const nudge = Math.min(0.035, Math.min(hw, hd, this.height * 0.5) * 0.45);
+    const lx = worldPoint.x - this.root.position.x - hitNormal.x * nudge;
+    const ly = worldPoint.y - this.root.position.y - hitNormal.y * nudge;
+    const lz = worldPoint.z - this.root.position.z - hitNormal.z * nudge;
 
-    const effR = Math.max(0.14, radiusM);
+    const effR = Math.max(0.12, radiusM * this.profile.damageRadiusScale);
     const ixMin = Math.max(0, Math.floor(((lx - effR + hw) / this.width) * this.nx));
     const ixMax = Math.min(this.nx - 1, Math.floor(((lx + effR + hw) / this.width) * this.nx));
     const iyMin = Math.max(0, Math.floor(((ly - effR) / this.height) * this.ny));
@@ -317,46 +580,119 @@ export class DestructibleConcreteVolume {
       this.hasDamage = true;
       if (this.batching) {
         this.pendingMeshRebuild = true;
+        this.batchBrokenVoxels += brokenVoxels;
+        this.batchChipped = true;
+        this.batchHitPoint.copyFrom(worldPoint);
+        this.batchHitNormal.copyFrom(hitNormal);
       } else {
         this.rebuildVisualMesh();
         this.deferredColliderDirty = true;
+        this.emitImpactDebris(worldPoint, hitNormal, brokenVoxels);
       }
-      this.debris.spawnBurst(
-        'concrete',
-        worldPoint,
-        hitNormal,
-        Math.min(16, 5 + brokenVoxels * 3),
-        4.4,
-        this.root.position.y + 0.02,
-        1.15,
-      );
-      this.debris.spawnBurst('drywall', worldPoint, hitNormal, 3, 2.2, this.root.position.y + 0.02, 0.85);
     } else if (chipped) {
-      // Surface concrete spall & micro-chips before voxel breaks off!
-      this.debris.spawnBurst('concrete', worldPoint, hitNormal, 3, 3.0, this.root.position.y + 0.02, 0.72);
+      if (this.batching) {
+        this.batchChipped = true;
+        this.batchHitPoint.copyFrom(worldPoint);
+        this.batchHitNormal.copyFrom(hitNormal);
+      } else {
+        this.emitImpactDebris(worldPoint, hitNormal, 0);
+      }
     }
 
     return { chipped, brokenVoxels };
   }
 
-  /** Localized explosive concrete cratering — chews a jagged crater without magically deleting the entire pillar! */
-  public applyBlast(worldCenter: Vector3, blastRadius: number, damage = 135): boolean {
+  /** Backward-compatible alias for `applyBulletDamage`. */
+  public applyBallisticDamage(
+    worldPoint: Vector3,
+    hitNormal: Vector3,
+    voxelDamage: number,
+    radiusM = 0.21,
+  ): { chipped: boolean; brokenVoxels: number } {
+    return this.applyBulletDamage(worldPoint, hitNormal, voxelDamage, radiusM);
+  }
+
+  /**
+   * Localized melee damage:
+   * - `'wood'`: chops clean jagged peek holes immediately!
+   * - `'sandstone'` / `'brick'`: chips masonry corners lightly under repeated strikes.
+   * - `'metal'` / `'concrete'` / `'marble'`: ricochets cleanly with sparks/micro-spall!
+   */
+  public applyMeleeDamage(
+    worldPoint: Vector3,
+    hitNormal: Vector3,
+    strikeMode: 'quick' | 'fast' | 'heavy' = 'quick',
+    powerMult = 1.0,
+  ): { chipped: boolean; brokenVoxels: number; ricocheted: boolean } {
+    const mode = this.profile.meleeMode;
+    if (mode === 'ricochet') {
+      const floorY = this.root.position.y + 0.02;
+      this.debris.spawnBurst(
+        'spark',
+        worldPoint,
+        hitNormal,
+        this.materialKind === 'metal' ? 10 : 5,
+        4.8,
+        floorY,
+        0.92,
+      );
+      if (this.materialKind !== 'metal') {
+        this.debris.spawnBurst(this.profile.primaryDebris, worldPoint, hitNormal, 2, 2.5, floorY, 0.62);
+      }
+      return { chipped: false, brokenVoxels: 0, ricocheted: true };
+    }
+
+    if (mode === 'chop') {
+      // Wood: crisp melee chop punches clean jagged peek holes!
+      const baseDmg = strikeMode === 'heavy' ? 86 : strikeMode === 'fast' ? 56 : 64;
+      const radius = strikeMode === 'heavy' ? 0.30 : 0.25;
+      const res = this.applyBulletDamage(worldPoint, hitNormal, Math.round(baseDmg * powerMult), radius);
+      return { chipped: res.chipped, brokenVoxels: res.brokenVoxels, ricocheted: false };
+    }
+
+    // Sandstone / Brick: light localized masonry chipping
+    const isSandstone = this.materialKind === 'sandstone';
+    const baseDmg =
+      strikeMode === 'heavy'
+        ? isSandstone
+          ? 48
+          : 40
+        : isSandstone
+          ? 28
+          : 24;
+    const radius = strikeMode === 'heavy' ? 0.21 : 0.18;
+    const res = this.applyBulletDamage(worldPoint, hitNormal, Math.round(baseDmg * powerMult), radius);
+    return { chipped: res.chipped, brokenVoxels: res.brokenVoxels, ricocheted: false };
+  }
+
+  /**
+   * Localized explosive cratering scaled by material toughness — carves wide holes in wood,
+   * substantial blast craters in sandstone/brick/concrete/marble, and tight jagged breaches
+   * in metal panels without magically deleting the entire structure!
+   */
+  public applyExplosion(worldCenter: Vector3, blastRadius: number, damage = 135): boolean {
     const hw = this.width * 0.5;
     const hd = this.depth * 0.5;
     const lx = worldCenter.x - this.root.position.x;
     const ly = worldCenter.y - this.root.position.y;
     const lz = worldCenter.z - this.root.position.z;
 
-    // Tight AABB distance check to concrete volume
+    const craterR = Math.min(
+      this.profile.maxCraterR,
+      Math.max(0.45, blastRadius * 0.42) * this.profile.blastRadiusScale,
+    );
+
+    // Tight AABB distance check to volume
     const dx = Math.max(0, Math.abs(lx) - hw);
     const dy = ly < 0 ? -ly : ly > this.height ? ly - this.height : 0;
     const dz = Math.max(0, Math.abs(lz) - hd);
-    const craterR = Math.min(0.85, Math.max(0.45, blastRadius * 0.42));
     if (Math.hypot(dx, dy, dz) > craterR + 0.35) return false;
 
     const cellW = this.width / this.nx;
     const cellH = this.height / this.ny;
     const cellD = this.depth / this.nz;
+    const scaledDamage = damage * this.profile.blastDamageMult;
+    let dented = 0;
     let broken = 0;
 
     for (let iy = 0; iy < this.solidTopRowStart; iy++) {
@@ -373,9 +709,10 @@ export class DestructibleConcreteVolume {
           const dist = Math.hypot(vx - lx, vy - ly, vz - lz);
           const jitter = 0.85 + 0.30 * Math.abs(Math.sin(ix * 17.3 + iy * 31.7 + iz * 47.1));
           if (dist > craterR * jitter) continue;
-          const falloff = Math.max(0.35, 1 - dist / (craterR * 1.18));
-          const nextHp = Math.max(0, curHp - Math.round(damage * falloff));
+          const falloff = Math.max(0.35, 1 - dist / (craterR * 1.22));
+          const nextHp = Math.max(0, curHp - Math.round(scaledDamage * falloff));
           this.hpGrid[i] = nextHp;
+          dented += 1;
           if (nextHp === 0) {
             this.intactCount = Math.max(0, this.intactCount - 1);
             broken += 1;
@@ -384,26 +721,64 @@ export class DestructibleConcreteVolume {
       }
     }
 
-    if (broken > 0) {
-      this.hasDamage = true;
-      this.rebuildVisualMesh();
-      this.deferredColliderDirty = true;
+    if (broken > 0 || dented > 0) {
       const clampedX = Math.max(-hw, Math.min(hw, lx));
-      const clampedY = Math.max(0.15, Math.min(this.height - 0.15, ly));
+      const clampedY = Math.max(0.10, Math.min(this.height - 0.10, ly));
       const clampedZ = Math.max(-hd, Math.min(hd, lz));
-      const burstPt = new Vector3(
+      SCRATCH_BURST_PT.set(
         this.root.position.x + clampedX,
         this.root.position.y + clampedY,
         this.root.position.z + clampedZ,
       );
-      const outN = worldCenter.subtract(burstPt);
-      if (outN.lengthSquared() < 1e-4) outN.set(0, 1, 0);
-      else outN.normalize();
-      this.debris.spawnBurst('concrete', burstPt, outN, Math.min(26, 8 + broken * 2), 6.2, this.root.position.y + 0.02, 1.35);
-      this.debris.spawnBurst('drywall', burstPt, outN, 10, 4.2, this.root.position.y + 0.02, 1.15);
-      return true;
+      SCRATCH_OUT_N.set(
+        worldCenter.x - SCRATCH_BURST_PT.x,
+        worldCenter.y - SCRATCH_BURST_PT.y,
+        worldCenter.z - SCRATCH_BURST_PT.z,
+      );
+      if (SCRATCH_OUT_N.lengthSquared() < 1e-4) SCRATCH_OUT_N.set(0, 1, 0);
+      else SCRATCH_OUT_N.normalize();
+      const floorY = this.root.position.y + 0.02;
+
+      if (broken > 0) {
+        this.hasDamage = true;
+        this.rebuildVisualMesh();
+        this.deferredColliderDirty = true;
+
+        if (this.materialKind === 'metal') {
+          this.debris.spawnBurst('metal', SCRATCH_BURST_PT, SCRATCH_OUT_N, Math.min(24, 8 + broken * 3), 7.0, floorY, 1.32);
+          this.debris.spawnBurst('spark', SCRATCH_BURST_PT, SCRATCH_OUT_N, 24, 7.8, floorY, 1.25);
+        } else if (this.materialKind === 'wood') {
+          this.debris.spawnBurst('wood', SCRATCH_BURST_PT, SCRATCH_OUT_N, Math.min(32, 12 + broken * 3), 6.8, floorY, 1.35);
+          this.debris.spawnBurst('drywall', SCRATCH_BURST_PT, SCRATCH_OUT_N, 8, 3.8, floorY, 0.95);
+        } else {
+          this.debris.spawnBurst(
+            this.profile.primaryDebris,
+            SCRATCH_BURST_PT,
+            SCRATCH_OUT_N,
+            Math.min(28, 9 + broken * 2),
+            this.materialKind === 'marble' ? 6.5 : 6.2,
+            floorY,
+            1.35,
+          );
+          this.debris.spawnBurst(this.profile.secondaryDebris, SCRATCH_BURST_PT, SCRATCH_OUT_N, 10, 4.2, floorY, 1.12);
+        }
+        return true;
+      }
+
+      // Blast dented surface without fully breaching (e.g. distant grenade sparking against heavy steel)
+      if (this.materialKind === 'metal') {
+        this.debris.spawnBurst('spark', SCRATCH_BURST_PT, SCRATCH_OUT_N, 14, 6.4, floorY, 1.05);
+        this.debris.spawnBurst('metal', SCRATCH_BURST_PT, SCRATCH_OUT_N, 4, 4.4, floorY, 0.85);
+      } else {
+        this.debris.spawnBurst(this.profile.primaryDebris, SCRATCH_BURST_PT, SCRATCH_OUT_N, 5, 4.0, floorY, 0.85);
+      }
     }
     return false;
+  }
+
+  /** Backward-compatible alias for `applyExplosion`. */
+  public applyBlast(worldCenter: Vector3, blastRadius: number, damage = 135): boolean {
+    return this.applyExplosion(worldCenter, blastRadius, damage);
   }
 
   /** 3D greedy-merge: merges each Y slice (nx x nz) then merges identical adjacent Y slices vertically! */
@@ -428,8 +803,11 @@ export class DestructibleConcreteVolume {
     const hd = this.depth * 0.5;
 
     const boxes: MergedBox3D[] = [];
-    // Active map of boxes from previous Y slice keyed by "c0,r0,w,h" for vertical extrusion merging
-    let prevSliceMap = new Map<string, MergedBox3D>();
+    // Active map of boxes from previous Y slice keyed by bit-packed (c0,r0,w,h) for zero-string vertical extrusion merging
+    let prevSliceMap = this.sliceMapA;
+    let nextSliceMap = this.sliceMapB;
+    prevSliceMap.clear();
+    nextSliceMap.clear();
 
     for (let iy = 0; iy < this.ny; iy++) {
       let anySolid = false;
@@ -440,14 +818,14 @@ export class DestructibleConcreteVolume {
         if (solid) anySolid = true;
       }
 
-      const nextSliceMap = new Map<string, MergedBox3D>();
+      nextSliceMap.clear();
       if (anySolid) {
         const rects = greedyMergeGrid(this.solidSlice, this.nx, this.nz, this.sliceVisited);
         const y0 = iy * cellH;
         const y1 = (iy + 1) * cellH;
         for (let i = 0; i < rects.length; i++) {
           const rc = rects[i];
-          const key = `${rc.c0},${rc.r0},${rc.w},${rc.h}`;
+          const key = (rc.c0 << 12) | (rc.r0 << 8) | (rc.w << 4) | rc.h;
           const prev = prevSliceMap.get(key);
           if (prev) {
             prev.y1 = y1;
@@ -466,7 +844,9 @@ export class DestructibleConcreteVolume {
           }
         }
       }
+      const swap = prevSliceMap;
       prevSliceMap = nextSliceMap;
+      nextSliceMap = swap;
     }
 
     return boxes;
@@ -491,7 +871,16 @@ export class DestructibleConcreteVolume {
     }
 
     applyBoxBuffersToMesh(buf, this.mesh);
-    this.rebarMesh.isVisible = this.hasDamage && this.intactCount < this.totalVoxels;
+    const hasSolidMesh = boxes.length > 0;
+    this.mesh.isVisible = hasSolidMesh;
+    this.mesh.isPickable = hasSolidMesh;
+    const keepCoreWhenEmpty =
+      this.materialKind === 'concrete' || this.materialKind === 'marble' || this.materialKind === 'metal';
+    this.rebarMesh.isVisible =
+      this.hasInternalCore &&
+      this.hasDamage &&
+      this.intactCount < this.totalVoxels &&
+      (this.intactCount > 0 || keepCoreWhenEmpty);
   }
 
   private rebuildHavokCollider(): void {
@@ -547,6 +936,8 @@ export class DestructibleConcreteVolume {
     this.batching = false;
     this.pendingMeshRebuild = false;
     this.deferredColliderDirty = false;
+    this.batchBrokenVoxels = 0;
+    this.batchChipped = false;
     this.hasDamage = false;
     this.hpGrid.fill(this.voxelHpMax);
     this.intactCount = this.totalVoxels;

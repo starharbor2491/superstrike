@@ -762,6 +762,18 @@ export class CqbMapBuilder {
     return vol;
   }
 
+  /** Alias for universal all-material voxel destruction (concrete, brick, sandstone, marble, wood, metal). */
+  public addDestructibleMaterial(
+    opts: Omit<DestructibleConcreteOptions, 'id'> & {
+      id: string;
+      castShadow?: boolean;
+      vaultAxis?: 'x' | 'z';
+      includeInNav?: boolean;
+    },
+  ): DestructibleConcreteVolume {
+    return this.addDestructibleConcrete(opts);
+  }
+
   /** Adds a plank-by-plank destructible Door/Window Barricade and wires its acoustic portal. */
   public addBarricade(opts: {
     id: string;
@@ -3552,7 +3564,7 @@ function createHazmatCanisterTexture(scene: Scene, name: string): DynamicTexture
   ctx.font = 'bold 26px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('HAZMAT // BIO', 128, 128);
+  ctx.fillText('HAZMAT BIO', 128, 128);
 
   tex.update(true);
   return tex;
@@ -3883,7 +3895,7 @@ function createSnowmobileCowlTexture(scene: Scene, name: string): DynamicTexture
   }
   ctx.fillStyle = '#f2c144';
   ctx.font = 'bold 20px monospace';
-  ctx.fillText('ALPINE // 850', 22, 236);
+  ctx.fillText('ALPINE 850', 22, 236);
   tex.update(true);
   return tex;
 }

@@ -34,10 +34,11 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     }
   });
 
-  it('ships ONLY Free-For-All (FFA) and Team Deathmatch (TDM) in the Lobby & Custom Lobby UI (no Bomb/Prep/Training/Firing Range mode cards)', () => {
+  it('ships ONLY Free-For-All (FFA), Team Deathmatch (TDM), and Endless Wave Survival in the Lobby UI (no Bomb/Prep/Training/Firing Range mode cards)', () => {
     const hudSrc = readFileSync(resolve(ROOT, 'src/ui/rangeHud.ts'), 'utf8');
     expect(hudSrc).toContain('FREE-FOR-ALL');
     expect(hudSrc).toContain('TEAM DEATHMATCH');
+    expect(hudSrc).toContain('ENDLESS');
     expect(hudSrc).toContain('GUNSMITH');
     expect(hudSrc).not.toMatch(/5V5 BOMB/i);
     expect(hudSrc).not.toMatch(/TRAINING GROUNDS/i);
@@ -356,5 +357,99 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     // 5. Boosted Havok clutter linear + angular spin/tumble impulses with safe velocity clamp
     expect(physSrc).toContain('applyAngularImpulse');
     expect(physSrc).toContain('clampSafeVelocity');
+  });
+
+  it('enforces ZERO "//" UI strings, ZERO backdrop-filter blur, Endless half-reload wiring, and 4 distinct melee animations with meleeComboIndex', () => {
+    /** Extracts single-, double-, and backtick-quoted string literals while skipping JS/TS comments. */
+    const extractTsStringLiterals = (src: string): string[] => {
+      const literals: string[] = [];
+      let i = 0;
+      const n = src.length;
+      while (i < n) {
+        const ch = src[i];
+        if (ch === '/' && i + 1 < n && src[i + 1] === '/') {
+          const nl = src.indexOf('\n', i + 2);
+          i = nl === -1 ? n : nl + 1;
+        } else if (ch === '/' && i + 1 < n && src[i + 1] === '*') {
+          const end = src.indexOf('*/', i + 2);
+          i = end === -1 ? n : end + 2;
+        } else if (ch === "'" || ch === '"' || ch === '`') {
+          const quote = ch;
+          const start = i;
+          i += 1;
+          while (i < n) {
+            if (src[i] === '\\') {
+              i += 2;
+              continue;
+            }
+            if (src[i] === quote) {
+              i += 1;
+              break;
+            }
+            i += 1;
+          }
+          literals.push(src.slice(start, i));
+        } else {
+          i += 1;
+        }
+      }
+      return literals;
+    };
+
+    // 1. ZERO "//" in UI strings across index.html, active TACTICAL_MAP_IDS, WEAPONS, roundManager.ts, and cleaned legacy/gadget signs
+    const indexHtml = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+    expect(
+      indexHtml.replace(/https?:\/\//gi, ''),
+      'index.html must not display "//" separators',
+    ).not.toContain('//');
+
+    for (const mapId of TACTICAL_MAP_IDS) {
+      expect(MAP_CATALOG[mapId].name, `MAP_CATALOG.${mapId}.name must not contain "//"`).not.toContain('//');
+      expect(MAP_CATALOG[mapId].subtitle, `MAP_CATALOG.${mapId}.subtitle must not contain "//"`).not.toContain('//');
+    }
+
+    for (const wid of WEAPON_IDS) {
+      expect(WEAPONS[wid].name, `WEAPONS.${wid}.name must not contain "//"`).not.toContain('//');
+    }
+
+    const literalCheckedFiles = [
+      'src/match/roundManager.ts',
+      'src/maps/killhouseWing.ts',
+      'src/maps/firingRange.ts',
+      'src/gadgets/gadgetSystem.ts',
+    ];
+    for (const rel of literalCheckedFiles) {
+      const src = readFileSync(resolve(ROOT, rel), 'utf8');
+      const offenders = extractTsStringLiterals(src).filter((lit) => /(?<!:)\/\//.test(lit));
+      expect(offenders, `${rel} must not contain "//" inside string literals`).toEqual([]);
+    }
+
+    // 2. ZERO backdrop-filter: blur in src/styles/main.css and index.html
+    const cssSrc = readFileSync(resolve(ROOT, 'src/styles/main.css'), 'utf8');
+    expect(cssSrc, 'src/styles/main.css must not use backdrop-filter: blur').not.toMatch(
+      /backdrop-filter\s*:\s*blur/i,
+    );
+    expect(indexHtml, 'index.html must not use backdrop-filter: blur').not.toMatch(
+      /backdrop-filter\s*:\s*blur/i,
+    );
+
+    // 3. reloadSpeedMult half-reload support in weaponController.ts and setReloadSpeedMult wired in main.ts
+    const wepSrc = readFileSync(resolve(ROOT, 'src/weapons/weaponController.ts'), 'utf8');
+    const mainSrc = readFileSync(resolve(ROOT, 'src/main.ts'), 'utf8');
+    expect(wepSrc).toContain('reloadSpeedMult');
+    expect(wepSrc).toContain('setReloadSpeedMult(');
+    expect(wepSrc).toContain('baseReload * this.reloadSpeedMult');
+    expect(mainSrc).toContain('setReloadSpeedMult');
+    expect(mainSrc).toMatch(/setReloadSpeedMult\([^)]*'endless'[^)]*0\.5/);
+
+    // 4. 4 distinct melee animations (karambit, bayonet, butterfly, hatchet) and meleeComboIndex in viewmodel.ts & weaponController.ts
+    const vmSrc = readFileSync(resolve(ROOT, 'src/weapons/viewmodel.ts'), 'utf8');
+    for (const kind of ['karambit', 'bayonet', 'butterfly', 'hatchet'] as const) {
+      expect(vmSrc, `viewmodel.ts must animate meleeKind '${kind}'`).toContain(
+        `meleeKind === '${kind}'`,
+      );
+    }
+    expect(vmSrc).toContain('meleeComboIndex');
+    expect(wepSrc).toContain('meleeComboIndex');
   });
 });

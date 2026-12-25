@@ -396,6 +396,87 @@ export class TacticalAudio {
     src.stop(now + 1.45);
   }
 
+  public playUiHover(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1680, now);
+    osc.frequency.exponentialRampToValueAtTime(2240, now + 0.022);
+    g.gain.setValueAtTime(0.028, now);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.026);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.03);
+  }
+
+  public playUiClick(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(940, now);
+    osc.frequency.exponentialRampToValueAtTime(380, now + 0.038);
+    g.gain.setValueAtTime(0.075, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.042);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.048);
+  }
+
+  public playUiEquip(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    // Low mechanical latch body
+    const body = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(240, now);
+    body.frequency.exponentialRampToValueAtTime(92, now + 0.065);
+    bg.gain.setValueAtTime(0.12, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.072);
+    body.connect(bg);
+    bg.connect(this.sfxGain);
+    body.start(now);
+    body.stop(now + 0.08);
+    // Crisp metallic slide snap
+    const snap = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    snap.type = 'sine';
+    snap.frequency.setValueAtTime(1540, now + 0.018);
+    snap.frequency.exponentialRampToValueAtTime(860, now + 0.075);
+    sg.gain.setValueAtTime(0.07, now + 0.018);
+    sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.08);
+    snap.connect(sg);
+    sg.connect(this.sfxGain);
+    snap.start(now + 0.018);
+    snap.stop(now + 0.085);
+  }
+
+  public playUiConfirm(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const freqs = [660, 990];
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.045;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freqs[i], t0);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 1.04, t0 + 0.08);
+      g.gain.setValueAtTime(0.085, t0);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.095);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.10);
+    }
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

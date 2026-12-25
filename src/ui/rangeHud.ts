@@ -1,20 +1,23 @@
 import {
   BARRELS,
-  FIREARM_WEAPON_IDS,
   GRIPS,
   KNIFE_WEAPON_IDS,
   OPTICS,
+  PRIMARY_WEAPON_IDS,
   RETICLE_COLORS,
+  SECONDARY_WEAPON_IDS,
   WEAPONS,
   WEAPON_CAMOS,
   computeGunsmithStats,
   isMeleeWeapon,
+  isSecondaryWeapon,
   type BarrelId,
   type GripId,
   type GunsmithStatBars,
   type OpticId,
   type ReticleColorId,
   type WeaponCamoId,
+  type WeaponClass,
   type WeaponId,
   type WeaponLoadout,
 } from '../weapons/weaponData';
@@ -40,6 +43,7 @@ import type { GadgetHudSnapshot } from '../gadgets/gadgetSystem';
 import type { IntelHudSnapshot } from '../intel/droneAndCameras';
 import type { KillcamPlaybackSnapshot } from '../match/killcam';
 import type { GameMode, MatchHudSnapshot } from '../match/roundManager';
+import type { MatchStatsSnapshot } from '../match/matchStats';
 import { MAP_CATALOG, TACTICAL_MAP_IDS, type MapId } from '../maps/mapTypes';
 import type {
   P2pLobbyConfig,
@@ -51,6 +55,8 @@ import type { GunsmithFocusSlot, GunsmithProjectedNode } from '../weapons/gunsmi
 export type SettingsTabId = 'controls' | 'display' | 'keybinds';
 export type ShellTabId = 'play' | 'gunsmith' | 'lobby' | 'settings';
 export type GunsmithSlotCategory = 'weapon' | 'knife' | 'optic' | 'barrel' | 'grip' | 'camo' | 'reticle';
+export type GunsmithWeaponSlot = 'primary' | 'secondary' | 'melee';
+export type UiSoundKind = 'hover' | 'click' | 'equip' | 'confirm';
 
 export interface GunshotRadarBlip {
   x: number;
@@ -62,8 +68,10 @@ export interface GunshotRadarBlip {
 
 export interface RangeHudCallbacks {
   onRequestLock: () => void;
-  onSelectLoadout: (loadout: WeaponLoadout) => void;
+  onSelectLoadout: (loadout: WeaponLoadout, slot?: 'primary' | 'secondary' | 'melee') => void;
   onPreviewLoadout?: (loadout: WeaponLoadout | null) => void;
+  onUiSound?: (kind: 'hover' | 'click' | 'equip' | 'confirm') => void;
+  onEndEndlessRun?: () => void;
   onChangeSettings: (settings: PlayerSettings) => void;
   onChangeDummyArmor: (hp: 100 | 110 | 125) => void;
   onDrawerToggle: (open: boolean) => void;
@@ -145,6 +153,7 @@ export interface MinimapHudData {
 
 export interface M4HudFrameData {
   match: MatchHudSnapshot;
+  matchStats?: MatchStatsSnapshot;
   gadgets: GadgetHudSnapshot;
   intel: IntelHudSnapshot;
   killcam: KillcamPlaybackSnapshot;
@@ -217,33 +226,33 @@ const LOBBY_MAP_META: Record<string, LobbyMapPresentation> = {
     id: 'killbox_maze',
     shortName: 'KILLBOX',
     tag: 'INDUSTRIAL',
-    sizeLabel: '48M',
-    kicker: 'CONTINUOUS CQB MAZE ARENA · 48×48M',
-    desc: 'Zero dead ends. Four color-coded sectors, two-level open skylight atrium, destructible drywall shortcuts, variable-zoom snipers, tactical knives, and unrestricted run-lean-slide gunplay.',
+    sizeLabel: '52×44M',
+    kicker: '52×44M · CONTINUOUS LOOP',
+    desc: 'INDUSTRIAL CQB ARENA',
   },
   cargo_yard: {
     id: 'cargo_yard',
     shortName: 'CARGO',
     tag: 'DOCKYARD',
-    sizeLabel: '52M',
-    kicker: 'OPEN-AIR MARITIME CONTAINER ARENA · 52×52M',
-    desc: 'Sunlit waterfront dockyard packed with interlocking shipping-container alleys, elevated gantry crane catwalks, armored staging yards, and high-tempo multi-angle flanking lanes.',
+    sizeLabel: '60×42M',
+    kicker: '60×42M · OPEN MARITIME',
+    desc: 'CONTAINER PORT TERMINAL',
   },
   helios_vault: {
     id: 'helios_vault',
     shortName: 'HELIOS',
     tag: 'DATACENTER',
-    sizeLabel: '48M',
-    kicker: 'OBSIDIAN MARBLE SECURITY VAULT · 48×48M',
-    desc: 'Octagonal central vault rotunda ringed by four precision server-core cold aisles, glass observation corridors, mezzanine overlooks, and rapid vertical flank loops.',
+    sizeLabel: '46×56M',
+    kicker: '46×56M · SECURITY VAULT',
+    desc: 'EXECUTIVE VAULT COMPLEX',
   },
   sandstorm_souk: {
     id: 'sandstorm_souk',
     shortName: 'MIRAGE',
     tag: 'DESERT',
-    sizeLabel: '50M',
-    kicker: 'GOLDEN-HOUR SANDSTONE COMPOUND · 50×50M',
-    desc: 'Sun-baked desert bazaar centered on a historic fountain courtyard, linked by four shaded market arcades, fortified sandbag chokepoints, and elevated rooftop terraces.',
+    sizeLabel: '56×48M',
+    kicker: '56×48M · GOLDEN HOUR',
+    desc: 'DESERT KASBAH BAZAAR',
   },
 };
 
@@ -253,14 +262,14 @@ function getLobbyMapPresentation(mapId: MapId): LobbyMapPresentation {
       id: mapId,
       shortName: (MAP_CATALOG[mapId]?.name ?? 'KILLBOX').split(' ')[0],
       tag: 'ARENA',
-      sizeLabel: '48M',
-      kicker: 'CONTINUOUS CQB ARENA',
-      desc: MAP_CATALOG[mapId]?.subtitle ?? LOBBY_MAP_META.killbox_maze.desc,
+      sizeLabel: '52×44M',
+      kicker: '52×44M · CONTINUOUS LOOP',
+      desc: (MAP_CATALOG[mapId]?.subtitle ?? 'TACTICAL CQB ARENA').toUpperCase(),
     }
   );
 }
 
-// Pre-allocated static per-map architectural radar blueprints (zero per-frame allocations)
+/* Pre-allocated static per-map architectural radar blueprints (zero per-frame allocations) */
 type RadarRect = readonly [number, number, number, number];
 type RadarPoly = ReadonlyArray<readonly [number, number]>;
 interface RadarCircle {
@@ -290,306 +299,325 @@ interface RadarMapBlueprint {
   readonly upperLevel: ReadonlyArray<RadarRect>;
 }
 
-function makeRegularOctagon(r: number): RadarPoly {
-  const pts: Array<readonly [number, number]> = [];
-  for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4 + Math.PI / 8;
-    pts.push([Number((Math.cos(a) * r).toFixed(2)), Number((Math.sin(a) * r).toFixed(2))]);
-  }
-  return pts;
-}
-
-const HELIOS_ROTUNDA_OUTER = makeRegularOctagon(8.8);
-const HELIOS_ROTUNDA_MEZZ = makeRegularOctagon(6.6);
-
 const RADAR_BLUEPRINTS: Partial<Record<MapId, RadarMapBlueprint>> = {
-  // 1. KILLBOX // SECTOR-09 (48x48m outer / 40x40m core industrial CQB maze)
+  /* 1. KILLBOX ARENA (52x44m asymmetrical CQB industrial arena) */
   killbox_maze: {
-    scale: 3.45,
-    perimeter: [-24, -24, 24, 24],
+    scale: 3.1,
+    perimeter: [-26, -22, 26, 22],
     bgFill: 'rgba(16, 24, 36, 0.74)',
     borderStroke: 'rgba(218, 232, 248, 0.52)',
     wallFill: 'rgba(226, 236, 248, 0.42)',
     wallStroke: 'rgba(244, 248, 255, 0.56)',
     zones: [
-      { rect: [-23.4, -23.4, -7.5, -7.5], fill: 'rgba(56, 189, 248, 0.14)' }, // NW Alpha Cryo
-      { rect: [7.5, -23.4, 23.4, -7.5], fill: 'rgba(245, 158, 11, 0.14)' }, // NE Bravo Foundry
-      { rect: [-23.4, 7.5, -7.5, 23.4], fill: 'rgba(244, 63, 94, 0.14)' }, // SW Charlie Armory
-      { rect: [7.5, 7.5, 23.4, 23.4], fill: 'rgba(20, 184, 166, 0.14)' }, // SE Delta Core
-      { rect: [-7.5, -7.5, 7.5, 7.5], fill: 'rgba(226, 236, 248, 0.17)' }, // Central Atrium
+      { rect: [-26, -22, 26, -7.8], fill: 'rgba(56, 189, 248, 0.12)' },
+      { rect: [-26, -7.8, -8, 8.4], fill: 'rgba(239, 68, 68, 0.13)' },
+      { rect: [-8, -7.8, 8, 8.4], fill: 'rgba(226, 236, 248, 0.16)' },
+      { rect: [8, -7.8, 26, 10.4], fill: 'rgba(245, 158, 11, 0.13)' },
+      { rect: [-26, 8.4, 26, 22], fill: 'rgba(20, 184, 166, 0.12)' },
     ],
     walls: [
-      // NW Alpha L-walls
-      [-15.4, -15.4, -10.4, -14.8],
-      [-15.4, -14.8, -14.8, -10.4],
-      [-7.8, -14.8, -7.2, -11.4],
-      [-15.2, -7.8, -12.9, -7.2],
-      // NE Bravo L-walls
-      [10.4, -15.4, 15.4, -14.8],
-      [14.8, -14.8, 15.4, -10.4],
-      [7.2, -14.8, 7.8, -11.4],
-      [12.9, -7.8, 15.2, -7.2],
-      // SW Charlie L-walls
-      [-15.4, 14.8, -10.4, 15.4],
-      [-15.4, 10.4, -14.8, 14.8],
-      [-7.8, 11.4, -7.2, 14.8],
-      [-15.2, 7.2, -12.9, 7.8],
-      // SE Delta L-walls
-      [10.4, 14.8, 15.4, 15.4],
-      [14.8, 10.4, 15.4, 14.8],
-      [7.2, 11.4, 7.8, 14.8],
-      [12.9, 7.2, 15.2, 7.8],
-      // Cardinal sightline baffles + corner pillars
+      [-1.8, -21.95, 1.8, -18.0],
       [-1.8, -15.6, 1.8, -14.6],
-      [-1.8, 14.6, 1.8, 15.6],
-      [-15.6, -1.8, -14.6, 1.8],
-      [14.6, -1.8, 15.6, 1.8],
-      [-17.95, -17.95, -17.05, -17.05],
-      [17.05, -17.95, 17.95, -17.05],
-      [-17.95, 17.05, -17.05, 17.95],
-      [17.05, 17.05, 17.95, 17.95],
+      [-6.8, -6.4, -5.8, -5.4],
+      [5.95, -6.25, 6.65, -5.55],
+      [-6.65, 5.55, -5.95, 6.25],
+      [5.8, 5.4, 6.8, 6.4],
+      [-8.4, -8.4, -7.9, -7.2],
+      [-8.42, -4.4, -7.88, -1.6],
+      [-8.4, 1.55, -7.9, 4.4],
+      [-8.4, 7.6, -7.9, 8.4],
+      [-22.2, -8.4, -20.8, -7.9],
+      [-14.3, -8.4, -11.4, -7.9],
+      [-22.2, 7.9, -20.8, 8.4],
+      [-17.4, 7.88, -14.2, 8.42],
+      [-14.2, 7.9, -11.4, 8.4],
+      [-22.2, -4.4, -21.7, -1.55],
+      [-22.2, 1.55, -21.7, 4.4],
+      [-17.6, -0.28, -13.8, 0.28],
+      [12.4, 2.3, 12.95, 5.7],
+      [20.8, -6.85, 24.2, -6.3],
+      [-21.8, 15.6, -14.6, 16.2],
+      [14.6, 15.6, 21.8, 16.2],
+      [-9.4, 12.75, -6.0, 13.3],
+      [6.0, 14.65, 9.4, 15.2],
     ],
     cover: [
-      { rect: [-11.8, -11.8, -8.4, -9.8], fill: 'rgba(56, 189, 248, 0.48)' },
-      { rect: [8.4, -12.0, 11.8, -9.8], fill: 'rgba(245, 158, 11, 0.50)' },
-      { rect: [-11.8, 9.8, -8.4, 11.8], fill: 'rgba(244, 63, 94, 0.48)' },
-      { rect: [8.4, 9.8, 11.8, 12.0], fill: 'rgba(20, 184, 166, 0.48)' },
-      { rect: [-2.1, -1.25, 2.1, 1.25], fill: 'rgba(245, 184, 61, 0.54)' },
+      { rect: [-2.1, -1.25, 2.1, 1.25], fill: 'rgba(245, 184, 61, 0.58)' },
+      { rect: [-4.4, -3.9, -1.4, -3.15], fill: 'rgba(186, 198, 214, 0.50)' },
+      { rect: [1.4, 3.15, 4.4, 3.75], fill: 'rgba(180, 132, 84, 0.54)' },
+      { rect: [-18.8, -4.95, -15.8, -4.4], fill: 'rgba(180, 132, 84, 0.54)' },
+      { rect: [-18.8, 4.4, -15.8, 4.95], fill: 'rgba(180, 132, 84, 0.54)' },
+      { rect: [10.2, -2.55, 13.2, -1.85], fill: 'rgba(186, 198, 214, 0.50)' },
+      { rect: [16.5, -3.6, 19.9, 2.4], fill: 'rgba(96, 165, 250, 0.62)' },
+      { rect: [-20.4, 10.8, -15.6, 13.0], fill: 'rgba(56, 189, 248, 0.52)' },
+      { rect: [-2.4, 17.6, 2.4, 19.6], fill: 'rgba(56, 189, 248, 0.52)' },
     ],
     upperLevel: [
-      [-7.2, -7.2, -5.0, -0.6],
-      [-5.0, -7.2, 5.0, -5.2],
-      [5.0, 0.6, 7.2, 7.2],
-      [-5.0, 5.2, 5.0, 7.2],
-      [-1.2, -5.2, 1.2, 5.2],
-      [-7.0, -0.6, -5.15, 4.8],
-      [5.15, -4.8, 7.0, 0.6],
+      [-7.6, -14.2, 7.6, -7.8],
+      [-13.6, -14.2, -7.6, -10.6],
+      [7.6, -14.2, 13.6, -10.6],
+      [-19.8, -14.0, -13.6, -11.0],
+      [13.6, -14.0, 19.8, -11.0],
     ],
   },
 
-  // 2. CARGO // DOCKYARD-7 (52x52m: x,z in [-26, +26] exact container blocks, harbor booth & central crane bay)
+  /* 2. CARGO DOCKYARD (60x42m warehouse, gantry spine & container terminal) */
   cargo_yard: {
-    scale: 3.15,
-    perimeter: [-26, -26, 26, 26],
+    scale: 2.75,
+    perimeter: [-30, -21, 30, 21],
     bgFill: 'rgba(14, 26, 40, 0.78)',
     borderStroke: 'rgba(142, 206, 248, 0.58)',
     wallFill: 'rgba(196, 214, 232, 0.42)',
     wallStroke: 'rgba(232, 244, 255, 0.56)',
     zones: [
-      { rect: [-25.6, -25.6, 25.6, -18.4], fill: 'rgba(56, 189, 248, 0.12)' }, // North Harbor Quay
-      { rect: [-25.6, -18.4, 0, 0], fill: 'rgba(56, 189, 248, 0.08)' }, // NW North Berth
-      { rect: [0, -18.4, 25.6, 0], fill: 'rgba(245, 158, 11, 0.08)' }, // NE Customs Yard
-      { rect: [-25.6, 0, 0, 25.6], fill: 'rgba(244, 63, 94, 0.08)' }, // SW Fuel Depot
-      { rect: [0, 0, 25.6, 25.6], fill: 'rgba(20, 184, 166, 0.08)' }, // SE Loading Bay
-      { rect: [-7.4, -7.4, 7.4, 7.4], fill: 'rgba(245, 184, 61, 0.15)' }, // Central Crane Bay
+      { rect: [-25.8, -13.8, -10.2, 13.8], fill: 'rgba(56, 189, 248, 0.14)' },
+      { rect: [-6.5, -17.6, 6.5, 17.6], fill: 'rgba(245, 184, 61, 0.14)' },
+      { rect: [6.8, -13.8, 21.0, 13.8], fill: 'rgba(34, 197, 94, 0.11)' },
+      { rect: [21.0, -21.0, 30.0, 21.0], fill: 'rgba(239, 68, 68, 0.11)' },
     ],
     walls: [
-      // Harbor Master Control Booth on North Quay (`x in [-4.2..+4.2], z in [-25.5..-21.1]`)
-      [-4.24, -25.55, 4.24, -21.06],
-      // South Quay Checkpost (`[-1.4..1.4, 20.4..22.4]`)
-      [-1.4, 20.4, 1.4, 22.4],
-      // 4 Gantry Crane Portal Legs (`+-7.72`)
-      [-8.0, -8.0, -7.44, -7.44],
-      [7.44, -8.0, 8.0, -7.44],
-      [-8.0, 7.44, -7.44, 8.0],
-      [7.44, 7.44, 8.0, 8.0],
-      // 4 Central Crane Inner Support Pilings (`+-4.45`)
-      [-4.9, -4.9, -4.0, -4.0],
-      [4.0, -4.9, 4.9, -4.0],
-      [-4.9, 4.0, -4.0, 4.9],
-      [4.0, 4.0, 4.9, 4.9],
-      // Central Crane Bay Shearable Blast Barriers + Mid-Lane Concrete Sightline Walls
-      [-2.45, -2.65, 0.55, -1.90],
-      [-0.55, 1.90, 2.45, 2.65],
-      [-1.9, -14.2, 1.9, -13.4],
-      [-1.9, 13.4, 1.9, 14.2],
+      [-10.75, -13.8, -10.2, -11.8],
+      [-10.75, -7.4, -10.2, -2.2],
+      [-10.75, 2.2, -10.2, 7.4],
+      [-10.75, 11.8, -10.2, 13.8],
+      [-25.8, -13.8, -25.25, -9.6],
+      [-25.8, -5.2, -25.25, -0.7],
+      [-25.8, 0.7, -25.25, 5.2],
+      [-25.8, 9.6, -25.25, 13.8],
+      [-25.25, -13.8, -24.2, -13.25],
+      [-21.3, -13.8, -20.4, -13.25],
+      [-15.8, -13.8, -13.7, -13.25],
+      [-12.3, -13.8, -10.75, -13.25],
+      [-25.25, 13.25, -24.2, 13.8],
+      [-21.3, 13.25, -20.4, 13.8],
+      [-15.8, 13.25, -10.75, 13.8],
+      [-18.8, -5.8, -14.4, -5.2],
+      [-22.4, 5.2, -18.0, 5.8],
+      [-18.4, -10.2, -17.5, -9.3],
+      [-18.4, 9.3, -17.5, 10.2],
+      [-2.2, -6.4, -1.3, -5.5],
+      [1.3, 5.5, 2.2, 6.4],
+      [-4.4, -1.6, -3.7, 1.6],
+      [-13.8, -20.95, -11.4, -18.4],
+      [11.4, 18.4, 13.8, 20.95],
+      [27.5, -13.6, 29.85, -7.8],
+      [27.5, -4.4, 29.85, 1.4],
+      [22.4, 2.8, 25.8, 3.35],
     ],
     cover: [
-      // Exact 8 Ground-Level (+ 2 Double-Stacked) Sketchfab Shipping Containers (6.0m x 2.45m)
-      { rect: [-19.0, -18.0, -13.0, -15.6], fill: 'rgba(37, 99, 184, 0.62)' }, // NW Double-Stack
-      { rect: [-13.4, -13.4, -11.0, -7.4], fill: 'rgba(217, 119, 6, 0.56)' }, // NW Inner
-      { rect: [16.2, -18.4, 18.6, -12.4], fill: 'rgba(220, 58, 72, 0.56)' }, // NE Outer
-      { rect: [7.6, -12.2, 13.6, -9.8], fill: 'rgba(245, 158, 11, 0.56)' }, // NE Inner
-      { rect: [-18.6, 9.8, -16.2, 15.8], fill: 'rgba(20, 184, 166, 0.56)' }, // SW Outer
-      { rect: [-13.4, 14.4, -7.4, 16.8], fill: 'rgba(220, 58, 72, 0.56)' }, // SW Inner
-      { rect: [13.2, 15.8, 19.2, 18.2], fill: 'rgba(245, 158, 11, 0.62)' }, // SE Double-Stack
-      { rect: [11.0, 7.4, 13.4, 13.4], fill: 'rgba(37, 99, 184, 0.56)' }, // SE Inner
-      // Parked SWAT BearCat in SW Dock Entrance (`-19.8, 22.0`)
-      { rect: [-22.4, 20.8, -17.2, 23.2], fill: 'rgba(96, 165, 250, 0.62)' },
+      { rect: [-15.4, -1.3, -13.6, 1.3], fill: 'rgba(180, 132, 84, 0.54)' },
+      { rect: [-23.4, -1.6, -21.6, 1.6], fill: 'rgba(180, 132, 84, 0.54)' },
+      { rect: [5.6, -2.5, 8.4, 2.5], fill: 'rgba(38, 89, 141, 0.62)' },
+      { rect: [7.6, -10.8, 13.6, -8.0], fill: 'rgba(182, 52, 58, 0.52)' },
+      { rect: [12.0, 5.4, 14.8, 11.4], fill: 'rgba(40, 108, 77, 0.52)' },
+      { rect: [16.0, -14.2, 18.6, -8.4], fill: 'rgba(38, 89, 141, 0.60)' },
+      { rect: [15.8, 13.4, 20.6, 16.0], fill: 'rgba(198, 127, 40, 0.64)' },
+      { rect: [10.9, -4.9, 15.9, -1.9], fill: 'rgba(217, 119, 6, 0.56)' },
+      { rect: [17.2, -4.6, 20.0, 0.6], fill: 'rgba(220, 58, 72, 0.62)' },
+      { rect: [5.5, 10.1, 10.5, 13.1], fill: 'rgba(20, 184, 166, 0.56)' },
+      { rect: [15.7, 4.9, 20.7, 7.9], fill: 'rgba(37, 99, 184, 0.56)' },
+      { rect: [9.6, -6.3, 12.2, -5.4], fill: 'rgba(180, 132, 84, 0.54)' },
+      { rect: [14.4, 1.2, 16.4, 2.4], fill: 'rgba(180, 132, 84, 0.54)' },
+      { rect: [22.8, -6.4, 26.0, -5.6], fill: 'rgba(186, 198, 214, 0.52)' },
+      { rect: [23.8, 7.5, 27.0, 13.7], fill: 'rgba(96, 165, 250, 0.62)' },
     ],
     upperLevel: [
-      // Continuous 360-deg 2F Catwalk Loop (`outer +-7.4`, `inner +-4.3`) + Control Alcove + Twin Stairs
-      [-7.4, -7.4, 7.4, -4.3],
-      [-7.4, 4.3, 7.4, 7.4],
-      [-7.4, -4.3, -4.3, 4.3],
-      [4.3, -4.3, 7.4, 4.3],
-      [-2.4, -9.4, 2.4, -7.4], // North Crane Control Alcove
-      [-9.4, -4.4, -7.4, 4.4], // West Stair & Landing
-      [7.4, -4.4, 9.4, 4.4], // East Stair & Landing
+      [-1.8, -13.6, 1.8, 13.6],
+      [-5.2, -17.6, 5.2, -13.6],
+      [-5.2, 13.6, 5.2, 17.6],
+      [1.8, -2.0, 8.4, 2.0],
+      [5.2, -17.6, 11.8, -14.6],
+      [-11.8, 14.6, -5.2, 17.6],
     ],
   },
 
-  // 3. HELIOS // DATA VAULT (48x48m: x,z in [-24, +24] exact vault rotunda, bank door & 4 server wings)
+  /* 3. HELIOS VAULT (46x56m executive vault rotunda, server core & security wings) */
   helios_vault: {
-    scale: 3.35,
-    perimeter: [-24, -24, 24, 24],
+    scale: 3.05,
+    perimeter: [-23, -28, 23, 28],
     bgFill: 'rgba(11, 16, 26, 0.80)',
     borderStroke: 'rgba(148, 210, 255, 0.56)',
     wallFill: 'rgba(204, 224, 246, 0.42)',
     wallStroke: 'rgba(186, 230, 253, 0.62)',
     zones: [
-      { rect: [-19.4, -19.4, -9.6, -9.6], fill: 'rgba(56, 189, 248, 0.15)' }, // NW Server Core Alpha
-      { rect: [9.6, -19.4, 19.4, -9.6], fill: 'rgba(99, 102, 241, 0.15)' }, // NE Biometric Ops
-      { rect: [-19.4, 9.6, -9.6, 19.4], fill: 'rgba(245, 184, 61, 0.14)' }, // SW Executive Lounge
-      { rect: [9.6, 9.6, 19.4, 19.4], fill: 'rgba(20, 184, 166, 0.15)' }, // SE Server Core Omega
+      { rect: [-22.8, -27.8, 22.8, -8.6], fill: 'rgba(245, 198, 108, 0.13)' },
+      { rect: [-8.5, -8.5, 8.5, 8.5], fill: 'rgba(226, 238, 255, 0.16)' },
+      { rect: [-22.8, -8.5, -8.6, 15.9], fill: 'rgba(56, 189, 248, 0.15)' },
+      { rect: [8.6, -8.5, 22.8, 15.9], fill: 'rgba(217, 119, 6, 0.14)' },
+      { rect: [-22.8, 16.1, 22.8, 27.8], fill: 'rgba(148, 163, 184, 0.14)' },
     ],
     polygons: [
       {
-        pts: HELIOS_ROTUNDA_OUTER,
-        fill: 'rgba(218, 236, 255, 0.18)',
-        stroke: 'rgba(148, 210, 255, 0.72)',
-        lineWidth: 1.5,
-      },
-      {
-        pts: HELIOS_ROTUNDA_MEZZ,
-        fill: 'rgba(14, 22, 36, 0.18)',
-        stroke: 'rgba(245, 184, 61, 0.46)',
-        lineWidth: 1.0,
+        pts: [
+          [7.21, 2.98],
+          [2.98, 7.21],
+          [-2.98, 7.21],
+          [-7.21, 2.98],
+          [-7.21, -2.98],
+          [-2.98, -7.21],
+          [2.98, -7.21],
+          [7.21, -2.98],
+        ],
+        fill: 'rgba(218, 236, 255, 0.14)',
+        stroke: 'rgba(212, 178, 106, 0.68)',
+        lineWidth: 1.4,
       },
     ],
     circles: [
       {
-        cx: -1.3,
-        cz: -7.1,
-        r: 1.35,
+        cx: -7.85,
+        cz: -1.6,
+        r: 1.25,
+        fill: 'rgba(212, 178, 106, 0.56)',
+        stroke: 'rgba(255, 244, 210, 0.92)',
+      },
+      {
+        cx: 0,
+        cz: 0,
+        r: 1.45,
         fill: 'rgba(245, 184, 61, 0.48)',
-        stroke: 'rgba(255, 242, 200, 0.90)',
+        stroke: 'rgba(56, 189, 248, 0.88)',
       },
     ],
     walls: [
-      // Monumental North Bank Vault Bulkhead (`[-3.2..4.0, -7.9..-7.4]`)
-      [-3.2, -7.9, 4.0, -7.4],
-      // 4 Shearable Marble Rotunda Columns (`+-4.4`)
-      [-4.85, -4.85, -3.95, -3.95],
-      [3.95, -4.85, 4.85, -3.95],
-      [-4.85, 3.95, -3.95, 4.85],
-      [3.95, 3.95, 4.85, 4.85],
-      // 4 Interconnected Wing Partition Enclosures (`+-9.6` to `+-19.4`)
-      [-19.5, -19.5, -16.4, -19.1],
-      [-19.5, -9.8, -15.6, -9.4],
-      [-9.8, -19.5, -9.4, -15.6],
-      [16.4, -19.5, 19.5, -19.1],
-      [15.6, -9.8, 19.5, -9.4],
-      [9.4, -19.5, 9.8, -15.6],
-      [-19.5, 19.1, -16.4, 19.5],
-      [-19.5, 9.4, -15.6, 9.8],
-      [-9.8, 15.6, -9.4, 19.5],
-      [16.4, 19.1, 19.5, 19.5],
-      [15.6, 9.4, 19.5, 9.8],
-      [9.4, 15.6, 9.8, 19.5],
+      [-8.7, -8.75, -4.4, -8.25],
+      [4.4, -8.75, 8.7, -8.25],
+      [-8.7, 8.25, -4.4, 8.75],
+      [4.4, 8.25, 8.7, 8.75],
+      [-8.7, -3.4, -8.1, 3.4],
+      [-5.36, -5.36, -4.44, -4.44],
+      [4.44, -5.36, 5.36, -4.44],
+      [-5.36, 4.44, -4.44, 5.36],
+      [4.44, 4.44, 5.36, 5.36],
+      [-9.68, -13.48, -8.72, -12.52],
+      [8.72, -13.48, 9.68, -12.52],
+      [-19.4, -8.75, -18.4, -8.25],
+      [-12.2, -8.75, -8.7, -8.25],
+      [-19.65, -5.0, -19.15, -1.6],
+      [-19.65, 6.6, -19.15, 11.6],
+      [-16.7, -5.8, -14.1, -5.2],
+      [-16.7, 6.2, -14.1, 6.8],
+      [8.7, -8.75, 10.2, -8.25],
+      [14.4, -8.75, 15.6, -8.25],
+      [18.4, -8.75, 19.4, -8.25],
+      [11.4, 3.4, 16.8, 3.92],
+      [19.1, -3.0, 19.62, 1.6],
+      [19.15, 9.4, 19.65, 11.4],
+      [-19.4, 15.75, -16.2, 16.25],
+      [-13.0, 15.75, -12.0, 16.25],
+      [-8.5, 15.75, -4.6, 16.25],
+      [4.6, 15.75, 8.5, 16.25],
+      [12.2, 15.75, 13.0, 16.25],
+      [15.8, 15.75, 19.4, 16.25],
+      [5.2, 19.4, 5.8, 23.2],
+      [5.8, 19.4, 9.2, 20.0],
     ],
     cover: [
-      // NW Server Core Alpha Cold-Aisle Racks
-      { rect: [-17.4, -17.8, -16.0, -11.6], fill: 'rgba(56, 189, 248, 0.56)' },
-      { rect: [-13.2, -17.8, -11.8, -11.6], fill: 'rgba(56, 189, 248, 0.56)' },
-      // SE Server Core Omega Cold-Aisle Racks
-      { rect: [11.8, 11.6, 13.2, 17.8], fill: 'rgba(45, 212, 191, 0.56)' },
-      { rect: [16.0, 11.6, 17.4, 17.8], fill: 'rgba(45, 212, 191, 0.56)' },
-      // NE Biometric Ops Console & SW Executive Lounge Sofas
-      { rect: [12.8, -16.2, 16.4, -13.6], fill: 'rgba(129, 140, 248, 0.54)' },
-      { rect: [-16.6, 13.4, -12.6, 15.6], fill: 'rgba(245, 184, 61, 0.52)' },
-      // Rotunda South Security Desks & West/East Marble Planters
-      { rect: [-2.6, 1.0, -0.8, 1.72], fill: 'rgba(226, 236, 248, 0.54)' },
-      { rect: [0.8, 1.0, 2.6, 1.72], fill: 'rgba(226, 236, 248, 0.54)' },
-      { rect: [-6.08, -1.5, -5.12, 1.5], fill: 'rgba(245, 184, 61, 0.48)' },
-      { rect: [5.12, -1.5, 6.08, 1.5], fill: 'rgba(245, 184, 61, 0.48)' },
+      { rect: [-12.2, -18.2, -6.0, -17.3], fill: 'rgba(232, 238, 246, 0.62)' },
+      { rect: [6.0, -18.2, 12.2, -17.3], fill: 'rgba(232, 238, 246, 0.62)' },
+      { rect: [-18.4, -4.9, -17.4, -2.5], fill: 'rgba(56, 189, 248, 0.58)' },
+      { rect: [-18.4, 1.9, -17.4, 4.3], fill: 'rgba(56, 189, 248, 0.58)' },
+      { rect: [-18.4, 8.3, -17.4, 10.7], fill: 'rgba(56, 189, 248, 0.58)' },
+      { rect: [-13.3, -4.9, -12.3, -2.5], fill: 'rgba(56, 189, 248, 0.58)' },
+      { rect: [-13.3, 8.3, -12.3, 10.7], fill: 'rgba(56, 189, 248, 0.58)' },
+      { rect: [12.6, -4.4, 15.8, -1.0], fill: 'rgba(180, 118, 66, 0.58)' },
+      { rect: [12.6, 12.4, 15.4, 13.6], fill: 'rgba(217, 119, 6, 0.54)' },
+      { rect: [16.6, 8.2, 17.8, 11.0], fill: 'rgba(217, 119, 6, 0.54)' },
+      { rect: [5.2, -1.4, 6.1, 1.4], fill: 'rgba(245, 184, 61, 0.50)' },
+      { rect: [-7.2, 20.6, -1.2, 23.4], fill: 'rgba(96, 165, 250, 0.64)' },
+      { rect: [-14.2, 21.4, -11.0, 22.2], fill: 'rgba(203, 213, 225, 0.54)' },
+      { rect: [12.6, 21.4, 15.8, 22.2], fill: 'rgba(203, 213, 225, 0.54)' },
     ],
     upperLevel: [
-      // Continuous 360-deg 2F Mezzanine Ring (`outer +-9.38`, `inner +-7.0`) + Twin Architectural Stairs
-      [-9.38, -9.38, 9.38, -7.0],
-      [-9.38, 7.0, 9.38, 9.38],
-      [-9.38, -7.0, -7.0, 7.0],
-      [7.0, -7.0, 9.38, 7.0],
-      [-11.55, -3.8, -9.38, 4.4],
-      [9.38, -4.4, 11.55, 3.8],
+      [-17.4, -27.95, 17.4, -22.2],
+      [-22.95, -27.95, -17.4, -16.0],
+      [17.4, -27.95, 22.95, -16.0],
+      [-4.4, -22.2, 4.4, -18.8],
+      [-22.9, -16.0, -19.9, -9.4],
+      [19.9, -16.0, 22.9, -9.4],
     ],
   },
 
-  // 4. MIRAGE // DESERT COMPOUND (50x50m: x,z in [-25, +25] exact fountain plaza, 4 bazaar quadrants & 2F parapet)
+  /* 4. MIRAGE DESERT COMPOUND (56x48m kasbah plaza, bazaar lanes & split rooftops) */
   sandstorm_souk: {
-    scale: 3.25,
-    perimeter: [-25, -25, 25, 25],
+    scale: 3.0,
+    perimeter: [-28, -24, 28, 24],
     bgFill: 'rgba(42, 31, 20, 0.78)',
     borderStroke: 'rgba(245, 198, 124, 0.60)',
     wallFill: 'rgba(232, 196, 146, 0.44)',
     wallStroke: 'rgba(255, 226, 180, 0.60)',
     zones: [
-      { rect: [-20.0, -20.0, -12.0, -12.0], fill: 'rgba(234, 88, 12, 0.17)' }, // NW Carpet Souk
-      { rect: [12.0, -20.0, 20.0, -12.0], fill: 'rgba(245, 158, 11, 0.16)' }, // NE Checkpoint Courtyard
-      { rect: [-20.0, 12.0, -12.0, 20.0], fill: 'rgba(180, 83, 9, 0.17)' }, // SW Old Mosque Arcade
-      { rect: [12.0, 12.0, 20.0, 20.0], fill: 'rgba(217, 119, 6, 0.16)' }, // SE Supply Bazaar
-      { rect: [-8.4, -8.4, 8.4, 8.4], fill: 'rgba(253, 224, 158, 0.18)' }, // Central Fountain Plaza
+      { rect: [-10.8, -10.0, 10.8, 12.0], fill: 'rgba(253, 224, 158, 0.18)' },
+      { rect: [-27.8, -10.0, -10.8, 12.0], fill: 'rgba(217, 119, 6, 0.16)' },
+      { rect: [-27.8, -23.8, 27.8, -10.0], fill: 'rgba(59, 130, 246, 0.14)' },
+      { rect: [10.8, -10.0, 27.8, 12.0], fill: 'rgba(20, 184, 166, 0.14)' },
+      { rect: [-27.8, 12.2, 27.8, 23.8], fill: 'rgba(180, 83, 9, 0.16)' },
     ],
     circles: [
       {
         cx: 0,
         cz: 0,
-        r: 3.2,
-        fill: 'rgba(217, 174, 118, 0.46)',
-        stroke: 'rgba(255, 232, 188, 0.80)',
+        r: 3.4,
+        fill: 'rgba(217, 174, 118, 0.48)',
+        stroke: 'rgba(255, 232, 188, 0.84)',
       },
       {
         cx: 0,
         cz: 0,
-        r: 2.1,
+        r: 2.2,
         fill: 'rgba(34, 211, 238, 0.50)',
-        stroke: 'rgba(165, 243, 252, 0.84)',
+        stroke: 'rgba(165, 243, 252, 0.86)',
       },
     ],
     walls: [
-      // 4 Bazaar Courtyard Sandstone Enclosure Walls (`+-12..+-20`)
-      [-20.2, -12.2, -18.5, -11.8],
-      [-16.4, -12.2, -12.0, -11.8],
-      [-12.2, -20.2, -11.8, -16.4],
-      [12.0, -12.2, 16.4, -11.8],
-      [18.5, -12.2, 20.2, -11.8],
-      [11.8, -20.2, 12.2, -16.4],
-      [-20.2, 11.8, -18.5, 12.2],
-      [-16.4, 11.8, -12.0, 12.2],
-      [-12.2, 16.4, -11.8, 20.2],
-      [12.0, 11.8, 16.4, 12.2],
-      [18.5, 11.8, 20.2, 12.2],
-      [11.8, 16.4, 12.2, 20.2],
-      // 4 Corner Citadel Watchtowers (`+-23.4`)
-      [-24.8, -24.8, -22.0, -22.0],
-      [22.0, -24.8, 24.8, -22.0],
-      [-24.8, 22.0, -22.0, 24.8],
-      [22.0, 22.0, 24.8, 24.8],
+      [-6.0, -13.0, -5.2, -10.0],
+      [5.2, -13.0, 6.0, -10.0],
+      [16.2, -24.0, 16.7, -21.8],
+      [16.2, -18.4, 16.7, -17.8],
+      [10.8, -10.25, 12.6, -9.75],
+      [16.4, -10.25, 19.2, -9.75],
+      [10.75, -9.75, 11.25, -7.6],
+      [10.75, -4.8, 11.25, -1.6],
+      [10.75, 1.8, 11.25, 6.65],
+      [18.75, -9.75, 19.25, -6.8],
+      [18.75, -3.4, 19.25, 1.2],
+      [18.75, 4.0, 19.25, 6.65],
+      [15.2, 6.15, 18.75, 6.65],
+      [23.12, -2.68, 24.08, -1.72],
+      [23.12, 5.92, 24.08, 6.88],
+      [-14.2, 12.0, -10.8, 12.65],
+      [-8.2, 12.1, -5.4, 12.55],
+      [-5.4, 12.0, -3.4, 12.65],
+      [3.4, 12.0, 4.2, 12.65],
+      [4.2, 12.1, 7.0, 12.55],
+      [9.4, 12.0, 12.8, 12.65],
+      [-14.2, 12.65, -13.6, 14.0],
     ],
     cover: [
-      // NE Checkpoint Yard & SE Supply Bazaar Shipping Containers
-      { rect: [13.3, -16.5, 18.7, -14.3], fill: 'rgba(217, 119, 6, 0.58)' },
-      { rect: [15.1, 13.1, 17.3, 18.5], fill: 'rgba(20, 168, 148, 0.56)' },
-      // NW Carpet Souk & SW Mosque Arcade Crate/Pallet Cover
-      { rect: [-19.4, -19.4, -17.8, -17.8], fill: 'rgba(220, 68, 55, 0.56)' },
-      { rect: [-19.6, 18.2, -18.2, 19.6], fill: 'rgba(180, 132, 68, 0.56)' },
-      // 4 Diagonal Sandbag Bunker Arcs flanking Fountain Plaza (`+-5.2, +-5.2`)
-      { rect: [-6.1, -6.1, -4.3, -4.3], fill: 'rgba(214, 182, 126, 0.64)' },
-      { rect: [4.3, -6.1, 6.1, -4.3], fill: 'rgba(214, 182, 126, 0.64)' },
-      { rect: [-6.1, 4.3, -4.3, 6.1], fill: 'rgba(214, 182, 126, 0.64)' },
-      { rect: [4.3, 4.3, 6.1, 6.1], fill: 'rgba(214, 182, 126, 0.64)' },
-      // North & South Alley Sandbag Fighting Positions
-      { rect: [-5.8, -16.5, -3.4, -15.5], fill: 'rgba(214, 182, 126, 0.60)' },
-      { rect: [3.4, 15.5, 5.8, 16.5], fill: 'rgba(214, 182, 126, 0.60)' },
+      { rect: [-6.8, -6.2, -4.0, -5.5], fill: 'rgba(217, 174, 118, 0.64)' },
+      { rect: [4.0, 5.5, 6.8, 6.2], fill: 'rgba(217, 174, 118, 0.64)' },
+      { rect: [4.5, -6.5, 6.3, -4.7], fill: 'rgba(214, 182, 126, 0.64)' },
+      { rect: [-6.3, 4.7, -4.5, 6.5], fill: 'rgba(214, 182, 126, 0.64)' },
+      { rect: [-11.6, -19.2, -8.0, -18.1], fill: 'rgba(161, 98, 48, 0.62)' },
+      { rect: [-2.0, -18.0, 2.0, -17.2], fill: 'rgba(161, 98, 48, 0.66)' },
+      { rect: [8.4, -19.2, 12.0, -18.1], fill: 'rgba(161, 98, 48, 0.62)' },
+      { rect: [-4.6, 16.9, 1.4, 19.5], fill: 'rgba(96, 165, 250, 0.64)' },
+      { rect: [-12.2, 17.8, -9.2, 18.5], fill: 'rgba(203, 213, 225, 0.58)' },
+      { rect: [6.8, 17.8, 9.8, 18.5], fill: 'rgba(203, 213, 225, 0.58)' },
+      { rect: [18.6, 17.4, 23.0, 19.8], fill: 'rgba(217, 119, 6, 0.60)' },
+      { rect: [-25.6, -10.9, -23.6, -9.9], fill: 'rgba(214, 182, 126, 0.60)' },
+      { rect: [-25.6, 5.9, -23.6, 6.9], fill: 'rgba(214, 182, 126, 0.60)' },
+      { rect: [22.8, -8.1, 24.8, -7.1], fill: 'rgba(214, 182, 126, 0.60)' },
+      { rect: [22.2, 11.3, 24.2, 12.3], fill: 'rgba(214, 182, 126, 0.60)' },
     ],
     upperLevel: [
-      // Continuous 360-deg 2F Parapet Terrace (`outer +-12.0`, `inner +-8.4`) + Twin Stone Stairs
-      [-12.0, -12.0, 12.0, -8.4],
-      [-12.0, 8.4, 12.0, 12.0],
-      [-12.0, -8.4, -8.4, 8.4],
-      [8.4, -8.4, 12.0, 8.4],
-      [-14.2, -8.4, -12.0, 0.4],
-      [12.0, -0.4, 14.2, 8.4],
+      [-21.4, -10.0, -10.8, 8.4],
+      [-20.4, -16.4, -17.4, -10.0],
+      [-20.4, 8.4, -17.4, 14.8],
+      [10.8, -10.0, 19.2, 6.4],
+      [19.0, -10.0, 22.0, -7.0],
+      [19.0, -16.4, 22.0, -10.0],
+      [15.6, 6.4, 18.6, 12.8],
     ],
   },
 };
@@ -617,6 +645,244 @@ function toShowcaseFocusSlot(slot: GunsmithSlotCategory): GunsmithFocusSlot {
   return 'overview';
 }
 
+type HexIconKind =
+  | 'crosshair'
+  | 'squad'
+  | 'endless'
+  | 'custom'
+  | 'gunsmith'
+  | 'settings'
+  | 'play'
+  | 'endrun'
+  | 'leave';
+
+const HEX_PLATE_OUTLINE_PATH =
+  'M 3,14 L 14,14 L 22,22 L 66,22 L 78,10 L 304,10 L 316,22 L 316,38 L 314,40 L 314,50 L 316,52 L 316,61 L 311,66 L 14,66 L 3,55 Z';
+
+const HEX_STARBURST_SVG = `
+  <svg class="hex-starburst" viewBox="0 0 100 100" aria-hidden="true">
+    <g fill="rgba(255,255,255,0.88)">
+      <polygon points="50,50 47,2 53,2"/>
+      <polygon points="50,50 66,5 72,8"/>
+      <polygon points="50,50 84,18 88,24"/>
+      <polygon points="50,50 94,36 96,43"/>
+      <polygon points="50,50 96,57 94,64"/>
+      <polygon points="50,50 88,76 84,82"/>
+      <polygon points="50,50 72,92 66,95"/>
+      <polygon points="50,50 53,98 47,98"/>
+      <polygon points="50,50 34,95 28,92"/>
+      <polygon points="50,50 16,82 12,76"/>
+      <polygon points="50,50 6,64 4,57"/>
+      <polygon points="50,50 4,43 6,36"/>
+      <polygon points="50,50 12,24 16,18"/>
+      <polygon points="50,50 28,8 34,5"/>
+    </g>
+  </svg>
+`;
+
+function renderHexIconSvg(icon: HexIconKind): string {
+  switch (icon) {
+    case 'crosshair':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+        <circle cx="12" cy="12" r="6.5"/>
+        <path d="M12 2.5v4.2M12 17.3v4.2M2.5 12h4.2M17.3 12h4.2"/>
+        <path d="M4.5 4.5l15 15M16.5 19.5h3v-3"/>
+      </svg>`;
+    case 'squad':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+        <path d="M4 15.5L12 8.5l8 7"/>
+        <path d="M4 10.5L12 3.5l8 7"/>
+        <path d="M8.5 19.5L12 16.5l3.5 3"/>
+      </svg>`;
+    case 'endless':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18.2 8.4a3.8 3.8 0 0 1 0 7.2c-2.6 0-4.4-2.6-6.2-3.6-1.8-1-3.6-3.6-6.2-3.6a3.8 3.8 0 0 0 0 7.2c2.6 0 4.4-2.6 6.2-3.6 1.8-1 3.6-3.6 6.2-3.6z"/>
+      </svg>`;
+    case 'custom':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" aria-hidden="true">
+        <polygon points="12,3 20,12 12,21 4,12"/>
+        <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+        <path d="M12 6.5v3.3M12 14.2v3.3M6.5 12h3.3M14.2 12h3.3"/>
+      </svg>`;
+    case 'gunsmith':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+        <path d="M3 12.5h13.5l2.5-2h2v3h-2l-1.5 1.5H13l-1 4.5H9.5l.8-4.5H6.5L4 17H2.5l1.2-4.5z"/>
+        <path d="M8.5 9.5h5v2.5h-5z"/>
+      </svg>`;
+    case 'settings':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.4"/>
+        <path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/>
+      </svg>`;
+    case 'play':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <polygon points="7,4.5 20,12 7,19.5"/>
+      </svg>`;
+    case 'endrun':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+        <path d="M4 19h16"/>
+        <path d="M6.5 19v-5.5M12 19V9.5M17.5 19V5"/>
+      </svg>`;
+    case 'leave':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+        <path d="M10 4.5H5v15h5"/>
+        <path d="M14.5 8l4.5 4-4.5 4M9.5 12h9"/>
+      </svg>`;
+  }
+}
+
+type ModeBadgeTone = 'ffa' | 'tdm' | 'endless' | 'custom';
+
+function renderModeBadgePill(label: string, tone: ModeBadgeTone): string {
+  return `<span class="mode-tag-pill ${tone}">${escapeHtml(label)}</span>`;
+}
+
+const GS_CARD_FRAME_SVG = `<svg class="gs-card-frame" viewBox="0 0 180 100" preserveAspectRatio="none" aria-hidden="true"><path d="M1,1 L169,1 L179,11 L179,92 L172,99 L58,99 L49,94 L11,94 L1,85 Z" fill="none" vector-effect="non-scaling-stroke"/></svg>`;
+
+function renderWeaponSilhouetteSvg(weaponId: WeaponId, weaponClass: WeaponClass): string {
+  if (weaponClass === 'melee') {
+    if (weaponId === 'knife_karambit') {
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M36 22a6 6 0 1 1 6-6 6 6 0 0 1-6 6zm0-9a3 3 0 1 0 3 3 3 3 0 0 0-3-3z"/>
+        <path d="M41 13c7-3 15-4 22-2 10 3 18 9 24 17-8-3-16-6-25-7-8-1-15 0-21 2z"/>
+      </svg>`;
+    }
+    if (weaponId === 'knife_butterfly') {
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M24 11h32v4H24zm0 8h32v4H24zm34-6h30l12 4-12 4H58z"/>
+        <rect x="30" y="12.2" width="5" height="1.6" fill="#0c121b"/>
+        <rect x="40" y="12.2" width="5" height="1.6" fill="#0c121b"/>
+        <rect x="30" y="20.2" width="5" height="1.6" fill="#0c121b"/>
+        <rect x="40" y="20.2" width="5" height="1.6" fill="#0c121b"/>
+      </svg>`;
+    }
+    if (weaponId === 'knife_hatchet') {
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M24 16h54v4H24z"/>
+        <path d="M68 6h14c4 5 5 12 3 19l-14-3v-7h-6l-4-3 7-6z"/>
+      </svg>`;
+    }
+    return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+      <path d="M24 14h26v6H24zm26-3h4v12h-4zm4 2h32c7 0 12 2 16 5-5 2-11 3-17 3H54z"/>
+    </svg>`;
+  }
+
+  switch (weaponClass) {
+    case 'sniper':
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M6 15h17l4-3h29l3-3h18v3h38v2.6h-5v1.6h-33v2.3H61l-1 6h-8l1-6h-7l-4 7h-6l3-7H25l-4 5H6v-9.5z"/>
+        <path d="M35 8h25v3H35zm41 11l6 7h-2.5l-5.5-7z"/>
+      </svg>`;
+    case 'dmr':
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M9 14h18l4-2.5h33l2 2h43v3H68v2.5H59l-1.5 7H50l1-7h-8l-3.5 7H34l2.5-7H24l-3 5H9z"/>
+        <path d="M37 8.5h18v2.6H37z"/>
+      </svg>`;
+    case 'lmg':
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M8 14h16l3-3h40l3 2h38v3.5H76v2.5H65v8H49v-8h-8l-3 7h-6l2.5-7H23l-3 5H8z"/>
+        <path d="M39 7.5h15v2.2H39zm45 12l5 6.5h-2.4l-4.6-6.5z"/>
+      </svg>`;
+    case 'shotgun':
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M12 16l16-3h77v3.2H65v2.8H40l-4 7h-6l3-7h-7l-14 4z"/>
+        <rect x="64" y="16.8" width="26" height="3.2" opacity="0.82"/>
+      </svg>`;
+    case 'smg':
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M22 14h16l3-2.5h33l2 2h22v3.5H76v2.5h-9l-2 9h-6l1.5-9H48l-3 7h-6l2.5-7H34l-10 5-2-3.5 10-5V14z"/>
+        <rect x="75" y="19.5" width="4" height="6" opacity="0.82"/>
+      </svg>`;
+    case 'machine_pistol':
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M32 12h40v3h14v3H72v2H56l-3 10h-7l2.5-10H38l-3 8h-6l3-10z"/>
+      </svg>`;
+    case 'sidearm':
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M34 11h48v6.5H56l-4 11.5h-9.5l3.5-11.5H34z"/>
+        <rect x="52" y="17.5" width="9" height="4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      </svg>`;
+    case 'assault_rifle':
+    default:
+      return `<svg class="gs-opt-silhouette" viewBox="0 0 120 34" fill="currentColor" aria-hidden="true">
+        <path d="M10 14h18l4-2.5h33l2 2h38v3H72v2.8H62l2.5 8.2h-7l-3-8.2H44l-3.5 7.2h-6l3-7.2H25l-3 5H10z"/>
+        <path d="M38 9h14v2.3H38z"/>
+      </svg>`;
+  }
+}
+
+function renderHexPlateCard(opts: {
+  id?: string;
+  extraClass?: string;
+  attrs?: string;
+  icon: HexIconKind;
+  title: string;
+  subtitle?: string;
+  badgeText?: string;
+  badgeTone?: ModeBadgeTone;
+  active?: boolean;
+  primary?: boolean;
+  danger?: boolean;
+  compact?: boolean;
+  cta?: boolean;
+  hidden?: boolean;
+}): string {
+  const classes = [
+    'hex-plate-btn',
+    opts.compact ? 'compact' : '',
+    opts.cta ? 'cta' : '',
+    opts.active ? 'selected' : '',
+    opts.primary ? 'primary' : '',
+    opts.danger ? 'danger' : '',
+    opts.extraClass ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const idAttr = opts.id ? `id="${opts.id}"` : '';
+  const styleAttr = opts.hidden ? 'style="display:none;"' : '';
+  const badgeHtml =
+    opts.badgeText && opts.badgeTone ? renderModeBadgePill(opts.badgeText, opts.badgeTone) : '';
+  return `
+    <button type="button" class="${classes}" ${idAttr} ${opts.attrs ?? ''} ${styleAttr}>
+      <span class="hex-plate-glass" aria-hidden="true"><span class="hex-plate-sheen"></span></span>
+      <svg class="hex-plate-outline" viewBox="0 0 320 76" preserveAspectRatio="none" aria-hidden="true">
+        <path d="${HEX_PLATE_OUTLINE_PATH}" fill="none" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <span class="hex-badge" aria-hidden="true">
+        ${HEX_STARBURST_SVG}
+        <svg class="hex-inner-ring" viewBox="0 0 100 112" aria-hidden="true">
+          <polygon points="50,4 94,29 94,83 50,108 6,83 6,29" fill="none" vector-effect="non-scaling-stroke"/>
+        </svg>
+        ${renderHexIconSvg(opts.icon)}
+      </span>
+      <span class="hex-plate-copy">
+        <span class="hex-plate-title">${escapeHtml(opts.title)}</span>
+        ${
+          opts.subtitle || badgeHtml
+            ? `<span class="hex-plate-sub-row">${badgeHtml}${opts.subtitle ? `<span class="hex-plate-sub">${escapeHtml(opts.subtitle)}</span>` : ''}</span>`
+            : ''
+        }
+      </span>
+    </button>
+  `;
+}
+
+function shortWeaponLabel(weaponId: WeaponId): string {
+  const shortMap: Partial<Record<WeaponId, string>> = {
+    awm_338: 'AWM .338',
+    barrett_50: 'M82A1 .50',
+    m249_saw: 'M249 SAW',
+    deagle_50: 'DEAGLE .50',
+    m870_breach: 'M870 TAC',
+    super_shorty: 'SHORTY',
+    knife_karambit: 'KARAMBIT',
+    knife_bayonet: 'M9 BAYO',
+    knife_butterfly: 'BALISONG',
+    knife_hatchet: 'TOMAHAWK',
+  };
+  return shortMap[weaponId] ?? WEAPONS[weaponId]?.name ?? weaponId.toUpperCase();
+}
+
 interface DamageArcItem {
   el: HTMLElement;
   angleRad: number;
@@ -625,9 +891,8 @@ interface DamageArcItem {
 }
 
 /**
- * SUPERSTRIKE V2 — Complete AAA Shipped FPS UI & 3D Interactive Gunsmith Controller.
- * Visual grammar derived from Call of Duty MWIII/BO6, Battlefield 2042, and CS2.
- * Strict invariant: ZERO left-border accent rectangles anywhere.
+ * SUPERSTRIKE — Frosted Ice-Glass & Pointy-Top Hex Tactical UI & 3D Gunsmith Controller.
+ * Pure composited gradient glass, crisp vector SVG outlines, zero blur, zero AI filler.
  */
 export class RangeHud {
   private readonly hudRoot: HTMLElement;
@@ -635,17 +900,19 @@ export class RangeHud {
   private readonly callbacks: RangeHudCallbacks;
 
   private loadout: WeaponLoadout;
+  private primaryLoadout: WeaponLoadout;
+  private secondaryLoadout: WeaponLoadout;
+  private knifeLoadout: WeaponLoadout;
   private previewLoadout: WeaponLoadout | null = null;
   private settings: PlayerSettings;
-  private equippedKnifeId: WeaponId = 'knife_karambit';
-  private lastEquippedFirearmId: WeaponId = 'm4_cqb';
+  private gunsmithWeaponSlot: GunsmithWeaponSlot = 'primary';
 
-  // Shell & Overlay State
+  /* Shell & Overlay State */
   private shellOpen = false;
   private shellTab: ShellTabId = 'play';
   private gunsmithOpenedMidMatch = false;
   private activeGunsmithSlot: GunsmithSlotCategory = 'weapon';
-  private selectedMode: 'ffa' | 'tdm' = 'ffa';
+  private selectedMode: 'ffa' | 'tdm' | 'endless' = 'ffa';
   private selectedSide: TeamSide = 'attacker';
   private currentMapId: MapId = 'killbox_maze';
   private loadingLobbyMapId: MapId | null = null;
@@ -662,8 +929,9 @@ export class RangeHud {
   private p2pSnap: P2pSessionSnapshot | null = null;
   private p2pJoinCodeInput = '';
   private latestMatchSnap: MatchHudSnapshot | null = null;
+  private lastHoverSoundMs = 0;
 
-  // In-Game HUD Elements
+  /* In-Game HUD Elements */
   private hudLayerEl!: HTMLElement;
   private radarCanvas!: HTMLCanvasElement;
   private radarCtx!: CanvasRenderingContext2D;
@@ -679,6 +947,7 @@ export class RangeHud {
   private avatarSlotEl!: HTMLElement;
   private stanceTagEl!: HTMLElement;
   private hpNumEl!: HTMLElement;
+  private hpMaxEl!: HTMLElement;
   private hpFillEl!: HTMLElement;
   private streakChipEl!: HTMLElement;
   private ammoMagEl!: HTMLElement;
@@ -709,7 +978,7 @@ export class RangeHud {
   private deathMetaEl!: HTMLElement;
   private deathBarFillEl!: HTMLElement;
 
-  // Shell & Modal Elements
+  /* Shell & Modal Elements */
   private shellEl!: HTMLElement;
   private brandSubEl!: HTMLElement;
   private topNavEl!: HTMLElement;
@@ -717,6 +986,7 @@ export class RangeHud {
   private scoreboardEl!: HTMLElement;
   private scoreboardInnerEl!: HTMLElement;
   private pauseEl!: HTMLElement;
+  private pauseEndEndlessEl!: HTMLButtonElement;
   private victoryEl!: HTMLElement;
   private victoryInnerEl!: HTMLElement;
   private loadingEl!: HTMLElement;
@@ -724,7 +994,7 @@ export class RangeHud {
   private loadingSubEl!: HTMLElement;
   private readonly gsCalloutPins = new Map<'optic' | 'barrel' | 'grip' | 'camo', HTMLButtonElement>();
 
-  // Timers & Diffing Caches (zero DOM thrashing per frame)
+  /* Timers & Diffing Caches (zero DOM thrashing per frame) */
   private hitmarkerTimer = 0;
   private phaseToastTimer = 0;
   private lastPhaseBannerText = '';
@@ -748,14 +1018,43 @@ export class RangeHud {
   ) {
     this.hudRoot = hudRoot;
     this.uiRoot = uiRoot;
-    this.loadout = {
+    const normalizedInitial: WeaponLoadout = {
       camo: 'matte_black',
       reticleColor: 'red',
       ...initialLoadout,
     };
-    if (!isMeleeWeapon(initialLoadout.weaponId)) {
-      this.lastEquippedFirearmId = initialLoadout.weaponId;
-    }
+    this.loadout = { ...normalizedInitial };
+    this.primaryLoadout =
+      !isMeleeWeapon(normalizedInitial.weaponId) && !isSecondaryWeapon(normalizedInitial.weaponId)
+        ? { ...normalizedInitial }
+        : {
+            weaponId: 'm4_cqb',
+            ...WEAPONS.m4_cqb.defaultAttachments,
+            camo: 'matte_black',
+            reticleColor: 'red',
+          };
+    this.secondaryLoadout = isSecondaryWeapon(normalizedInitial.weaponId)
+      ? { ...normalizedInitial }
+      : {
+          weaponId: 'p226_tac',
+          ...WEAPONS.p226_tac.defaultAttachments,
+          camo: 'matte_black',
+          reticleColor: 'red',
+        };
+    this.knifeLoadout = isMeleeWeapon(normalizedInitial.weaponId)
+      ? { ...normalizedInitial }
+      : {
+          weaponId: 'knife_karambit',
+          ...WEAPONS.knife_karambit.defaultAttachments,
+          camo: 'matte_black',
+          reticleColor: 'red',
+        };
+    this.gunsmithWeaponSlot = isMeleeWeapon(normalizedInitial.weaponId)
+      ? 'melee'
+      : isSecondaryWeapon(normalizedInitial.weaponId)
+        ? 'secondary'
+        : 'primary';
+
     this.settings = {
       ...initialSettings,
       keybinds: { ...initialSettings.keybinds },
@@ -772,9 +1071,34 @@ export class RangeHud {
     window.addEventListener('keyup', this.keyupHandler, true);
   }
 
-  // =========================================================================
-  // DOM CONSTRUCTION
-  // =========================================================================
+  private playUiSound(kind: UiSoundKind): void {
+    if (kind === 'hover') {
+      const now = performance.now();
+      if (now - this.lastHoverSoundMs < 45) return;
+      this.lastHoverSoundMs = now;
+    }
+    this.callbacks.onUiSound?.(kind);
+  }
+
+  private triggerPop(el: Element | null): void {
+    if (!(el instanceof HTMLElement)) return;
+    el.classList.remove('ui-pop');
+    void el.offsetWidth;
+    el.classList.add('ui-pop');
+  }
+
+  private bindHoverSound(root: ParentNode, selector: string): void {
+    root.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+      el.addEventListener('mouseenter', () => {
+        if ((el as HTMLButtonElement).disabled) return;
+        this.playUiSound('hover');
+      });
+    });
+  }
+
+  /* =========================================================================
+   * DOM CONSTRUCTION
+   * ========================================================================= */
 
   private buildInGameHudDom(): void {
     this.hudRoot.innerHTML = `
@@ -787,7 +1111,7 @@ export class RangeHud {
         <div class="hud-low-hp-vignette" id="hud-low-hp-vignette"></div>
         <div class="hud-iff-layer" id="hud-iff-layer"></div>
 
-        <!-- Top-Left: COD Square Tactical Radar (dynamic rotating N indicator rendered on canvas!) -->
+        <!-- Top-Left: Square Tactical Radar (dynamic rotating N indicator rendered on canvas) -->
         <div class="hud-radar-cluster">
           <div class="hud-radar-frame">
             <canvas class="hud-radar-canvas" id="hud-radar-canvas" width="172" height="172"></canvas>
@@ -798,7 +1122,7 @@ export class RangeHud {
           </div>
         </div>
 
-        <!-- Top-Center: Borderless COD/BF Scrolling Compass Tape -->
+        <!-- Top-Center: Borderless Scrolling Compass Tape -->
         <div class="hud-compass-cluster">
           <div class="hud-compass-viewport">
             <div class="hud-compass-tape" id="hud-compass-tape"></div>
@@ -809,7 +1133,7 @@ export class RangeHud {
           <div class="hud-phase-toast" id="hud-phase-toast"></div>
         </div>
 
-        <!-- Top-Right: Floating Borderless CS2/COD Killfeed -->
+        <!-- Top-Right: Floating Borderless Killfeed -->
         <div class="hud-perf-strip" id="hud-perf-strip"></div>
         <div class="hud-killfeed" id="hud-killfeed"></div>
 
@@ -847,7 +1171,7 @@ export class RangeHud {
           </div>
         </div>
 
-        <!-- Bottom-Left: Live 3D Corner Operator Avatar + Borderless Health & Match Score Progress -->
+        <!-- Bottom-Left: Live 3D Corner Operator Avatar + Health & Match Score Progress -->
         <div class="hud-bottom-left">
           <div class="hud-score-bars" id="hud-score-bars"></div>
           <div class="hud-hp-row">
@@ -857,7 +1181,10 @@ export class RangeHud {
             </div>
             <div class="hud-hp-block">
               <div class="hud-hp-header">
-                <div class="hud-hp-num" id="hud-hp-num">100</div>
+                <div class="hud-hp-readout">
+                  <div class="hud-hp-num" id="hud-hp-num">100</div>
+                  <div class="hud-hp-max" id="hud-hp-max"></div>
+                </div>
                 <div class="hud-streak-chip" id="hud-streak-chip"></div>
               </div>
               <div class="hud-hp-track">
@@ -867,7 +1194,7 @@ export class RangeHud {
           </div>
         </div>
 
-        <!-- Bottom-Right: Borderless BF2042/COD Ammo & Keycap Strip -->
+        <!-- Bottom-Right: Ammo & Keycap Strip -->
         <div class="hud-bottom-right">
           <div class="hud-ammo-readout">
             <span class="hud-ammo-mag" id="hud-ammo-mag">30</span>
@@ -904,6 +1231,7 @@ export class RangeHud {
     this.avatarSlotEl = this.hudRoot.querySelector('#hud-avatar-slot')!;
     this.stanceTagEl = this.hudRoot.querySelector('#hud-stance-tag')!;
     this.hpNumEl = this.hudRoot.querySelector('#hud-hp-num')!;
+    this.hpMaxEl = this.hudRoot.querySelector('#hud-hp-max')!;
     this.hpFillEl = this.hudRoot.querySelector('#hud-hp-fill')!;
     this.streakChipEl = this.hudRoot.querySelector('#hud-streak-chip')!;
     this.ammoMagEl = this.hudRoot.querySelector('#hud-ammo-mag')!;
@@ -935,14 +1263,15 @@ export class RangeHud {
     this.deathBarFillEl = this.hudRoot.querySelector('#death-bar-fill')!;
 
     this.btnInstantRespawnEl.addEventListener('click', () => {
+      this.playUiSound('confirm');
       this.callbacks.onRequestInstantRespawn?.();
       this.callbacks.onRequestLock();
     });
     this.btnDeathGunsmithEl.addEventListener('click', () => {
+      this.playUiSound('click');
       this.openGunsmith(true);
     });
 
-    // Populate continuous 1080-degree compass tape (0..1080 in 15-deg increments) so centering at deg+360 never clips!
     const labels: Record<number, string> = {
       0: 'N',
       45: 'NE',
@@ -964,13 +1293,14 @@ export class RangeHud {
   }
 
   private buildShellAndModalsDom(): void {
+    const initialMapName = MAP_CATALOG[this.currentMapId]?.name ?? 'KILLBOX';
     this.uiRoot.innerHTML = `
       <!-- Main Lobby / Dedicated 3D Gunsmith / Custom Lobby / Settings Shell -->
       <div class="fps-shell" id="fps-shell">
         <header class="fps-topbar">
           <div class="fps-brand-group">
             <div class="fps-brand-title">SUPERSTRIKE</div>
-            <div class="fps-brand-sub" id="fps-brand-sub">${escapeHtml(MAP_CATALOG[this.currentMapId]?.name ?? 'KILLBOX // SECTOR-09')}</div>
+            <div class="fps-brand-sub" id="fps-brand-sub">${escapeHtml(initialMapName)}</div>
           </div>
           <nav class="fps-nav-tabs" id="fps-nav-tabs"></nav>
           <div class="fps-topbar-right" id="fps-topbar-right"></div>
@@ -987,14 +1317,49 @@ export class RangeHud {
       <div class="fps-pause-overlay" id="fps-pause-overlay">
         <div class="pause-stack">
           <div class="pause-title">PAUSED</div>
-          <button type="button" class="pause-btn primary" id="pause-resume">RESUME MATCH</button>
-          <button type="button" class="pause-btn" id="pause-gunsmith">GUNSMITH [B]</button>
-          <button type="button" class="pause-btn" id="pause-settings">SETTINGS</button>
-          <button type="button" class="pause-btn danger" id="pause-lobby">LEAVE TO LOBBY</button>
+          ${renderHexPlateCard({
+            id: 'pause-resume',
+            icon: 'play',
+            title: 'RESUME MATCH',
+            subtitle: 'RETURN TO COMBAT',
+            primary: true,
+            compact: true,
+          })}
+          ${renderHexPlateCard({
+            id: 'pause-gunsmith',
+            icon: 'gunsmith',
+            title: 'GUNSMITH [B]',
+            subtitle: 'LOADOUT & OPTICS',
+            compact: true,
+          })}
+          ${renderHexPlateCard({
+            id: 'pause-settings',
+            icon: 'settings',
+            title: 'SETTINGS',
+            subtitle: 'CONTROLS · DISPLAY · AUDIO',
+            compact: true,
+          })}
+          ${renderHexPlateCard({
+            id: 'pause-end-endless',
+            icon: 'endrun',
+            title: 'END RUN & STATS',
+            subtitle: 'CONCLUDE WAVE SURVIVAL',
+            danger: true,
+            compact: true,
+            hidden: true,
+          })}
+          ${renderHexPlateCard({
+            id: 'pause-lobby',
+            icon: 'leave',
+            title: 'LEAVE TO LOBBY',
+            subtitle: 'EXIT CURRENT MATCH',
+            danger: true,
+            compact: true,
+          })}
         </div>
       </div>
 
-      <!-- Match Victory Overlay -->
+      <!-- Post-Match Analytics & Graphs Overlay -->
       <div class="fps-victory-overlay" id="fps-victory-overlay">
         <div class="victory-card" id="fps-victory-inner"></div>
       </div>
@@ -1002,7 +1367,7 @@ export class RangeHud {
       <!-- Loading / Map Transition Overlay -->
       <div class="fps-loading-overlay" id="fps-loading-overlay">
         <div class="loading-title" id="fps-loading-title">DEPLOYING</div>
-        <div class="loading-sub" id="fps-loading-sub">KILLBOX // SECTOR-09</div>
+        <div class="loading-sub" id="fps-loading-sub">${escapeHtml(initialMapName)}</div>
       </div>
     `;
 
@@ -1013,28 +1378,46 @@ export class RangeHud {
     this.scoreboardEl = this.uiRoot.querySelector('#fps-scoreboard')!;
     this.scoreboardInnerEl = this.uiRoot.querySelector('#fps-scoreboard-inner')!;
     this.pauseEl = this.uiRoot.querySelector('#fps-pause-overlay')!;
+    this.pauseEndEndlessEl = this.uiRoot.querySelector('#pause-end-endless')!;
     this.victoryEl = this.uiRoot.querySelector('#fps-victory-overlay')!;
     this.victoryInnerEl = this.uiRoot.querySelector('#fps-victory-inner')!;
     this.loadingEl = this.uiRoot.querySelector('#fps-loading-overlay')!;
     this.loadingTitleEl = this.uiRoot.querySelector('#fps-loading-title')!;
     this.loadingSubEl = this.uiRoot.querySelector('#fps-loading-sub')!;
 
-    this.uiRoot.querySelector('#pause-resume')?.addEventListener('click', () => {
+    this.bindHoverSound(this.pauseEl, '.hex-plate-btn');
+
+    this.uiRoot.querySelector('#pause-resume')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('confirm');
       this.setPauseMenuOpen(false);
       this.callbacks.onRequestLock();
     });
-    this.uiRoot.querySelector('#pause-gunsmith')?.addEventListener('click', () => {
+    this.uiRoot.querySelector('#pause-gunsmith')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('click');
       this.pauseMenuOpen = false;
       this.pauseEl.classList.remove('open');
       this.openGunsmith(true);
     });
-    this.uiRoot.querySelector('#pause-settings')?.addEventListener('click', () => {
+    this.uiRoot.querySelector('#pause-settings')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('click');
       this.pauseMenuOpen = false;
       this.pauseEl.classList.remove('open');
       this.gunsmithOpenedMidMatch = true;
       this.openShellTab('settings');
     });
-    this.uiRoot.querySelector('#pause-lobby')?.addEventListener('click', () => {
+    this.pauseEndEndlessEl.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('confirm');
+      this.pauseMenuOpen = false;
+      this.pauseEl.classList.remove('open');
+      this.callbacks.onEndEndlessRun?.();
+    });
+    this.uiRoot.querySelector('#pause-lobby')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('click');
       this.pauseMenuOpen = false;
       this.pauseEl.classList.remove('open');
       this.gunsmithOpenedMidMatch = false;
@@ -1043,9 +1426,9 @@ export class RangeHud {
     });
   }
 
-  // =========================================================================
-  // SHELL NAVIGATION & STATE MANAGEMENT
-  // =========================================================================
+  /* =========================================================================
+   * SHELL NAVIGATION & STATE MANAGEMENT
+   * ========================================================================= */
 
   private openShellTab(tab: ShellTabId): void {
     const wasGunsmith = this.shellOpen && this.shellTab === 'gunsmith';
@@ -1071,7 +1454,11 @@ export class RangeHud {
 
   public openGunsmith(midMatch = false): void {
     this.gunsmithOpenedMidMatch = midMatch;
-    this.activeGunsmithSlot = 'weapon';
+    if (!midMatch && this.gunsmithWeaponSlot !== 'primary') {
+      this.gunsmithWeaponSlot = 'primary';
+      this.loadout = { ...this.primaryLoadout };
+    }
+    this.activeGunsmithSlot = this.gunsmithWeaponSlot === 'melee' ? 'knife' : 'weapon';
     this.pauseMenuOpen = false;
     this.pauseEl.classList.remove('open');
     this.scoreboardOpen = false;
@@ -1115,23 +1502,15 @@ export class RangeHud {
           `<button type="button" class="fps-nav-tab ${this.shellTab === t.id ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>`,
       )
       .join('');
+    this.bindHoverSound(this.topNavEl, '[data-tab]');
     this.topNavEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.playUiSound('click');
         this.openShellTab(btn.dataset.tab as ShellTabId);
       });
     });
 
-    const rightEl = this.uiRoot.querySelector('#fps-topbar-right')!;
-    if (this.gunsmithOpenedMidMatch) {
-      const resumeKey =
-        this.shellTab === 'settings' ? 'ESC' : formatKeyCodeLabel(this.settings.keybinds.gunsmith);
-      rightEl.innerHTML = `<button type="button" class="fps-back-match-btn" id="btn-back-to-match">RESUME MATCH [${escapeHtml(resumeKey)}]</button>`;
-      rightEl.querySelector('#btn-back-to-match')?.addEventListener('click', () => {
-        this.closeGunsmithAndResume();
-      });
-    } else {
-      rightEl.innerHTML = '';
-    }
+    this.renderTopbarRightSlot();
 
     if (this.shellTab === 'play') {
       this.renderPlayLobby();
@@ -1142,6 +1521,33 @@ export class RangeHud {
     } else {
       this.renderSettingsView();
     }
+  }
+
+  private renderTopbarRightSlot(): void {
+    const rightEl = this.uiRoot.querySelector('#fps-topbar-right');
+    if (!rightEl) return;
+    if (this.gunsmithOpenedMidMatch) {
+      const resumeKey =
+        this.shellTab === 'settings' ? 'ESC' : formatKeyCodeLabel(this.settings.keybinds.gunsmith);
+      rightEl.innerHTML = `<button type="button" class="fps-back-match-btn" id="btn-back-to-match">RESUME MATCH [${escapeHtml(resumeKey)}]</button>`;
+      this.bindHoverSound(rightEl, '#btn-back-to-match');
+      rightEl.querySelector('#btn-back-to-match')?.addEventListener('click', () => {
+        this.playUiSound('confirm');
+        this.closeGunsmithAndResume();
+      });
+      return;
+    }
+    const mapPres = getLobbyMapPresentation(this.currentMapId);
+    const modeTone: ModeBadgeTone =
+      this.selectedMode === 'endless' ? 'endless' : this.selectedMode === 'tdm' ? 'tdm' : 'ffa';
+    const modeShort =
+      this.selectedMode === 'endless' ? 'ENDLESS' : this.selectedMode === 'tdm' ? 'TDM 5V5' : 'FFA SOLO';
+    rightEl.innerHTML = `
+      <div class="fps-status-tab">
+        ${renderModeBadgePill(modeShort, modeTone)}
+        <span>${escapeHtml(mapPres.shortName)} · ${escapeHtml(mapPres.sizeLabel)}</span>
+      </div>
+    `;
   }
 
   private syncDynamicHudKeycaps(): void {
@@ -1158,30 +1564,37 @@ export class RangeHud {
     if (this.slotGunsmithEl) this.slotGunsmithEl.innerHTML = `<span class="hud-keycap">${kGs}</span>GUNSMITH`;
     if (this.btnInstantRespawnEl) this.btnInstantRespawnEl.textContent = `[${kJump}] RESPAWN`;
     if (this.btnDeathGunsmithEl) this.btnDeathGunsmithEl.textContent = `[${kGsRaw}] GUNSMITH`;
-    const pauseGsBtn = this.pauseEl?.querySelector('#pause-gunsmith');
-    if (pauseGsBtn) pauseGsBtn.textContent = `GUNSMITH [${kGsRaw}]`;
+    const pauseGsTitle = this.pauseEl?.querySelector('#pause-gunsmith .hex-plate-title');
+    if (pauseGsTitle) pauseGsTitle.textContent = `GUNSMITH [${kGsRaw}]`;
   }
 
-  // =========================================================================
-  // PLAY LOBBY (ONLY FFA, TDM, AND CUSTOM LOBBY)
-  // =========================================================================
+  /* =========================================================================
+   * PLAY LOBBY (FFA · TDM · ENDLESS · CUSTOM LOBBY)
+   * ========================================================================= */
 
   private syncTopbarMapName(mapId: MapId): void {
-    const mapName = MAP_CATALOG[mapId]?.name ?? 'KILLBOX // SECTOR-09';
+    const mapName = MAP_CATALOG[mapId]?.name ?? 'KILLBOX';
     if (this.brandSubEl) {
       this.brandSubEl.textContent = mapName;
     }
+    this.renderTopbarRightSlot();
   }
 
   private renderPlayLobby(): void {
-    const spec = WEAPONS[this.loadout.weaponId];
-    const isKnife = isMeleeWeapon(this.loadout.weaponId);
-    const opticName = isKnife ? 'TACTICAL BLADE' : OPTICS[this.loadout.optic].name;
-    const camoName = WEAPON_CAMOS[this.loadout.camo ?? 'matte_black'].name;
+    const primarySpec = WEAPONS[this.primaryLoadout.weaponId];
+    const secondarySpec = WEAPONS[this.secondaryLoadout.weaponId];
+    const opticName = OPTICS[this.primaryLoadout.optic]?.name ?? 'IRON SIGHTS';
+    const camoName = WEAPON_CAMOS[this.primaryLoadout.camo ?? 'matte_black'].name;
     const showSquadPicker = this.selectedMode === 'tdm';
     const gsKey = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.gunsmith));
     const mapMeta = MAP_CATALOG[this.currentMapId] ?? MAP_CATALOG.killbox_maze;
     const mapPres = getLobbyMapPresentation(this.currentMapId);
+    const modeDeploySub =
+      this.selectedMode === 'endless'
+        ? 'ENDLESS SURVIVAL'
+        : this.selectedMode === 'tdm'
+          ? `TDM · ${this.selectedSide === 'attacker' ? 'BLUE' : 'RED'} SQUAD`
+          : 'FREE-FOR-ALL';
     this.syncTopbarMapName(this.currentMapId);
 
     const mapTilesHtml = TACTICAL_MAP_IDS.map((mid) => {
@@ -1205,53 +1618,67 @@ export class RangeHud {
 
     this.shellContentEl.innerHTML = `
       <div class="lobby-body">
-        <div class="lobby-hero-copy">
-          <div class="lobby-map-tag" id="lobby-map-tag">${escapeHtml(mapPres.kicker)}</div>
-          <h1 class="lobby-map-title" id="lobby-map-title">${escapeHtml(mapMeta.name)}</h1>
-          <p class="lobby-map-desc" id="lobby-map-desc">${escapeHtml(mapPres.desc)}</p>
+        <div class="lobby-main-stage">
+          <div class="lobby-hero-copy">
+            <div class="lobby-map-tag" id="lobby-map-tag">${escapeHtml(mapPres.kicker)}</div>
+            <h1 class="lobby-map-title" id="lobby-map-title">${escapeHtml(mapMeta.name)}</h1>
+            <p class="lobby-map-desc" id="lobby-map-desc">${escapeHtml(mapPres.desc)}</p>
+          </div>
+
+          <div class="lobby-mode-stack" role="radiogroup" aria-label="Game Mode">
+            ${renderHexPlateCard({
+              attrs: 'data-mode="ffa"',
+              icon: 'crosshair',
+              title: 'FREE-FOR-ALL',
+              badgeText: 'SOLO',
+              badgeTone: 'ffa',
+              subtitle: 'FIRST TO 50',
+              active: this.selectedMode === 'ffa',
+            })}
+            ${renderHexPlateCard({
+              attrs: 'data-mode="tdm"',
+              icon: 'squad',
+              title: 'TEAM DEATHMATCH',
+              badgeText: '5V5',
+              badgeTone: 'tdm',
+              subtitle: 'FIRST TO 85',
+              active: this.selectedMode === 'tdm',
+            })}
+            ${renderHexPlateCard({
+              attrs: 'data-mode="endless"',
+              icon: 'endless',
+              title: 'ENDLESS',
+              badgeText: 'SURVIVAL',
+              badgeTone: 'endless',
+              subtitle: 'WAVES · 200 HP',
+              active: this.selectedMode === 'endless',
+            })}
+            ${renderHexPlateCard({
+              attrs: 'data-open-custom="1"',
+              icon: 'custom',
+              title: 'CUSTOM LOBBY',
+              badgeText: 'P2P',
+              badgeTone: 'custom',
+              subtitle: 'ROOM CODE',
+            })}
+          </div>
         </div>
 
         <div class="lobby-bottom-row">
           <div class="lobby-left-col">
-            <div class="lobby-map-strip-label">ARENA SELECT // 4 CONTINUOUS-LOOP MAPS</div>
+            <div class="lobby-map-strip-label">ARENA SELECT · 4 MAPS</div>
             <div class="lobby-map-strip" id="lobby-map-strip" role="group" aria-label="Arena Map Selector">
               ${mapTilesHtml}
-            </div>
-
-            <div class="playlist-strip">
-              <button type="button" class="playlist-tile ${this.selectedMode === 'ffa' ? 'selected' : ''}" data-mode="ffa">
-                <div>
-                  <div class="playlist-kicker">10 PLAYERS · EVERY OPERATOR FOR THEMSELVES</div>
-                  <div class="playlist-name">FREE-FOR-ALL</div>
-                </div>
-                <div class="playlist-meta">10 MIN · FIRST TO 50 KILLS · INSTANT RESPAWN</div>
-              </button>
-
-              <button type="button" class="playlist-tile ${this.selectedMode === 'tdm' ? 'selected' : ''}" data-mode="tdm">
-                <div>
-                  <div class="playlist-kicker">5V5 SQUAD COMBAT · CONTINUOUS FLOW</div>
-                  <div class="playlist-name">TEAM DEATHMATCH</div>
-                </div>
-                <div class="playlist-meta">10 MIN · FIRST TO 85 KILLS · INSTANT RESPAWN</div>
-              </button>
-
-              <button type="button" class="playlist-tile" data-open-custom="1">
-                <div>
-                  <div class="playlist-kicker">WEBRTC P2P · SHAREABLE ROOM CODE</div>
-                  <div class="playlist-name">CUSTOM LOBBY</div>
-                </div>
-                <div class="playlist-meta">HOST OR JOIN FFA / TDM WITH FRIENDS</div>
-              </button>
             </div>
           </div>
 
           <div class="lobby-deploy-cluster">
             <button type="button" class="lobby-loadout-chip" id="btn-lobby-gunsmith">
               <div class="loadout-chip-meta">
-                <div class="loadout-chip-title">${escapeHtml(spec.name)}</div>
+                <div class="loadout-chip-title">${escapeHtml(primarySpec.name)} · ${escapeHtml(secondarySpec.name)}</div>
                 <div class="loadout-chip-sub">${escapeHtml(opticName)} · ${escapeHtml(camoName)}</div>
               </div>
-              <div class="loadout-chip-cta">GUNSMITH [${gsKey}] →</div>
+              <div class="loadout-chip-cta">GUNSMITH [${gsKey}] &rarr;</div>
             </button>
 
             <div class="lobby-deploy-row">
@@ -1263,21 +1690,35 @@ export class RangeHud {
                     </div>`
                   : ''
               }
-              <button type="button" class="deploy-cta-btn" id="btn-deploy-now">DEPLOY</button>
+              ${renderHexPlateCard({
+                id: 'btn-deploy-now',
+                icon: 'play',
+                title: 'DEPLOY',
+                subtitle: modeDeploySub,
+                active: true,
+                cta: true,
+              })}
             </div>
           </div>
         </div>
       </div>
     `;
 
+    this.bindHoverSound(
+      this.shellContentEl,
+      '.hex-plate-btn, .lobby-map-tile, .lobby-loadout-chip, .squad-pill-btn',
+    );
+
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('#lobby-map-strip [data-map-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMapId = btn.dataset.mapId as MapId | undefined;
         if (!nextMapId || !MAP_CATALOG[nextMapId]) return;
+        this.playUiSound('click');
         const changed = this.currentMapId !== nextMapId;
         this.currentMapId = nextMapId;
         this.syncTopbarMapName(nextMapId);
         this.renderPlayLobby();
+        this.triggerPop(this.shellContentEl.querySelector(`#lobby-map-strip [data-map-id="${nextMapId}"]`));
         if (changed) {
           if (this.callbacks.onSelectLobbyMap) {
             this.callbacks.onSelectLobbyMap(nextMapId);
@@ -1289,54 +1730,72 @@ export class RangeHud {
     });
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.selectedMode = btn.dataset.mode === 'tdm' ? 'tdm' : 'ffa';
+        const rawMode = btn.dataset.mode;
+        this.selectedMode =
+          rawMode === 'tdm' ? 'tdm' : rawMode === 'endless' ? 'endless' : 'ffa';
+        this.playUiSound('click');
         this.renderPlayLobby();
+        this.triggerPop(this.shellContentEl.querySelector(`[data-mode="${this.selectedMode}"]`));
       });
     });
     this.shellContentEl.querySelector('[data-open-custom]')?.addEventListener('click', () => {
+      this.playUiSound('click');
       this.openShellTab('lobby');
     });
     this.shellContentEl.querySelector('#btn-lobby-gunsmith')?.addEventListener('click', () => {
+      this.playUiSound('click');
       this.openGunsmith(false);
     });
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-side]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedSide = btn.dataset.side === 'defender' ? 'defender' : 'attacker';
+        this.playUiSound('click');
         this.renderPlayLobby();
       });
     });
-    this.shellContentEl.querySelector('#btn-deploy-now')?.addEventListener('click', () => {
+    this.shellContentEl.querySelector('#btn-deploy-now')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('confirm');
       this.callbacks.onMainMenuPlay?.(this.selectedMode, this.currentMapId, this.selectedSide);
     });
   }
 
-  // =========================================================================
-  // DEDICATED 3D INTERACTIVE GUNSMITH (MWIII STYLE)
-  // =========================================================================
+  /* =========================================================================
+   * DEDICATED 3D INTERACTIVE GUNSMITH (INDEPENDENT PRIMARY / SECONDARY / MELEE)
+   * ========================================================================= */
+
+  private switchGunsmithWeaponSlot(slot: GunsmithWeaponSlot): void {
+    this.gunsmithWeaponSlot = slot;
+    const target =
+      slot === 'melee'
+        ? { ...this.knifeLoadout }
+        : slot === 'secondary'
+          ? { ...this.secondaryLoadout }
+          : { ...this.primaryLoadout };
+    this.loadout = target;
+    this.activeGunsmithSlot = slot === 'melee' ? 'knife' : 'weapon';
+    this.previewLoadout = null;
+    this.callbacks.onPreviewLoadout?.(null);
+    this.callbacks.onSelectLoadout({ ...target }, slot);
+    this.callbacks.onGunsmithStateChanged?.(true, toShowcaseFocusSlot(this.activeGunsmithSlot));
+    this.playUiSound('click');
+    this.renderGunsmithView();
+    this.triggerPop(this.shellContentEl.querySelector(`[data-gs-wslot="${slot}"]`));
+  }
 
   private compactSlotValue(slot: GunsmithSlotCategory, active: WeaponLoadout): string {
     const isKnife = isMeleeWeapon(active.weaponId);
     if (slot === 'weapon') {
-      const firearmId = isKnife ? this.lastEquippedFirearmId : active.weaponId;
-      const shortFirearm: Partial<Record<WeaponId, string>> = {
-        awm_338: 'AWM .338',
-        barrett_50: 'M82A1 .50',
-        m249_saw: 'M249 SAW',
-        deagle_50: 'DEAGLE .50',
-        m870_breach: 'M870 TAC',
-        super_shorty: 'SHORTY',
-      };
-      return shortFirearm[firearmId] ?? WEAPONS[firearmId].name;
+      const firearmId = isKnife
+        ? this.gunsmithWeaponSlot === 'secondary'
+          ? this.secondaryLoadout.weaponId
+          : this.primaryLoadout.weaponId
+        : active.weaponId;
+      return shortWeaponLabel(firearmId);
     }
     if (slot === 'knife') {
-      const knifeId = isKnife ? active.weaponId : this.equippedKnifeId;
-      const shortMap: Partial<Record<WeaponId, string>> = {
-        knife_karambit: 'KARAMBIT',
-        knife_bayonet: 'M9 BAYO',
-        knife_butterfly: 'BALISONG',
-        knife_hatchet: 'TOMAHAWK',
-      };
-      return shortMap[knifeId] ?? WEAPONS[knifeId].name;
+      const knifeId = isKnife ? active.weaponId : this.knifeLoadout.weaponId;
+      return shortWeaponLabel(knifeId);
     }
     if (isKnife && (slot === 'optic' || slot === 'barrel' || slot === 'grip' || slot === 'reticle')) {
       return 'N/A';
@@ -1429,22 +1888,36 @@ export class RangeHud {
   private renderGunsmithView(): void {
     const active = this.loadout;
     const allowed = this.getAllowedForActiveWeapon();
-    const kKnife = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotKnife));
+    const k1 = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotPrimary));
+    const k2 = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotSecondary));
+    const k3 = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotKnife));
+
     if (
       allowed.isMelee &&
-      (this.activeGunsmithSlot === 'optic' ||
+      (this.activeGunsmithSlot === 'weapon' ||
+        this.activeGunsmithSlot === 'optic' ||
         this.activeGunsmithSlot === 'barrel' ||
         this.activeGunsmithSlot === 'grip' ||
         this.activeGunsmithSlot === 'reticle')
     ) {
       this.activeGunsmithSlot = 'knife';
+    } else if (!allowed.isMelee && this.activeGunsmithSlot === 'knife') {
+      this.activeGunsmithSlot = 'weapon';
     } else if (!allowed.hasUnderbarrelRail && this.activeGunsmithSlot === 'grip') {
       this.activeGunsmithSlot = 'weapon';
     }
 
+    const weaponSlotEntry: { id: GunsmithSlotCategory; key: string; val: string; disabled?: boolean } =
+      this.gunsmithWeaponSlot === 'melee'
+        ? { id: 'knife', key: 'BLADE', val: this.compactSlotValue('knife', active) }
+        : {
+            id: 'weapon',
+            key: this.gunsmithWeaponSlot === 'secondary' ? 'SIDEARM' : 'PRIMARY',
+            val: this.compactSlotValue('weapon', active),
+          };
+
     const slots: Array<{ id: GunsmithSlotCategory; key: string; val: string; disabled?: boolean }> = [
-      { id: 'weapon', key: 'FIREARM', val: this.compactSlotValue('weapon', active) },
-      { id: 'knife', key: `MELEE [${kKnife}]`, val: this.compactSlotValue('knife', active) },
+      weaponSlotEntry,
       { id: 'optic', key: 'OPTIC', val: this.compactSlotValue('optic', active), disabled: allowed.isMelee },
       { id: 'barrel', key: 'MUZZLE', val: this.compactSlotValue('barrel', active), disabled: allowed.isMelee },
       {
@@ -1458,8 +1931,11 @@ export class RangeHud {
     ];
 
     const trayMeta: Record<GunsmithSlotCategory, { label: string; count: number }> = {
-      weapon: { label: 'FIREARMS (AR · SMG · SNIPER · LMG · SHOTGUN · PISTOL)', count: FIREARM_WEAPON_IDS.length },
-      knife: { label: `TACTICAL KNIVES (SLOT ${kKnife})`, count: KNIFE_WEAPON_IDS.length },
+      weapon:
+        this.gunsmithWeaponSlot === 'secondary'
+          ? { label: `SECONDARY SIDEARMS (SLOT ${k2})`, count: SECONDARY_WEAPON_IDS.length }
+          : { label: `PRIMARY FIREARMS (SLOT ${k1})`, count: PRIMARY_WEAPON_IDS.length },
+      knife: { label: `TACTICAL MELEE (SLOT ${k3})`, count: KNIFE_WEAPON_IDS.length },
       optic: { label: 'COMPATIBLE OPTICS', count: allowed.optics.length },
       barrel: { label: 'COMPATIBLE MUZZLES', count: allowed.barrels.length },
       grip: { label: 'COMPATIBLE UNDERBARRELS', count: allowed.grips.length },
@@ -1472,7 +1948,23 @@ export class RangeHud {
       <div class="gunsmith-body">
         <div class="gs-callout-layer" id="gs-callout-layer"></div>
         <div class="gunsmith-top-row">
-          <div class="gs-stats-panel" id="gs-stats-panel"></div>
+          <div class="gs-left-stack">
+            <div class="gs-wslot-bar" role="tablist" aria-label="Loadout Weapon Slots">
+              <button type="button" class="gs-wslot-btn ${this.gunsmithWeaponSlot === 'primary' ? 'active' : ''}" data-gs-wslot="primary">
+                <span class="gs-wslot-tag">PRIMARY [${k1}]</span>
+                <span class="gs-wslot-name">${escapeHtml(shortWeaponLabel(this.primaryLoadout.weaponId))}</span>
+              </button>
+              <button type="button" class="gs-wslot-btn ${this.gunsmithWeaponSlot === 'secondary' ? 'active' : ''}" data-gs-wslot="secondary">
+                <span class="gs-wslot-tag">SECONDARY [${k2}]</span>
+                <span class="gs-wslot-name">${escapeHtml(shortWeaponLabel(this.secondaryLoadout.weaponId))}</span>
+              </button>
+              <button type="button" class="gs-wslot-btn ${this.gunsmithWeaponSlot === 'melee' ? 'active' : ''}" data-gs-wslot="melee">
+                <span class="gs-wslot-tag">MELEE [${k3}]</span>
+                <span class="gs-wslot-name">${escapeHtml(shortWeaponLabel(this.knifeLoadout.weaponId))}</span>
+              </button>
+            </div>
+            <div class="gs-stats-panel" id="gs-stats-panel"></div>
+          </div>
           <div class="gs-orbit-hint">DRAG TO ROTATE 360° · SCROLL TO ZOOM</div>
         </div>
 
@@ -1505,7 +1997,6 @@ export class RangeHud {
       </div>
     `;
 
-    // Create persistent clickable 3D callout pins (repositioned in-place per frame — zero DOM churn!)
     this.gsCalloutPins.clear();
     const calloutLayer = this.shellContentEl.querySelector<HTMLElement>('#gs-callout-layer');
     if (calloutLayer) {
@@ -1526,7 +2017,9 @@ export class RangeHud {
         btn.dataset.gsPin = p.slot;
         btn.textContent = p.label;
         btn.style.display = 'none';
+        btn.addEventListener('mouseenter', () => this.playUiSound('hover'));
         btn.addEventListener('click', () => {
+          this.playUiSound('click');
           this.activeGunsmithSlot = p.slot;
           this.previewLoadout = null;
           this.callbacks.onPreviewLoadout?.(null);
@@ -1540,18 +2033,32 @@ export class RangeHud {
 
     this.renderGunsmithStatsPanel();
     this.renderGunsmithOptionsTray();
+    this.bindHoverSound(
+      this.shellContentEl,
+      '.gs-wslot-btn, .gs-slot-btn, .gs-tray-arrow, #btn-gs-deploy',
+    );
+
+    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-gs-wslot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextSlot = btn.dataset.gsWslot as GunsmithWeaponSlot;
+        this.switchGunsmithWeaponSlot(nextSlot);
+      });
+    });
 
     const trayEl = this.shellContentEl.querySelector<HTMLElement>('#gs-option-tray');
     this.shellContentEl.querySelector('#gs-tray-prev')?.addEventListener('click', () => {
+      this.playUiSound('click');
       trayEl?.scrollBy({ left: -340, behavior: 'smooth' });
     });
     this.shellContentEl.querySelector('#gs-tray-next')?.addEventListener('click', () => {
+      this.playUiSound('click');
       trayEl?.scrollBy({ left: 340, behavior: 'smooth' });
     });
 
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-gs-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
+        this.playUiSound('click');
         this.activeGunsmithSlot = btn.dataset.gsSlot as GunsmithSlotCategory;
         this.previewLoadout = null;
         this.callbacks.onPreviewLoadout?.(null);
@@ -1563,7 +2070,9 @@ export class RangeHud {
       });
     });
 
-    this.shellContentEl.querySelector('#btn-gs-deploy')?.addEventListener('click', () => {
+    this.shellContentEl.querySelector('#btn-gs-deploy')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('confirm');
       if (this.gunsmithOpenedMidMatch) {
         this.closeGunsmithAndResume();
       } else {
@@ -1576,12 +2085,11 @@ export class RangeHud {
     if (!this.isGunsmithOpen() || this.gsCalloutPins.size === 0) return;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
-    const minX = 448; // Stay cleanly right of the 304px stats panel even for wide 180px muzzle callout pills
+    const minX = 448;
     const maxX = Math.max(minX + 120, vw - 110);
     const minY = 112;
-    const maxY = Math.max(minY + 120, vh - 238); // Stay cleanly above bottom option tray
+    const maxY = Math.max(minY + 120, vh - 238);
 
-    // Muzzle points LEFT (-X) on screen -> push barrel callout outward-left (-48, -26) so it NEVER collides with OPTIC!
     const offsets: Record<'optic' | 'barrel' | 'grip' | 'camo', [number, number]> = {
       optic: [8, -42],
       barrel: [-48, -26],
@@ -1596,7 +2104,6 @@ export class RangeHud {
       const off = offsets[n.slot];
       let x = Math.max(minX, Math.min(maxX, n.screenX + off[0]));
       let y = Math.max(minY, Math.min(maxY, n.screenY + off[1]));
-      // Simple de-collision against already placed pins so callouts never stack
       for (let j = 0; j < placed.length; j++) {
         const prev = placed[j];
         if (Math.abs(x - prev.x) < 146 && Math.abs(y - prev.y) < 32) {
@@ -1663,8 +2170,10 @@ export class RangeHud {
         <div class="gs-stat-row">
           <span class="gs-stat-lbl">${label}</span>
           <div class="gs-stat-track">
-            <div class="gs-stat-base" style="width:${baseW}%"></div>
-            ${delta !== 0 ? `<div class="gs-stat-delta ${deltaClass}" style="left:${deltaLeft}%;width:${deltaW}%"></div>` : ''}
+            <div class="gs-stat-track-inner">
+              <div class="gs-stat-base" style="width:${baseW}%"></div>
+              ${delta !== 0 ? `<div class="gs-stat-delta ${deltaClass}" style="left:${deltaLeft}%;width:${deltaW}%"></div>` : ''}
+            </div>
           </div>
           <span class="gs-stat-num ${deltaClass}">${numText}</span>
         </div>`;
@@ -1675,9 +2184,15 @@ export class RangeHud {
     const gripMeta = hasRail ? ` · ${escapeHtml(GRIPS[compareLoadout.grip].name)}` : '';
     const speedPct = Math.round(((spec.moveSpeedMult ?? 1.12) - 1) * 100);
     const kKnife = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotKnife));
+    const slotTag =
+      this.gunsmithWeaponSlot === 'secondary'
+        ? 'SECONDARY'
+        : this.gunsmithWeaponSlot === 'melee'
+          ? `MELEE [${kKnife}]`
+          : 'PRIMARY';
     const headerKicker = isKnife
-      ? `MELEE SLOT [${kKnife}] · +${speedPct}% MOVE SPEED`
-      : `${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM · ${spec.magSize} RND`;
+      ? `${slotTag} · +${speedPct}% MOVE SPEED`
+      : `${slotTag} · ${escapeHtml(spec.weaponClass.replace(/_/g, ' ').toUpperCase())} · ${spec.rpm} RPM`;
     const metaSubtitle = isKnife
       ? `SLASH ${spec.damageNear} · HEAVY ${spec.meleeHeavyDamage ?? 150} · ${(spec.meleeRangeM ?? 2.6).toFixed(1)}M · ${escapeHtml(WEAPON_CAMOS[compareLoadout.camo ?? 'matte_black'].name)}`
       : `${escapeHtml(OPTICS[compareLoadout.optic].name)} · ${escapeHtml(BARRELS[compareLoadout.barrel].name)}${gripMeta}`;
@@ -1685,9 +2200,15 @@ export class RangeHud {
     panel.innerHTML = `
       <div class="gs-stats-header-row">
         <div class="gs-weapon-class">${headerKicker}</div>
-        ${isPreviewing ? '<span class="gs-preview-badge">PREVIEWING</span>' : ''}
+        ${isPreviewing ? '<span class="gs-preview-badge">PREVIEW</span>' : ''}
       </div>
-      <div class="gs-weapon-name">${escapeHtml(spec.name)}</div>
+      <div class="gs-weapon-header-band">
+        <div class="gs-weapon-name">${escapeHtml(spec.name)}</div>
+        <div class="gs-hatch-badge">
+          <span class="gs-caliber-lbl">${isKnife ? 'PROFILE' : 'CALIBER'}</span>
+          <span class="gs-caliber-val">${escapeHtml(spec.caliber)}</span>
+        </div>
+      </div>
       <div class="gs-weapon-meta">${metaSubtitle}</div>
       <div class="gs-stat-list">${rowsHtml}</div>
     `;
@@ -1702,25 +2223,33 @@ export class RangeHud {
     let html = '';
 
     if (slot === 'weapon') {
-      html = FIREARM_WEAPON_IDS.map((wid) => {
-        const w = WEAPONS[wid];
-        const eq = this.loadout.weaponId === wid;
-        const classTag = w.weaponClass.replace(/_/g, ' ').toUpperCase();
-        return `
+      const weaponList =
+        this.gunsmithWeaponSlot === 'secondary' ? SECONDARY_WEAPON_IDS : PRIMARY_WEAPON_IDS;
+      html = weaponList
+        .map((wid) => {
+          const w = WEAPONS[wid];
+          const eq = this.loadout.weaponId === wid;
+          const classTag = w.weaponClass.replace(/_/g, ' ').toUpperCase();
+          return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${wid}">
+            ${GS_CARD_FRAME_SVG}
             <span class="gs-opt-kicker">${classTag} · ${w.rpm} RPM</span>
+            ${renderWeaponSilhouetteSvg(wid, w.weaponClass)}
             <span class="gs-opt-name">${escapeHtml(w.name)}</span>
             <span class="gs-opt-desc">DMG ${w.damageNear} · MAG ${w.magSize}${w.isBoltAction ? ' · BOLT' : ''}</span>
           </button>`;
-      }).join('');
+        })
+        .join('');
     } else if (slot === 'knife') {
       html = KNIFE_WEAPON_IDS.map((wid) => {
         const w = WEAPONS[wid];
-        const eq = this.loadout.weaponId === wid || (!isMeleeWeapon(this.loadout.weaponId) && this.equippedKnifeId === wid);
+        const eq = this.knifeLoadout.weaponId === wid;
         const speedPct = Math.round(((w.moveSpeedMult ?? 1.12) - 1) * 100);
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${wid}">
+            ${GS_CARD_FRAME_SVG}
             <span class="gs-opt-kicker">MELEE · +${speedPct}% SPEED</span>
+            ${renderWeaponSilhouetteSvg(wid, w.weaponClass)}
             <span class="gs-opt-name">${escapeHtml(w.name)}</span>
             <span class="gs-opt-desc">SLASH ${w.damageNear} · HEAVY ${w.meleeHeavyDamage ?? 150} · ${(w.meleeRangeM ?? 2.3).toFixed(1)}M</span>
           </button>`;
@@ -1735,6 +2264,7 @@ export class RangeHud {
             : `${o.magnification.toFixed(1)}X MAGNIFICATION`;
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${oid}">
+            ${GS_CARD_FRAME_SVG}
             <span class="gs-opt-kicker">${zoomTag}</span>
             <span class="gs-opt-name">${escapeHtml(o.name)}</span>
             <span class="gs-opt-desc">${o.reticleStyle.replace(/_/g, ' ').toUpperCase()} RETICLE</span>
@@ -1746,6 +2276,7 @@ export class RangeHud {
         const eq = this.loadout.barrel === bid;
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${bid}">
+            ${GS_CARD_FRAME_SVG}
             <span class="gs-opt-kicker">${b.suppressor ? 'STEALTH · NO RADAR BLIP' : 'RECOIL CONTROL'}</span>
             <span class="gs-opt-name">${escapeHtml(b.name)}</span>
             <span class="gs-opt-desc">V-REC ${(b.verticalMult * 100).toFixed(0)}% · H-REC ${(b.horizontalMult * 100).toFixed(0)}%</span>
@@ -1757,6 +2288,7 @@ export class RangeHud {
         const eq = this.loadout.grip === gid;
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${gid}">
+            ${GS_CARD_FRAME_SVG}
             <span class="gs-opt-kicker">UNDERBARREL RAIL</span>
             <span class="gs-opt-name">${escapeHtml(g.name)}</span>
             <span class="gs-opt-desc">ADS ${(g.adsTimeMult * 100).toFixed(0)}% · REC ${(g.verticalMult * 100).toFixed(0)}%</span>
@@ -1770,6 +2302,7 @@ export class RangeHud {
         const accCss = `rgb(${Math.round(c.accentRgb[0] * 255)}, ${Math.round(c.accentRgb[1] * 255)}, ${Math.round(c.accentRgb[2] * 255)})`;
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${cid}">
+            ${GS_CARD_FRAME_SVG}
             <div class="gs-swatch-bar" style="background:linear-gradient(120deg, ${c.swatchHex} 0%, ${accCss} 100%);"></div>
             <span class="gs-opt-name">${escapeHtml(c.name)}</span>
             <span class="gs-opt-desc">${c.pattern.toUpperCase()} FINISH</span>
@@ -1782,6 +2315,7 @@ export class RangeHud {
         const eq = curRet === rid;
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${rid}">
+            ${GS_CARD_FRAME_SVG}
             <div class="gs-swatch-bar" style="background:${r.hex};box-shadow:0 0 12px ${r.hex}66;"></div>
             <span class="gs-opt-name">${escapeHtml(r.name)}</span>
             <span class="gs-opt-desc">ILLUMINATED OPTIC DOT</span>
@@ -1791,7 +2325,6 @@ export class RangeHud {
 
     tray.innerHTML = html;
 
-    // Auto-scroll active equipped option card smoothly into view (prevents hidden active selection!)
     const activeCard = tray.querySelector<HTMLElement>('.gs-option-card.equipped');
     if (activeCard && typeof activeCard.scrollIntoView === 'function') {
       activeCard.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -1818,6 +2351,7 @@ export class RangeHud {
     tray.querySelectorAll<HTMLButtonElement>('[data-val]').forEach((btn) => {
       const val = btn.dataset.val!;
       btn.addEventListener('mouseenter', () => {
+        this.playUiSound('hover');
         const cand = buildCandidate(val);
         this.previewLoadout = cand;
         this.renderGunsmithStatsPanel();
@@ -1831,22 +2365,32 @@ export class RangeHud {
       btn.addEventListener('click', () => {
         const next = buildCandidate(val);
         this.loadout = next;
-        if (isMeleeWeapon(next.weaponId)) {
-          this.equippedKnifeId = next.weaponId;
+        const targetSlot: GunsmithWeaponSlot = isMeleeWeapon(next.weaponId)
+          ? 'melee'
+          : isSecondaryWeapon(next.weaponId)
+            ? 'secondary'
+            : this.gunsmithWeaponSlot;
+        this.gunsmithWeaponSlot = targetSlot;
+        if (targetSlot === 'melee') {
+          this.knifeLoadout = { ...next };
+        } else if (targetSlot === 'secondary') {
+          this.secondaryLoadout = { ...next };
         } else {
-          this.lastEquippedFirearmId = next.weaponId;
+          this.primaryLoadout = { ...next };
         }
         this.previewLoadout = null;
         this.callbacks.onPreviewLoadout?.(null);
-        this.callbacks.onSelectLoadout({ ...next });
+        this.callbacks.onSelectLoadout({ ...next }, targetSlot);
+        this.playUiSound('equip');
         this.renderGunsmithView();
+        this.triggerPop(this.shellContentEl.querySelector(`#gs-option-tray [data-val="${val}"]`));
       });
     });
   }
 
-  // =========================================================================
-  // CUSTOM P2P LOBBY (STRICTLY FFA / TDM)
-  // =========================================================================
+  /* =========================================================================
+   * CUSTOM P2P LOBBY (FFA / TDM)
+   * ========================================================================= */
 
   private renderCustomLobbyView(): void {
     const snap = this.p2pSnap;
@@ -1857,7 +2401,7 @@ export class RangeHud {
       connected && snap?.config.mapId && MAP_CATALOG[snap.config.mapId]
         ? snap.config.mapId
         : this.currentMapId;
-    const activeMapName = MAP_CATALOG[activeMapId]?.name ?? 'KILLBOX // SECTOR-09';
+    const activeMapName = MAP_CATALOG[activeMapId]?.name ?? 'KILLBOX';
     const canPickMap = !connected || isHost;
 
     const p2pMapTilesHtml = TACTICAL_MAP_IDS.map((mid) => {
@@ -1893,7 +2437,7 @@ export class RangeHud {
       bodyHtml = `
         ${mapPickerHtml}
         <div class="p2p-row">
-          <button type="button" class="deploy-cta-btn" id="p2p-create" style="font-size:18px;padding:11px 28px;">CREATE ROOM</button>
+          <button type="button" class="deploy-cta-btn" id="p2p-create" style="font-size:17px;padding:10px 26px;">CREATE ROOM</button>
           <input type="text" class="fps-input" id="p2p-code-input" placeholder="ROOM CODE" value="${escapeHtml(this.p2pJoinCodeInput)}" maxlength="12" />
           <button type="button" class="pause-btn" id="p2p-join" style="padding:10px 22px;font-size:15px;">JOIN ROOM</button>
         </div>
@@ -1918,7 +2462,7 @@ export class RangeHud {
                 ? `<button type="button" class="fps-toggle-btn ${mode === 'ffa' ? 'on' : ''}" data-p2p-mode="ffa">FREE-FOR-ALL</button>
                    <button type="button" class="fps-toggle-btn ${mode === 'tdm' ? 'on' : ''}" data-p2p-mode="tdm">TEAM DEATHMATCH</button>
                    <button type="button" class="fps-toggle-btn ${snap!.config.fillWithBots ? 'on' : ''}" id="p2p-fill-bots">BOTS: ${snap!.config.fillWithBots ? 'ON' : 'OFF'}</button>
-                   <button type="button" class="deploy-cta-btn" id="p2p-launch" style="font-size:18px;padding:10px 28px;">LAUNCH MATCH</button>`
+                   <button type="button" class="deploy-cta-btn" id="p2p-launch" style="font-size:17px;padding:10px 26px;">LAUNCH MATCH</button>`
                 : ''
             }
             ${mode === 'tdm' ? `<button type="button" class="fps-toggle-btn" id="p2p-swap-team">SWAP SQUAD</button>` : ''}
@@ -1959,7 +2503,13 @@ export class RangeHud {
       </div>
     `;
 
+    this.bindHoverSound(
+      this.shellContentEl,
+      'button',
+    );
+
     this.shellContentEl.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
+      this.playUiSound('click');
       this.openShellTab('play');
     });
 
@@ -1968,6 +2518,7 @@ export class RangeHud {
         if (!canPickMap) return;
         const nextMapId = btn.dataset.p2pMapId as MapId | undefined;
         if (!nextMapId || !MAP_CATALOG[nextMapId]) return;
+        this.playUiSound('click');
         const changed = this.currentMapId !== nextMapId;
         this.currentMapId = nextMapId;
         this.syncTopbarMapName(nextMapId);
@@ -1990,20 +2541,26 @@ export class RangeHud {
       this.p2pJoinCodeInput = codeInput.value.toUpperCase();
     });
     this.shellContentEl.querySelector('#p2p-create')?.addEventListener('click', () => {
+      this.playUiSound('confirm');
       this.callbacks.onP2pCreateRoom?.(this.p2pTransport, this.currentMapId);
     });
     this.shellContentEl.querySelector('#p2p-join')?.addEventListener('click', () => {
       const code = this.p2pJoinCodeInput.trim();
-      if (code) this.callbacks.onP2pJoinRoom?.(code, this.p2pTransport);
+      if (code) {
+        this.playUiSound('confirm');
+        this.callbacks.onP2pJoinRoom?.(code, this.p2pTransport);
+      }
     });
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-tr]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.playUiSound('click');
         this.p2pTransport = btn.dataset.tr as P2pTransportMode;
         this.renderCustomLobbyView();
       });
     });
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-p2p-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.playUiSound('click');
         this.callbacks.onP2pUpdateConfig?.({
           mode: btn.dataset.p2pMode === 'tdm' ? 'tdm' : 'ffa',
           mapId: activeMapId,
@@ -2011,22 +2568,26 @@ export class RangeHud {
       });
     });
     this.shellContentEl.querySelector('#p2p-fill-bots')?.addEventListener('click', () => {
+      this.playUiSound('click');
       this.callbacks.onP2pUpdateConfig?.({ fillWithBots: !snap?.config.fillWithBots });
     });
     this.shellContentEl.querySelector('#p2p-swap-team')?.addEventListener('click', () => {
+      this.playUiSound('click');
       this.callbacks.onP2pToggleTeam?.();
     });
     this.shellContentEl.querySelector('#p2p-launch')?.addEventListener('click', () => {
+      this.playUiSound('confirm');
       this.callbacks.onP2pLaunchMatch?.();
     });
     this.shellContentEl.querySelector('#p2p-leave')?.addEventListener('click', () => {
+      this.playUiSound('click');
       this.callbacks.onP2pLeaveRoom?.();
     });
   }
 
-  // =========================================================================
-  // SETTINGS VIEW
-  // =========================================================================
+  /* =========================================================================
+   * SETTINGS VIEW
+   * ========================================================================= */
 
   private renderSettingsView(): void {
     const s = this.settings;
@@ -2059,7 +2620,7 @@ export class RangeHud {
           </div>
           <div class="setting-row">
             <div class="setting-row-top">
-              <span class="setting-label">LEAN MODE (${escapeHtml(formatKeyCodeLabel(s.keybinds.leanLeft))} / ${escapeHtml(formatKeyCodeLabel(s.keybinds.leanRight))})</span>
+              <span class="setting-label">LEAN MODE (${escapeHtml(formatKeyCodeLabel(s.keybinds.leanLeft))} · ${escapeHtml(formatKeyCodeLabel(s.keybinds.leanRight))})</span>
               <button type="button" class="fps-toggle-btn ${s.toggleLean ? 'on' : ''}" data-bool="toggleLean">${s.toggleLean ? 'TOGGLE' : 'HOLD'}</button>
             </div>
           </div>
@@ -2102,7 +2663,7 @@ export class RangeHud {
           </div>
           <div class="setting-row">
             <div class="setting-row-top">
-              <span class="setting-label">SHOW FPS / DRAW CALLS</span>
+              <span class="setting-label">SHOW FPS · DRAW CALLS</span>
               <button type="button" class="fps-toggle-btn ${s.showPerformanceOverlay ? 'on' : ''}" data-bool="showPerformanceOverlay">${s.showPerformanceOverlay ? 'ON' : 'OFF'}</button>
             </div>
           </div>
@@ -2147,9 +2708,9 @@ export class RangeHud {
         </div>
         <div class="settings-fixed-footer">
           <span class="settings-fixed-label">MOUSE &amp; SYSTEM</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">SCROLL</span>VARIABLE SCOPE ZOOM (LPVO / SNIPER)</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">LMB / RMB</span>FIRE (OR KNIFE SLASH / HEAVY) · ADS</span>
-          <span class="settings-fixed-chip"><span class="hud-keycap">ESC</span>PAUSE MENU / BACK</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">SCROLL</span>VARIABLE SCOPE ZOOM (LPVO · SNIPER)</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">LMB · RMB</span>FIRE (OR KNIFE SLASH · HEAVY) · ADS</span>
+          <span class="settings-fixed-chip"><span class="hud-keycap">ESC</span>PAUSE MENU · BACK</span>
         </div>
       `;
     }
@@ -2165,20 +2726,24 @@ export class RangeHud {
         </div>
         <div class="panel-subtabs">
           <button type="button" class="panel-subtab ${this.settingsTab === 'controls' ? 'active' : ''}" data-stab="controls">CONTROLS</button>
-          <button type="button" class="panel-subtab ${this.settingsTab === 'display' ? 'active' : ''}" data-stab="display">DISPLAY & AUDIO</button>
+          <button type="button" class="panel-subtab ${this.settingsTab === 'display' ? 'active' : ''}" data-stab="display">DISPLAY &amp; AUDIO</button>
           <button type="button" class="panel-subtab ${this.settingsTab === 'keybinds' ? 'active' : ''}" data-stab="keybinds">KEYBINDS</button>
         </div>
         ${bodyHtml}
       </div>
     `;
 
+    this.bindHoverSound(this.shellContentEl, 'button');
+
     this.shellContentEl.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
+      this.playUiSound('click');
       this.capturingKeybindAction = null;
       this.openShellTab('play');
     });
 
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-stab]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.playUiSound('click');
         this.capturingKeybindAction = null;
         this.settingsTab = btn.dataset.stab as SettingsTabId;
         this.renderSettingsView();
@@ -2213,6 +2778,7 @@ export class RangeHud {
 
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-bool]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.playUiSound('click');
         const key = btn.dataset.bool as keyof PlayerSettings;
         this.settings = { ...this.settings, [key]: !this.settings[key] };
         this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
@@ -2222,12 +2788,14 @@ export class RangeHud {
 
     this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-kb]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.playUiSound('click');
         this.capturingKeybindAction = btn.dataset.kb as KeybindAction;
         this.renderSettingsView();
       });
     });
 
     this.shellContentEl.querySelector('#btn-reset-settings')?.addEventListener('click', () => {
+      this.playUiSound('confirm');
       this.capturingKeybindAction = null;
       this.settings = cloneDefaultSettings();
       this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
@@ -2236,9 +2804,9 @@ export class RangeHud {
     });
   }
 
-  // =========================================================================
-  // GLOBAL HOTKEYS (GUNSMITH, SCOREBOARD, ESC = PAUSE / BACK)
-  // =========================================================================
+  /* =========================================================================
+   * GLOBAL HOTKEYS (GUNSMITH, SCOREBOARD, ESC = PAUSE / BACK)
+   * ========================================================================= */
 
   private handleWindowKeyDown(e: KeyboardEvent): void {
     if (this.capturingKeybindAction) {
@@ -2248,7 +2816,6 @@ export class RangeHud {
         const targetAction = this.capturingKeybindAction;
         const oldCode = this.settings.keybinds[targetAction];
         const nextKeybinds = { ...this.settings.keybinds };
-        // AAA keybind conflict resolution: auto-swap if another active action already uses e.code!
         for (const act of V2_ACTIVE_KEYBIND_ACTIONS) {
           if (act !== targetAction && nextKeybinds[act] === e.code) {
             nextKeybinds[act] = oldCode;
@@ -2261,6 +2828,7 @@ export class RangeHud {
         };
         this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
         this.syncDynamicHudKeycaps();
+        this.playUiSound('equip');
       }
       this.capturingKeybindAction = null;
       this.renderSettingsView();
@@ -2281,13 +2849,34 @@ export class RangeHud {
 
     if (e.repeat) return;
 
+    if (this.isGunsmithOpen()) {
+      if (e.code === this.settings.keybinds.slotPrimary) {
+        e.preventDefault();
+        this.switchGunsmithWeaponSlot('primary');
+        return;
+      }
+      if (e.code === this.settings.keybinds.slotSecondary) {
+        e.preventDefault();
+        this.switchGunsmithWeaponSlot('secondary');
+        return;
+      }
+      if (e.code === this.settings.keybinds.slotKnife) {
+        e.preventDefault();
+        this.switchGunsmithWeaponSlot('melee');
+        return;
+      }
+    }
+
     if (e.code === this.settings.keybinds.gunsmith) {
       e.preventDefault();
       if (this.shellOpen && this.shellTab === 'gunsmith') {
+        this.playUiSound('click');
         this.closeGunsmithAndResume();
       } else if (this.shellOpen) {
+        this.playUiSound('click');
         this.openGunsmith(this.gunsmithOpenedMidMatch);
       } else if (!this.victoryEl.classList.contains('open')) {
+        this.playUiSound('click');
         this.openGunsmith(true);
       }
       return;
@@ -2296,12 +2885,14 @@ export class RangeHud {
     if (e.code === this.settings.keybinds.p2pLobby) {
       e.preventDefault();
       if (this.shellOpen && this.shellTab === 'lobby') {
+        this.playUiSound('click');
         if (this.gunsmithOpenedMidMatch) {
           this.closeGunsmithAndResume();
         } else {
           this.openShellTab('play');
         }
       } else if (!this.victoryEl.classList.contains('open')) {
+        this.playUiSound('click');
         this.pauseMenuOpen = false;
         this.pauseEl.classList.remove('open');
         if (!this.shellOpen) {
@@ -2315,19 +2906,24 @@ export class RangeHud {
     if (e.code === 'Escape') {
       if (this.shellOpen && this.shellTab === 'gunsmith') {
         e.preventDefault();
+        this.playUiSound('click');
         this.closeGunsmithAndResume();
       } else if (this.shellOpen && this.gunsmithOpenedMidMatch) {
         e.preventDefault();
+        this.playUiSound('click');
         this.closeGunsmithAndResume();
       } else if (this.shellOpen && this.shellTab !== 'play') {
         e.preventDefault();
+        this.playUiSound('click');
         this.openShellTab('play');
       } else if (this.pauseMenuOpen) {
         e.preventDefault();
+        this.playUiSound('click');
         this.setPauseMenuOpen(false);
         this.callbacks.onRequestLock();
       } else if (!this.shellOpen && !this.victoryEl.classList.contains('open')) {
         e.preventDefault();
+        this.playUiSound('click');
         this.setPauseMenuOpen(true);
       }
     }
@@ -2340,20 +2936,26 @@ export class RangeHud {
     }
   }
 
-  // =========================================================================
-  // PUBLIC API (BACKWARD-COMPATIBLE + V2 EXTENSIONS)
-  // =========================================================================
+  /* =========================================================================
+   * PUBLIC API
+   * ========================================================================= */
 
   public syncLoadout(loadout: WeaponLoadout): void {
-    this.loadout = {
+    const normalized: WeaponLoadout = {
       camo: this.loadout.camo ?? 'matte_black',
       reticleColor: this.loadout.reticleColor ?? 'red',
       ...loadout,
     };
-    if (isMeleeWeapon(loadout.weaponId)) {
-      this.equippedKnifeId = loadout.weaponId;
+    this.loadout = normalized;
+    if (isMeleeWeapon(normalized.weaponId)) {
+      this.knifeLoadout = { ...normalized };
+      this.gunsmithWeaponSlot = 'melee';
+    } else if (isSecondaryWeapon(normalized.weaponId)) {
+      this.secondaryLoadout = { ...normalized };
+      this.gunsmithWeaponSlot = 'secondary';
     } else {
-      this.lastEquippedFirearmId = loadout.weaponId;
+      this.primaryLoadout = { ...normalized };
+      this.gunsmithWeaponSlot = 'primary';
     }
     if (this.shellOpen) {
       if (this.shellTab === 'gunsmith') this.renderGunsmithView();
@@ -2370,9 +2972,32 @@ export class RangeHud {
   }
 
   public syncOperatorSelection(sel: OperatorSelectionState): void {
-    this.equippedKnifeId = sel.knifeLoadout.weaponId;
-    if (!isMeleeWeapon(sel.primaryLoadout.weaponId)) {
-      this.lastEquippedFirearmId = sel.primaryLoadout.weaponId;
+    this.primaryLoadout = {
+      camo: this.primaryLoadout.camo ?? 'matte_black',
+      reticleColor: this.primaryLoadout.reticleColor ?? 'red',
+      ...sel.primaryLoadout,
+    };
+    this.secondaryLoadout = {
+      camo: this.secondaryLoadout.camo ?? 'matte_black',
+      reticleColor: this.secondaryLoadout.reticleColor ?? 'red',
+      ...sel.secondaryLoadout,
+    };
+    this.knifeLoadout = {
+      camo: this.knifeLoadout.camo ?? 'matte_black',
+      reticleColor: this.knifeLoadout.reticleColor ?? 'red',
+      ...sel.knifeLoadout,
+    };
+    if (!this.isGunsmithOpen()) {
+      this.gunsmithWeaponSlot = sel.activeSlot;
+      this.loadout =
+        sel.activeSlot === 'melee'
+          ? { ...this.knifeLoadout }
+          : sel.activeSlot === 'secondary'
+            ? { ...this.secondaryLoadout }
+            : { ...this.primaryLoadout };
+    }
+    if (this.shellOpen && this.shellTab === 'play') {
+      this.renderPlayLobby();
     }
   }
 
@@ -2444,13 +3069,14 @@ export class RangeHud {
   public isStaticOverlayOpen(): boolean {
     return (
       this.pauseMenuOpen ||
+      this.victoryEl.classList.contains('open') ||
       (this.shellOpen && (this.shellTab === 'settings' || this.shellTab === 'lobby'))
     );
   }
 
   public setLaunchLoading(loading: boolean, mapId?: MapId): void {
     const resolvedId = mapId ?? this.currentMapId;
-    const mapName = MAP_CATALOG[resolvedId]?.name ?? 'KILLBOX // SECTOR-09';
+    const mapName = MAP_CATALOG[resolvedId]?.name ?? 'KILLBOX';
     this.loadingTitleEl.textContent = 'DEPLOYING';
     this.loadingSubEl.textContent = mapName;
     this.loadingEl.classList.toggle('open', loading);
@@ -2482,6 +3108,12 @@ export class RangeHud {
 
   public setPauseMenuOpen(open: boolean): void {
     this.pauseMenuOpen = open;
+    const showEndEndless = Boolean(
+      this.latestMatchSnap?.mode === 'endless' && this.latestMatchSnap.phase === 'action_phase',
+    );
+    if (this.pauseEndEndlessEl) {
+      this.pauseEndEndlessEl.style.display = showEndEndless ? 'flex' : 'none';
+    }
     this.pauseEl.classList.toggle('open', open);
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
@@ -2505,7 +3137,7 @@ export class RangeHud {
   }
 
   public setCreditsOpen(_open: boolean): void {
-    // Kept for debug API compatibility
+    /* Kept for debug API compatibility */
   }
 
   public setDrawerOpen(open: boolean): void {
@@ -2514,7 +3146,7 @@ export class RangeHud {
   }
 
   public setOperatorSelectOpen(_open: boolean): void {
-    // V2 skips operator select wall
+    /* Skips operator select wall */
   }
 
   public setP2pLobbyOpen(open: boolean): void {
@@ -2527,7 +3159,12 @@ export class RangeHud {
   }
 
   public isAnyModalOpen(): boolean {
-    return this.shellOpen || this.pauseMenuOpen || this.loadingEl.classList.contains('open');
+    return (
+      this.shellOpen ||
+      this.pauseMenuOpen ||
+      this.victoryEl.classList.contains('open') ||
+      this.loadingEl.classList.contains('open')
+    );
   }
 
   public isScoreboardOpen(): boolean {
@@ -2547,7 +3184,7 @@ export class RangeHud {
   }
 
   public showCheckFireNotice(_allyCallsign: string): void {
-    // Subtle no-op or light prompt in TDM
+    /* Subtle no-op */
   }
 
   public setSuppressEngageHint(suppress: boolean): void {
@@ -2642,7 +3279,7 @@ export class RangeHud {
     this.hudLayerEl.style.display = showLiveHud ? 'block' : 'none';
 
     if (match?.phase === 'match_victory') {
-      this.renderVictoryOverlay(match);
+      this.renderVictoryOverlay(match, m4?.matchStats);
     } else if (this.victoryEl.classList.contains('open')) {
       this.victoryEl.classList.remove('open');
       this.lastVictoryHash = '';
@@ -2650,7 +3287,7 @@ export class RangeHud {
 
     if (!showLiveHud) return;
 
-    // 1. Hitmarker & directional damage arc decay
+    /* 1. Hitmarker & directional damage arc decay */
     if (this.hitmarkerTimer > 0) {
       this.hitmarkerTimer -= dt;
       if (this.hitmarkerTimer <= 0) {
@@ -2668,24 +3305,28 @@ export class RangeHud {
       }
     }
 
-    // 2. Compass scrolling tape (right-handed yaw: 0 = North, negative yaw turns right toward East)
+    /* 2. Compass scrolling tape */
     let deg = ((-fps.yawRad * 180) / Math.PI) % 360;
     if (deg < 0) deg += 360;
     const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     const card = dirs[Math.round(deg / 45) % 8];
     this.compassHeadingEl.textContent = `${card} ${Math.round(deg).toString().padStart(3, '0')}°`;
-    const offsetDeg = deg + 360; // center inside 0..1080 strip (N=360°, E=450°, S=540°, W=630°)
+    const offsetDeg = deg + 360;
     const px = 170 - (offsetDeg / 15) * COMPASS_TICK_PX - COMPASS_TICK_PX * 0.5;
     this.compassTapeEl.style.transform = `translate3d(${px.toFixed(1)}px, 0, 0)`;
 
-    // 3. Sector callout & match clock
+    /* 3. Sector callout & match clock */
     if (m4) {
       this.sectorFloorEl.textContent = m4.calloutFloor;
       this.sectorNameEl.textContent = m4.calloutName;
     }
     if (match) {
       this.matchClockEl.textContent =
-        match.mode === 'sandbox' ? 'LIVE' : formatClock(match.phaseTimeRemainingSec);
+        match.mode === 'sandbox'
+          ? 'LIVE'
+          : match.mode === 'endless'
+            ? formatClock(match.endlessElapsedSec)
+            : formatClock(match.phaseTimeRemainingSec);
       const banner = match.phaseBanner ?? '';
       if (banner && banner !== this.lastPhaseBannerText) {
         this.lastPhaseBannerText = banner;
@@ -2701,13 +3342,13 @@ export class RangeHud {
       }
     }
 
-    // 4. Health, Low-HP Vignette, Magnified Scope Vignette, Stance & Streak
+    /* 4. Health, Low-HP Vignette, Magnified Scope Vignette, Stance & Streak */
     const localSlot = match?.roster.find((r) => r.isLocalPlayer);
     const hp = Math.max(0, Math.round(localSlot?.hp ?? 100));
     const maxHp = Math.max(1, Math.round(localSlot?.maxHp ?? 100));
     const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
     const isDeadNow = Boolean(localSlot && !localSlot.alive) || hp <= 0;
-    const critical = hp > 0 && hp <= 35;
+    const critical = hp > 0 && hp <= Math.round(maxHp * 0.35);
 
     const wasDead = this.hudLayerEl.classList.contains('is-dead-hud');
     if (isDeadNow !== wasDead) {
@@ -2718,9 +3359,13 @@ export class RangeHud {
 
     this.hpNumEl.textContent = String(hp);
     this.hpNumEl.classList.toggle('critical', critical);
+    if (this.hpMaxEl) {
+      this.hpMaxEl.textContent = maxHp > 100 ? `/ ${maxHp}` : '';
+    }
     this.hpFillEl.style.width = `${hpPct.toFixed(1)}%`;
     this.hpFillEl.classList.toggle('critical', critical);
-    const vignetteOp = isDeadNow ? 0.42 : hp < 55 ? ((55 - hp) / 55) * 0.85 : 0;
+    const lowThreshold = Math.round(maxHp * 0.55);
+    const vignetteOp = isDeadNow ? 0.42 : hp < lowThreshold ? ((lowThreshold - hp) / lowThreshold) * 0.85 : 0;
     this.lowHpVignetteEl.style.opacity = vignetteOp.toFixed(2);
 
     const isMagnified = weapon.opticMagnification >= 1.5 && !weapon.isMeleeWeapon;
@@ -2755,12 +3400,12 @@ export class RangeHud {
       this.stanceTagEl.classList.toggle('sprinting', fps.isSprinting || fps.isSliding);
     }
 
-    // 5. Match Score Progress Bars (FFA vs TDM)
+    /* 5. Match Score Progress Bars (FFA / TDM / ENDLESS) */
     if (match) {
       this.updateMatchScoreBars(match);
     }
 
-    // 6. Ammo, Weapon Meta & Keycap Strip
+    /* 6. Ammo, Weapon Meta & Keycap Strip */
     const mag = weapon.ammoInMag;
     const magMax = Math.max(1, weapon.magCapacity);
     if (weapon.isMeleeWeapon) {
@@ -2794,7 +3439,7 @@ export class RangeHud {
     const fragKey = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.frag));
     this.slotFragEl.innerHTML = `<span class="hud-keycap">${fragKey}</span>FRAG ×${fragsLeft}`;
 
-    // 7. Dynamic 4-Prong Crosshair (smoothly fades out during ADS)
+    /* 7. Dynamic 4-Prong Crosshair */
     const hideXh = weapon.adsAlpha > 0.45 || isDeadNow;
     this.crosshairEl.style.opacity = hideXh ? '0' : (1 - weapon.adsAlpha * 2).toFixed(2);
     const spreadDeg = (weapon.spreadRad * 180) / Math.PI;
@@ -2805,7 +3450,7 @@ export class RangeHud {
         );
     this.crosshairEl.style.setProperty('--xh-gap', `${spreadGap}px`);
 
-    // 8. Center Prompt (Reload / Click to lock)
+    /* 8. Center Prompt */
     let promptText = '';
     if (isDeadNow) {
       promptText = '';
@@ -2820,7 +3465,7 @@ export class RangeHud {
     this.centerPromptEl.textContent = promptText;
     this.centerPromptEl.classList.toggle('visible', promptText.length > 0);
 
-    // 9. Death / Instant Respawn Lower-Third Card
+    /* 9. Death / Instant Respawn Lower-Third Card */
     const isDeadInMatch = Boolean(
       match && (match.mode === 'ffa' || match.mode === 'tdm') && localSlot && !localSlot.alive,
     );
@@ -2834,28 +3479,28 @@ export class RangeHud {
       this.deathBarFillEl.style.width = `${pct.toFixed(1)}%`;
     }
 
-    // 10. Killfeed
+    /* 10. Killfeed */
     if (match) {
       this.updateKillfeed(match);
     }
 
-    // 11. Friendly IFF Markers (TDM only)
+    /* 11. Friendly IFF Markers (TDM only) */
     this.updateFriendlyIff(match?.mode === 'tdm' ? m4?.friendlyMarkers ?? [] : []);
 
-    // 12. Tactical Radar (throttled ~20 Hz for zero CPU overhead)
+    /* 12. Tactical Radar (throttled ~20 Hz) */
     this.radarAccumSec += dt;
     if (this.radarAccumSec >= 0.05 && m4?.minimap) {
       this.radarAccumSec = 0;
       this.drawTacticalRadar(m4.minimap);
     }
 
-    // 13. Optional Telemetry Strip (only shown when enabled in Settings -> Display & Audio)
+    /* 13. Optional Telemetry Strip */
     this.perfStripEl.classList.toggle('visible', this.settings.showPerformanceOverlay);
     if (telemetry && this.settings.showPerformanceOverlay) {
       this.perfStripEl.textContent = `${Math.round(telemetry.fps)} FPS · ${telemetry.drawCalls} DC`;
     }
 
-    // 14. Live Scoreboard update while held
+    /* 14. Live Scoreboard update while held */
     if (this.scoreboardOpen && match) {
       this.renderScoreboard(match);
     }
@@ -2865,7 +3510,28 @@ export class RangeHud {
     let html = '';
     let hash = '';
 
-    if (match.mode === 'ffa') {
+    if (match.mode === 'endless') {
+      const local = match.roster.find((r) => r.isLocalPlayer);
+      const wave = Math.max(1, match.endlessWave);
+      const kills = local?.kills ?? match.attackerScore;
+      const waveKills = kills % 10;
+      const wavePct = (waveKills / 10) * 100;
+      const elapsedSecInt = Math.floor(match.endlessElapsedSec);
+      hash = `endless:${wave}:${kills}:${elapsedSecInt}`;
+      if (hash === this.lastScoreHash) return;
+      this.lastScoreHash = hash;
+      html = `
+        <div class="hud-score-row">
+          <span class="hud-score-tag gold">WAVE ${String(wave).padStart(2, '0')}</span>
+          <div class="hud-score-track"><div class="hud-score-fill gold" style="width:${wavePct.toFixed(1)}%"></div></div>
+          <span class="hud-score-val">${kills} K</span>
+        </div>
+        <div class="hud-endless-badge-row">
+          <span class="hud-endless-buffs">2× REGEN · 2× RELOAD</span>
+          <span class="hud-endless-clock">${formatClock(match.endlessElapsedSec)}</span>
+        </div>
+      `;
+    } else if (match.mode === 'ffa') {
       const sorted = [...match.roster].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
       const localRank = Math.max(1, sorted.findIndex((r) => r.isLocalPlayer) + 1);
       const localKills = sorted.find((r) => r.isLocalPlayer)?.kills ?? 0;
@@ -3016,25 +3682,11 @@ export class RangeHud {
     };
 
     if (bp) {
-      // 1. Arena playable perimeter slab (respect exact map bounds: ±24m Killbox, ±26m Cargo, ±24m Helios, ±25m Mirage)
-      let px0 = bp.perimeter[0];
-      let pz0 = bp.perimeter[1];
-      let px1 = bp.perimeter[2];
-      let pz1 = bp.perimeter[3];
-      if (mapId === 'killbox_maze' && mm.rooms.length > 0) {
-        let maxRoomAbs = 0;
-        for (let i = 0; i < mm.rooms.length; i++) {
-          const r = mm.rooms[i];
-          const a = Math.max(Math.abs(r.minX), Math.abs(r.maxX), Math.abs(r.minZ), Math.abs(r.maxZ));
-          if (a > maxRoomAbs) maxRoomAbs = a;
-        }
-        if (maxRoomAbs > 1 && maxRoomAbs <= 20.5) {
-          px0 = -20;
-          pz0 = -20;
-          px1 = 20;
-          pz1 = 20;
-        }
-      }
+      /* 1. Arena playable perimeter slab (exact redesigned map bounds) */
+      const px0 = bp.perimeter[0];
+      const pz0 = bp.perimeter[1];
+      const px1 = bp.perimeter[2];
+      const pz1 = bp.perimeter[3];
       traceRect(px0, pz0, px1, pz1);
       ctx.fillStyle = bp.bgFill;
       ctx.fill();
@@ -3172,15 +3824,15 @@ export class RangeHud {
       ctx.fill();
     }
 
-    // 8. Player FOV cone & gold directional chevron at center
-    ctx.fillStyle = 'rgba(245, 184, 61, 0.18)';
+    /* 8. Player FOV cone & ice-white directional chevron at center */
+    ctx.fillStyle = 'rgba(235, 246, 255, 0.18)';
     ctx.beginPath();
     ctx.moveTo(half, half);
     ctx.arc(half, half, 34, -Math.PI * 0.78, -Math.PI * 0.22);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#f5b83d';
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(half, half - 6);
     ctx.lineTo(half + 4.5, half + 5);
@@ -3189,40 +3841,102 @@ export class RangeHud {
     ctx.closePath();
     ctx.fill();
 
-    // 9. Dynamic Rotating True-North ('N') Badge gliding cleanly along square radar rim!
-    // World North = (0, -1) -> radar vector (rx = sinY, fwd = cosY) -> screen (half + sinY*R, half - cosY*R)
+    /* 9. Dynamic Rotating True-North ('N') Badge gliding cleanly along square radar rim */
     const maxAxis = Math.max(Math.abs(sinY), Math.abs(cosY)) || 1;
     const rimR = 76;
     const nx = Math.max(10, Math.min(size - 10, half + (sinY / maxAxis) * rimR));
     const ny = Math.max(10, Math.min(size - 10, half - (cosY / maxAxis) * rimR));
-    ctx.fillStyle = 'rgba(8, 12, 18, 0.92)';
-    ctx.strokeStyle = 'rgba(245, 184, 61, 0.85)';
+    ctx.fillStyle = 'rgba(11, 16, 24, 0.92)';
+    ctx.strokeStyle = 'rgba(235, 246, 255, 0.86)';
     ctx.lineWidth = 1;
     ctx.fillRect(nx - 8, ny - 7, 16, 14);
     ctx.strokeRect(nx - 8, ny - 7, 16, 14);
-    ctx.fillStyle = '#f5b83d';
-    ctx.font = '800 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 9.5px "Barlow", "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('N', nx, ny + 0.5);
   }
 
-  // =========================================================================
-  // SCOREBOARD & VICTORY SCREEN
-  // =========================================================================
+  /* =========================================================================
+   * SCOREBOARD & POST-MATCH ANALYTICS SCREEN
+   * ========================================================================= */
 
   private renderScoreboard(match: MatchHudSnapshot): void {
-    const hash = `${match.mode}:${match.attackerScore}:${match.defenderScore}:${match.roster.map((r) => `${r.slotId}:${r.kills}:${r.deaths}:${r.alive}`).join(',')}`;
+    const hash = `${match.mode}:${match.endlessWave}:${Math.floor(match.endlessElapsedSec)}:${match.attackerScore}:${match.defenderScore}:${match.roster.map((r) => `${r.slotId}:${r.kills}:${r.deaths}:${r.alive}`).join(',')}`;
     if (hash === this.lastScoreboardHash) return;
     this.lastScoreboardHash = hash;
 
     const kd = (k: number, d: number): string => (d === 0 ? k.toFixed(2) : (k / d).toFixed(2));
 
-    if (match.mode === 'ffa') {
+    if (match.mode === 'endless') {
+      const local = match.roster.find((r) => r.isLocalPlayer);
+      const hostiles = match.roster.filter((r) => !r.isLocalPlayer);
+      const wave = Math.max(1, match.endlessWave);
+      const kills = local?.kills ?? match.attackerScore;
+      this.scoreboardInnerEl.innerHTML = `
+        <div class="sb-header">
+          <div class="sb-title-group">
+            ${renderModeBadgePill('ENDLESS', 'endless')}
+            <div class="sb-title">ENDLESS SURVIVAL</div>
+          </div>
+          <div class="sb-subtitle">WAVE ${String(wave).padStart(2, '0')} · 2× REGEN · 2× RELOAD · 200 HP</div>
+        </div>
+        <div class="sb-endless-kpi">
+          <div class="sb-endless-tile">
+            <span class="sb-endless-val">WAVE ${String(wave).padStart(2, '0')}</span>
+            <span class="sb-endless-lbl">CURRENT WAVE</span>
+          </div>
+          <div class="sb-endless-tile">
+            <span class="sb-endless-val">${kills}</span>
+            <span class="sb-endless-lbl">ELIMINATIONS</span>
+          </div>
+          <div class="sb-endless-tile">
+            <span class="sb-endless-val">${match.localBestStreak}</span>
+            <span class="sb-endless-lbl">BEST STREAK</span>
+          </div>
+          <div class="sb-endless-tile">
+            <span class="sb-endless-val">${formatClock(match.endlessElapsedSec)}</span>
+            <span class="sb-endless-lbl">SURVIVAL TIME</span>
+          </div>
+        </div>
+        <table class="sb-table">
+          <thead>
+            <tr><th>UNIT</th><th>STATUS</th><th class="num">HP</th><th class="num">KILLS</th></tr>
+          </thead>
+          <tbody>
+            ${
+              local
+                ? `<tr class="is-local">
+                    <td>YOU</td>
+                    <td>OPERATOR</td>
+                    <td class="num">${Math.round(local.hp)} / ${Math.round(local.maxHp)}</td>
+                    <td class="num">${local.kills}</td>
+                  </tr>`
+                : ''
+            }
+            ${hostiles
+              .map(
+                (r) => `
+              <tr class="${!r.alive ? 'is-dead' : ''}">
+                <td>${escapeHtml(r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
+                <td>HOSTILE WAVE</td>
+                <td class="num">${r.alive ? Math.round(r.hp) : 0}</td>
+                <td class="num">${r.kills}</td>
+              </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      `;
+    } else if (match.mode === 'ffa') {
       const sorted = [...match.roster].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
       this.scoreboardInnerEl.innerHTML = `
         <div class="sb-header">
-          <div class="sb-title">FREE-FOR-ALL</div>
+          <div class="sb-title-group">
+            ${renderModeBadgePill('SOLO', 'ffa')}
+            <div class="sb-title">FREE-FOR-ALL</div>
+          </div>
           <div class="sb-subtitle">FIRST TO ${match.ffaTargetKills} KILLS · ${formatClock(match.phaseTimeRemainingSec)}</div>
         </div>
         <table class="sb-table">
@@ -3263,7 +3977,10 @@ export class RangeHud {
 
       this.scoreboardInnerEl.innerHTML = `
         <div class="sb-header">
-          <div class="sb-title">TEAM DEATHMATCH</div>
+          <div class="sb-title-group">
+            ${renderModeBadgePill('5V5', 'tdm')}
+            <div class="sb-title">TEAM DEATHMATCH</div>
+          </div>
           <div class="sb-subtitle">FIRST TO ${match.tdmTargetKills} KILLS · ${formatClock(match.phaseTimeRemainingSec)}</div>
         </div>
         <div class="sb-team-grid">
@@ -3286,54 +4003,440 @@ export class RangeHud {
     }
   }
 
-  private renderVictoryOverlay(match: MatchHudSnapshot): void {
-    const hash = `${match.mode}:${match.matchWinner}:${match.ffaWinnerCallsign}:${match.attackerScore}:${match.defenderScore}`;
+  private buildFallbackMatchStats(match: MatchHudSnapshot): MatchStatsSnapshot {
+    const local = match.roster.find((r) => r.isLocalPlayer);
+    const kills = local?.kills ?? (match.mode === 'endless' ? match.attackerScore : 0);
+    const deaths = local?.deaths ?? 0;
+    const elapsedSec =
+      match.mode === 'endless'
+        ? Math.max(1, match.endlessElapsedSec)
+        : Math.max(1, 600 - match.phaseTimeRemainingSec);
+    const kd = deaths > 0 ? Number((kills / deaths).toFixed(2)) : kills;
+    const mins = Math.max(1 / 60, elapsedSec / 60);
+    return {
+      mode: match.mode,
+      mapName: MAP_CATALOG[this.currentMapId]?.name ?? 'KILLBOX',
+      elapsedSec,
+      waveReached: Math.max(1, match.endlessWave),
+      kills,
+      deaths,
+      kd,
+      headshots: 0,
+      headshotPct: 0,
+      wallbangKills: 0,
+      meleeKills: 0,
+      longestKillM: 0,
+      bestStreak: match.localBestStreak,
+      shotsFired: 0,
+      shotsHit: 0,
+      accuracyPct: 0,
+      damageDealt: kills * 100,
+      damageTaken: deaths * 100,
+      killsPerMin: Number((kills / mins).toFixed(1)),
+      hitZones: { head: 0, torso: 0, limb: 0 },
+      killsTimeline: [],
+      timeBuckets: [{ index: 0, label: '0:00', kills, damageDealt: kills * 100, damageTaken: deaths * 100 }],
+      weaponStats: [],
+    };
+  }
+
+  private renderKillsTimelineSvg(stats: MatchStatsSnapshot): string {
+    const W = 360;
+    const H = 152;
+    const padL = 28;
+    const padR = 12;
+    const padT = 14;
+    const padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const timeline = stats.killsTimeline;
+    const lastPt = timeline.length > 0 ? timeline[timeline.length - 1] : null;
+    const totalSec = Math.max(15, stats.elapsedSec, lastPt?.tSec ?? 0);
+    const peakKills = Math.max(4, stats.kills, lastPt?.cumulativeKills ?? 0);
+
+    const xOf = (t: number): number => padL + Math.max(0, Math.min(1, t / totalSec)) * plotW;
+    const yOf = (k: number): number => padT + plotH - Math.max(0, Math.min(1, k / peakKills)) * plotH;
+    const yBase = padT + plotH;
+
+    const pts: Array<{ x: number; y: number; hs?: boolean; isKill?: boolean }> = [
+      { x: xOf(0), y: yOf(0) },
+    ];
+    for (let i = 0; i < timeline.length; i++) {
+      const p = timeline[i];
+      pts.push({ x: xOf(p.tSec), y: yOf(p.cumulativeKills), hs: p.headshot, isKill: true });
+    }
+    const endKills = lastPt ? lastPt.cumulativeKills : stats.kills;
+    if (pts.length === 1 && endKills > 0) {
+      pts.push({ x: xOf(totalSec * 0.5), y: yOf(Math.round(endKills * 0.5)) });
+    }
+    pts.push({ x: xOf(totalSec), y: yOf(endKills) });
+
+    let lineD = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    let pathLen = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      lineD += ` L ${cur.x.toFixed(1)} ${cur.y.toFixed(1)}`;
+      pathLen += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    }
+    const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${yBase.toFixed(1)} L ${pts[0].x.toFixed(1)} ${yBase.toFixed(1)} Z`;
+
+    const midK = Math.round(peakKills * 0.5);
+    const gridLevels = [0, midK, peakKills];
+    const gridSvg = gridLevels
+      .map((val) => {
+        const y = yOf(val).toFixed(1);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(218,232,248,0.12)" stroke-dasharray="3 3" stroke-width="1"/>
+          <text x="${padL - 6}" y="${(parseFloat(y) + 3).toFixed(1)}" text-anchor="end" fill="rgba(196,214,232,0.62)" font-size="9" font-weight="700">${val}</text>
+        `;
+      })
+      .join('');
+
+    const dotsSvg = pts
+      .filter((p) => p.isKill)
+      .map((p) =>
+        p.hs
+          ? `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.6" fill="#ef4444" stroke="#ffffff" stroke-width="1.2"/>`
+          : `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.5" fill="#8bfcf6" stroke="rgba(8,16,24,0.85)" stroke-width="0.9"/>`,
+      )
+      .join('');
+
+    const midTime = formatClock(totalSec * 0.5);
+    const endTime = formatClock(totalSec);
+
+    return `
+      <svg class="stat-svg-chart" viewBox="0 0 ${W} ${H}" aria-label="Kills Over Time Chart">
+        <defs>
+          <linearGradient id="vic-kills-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="rgba(92, 242, 234, 0.34)"/>
+            <stop offset="100%" stop-color="rgba(92, 242, 234, 0.02)"/>
+          </linearGradient>
+        </defs>
+        ${gridSvg}
+        <path d="${areaD}" fill="url(#vic-kills-grad)"/>
+        <path d="${lineD}" fill="none" stroke="#8bfcf6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="stat-svg-line" style="--svg-len:${Math.ceil(pathLen + 24)}"/>
+        ${dotsSvg}
+        <text x="${padL}" y="${H - 5}" text-anchor="start" fill="rgba(196,214,232,0.62)" font-size="9" font-weight="700">0:00</text>
+        <text x="${(padL + plotW * 0.5).toFixed(1)}" y="${H - 5}" text-anchor="middle" fill="rgba(196,214,232,0.62)" font-size="9" font-weight="700">${midTime}</text>
+        <text x="${W - padR}" y="${H - 5}" text-anchor="end" fill="rgba(196,214,232,0.62)" font-size="9" font-weight="700">${endTime}</text>
+      </svg>
+    `;
+  }
+
+  private renderHitLocationDonutSvg(stats: MatchStatsSnapshot): string {
+    const head = stats.hitZones.head;
+    const torso = stats.hitZones.torso;
+    const limb = stats.hitZones.limb;
+    const total = head + torso + limb;
+    const r = 45;
+    const cx = 90;
+    const cy = 66;
+    const C = 2 * Math.PI * r;
+
+    let segsSvg = '';
+    if (total > 0) {
+      const headLen = (head / total) * C;
+      const torsoLen = (torso / total) * C;
+      const limbLen = (limb / total) * C;
+      let offset = 0;
+      const addSeg = (len: number, color: string, delayMs: number): void => {
+        if (len <= 0.2) return;
+        segsSvg += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="6.5" stroke-linecap="butt" stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" class="stat-donut-seg" style="animation-delay:${delayMs}ms"/>`;
+        offset += len;
+      };
+      addSeg(headLen, '#ef4444', 40);
+      addSeg(torsoLen, '#5cf2ea', 120);
+      addSeg(limbLen, '#6484a8', 200);
+    }
+
+    const headPct = total > 0 ? Math.round((head / total) * 100) : 0;
+    const torsoPct = total > 0 ? Math.round((torso / total) * 100) : 0;
+    const limbPct = total > 0 ? Math.max(0, 100 - headPct - torsoPct) : 0;
+
+    return `
+      <svg class="stat-svg-chart" viewBox="0 0 180 132" aria-label="Hit Location Precision Donut">
+        <circle cx="${cx}" cy="${cy}" r="${r + 6}" fill="none" stroke="rgba(218,232,248,0.16)" stroke-width="1"/>
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(218,232,248,0.14)" stroke-width="6.5"/>
+        ${segsSvg}
+        <text x="${cx}" y="${cy + 3}" text-anchor="middle" fill="#ffffff" font-size="22" font-style="italic" font-weight="800">${stats.accuracyPct}%</text>
+        <text x="${cx}" y="${cy + 17}" text-anchor="middle" fill="rgba(139,252,246,0.82)" font-size="8.5" font-weight="700" letter-spacing="1.4">ACCURACY</text>
+      </svg>
+      <div class="vic-donut-legend">
+        <span class="vic-legend-item"><span class="vic-swatch-dot head"></span>HEAD ${headPct}%</span>
+        <span class="vic-legend-item"><span class="vic-swatch-dot torso"></span>TORSO ${torsoPct}%</span>
+        <span class="vic-legend-item"><span class="vic-swatch-dot limb"></span>LIMB ${limbPct}%</span>
+      </div>
+    `;
+  }
+
+  private renderTempoBarsSvg(stats: MatchStatsSnapshot): string {
+    const raw = stats.timeBuckets.length > 0
+      ? stats.timeBuckets
+      : [{ index: 0, label: '0:00', kills: stats.kills, damageDealt: stats.damageDealt, damageTaken: stats.damageTaken }];
+    const maxCols = 10;
+    const cols: Array<{ label: string; dealt: number; taken: number }> = [];
+    if (raw.length <= maxCols) {
+      for (const b of raw) {
+        cols.push({ label: b.label, dealt: b.damageDealt, taken: b.damageTaken });
+      }
+    } else {
+      const stride = Math.ceil(raw.length / maxCols);
+      for (let i = 0; i < raw.length; i += stride) {
+        let dealt = 0;
+        let taken = 0;
+        for (let j = i; j < Math.min(raw.length, i + stride); j++) {
+          dealt += raw[j].damageDealt;
+          taken += raw[j].damageTaken;
+        }
+        cols.push({ label: raw[i].label, dealt, taken });
+      }
+    }
+
+    const W = 300;
+    const H = 68;
+    const padX = 4;
+    const padT = 8;
+    const padB = 14;
+    const plotH = H - padT - padB;
+    const maxDmg = Math.max(100, ...cols.map((c) => Math.max(c.dealt, c.taken)));
+    const slotW = (W - padX * 2) / Math.max(1, cols.length);
+    const barW = Math.max(4, Math.min(12, slotW * 0.34));
+
+    const barsSvg = cols
+      .map((c, idx) => {
+        const cx = padX + idx * slotW + slotW * 0.5;
+        const hDealt = Math.max(2, (c.dealt / maxDmg) * plotH);
+        const hTaken = Math.max(2, (c.taken / maxDmg) * plotH);
+        const yDealt = padT + plotH - hDealt;
+        const yTaken = padT + plotH - hTaken;
+        const delay = idx * 35;
+        return `
+          <rect x="${(cx - barW - 1).toFixed(1)}" y="${yDealt.toFixed(1)}" width="${barW.toFixed(1)}" height="${hDealt.toFixed(1)}" fill="#5cf2ea" opacity="0.92" class="stat-svg-bar" style="animation-delay:${delay}ms"/>
+          <rect x="${(cx + 1).toFixed(1)}" y="${yTaken.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTaken.toFixed(1)}" fill="#ef4444" opacity="0.86" class="stat-svg-bar" style="animation-delay:${delay + 40}ms"/>
+        `;
+      })
+      .join('');
+
+    return `
+      <svg class="stat-svg-chart" viewBox="0 0 ${W} ${H}" aria-label="Damage Dealt vs Taken Chart">
+        <line x1="${padX}" y1="${padT + plotH}" x2="${W - padX}" y2="${padT + plotH}" stroke="rgba(218,232,248,0.18)" stroke-width="1"/>
+        ${barsSvg}
+        <text x="${padX}" y="${H - 2}" fill="#8bfcf6" font-size="8.5" font-weight="700">DEALT ${stats.damageDealt}</text>
+        <text x="${W - padX}" y="${H - 2}" text-anchor="end" fill="#f87171" font-size="8.5" font-weight="700">TAKEN ${stats.damageTaken}</text>
+      </svg>
+    `;
+  }
+
+  private renderTopWeaponsHtml(stats: MatchStatsSnapshot): string {
+    const top = stats.weaponStats.slice(0, 3);
+    if (top.length === 0) {
+      const activeName = WEAPONS[this.primaryLoadout.weaponId]?.name ?? 'M4A1 CQB';
+      return `
+        <div class="vic-weapons-list">
+          <div class="vic-weapon-row">
+            <div class="vic-weapon-top">
+              <span class="vic-weapon-name">${escapeHtml(activeName)}</span>
+              <span class="vic-weapon-meta">${stats.kills} K · ${stats.damageDealt} DMG</span>
+            </div>
+            <div class="vic-weapon-track"><div class="vic-weapon-fill" style="width:${stats.kills > 0 ? 100 : 12}%"></div></div>
+          </div>
+        </div>
+      `;
+    }
+
+    const maxScore = Math.max(1, ...top.map((w) => w.kills * 100 + w.damage));
+    return `
+      <div class="vic-weapons-list">
+        ${top
+          .map((w, i) => {
+            const pct = Math.max(10, Math.round(((w.kills * 100 + w.damage) / maxScore) * 100));
+            return `
+              <div class="vic-weapon-row">
+                <div class="vic-weapon-top">
+                  <span class="vic-weapon-name">${escapeHtml(w.weaponName)}</span>
+                  <span class="vic-weapon-meta">${w.kills} K · ${w.headshots} HS · ${w.damage} DMG</span>
+                </div>
+                <div class="vic-weapon-track"><div class="vic-weapon-fill" style="width:${pct}%;animation-delay:${i * 75}ms"></div></div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  private renderVictoryOverlay(match: MatchHudSnapshot, matchStats?: MatchStatsSnapshot): void {
+    const hash = [
+      match.mode,
+      match.matchWinner,
+      match.ffaWinnerCallsign,
+      match.attackerScore,
+      match.defenderScore,
+      match.endlessWave,
+      Math.floor(match.endlessElapsedSec),
+      matchStats?.kills ?? -1,
+      matchStats?.shotsFired ?? -1,
+      matchStats?.damageDealt ?? -1,
+    ].join(':');
     if (hash === this.lastVictoryHash && this.victoryEl.classList.contains('open')) return;
     this.lastVictoryHash = hash;
 
+    const stats = matchStats ?? this.buildFallbackMatchStats(match);
     const local = match.roster.find((r) => r.isLocalPlayer);
-    const localWon =
-      match.mode === 'ffa'
+    const isEndless = match.mode === 'endless';
+    const localWon = isEndless
+      ? Boolean(local?.alive)
+      : match.mode === 'ffa'
         ? match.ffaWinnerCallsign === 'YOU'
         : match.matchWinner === match.localPlayerTeam;
-    const kills = local?.kills ?? 0;
-    const deaths = local?.deaths ?? 0;
-    const kdVal = deaths === 0 ? kills.toFixed(2) : (kills / deaths).toFixed(2);
-    const kicker =
-      match.mode === 'ffa'
-        ? `FREE-FOR-ALL WINNER: ${match.ffaWinnerCallsign ?? 'YOU'}`
-        : `TEAM DEATHMATCH · FINAL SCORE ${match.attackerScore} - ${match.defenderScore}`;
+
+    const headline = isEndless ? 'RUN ENDED' : localWon ? 'VICTORY' : 'DEFEAT';
+    const headlineClass = isEndless ? (local?.alive ? '' : 'defeat') : localWon ? '' : 'defeat';
+    const modeTone: ModeBadgeTone = isEndless ? 'endless' : match.mode === 'tdm' ? 'tdm' : 'ffa';
+    const modePillLabel = isEndless ? 'ENDLESS' : match.mode === 'tdm' ? 'TEAM DEATHMATCH' : 'FREE-FOR-ALL';
+    const kicker = isEndless
+      ? `WAVE ${String(stats.waveReached).padStart(2, '0')} · ${stats.kills} ELIMINATIONS`
+      : match.mode === 'ffa'
+        ? `WINNER: ${match.ffaWinnerCallsign ?? 'YOU'}`
+        : `FINAL SCORE · ${match.attackerScore} - ${match.defenderScore}`;
+
+    const ringC = 2 * Math.PI * 26;
+    const ringFillPct = isEndless
+      ? Math.min(1, Math.max(0.22, (stats.kills % 10 || (stats.kills > 0 ? 10 : 3)) / 10))
+      : Math.min(1, Math.max(0.28, stats.elapsedSec / 600));
+    const ringDash = `${(ringFillPct * ringC).toFixed(1)} ${ringC.toFixed(1)}`;
+
+    const sixthTileVal = isEndless ? `W${String(stats.waveReached).padStart(2, '0')}` : String(stats.damageDealt);
+    const sixthTileLbl = isEndless ? 'WAVE REACHED' : 'DAMAGE DEALT';
 
     this.victoryInnerEl.innerHTML = `
-      <div class="victory-kicker">${escapeHtml(kicker)}</div>
-      <div class="victory-headline ${localWon ? '' : 'defeat'}">${localWon ? 'VICTORY' : 'DEFEAT'}</div>
-      <div class="victory-stats-row">
-        <div class="vstat-box"><div class="vstat-num">${kills}</div><div class="vstat-lbl">KILLS</div></div>
-        <div class="vstat-box"><div class="vstat-num">${deaths}</div><div class="vstat-lbl">DEATHS</div></div>
-        <div class="vstat-box"><div class="vstat-num">${kdVal}</div><div class="vstat-lbl">K / D</div></div>
-        <div class="vstat-box"><div class="vstat-num">${match.localBestStreak}</div><div class="vstat-lbl">BEST STREAK</div></div>
+      <div class="vic-header">
+        <div class="vic-header-left">
+          <div class="vic-kicker-row">
+            ${renderModeBadgePill(modePillLabel, modeTone)}
+            <div class="victory-kicker">${escapeHtml(kicker)}</div>
+          </div>
+          <div class="victory-headline ${headlineClass}">${headline}</div>
+        </div>
+        <div class="vic-header-meta">
+          <div class="vic-meta-stack">
+            <div class="vic-meta-pill">${escapeHtml(stats.mapName)}</div>
+            <div class="vic-meta-sub">${stats.killsPerMin.toFixed(1)} KILLS/MIN · LONGEST ${stats.longestKillM.toFixed(1)}M</div>
+          </div>
+          <div class="vic-ring-badge" aria-label="Match Duration ${formatClock(stats.elapsedSec)}">
+            <svg class="vic-ring-svg" viewBox="0 0 60 60" aria-hidden="true">
+              <circle cx="30" cy="30" r="26" fill="none" stroke="rgba(218,232,248,0.18)" stroke-width="2.2"/>
+              <circle cx="30" cy="30" r="26" fill="none" stroke="#8bfcf6" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="${ringDash}" transform="rotate(-90 30 30)" class="vic-ring-arc"/>
+            </svg>
+            <div class="vic-ring-copy">
+              <span class="vic-ring-time">${formatClock(stats.elapsedSec)}</span>
+              <span class="vic-ring-lbl">${isEndless ? `W${String(stats.waveReached).padStart(2, '0')}` : 'TIME'}</span>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <div class="vic-kpi-grid">
+        <div class="vic-kpi-tile accent">
+          <span class="vic-kpi-hex" aria-hidden="true">${renderHexIconSvg('crosshair')}</span>
+          <div class="vic-kpi-copy">
+            <div class="vstat-num">${stats.kills}</div>
+            <div class="vstat-lbl">KILLS</div>
+          </div>
+        </div>
+        <div class="vic-kpi-tile">
+          <span class="vic-kpi-hex" aria-hidden="true">${renderHexIconSvg('squad')}</span>
+          <div class="vic-kpi-copy">
+            <div class="vstat-num">${stats.kd.toFixed(2)}</div>
+            <div class="vstat-lbl">K / D</div>
+          </div>
+        </div>
+        <div class="vic-kpi-tile">
+          <span class="vic-kpi-hex" aria-hidden="true">${renderHexIconSvg('custom')}</span>
+          <div class="vic-kpi-copy">
+            <div class="vstat-num">${stats.accuracyPct}%</div>
+            <div class="vstat-lbl">ACCURACY</div>
+          </div>
+        </div>
+        <div class="vic-kpi-tile">
+          <span class="vic-kpi-hex crimson" aria-hidden="true">${renderHexIconSvg('crosshair')}</span>
+          <div class="vic-kpi-copy">
+            <div class="vstat-num crimson">${stats.headshotPct}%</div>
+            <div class="vstat-lbl">HEADSHOT</div>
+          </div>
+        </div>
+        <div class="vic-kpi-tile">
+          <span class="vic-kpi-hex" aria-hidden="true">${renderHexIconSvg('endless')}</span>
+          <div class="vic-kpi-copy">
+            <div class="vstat-num">${stats.bestStreak}</div>
+            <div class="vstat-lbl">BEST STREAK</div>
+          </div>
+        </div>
+        <div class="vic-kpi-tile">
+          <span class="vic-kpi-hex" aria-hidden="true">${renderHexIconSvg('endrun')}</span>
+          <div class="vic-kpi-copy">
+            <div class="vstat-num">${escapeHtml(sixthTileVal)}</div>
+            <div class="vstat-lbl">${sixthTileLbl}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="vic-charts-grid">
+        <div class="vic-chart-card">
+          <div class="vic-chart-head">
+            <span class="vic-chart-title">KILLS &amp; MOMENTUM</span>
+            <span class="vic-chart-sub">${stats.headshots} HEADSHOTS · ${stats.kills} TOTAL</span>
+          </div>
+          ${this.renderKillsTimelineSvg(stats)}
+        </div>
+
+        <div class="vic-chart-card">
+          <div class="vic-chart-head">
+            <span class="vic-chart-title">HIT PRECISION</span>
+            <span class="vic-chart-sub">${stats.shotsHit} / ${stats.shotsFired} SHOTS</span>
+          </div>
+          ${this.renderHitLocationDonutSvg(stats)}
+        </div>
+
+        <div class="vic-chart-card">
+          <div class="vic-chart-head">
+            <span class="vic-chart-title">TEMPO &amp; ARSENAL</span>
+            <span class="vic-chart-sub">DEALT VS TAKEN</span>
+          </div>
+          ${this.renderTempoBarsSvg(stats)}
+          ${this.renderTopWeaponsHtml(stats)}
+        </div>
+      </div>
+
       <div class="victory-actions">
-        <button type="button" class="deploy-cta-btn" id="vic-replay" style="font-size:18px;padding:12px 30px;">PLAY AGAIN</button>
-        <button type="button" class="pause-btn" id="vic-gunsmith" style="padding:12px 22px;font-size:16px;">GUNSMITH</button>
-        <button type="button" class="pause-btn" id="vic-lobby" style="padding:12px 22px;font-size:16px;">MAIN LOBBY</button>
+        <button type="button" class="pause-btn" id="vic-lobby">MAIN LOBBY</button>
+        <button type="button" class="pause-btn" id="vic-gunsmith">GUNSMITH</button>
+        <button type="button" class="deploy-cta-btn" id="vic-replay" style="font-size:17px;padding:11px 28px;">PLAY AGAIN</button>
       </div>
     `;
 
     this.victoryEl.classList.add('open');
-    this.victoryInnerEl.querySelector('#vic-replay')?.addEventListener('click', () => {
+    this.bindHoverSound(this.victoryInnerEl, 'button');
+
+    const replayMode: GameMode =
+      match.mode === 'endless' ? 'endless' : match.mode === 'tdm' ? 'tdm' : 'ffa';
+
+    this.victoryInnerEl.querySelector('#vic-replay')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('confirm');
       this.victoryEl.classList.remove('open');
-      this.callbacks.onMainMenuPlay?.(
-        match.mode === 'tdm' ? 'tdm' : 'ffa',
-        this.currentMapId,
-        this.selectedSide,
-      );
+      this.callbacks.onMainMenuPlay?.(replayMode, this.currentMapId, this.selectedSide);
     });
-    this.victoryInnerEl.querySelector('#vic-gunsmith')?.addEventListener('click', () => {
+    this.victoryInnerEl.querySelector('#vic-gunsmith')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('click');
       this.victoryEl.classList.remove('open');
       this.openGunsmith(false);
     });
-    this.victoryInnerEl.querySelector('#vic-lobby')?.addEventListener('click', () => {
+    this.victoryInnerEl.querySelector('#vic-lobby')?.addEventListener('click', (e) => {
+      this.triggerPop(e.currentTarget as Element);
+      this.playUiSound('click');
       this.victoryEl.classList.remove('open');
       this.callbacks.onReturnToSandbox?.();
       this.setMainMenuOpen(true);

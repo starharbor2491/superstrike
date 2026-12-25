@@ -11,6 +11,7 @@ import { Viewport } from '@babylonjs/core/Maths/math.viewport';
 import { PointLight } from '@babylonjs/core/Lights/pointLight';
 import type { Material } from '@babylonjs/core/Materials/material';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
@@ -43,10 +44,11 @@ const NATIVE_FOREGRIP_WEAPONS: ReadonlySet<WeaponId> = new Set([
 ]);
 
 /**
- * Dedicated 3D Call-of-Duty-style Interactive Gunsmith Workbench Showcase.
+ * Dedicated 3D Tactical Armory Gunsmith Workshop Showcase.
  * Renders the player's actual edited GLB weapon + sculpted optic + muzzle + underbarrel + live camo
- * centered cleanly in the open right-hand stage window (zero stats-panel occlusion!) above a dark
- * brushed-steel armory gun wall with 3-point studio lighting and live 3D-to-2D attachment callouts.
+ * inside a fully enclosed 360-degree armored tactical workshop (concrete/steel walls, ceiling trusses,
+ * perforated pegboard gun wall, butcher-block workbench with schematic cleaning mat, red mechanic's
+ * tool chest, gear lockers, and instantiated Sketchfab props) with studio lighting and 3D callout pins.
  */
 export class GunsmithShowcaseRig {
   public readonly camera: FreeCamera;
@@ -58,6 +60,10 @@ export class GunsmithShowcaseRig {
   private readonly turntable: TransformNode;
   private readonly weaponMount: TransformNode;
   private readonly stageMeshes: AbstractMesh[] = [];
+  private readonly stageMaterials: Material[] = [];
+  private readonly stageTextures: DynamicTexture[] = [];
+  private readonly stagePropInsts: InstantiatedEntries[] = [];
+  private readonly placedStagePropKeys = new Set<string>();
   private readonly stageLights: Array<{ light: PointLight; activeIntensity: number }> = [];
   private readonly proceduralMeshes: AbstractMesh[] = [];
   private readonly ownedNodes: TransformNode[] = [];
@@ -108,46 +114,236 @@ export class GunsmithShowcaseRig {
     this.camera.fov = (40 * Math.PI) / 180;
 
     this.buildArmoryBenchStage();
+    this.ensureArmoryPropsLoaded();
     if (initialLoadout) {
       this.rebuildPreview(initialLoadout);
     }
     this.setActive(false);
   }
 
+  private createArmoryPegboardTexture(): DynamicTexture {
+    const tex = new DynamicTexture('gs_pegboard_tex', { width: 1024, height: 512 }, this.scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = '#151b23';
+    ctx.fillRect(0, 0, 1024, 512);
+
+    // Subtle vertical brushed-metal panel seams
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 2;
+    for (const sx of [256, 512, 768]) {
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, 512);
+      ctx.stroke();
+    }
+
+    // Perforated steel pegboard hole matrix across the center bay
+    ctx.fillStyle = '#070a0e';
+    for (let y = 78; y <= 430; y += 18) {
+      for (let x = 44; x <= 980; x += 18) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Subtle rim bevel around pegboard holes
+    ctx.strokeStyle = 'rgba(180,210,245,0.07)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(28, 60, 968, 390);
+
+    // Subtle technical calibration grid lines + ARMORY BAY 04 stencil (zero //)
+    ctx.strokeStyle = 'rgba(215, 232, 250, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(36, 46);
+    ctx.lineTo(988, 46);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(225, 238, 252, 0.42)';
+    ctx.font = '700 22px sans-serif';
+    ctx.fillText('ARMORY BAY 04', 42, 34);
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.72)';
+    ctx.fillRect(216, 20, 8, 12);
+    ctx.fillStyle = 'rgba(200, 218, 238, 0.28)';
+    ctx.font = '600 15px sans-serif';
+    ctx.fillText('TACTICAL ORDNANCE BENCH', 236, 32);
+    ctx.fillText('UNIT 04', 918, 32);
+
+    tex.update(false);
+    this.stageTextures.push(tex);
+    return tex;
+  }
+
+  private createArmoryWoodBenchTexture(): DynamicTexture {
+    const tex = new DynamicTexture('gs_bench_wood_tex', { width: 512, height: 256 }, this.scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = '#473322';
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Oiled butcher-block laminated hardwood staves
+    const staveH = 16;
+    for (let r = 0; r < 16; r++) {
+      const shade = ((r * 37) % 19) - 9;
+      ctx.fillStyle = `rgb(${74 + shade}, ${52 + Math.round(shade * 0.7)}, ${34 + Math.round(shade * 0.45)})`;
+      ctx.fillRect(0, r * staveH, 512, staveH - 1);
+      ctx.fillStyle = 'rgba(18, 10, 4, 0.45)';
+      ctx.fillRect(0, (r + 1) * staveH - 1, 512, 1);
+      // Wood grain streaks
+      ctx.fillStyle = 'rgba(255, 224, 182, 0.05)';
+      for (let g = 0; g < 6; g++) {
+        const gy = r * staveH + 2 + ((g * 7 + r * 3) % (staveH - 4));
+        ctx.fillRect((g * 97 + r * 43) % 440, gy, 72, 1);
+      }
+    }
+    tex.update(false);
+    this.stageTextures.push(tex);
+    return tex;
+  }
+
+  private createCleaningMatTexture(): DynamicTexture {
+    const tex = new DynamicTexture('gs_cleaning_mat_tex', { width: 1024, height: 384 }, this.scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = '#11161d';
+    ctx.fillRect(0, 0, 1024, 384);
+
+    // Subtle vulcanized rubber stipple border & recessed parts tray bays
+    ctx.strokeStyle = 'rgba(215, 232, 252, 0.26)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(18, 18, 988, 348);
+
+    // Molded magnetic hardware tray compartments along top edge
+    ctx.fillStyle = '#0a0e13';
+    ctx.strokeStyle = 'rgba(215, 232, 252, 0.16)';
+    ctx.lineWidth = 2;
+    for (const bx of [36, 156, 276, 748, 868]) {
+      ctx.fillRect(bx, 34, 106, 48);
+      ctx.strokeRect(bx, 34, 106, 48);
+    }
+
+    // Center crosshair target + subtle metric schematic lines
+    ctx.strokeStyle = 'rgba(220, 236, 255, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(60, 200);
+    ctx.lineTo(964, 200);
+    ctx.moveTo(512, 92);
+    ctx.lineTo(512, 308);
+    ctx.stroke();
+
+    // Fine metric ruler markings along lower edge
+    ctx.strokeStyle = 'rgba(225, 238, 252, 0.36)';
+    ctx.lineWidth = 1.5;
+    for (let x = 64; x <= 960; x += 16) {
+      const major = (x - 64) % 80 === 0;
+      ctx.beginPath();
+      ctx.moveTo(x, 356);
+      ctx.lineTo(x, major ? 332 : 344);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = 'rgba(225, 238, 252, 0.34)';
+    ctx.font = '700 18px sans-serif';
+    ctx.fillText('SUPERSTRIKE ARMORY', 404, 64);
+    ctx.font = '600 13px sans-serif';
+    ctx.fillText('METRIC BENCH MAT 1500MM', 776, 326);
+
+    tex.update(false);
+    this.stageTextures.push(tex);
+    return tex;
+  }
+
+  private createWorkshopFloorTexture(): DynamicTexture {
+    const tex = new DynamicTexture('gs_floor_tex', { width: 512, height: 512 }, this.scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = '#181e26';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Concrete slab control joints
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= 512; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.moveTo(0, i);
+      ctx.lineTo(512, i);
+      ctx.stroke();
+    }
+
+    // Subtle aggregate grit variation
+    for (let i = 0; i < 420; i++) {
+      const x = (i * 79) % 512;
+      const y = (i * 131) % 512;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.08)';
+      ctx.fillRect(x, y, 4, 4);
+    }
+
+    // Painted work-bay perimeter line around bench zone
+    ctx.strokeStyle = 'rgba(226, 178, 62, 0.38)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(56, 56, 400, 400);
+
+    tex.update(false);
+    this.stageTextures.push(tex);
+    return tex;
+  }
+
   private buildArmoryBenchStage(): void {
-    const benchMat = new PBRMaterial('gs_bench_mat', this.scene);
-    benchMat.albedoColor = new Color3(0.065, 0.082, 0.105);
-    benchMat.roughness = 0.44;
-    benchMat.metallic = 0.58;
-    benchMat.usePhysicalLightFalloff = false;
-    benchMat.environmentIntensity = 0.65;
+    const makePbr = (
+      name: string,
+      color: Color3,
+      roughness: number,
+      metallic: number,
+      envIntensity: number,
+      albedoTex?: DynamicTexture,
+    ): PBRMaterial => {
+      const m = new PBRMaterial(`gs_${name}`, this.scene);
+      m.albedoColor = color;
+      if (albedoTex) m.albedoTexture = albedoTex;
+      m.roughness = roughness;
+      m.metallic = metallic;
+      m.usePhysicalLightFalloff = false;
+      m.environmentIntensity = envIntensity;
+      this.stageMaterials.push(m);
+      return m;
+    };
 
-    const wallMat = new PBRMaterial('gs_wall_mat', this.scene);
-    wallMat.albedoColor = new Color3(0.042, 0.056, 0.078);
-    wallMat.roughness = 0.74;
-    wallMat.metallic = 0.20;
-    wallMat.usePhysicalLightFalloff = false;
-    wallMat.environmentIntensity = 0.38;
+    const concreteWallMat = makePbr('wall_concrete', new Color3(0.11, 0.13, 0.16), 0.84, 0.08, 0.42);
+    const darkSteelMat = makePbr('steel_frame', new Color3(0.075, 0.092, 0.116), 0.44, 0.72, 0.62);
+    const lockerMat = makePbr('locker_slate', new Color3(0.125, 0.155, 0.19), 0.52, 0.48, 0.52);
+    const brushedAluminumMat = makePbr('al_trim', new Color3(0.48, 0.53, 0.59), 0.30, 0.88, 0.85);
+    const redChestMat = makePbr('tool_chest_red', new Color3(0.56, 0.095, 0.105), 0.34, 0.56, 0.70);
+    const hazardMat = makePbr('hazard_yellow', new Color3(0.74, 0.55, 0.12), 0.52, 0.15, 0.50);
+    const brassMat = makePbr('brass_rounds', new Color3(0.78, 0.62, 0.24), 0.24, 0.92, 0.90);
 
-    const slatMat = new PBRMaterial('gs_slat_mat', this.scene);
-    slatMat.albedoColor = new Color3(0.056, 0.070, 0.092);
-    slatMat.roughness = 0.54;
-    slatMat.metallic = 0.48;
-    slatMat.usePhysicalLightFalloff = false;
-    slatMat.environmentIntensity = 0.45;
+    const woodTex = this.createArmoryWoodBenchTexture();
+    const woodBenchMat = makePbr('bench_wood', new Color3(1, 1, 1), 0.58, 0.06, 0.55, woodTex);
 
-    const pillarMat = new PBRMaterial('gs_pillar_mat', this.scene);
-    pillarMat.albedoColor = new Color3(0.040, 0.050, 0.068);
-    pillarMat.roughness = 0.50;
-    pillarMat.metallic = 0.60;
-    pillarMat.usePhysicalLightFalloff = false;
+    const matTex = this.createCleaningMatTexture();
+    const cleanMatMat = makePbr('clean_mat', new Color3(1, 1, 1), 0.78, 0.08, 0.36, matTex);
+
+    const pegTex = this.createArmoryPegboardTexture();
+    const pegboardMat = makePbr('pegboard_mat', new Color3(1, 1, 1), 0.52, 0.56, 0.55, pegTex);
+
+    const floorTex = this.createWorkshopFloorTexture();
+    const floorMat = makePbr('floor_mat', new Color3(1, 1, 1), 0.74, 0.12, 0.45, floorTex);
 
     const stripMat = new StandardMaterial('gs_strip_glow', this.scene);
-    stripMat.emissiveColor = new Color3(0.42, 1.15, 1.85);
+    stripMat.emissiveColor = new Color3(0.76, 0.90, 1.0);
     stripMat.diffuseColor = Color3.Black();
     stripMat.disableLighting = true;
+    this.stageMaterials.push(stripMat);
 
-    const addStageBox = (
+    const redBeaconMat = new StandardMaterial('gs_beacon_glow', this.scene);
+    redBeaconMat.emissiveColor = new Color3(0.95, 0.18, 0.18);
+    redBeaconMat.diffuseColor = Color3.Black();
+    redBeaconMat.disableLighting = true;
+    this.stageMaterials.push(redBeaconMat);
+
+    // Bucket meshes by material and merge into clean static chunks so the entire 360° room stays super-low draw-call!
+    const buckets = new Map<Material, Mesh[]>();
+    const pushBox = (
       name: string,
       w: number,
       h: number,
@@ -155,31 +351,190 @@ export class GunsmithShowcaseRig {
       x: number,
       y: number,
       z: number,
-      mat: PBRMaterial | StandardMaterial,
+      mat: Material,
+      rotY = 0,
     ): void => {
-      const m = MeshBuilder.CreateBox(`gs_${name}`, { width: w, height: h, depth: d }, this.scene);
-      m.parent = this.stageRoot;
+      const m = MeshBuilder.CreateBox(`gs_b_${name}`, { width: w, height: h, depth: d }, this.scene);
       m.position.set(x, y, z);
-      m.material = mat;
-      m.isPickable = false;
-      this.stageMeshes.push(m);
+      if (rotY !== 0) m.rotation.y = rotY;
+      m.computeWorldMatrix(true);
+      let arr = buckets.get(mat);
+      if (!arr) {
+        arr = [];
+        buckets.set(mat, arr);
+      }
+      arr.push(m);
     };
 
-    // Moody Call-of-Duty Armory Gun Wall: clear center silhouette bay (pillars pushed to outer wings!)
-    addStageBox('table', 6.4, 0.14, 3.0, 0, -0.07, 0, benchMat);
-    addStageBox('table_mat', 1.48, 0.012, 0.56, 0.08, 0.006, 0, slatMat);
-    addStageBox('pegboard_back', 8.4, 5.2, 0.16, 0, 1.6, -1.60, wallMat);
-    addStageBox('floor_drop', 9.0, 0.12, 9.0, 0, -1.0, 0, wallMat);
-    for (let i = 0; i < 7; i++) {
-      addStageBox(`peg_rail_${i}`, 7.2, 0.022, 0.022, 0, 0.18 + i * 0.30, -1.50, slatMat);
-    }
-    for (const px of [-2.65, -1.68, 1.72, 2.70]) {
-      addStageBox(`armory_rib_${px}`, 0.12, 4.4, 0.14, px, 1.5, -1.46, pillarMat);
-    }
-    // Overhead diffused studio canopy strip
-    addStageBox('led_top', 2.2, 0.026, 0.045, 0.08, 1.54, -0.25, stripMat);
+    const pushCyl = (
+      name: string,
+      diam: number,
+      height: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: Material,
+      rotX = 0,
+      rotZ = 0,
+    ): void => {
+      const m = MeshBuilder.CreateCylinder(`gs_c_${name}`, { diameter: diam, height, tessellation: 12 }, this.scene);
+      m.position.set(x, y, z);
+      m.rotation.set(rotX, 0, rotZ);
+      m.computeWorldMatrix(true);
+      let arr = buckets.get(mat);
+      if (!arr) {
+        arr = [];
+        buckets.set(mat, arr);
+      }
+      arr.push(m);
+    };
 
-    // Focused 4-point COD-style Armory Studio Lighting (strictly disabled outside Gunsmith!)
+    // === 1. FULL 360° ENCLOSED BUNKER WORKSHOP SHELL (Floor y=-0.88, Ceiling y=+2.42) ===
+    // Floor slab + ceiling deck
+    pushBox('room_floor', 7.4, 0.16, 5.8, 0, -0.96, 0.90, floorMat);
+    pushBox('room_ceil', 7.4, 0.16, 5.8, 0, 2.50, 0.90, concreteWallMat);
+    // 4 full perimeter walls (Back z=-1.82, Front z=+3.62, Left x=-3.52, Right x=+3.52)
+    pushBox('wall_back', 7.4, 3.6, 0.22, 0, 0.80, -1.86, concreteWallMat);
+    pushBox('wall_front', 7.4, 3.6, 0.22, 0, 0.80, 3.66, concreteWallMat);
+    pushBox('wall_left', 0.22, 3.6, 5.8, -3.56, 0.80, 0.90, concreteWallMat);
+    pushBox('wall_right', 0.22, 3.6, 5.8, 3.56, 0.80, 0.90, concreteWallMat);
+
+    // Lower protective steel wainscot dado + thin hazard stripe along perimeter walls
+    pushBox('dado_back', 7.0, 0.72, 0.06, 0, -0.52, -1.72, darkSteelMat);
+    pushBox('dado_left', 0.06, 0.72, 5.4, -3.42, -0.52, 0.90, darkSteelMat);
+    pushBox('dado_right', 0.06, 0.72, 5.4, 3.42, -0.52, 0.90, darkSteelMat);
+    pushBox('dado_front', 7.0, 0.72, 0.06, 0, -0.52, 3.52, darkSteelMat);
+    pushBox('hazard_back', 7.0, 0.045, 0.07, 0, -0.14, -1.71, hazardMat);
+    pushBox('hazard_left', 0.07, 0.045, 5.4, -3.41, -0.14, 0.90, hazardMat);
+    pushBox('hazard_right', 0.07, 0.045, 5.4, 3.41, -0.14, 0.90, hazardMat);
+
+    // Structural vertical steel H-columns framing the walls
+    for (const cx of [-3.35, -1.78, 1.82, 3.35]) {
+      pushBox(`col_back_${cx}`, 0.16, 3.32, 0.18, cx, 0.78, -1.68, darkSteelMat);
+      pushBox(`col_front_${cx}`, 0.16, 3.32, 0.18, cx, 0.78, 3.48, darkSteelMat);
+    }
+    for (const cz of [-0.45, 1.05, 2.55]) {
+      pushBox(`col_left_${cz}`, 0.16, 3.32, 0.16, -3.38, 0.78, cz, darkSteelMat);
+      pushBox(`col_right_${cz}`, 0.16, 3.32, 0.16, 3.38, 0.78, cz, darkSteelMat);
+    }
+
+    // Ceiling structural steel roof trusses + overhead ventilation duct
+    for (const tz of [-1.1, 0.35, 1.85, 3.1]) {
+      pushBox(`truss_${tz}`, 7.0, 0.18, 0.12, 0, 2.32, tz, darkSteelMat);
+    }
+    pushBox('hvac_duct', 7.0, 0.28, 0.34, 0, 2.24, -1.30, lockerMat);
+    // Suspended studio overhead light fixture housing + glowing LED diffuser bar
+    pushBox('light_hood', 2.45, 0.08, 0.24, 0.08, 1.72, -0.12, darkSteelMat);
+    pushCyl('light_rod_l', 0.025, 0.68, -0.96, 2.06, -0.12, brushedAluminumMat);
+    pushCyl('light_rod_r', 0.025, 0.68, 1.12, 2.06, -0.12, brushedAluminumMat);
+    pushBox('led_top', 2.30, 0.024, 0.12, 0.08, 1.67, -0.12, stripMat);
+    // Secondary rear ambient ceiling light bar so 360° orbits look well-lit everywhere
+    pushBox('light_hood_rear', 2.2, 0.07, 0.20, 0, 2.22, 2.10, darkSteelMat);
+    pushBox('led_rear', 2.05, 0.02, 0.10, 0, 2.18, 2.10, stripMat);
+
+    // === 2. HERO BACK ARMORY WALL: PERFORATED PEGBOARD + UPPER STEEL CABINETS ===
+    // Textured perforated pegboard center panel (`ARMORY BAY 04` stencil!)
+    pushBox('pegboard_center', 3.44, 1.56, 0.06, 0.02, 0.72, -1.69, pegboardMat);
+    // Mounting rails + subtle backlit accent strip tucked behind top of pegboard
+    pushBox('peg_frame_top', 3.48, 0.05, 0.09, 0.02, 1.51, -1.67, darkSteelMat);
+    pushBox('peg_frame_bot', 3.48, 0.05, 0.09, 0.02, -0.07, -1.67, darkSteelMat);
+    pushBox('peg_underglow', 3.20, 0.018, 0.02, 0.02, 1.47, -1.63, stripMat);
+
+    // Overhead locked armory wall cabinets flanking above pegboard
+    for (const wx of [-2.55, -0.82, 0.86, 2.58]) {
+      pushBox(`upper_cab_${wx}`, 1.48, 0.54, 0.42, wx, 1.84, -1.52, lockerMat);
+      pushBox(`upper_cab_handle_${wx}`, 0.34, 0.022, 0.035, wx, 1.66, -1.30, brushedAluminumMat);
+    }
+
+    // Gun rack pegs & stocked tactical silhouettes mounted on outer pegboard wings (clear of center weapon!)
+    for (const rx of [-1.25, 1.32]) {
+      for (const ry of [0.35, 0.72, 1.08]) {
+        pushBox(`rack_bar_${rx}_${ry}`, 0.62, 0.03, 0.07, rx, ry, -1.63, darkSteelMat);
+      }
+      // Wall-mounted spare mags / ammo cans on side rack shelves
+      pushBox(`wall_mag_1_${rx}`, 0.06, 0.18, 0.04, rx - 0.18, 0.46, -1.61, darkSteelMat);
+      pushBox(`wall_mag_2_${rx}`, 0.06, 0.18, 0.04, rx - 0.08, 0.46, -1.61, darkSteelMat);
+      pushBox(`wall_ammo_${rx}`, 0.28, 0.16, 0.14, rx + 0.12, 0.82, -1.59, lockerMat);
+    }
+
+    // === 3. ARMORED BLAST DOOR ON REAR WALL (visible when user orbits behind weapon!) ===
+    pushBox('blast_door_frame', 1.86, 2.44, 0.16, 0, 0.34, 3.50, darkSteelMat);
+    pushBox('blast_door_leaf', 1.56, 2.28, 0.10, 0, 0.28, 3.52, lockerMat);
+    pushBox('blast_door_bar', 1.36, 0.09, 0.14, 0, 0.36, 3.44, brushedAluminumMat);
+    pushBox('blast_beacon', 0.24, 0.05, 0.08, 0, 1.62, 3.44, redBeaconMat);
+
+    // === 4. LEFT WALL TACTICAL GEAR LOCKERS & RIGHT WALL SHELVING ===
+    for (let i = 0; i < 3; i++) {
+      const lz = -0.95 + i * 0.86;
+      pushBox(`locker_body_${i}`, 0.56, 2.04, 0.78, -3.14, 0.14, lz, lockerMat);
+      pushBox(`locker_handle_${i}`, 0.03, 0.22, 0.03, -2.85, 0.22, lz + 0.26, brushedAluminumMat);
+      pushBox(`locker_vent_${i}`, 0.03, 0.16, 0.48, -2.85, 0.86, lz, darkSteelMat);
+    }
+    // Right wall heavy steel ordnance rack shelving
+    for (const sy of [-0.36, 0.34, 1.04, 1.72]) {
+      pushBox(`r_shelf_${sy}`, 0.62, 0.045, 2.30, 3.12, sy, 0.35, darkSteelMat);
+    }
+    for (const sz of [-0.76, 1.46]) {
+      pushBox(`r_post_${sz}`, 0.06, 2.66, 0.06, 2.84, 0.45, sz, darkSteelMat);
+      pushBox(`r_post_b_${sz}`, 0.06, 2.66, 0.06, 3.38, 0.45, sz, darkSteelMat);
+    }
+    // Stacked olive/slate ammo cases on right shelves
+    pushBox('r_case_1', 0.44, 0.24, 0.56, 3.10, 0.48, -0.15, lockerMat);
+    pushBox('r_case_2', 0.44, 0.24, 0.56, 3.10, 0.48, 0.62, lockerMat);
+    pushBox('r_case_3', 0.38, 0.20, 0.48, 3.10, 1.16, 0.25, redChestMat);
+
+    // === 5. HERO ARMORER'S WORKBENCH (Butcher-block top at y=0.0, legs to floor y=-0.88) ===
+    // Heavy oiled butcher-block tabletop + welded steel outer rim
+    pushBox('bench_top_wood', 3.24, 0.075, 1.08, 0.04, -0.038, -0.02, woodBenchMat);
+    pushBox('bench_rim_front', 3.28, 0.082, 0.024, 0.04, -0.04, 0.53, darkSteelMat);
+    pushBox('bench_rim_back', 3.28, 0.082, 0.024, 0.04, -0.04, -0.57, darkSteelMat);
+    // 4 heavy steel bench legs + lower crossbar shelf
+    for (const lx of [-1.50, 1.58]) {
+      for (const lz of [-0.48, 0.44]) {
+        pushBox(`bench_leg_${lx}_${lz}`, 0.08, 0.84, 0.08, lx, -0.46, lz, darkSteelMat);
+      }
+    }
+    pushBox('bench_lower_shelf', 3.04, 0.04, 0.88, 0.04, -0.72, -0.02, darkSteelMat);
+
+    // Red Mechanic's Rolling Tool Chest tucked cleanly under left bay of workbench!
+    pushBox('tool_chest_body', 0.94, 0.72, 0.66, -0.96, -0.44, -0.02, redChestMat);
+    for (let d = 0; d < 4; d++) {
+      const dy = -0.20 - d * 0.16;
+      pushBox(`tool_drawer_pull_${d}`, 0.76, 0.024, 0.028, -0.96, dy, 0.32, brushedAluminumMat);
+    }
+
+    // Ruled Neoprene Armorer's Schematic Cleaning Mat centered on bench
+    pushBox('table_cleaning_mat', 1.56, 0.008, 0.58, 0.08, 0.004, 0.0, cleanMatMat);
+
+    // Machined Rubberized Rifle Vise / Display Cradle Bases flanking under weapon
+    pushBox('vise_base_l', 0.09, 0.024, 0.24, -0.20, 0.018, 0.0, darkSteelMat);
+    pushBox('vise_base_r', 0.09, 0.024, 0.24, 0.36, 0.018, 0.0, darkSteelMat);
+    pushBox('vise_post_l', 0.036, 0.09, 0.07, -0.20, 0.068, 0.0, brushedAluminumMat);
+    pushBox('vise_post_r', 0.036, 0.09, 0.07, 0.36, 0.068, 0.0, brushedAluminumMat);
+
+    // Authentic armorer tabletop details (angled spare mag, torque driver, brass cartridge row)
+    pushBox('prop_spare_mag', 0.072, 0.028, 0.19, 1.10, 0.015, 0.16, darkSteelMat, 0.34);
+    pushBox('prop_tool_case', 0.28, 0.055, 0.20, 1.24, 0.028, -0.22, redChestMat, -0.18);
+    pushCyl('prop_driver_shaft', 0.008, 0.14, 0.96, 0.012, -0.18, brushedAluminumMat, Math.PI * 0.5, 0.42);
+    for (let k = 0; k < 5; k++) {
+      pushCyl(`brass_rd_${k}`, 0.011, 0.052, 0.94 + k * 0.022, 0.026, 0.28, brassMat);
+    }
+
+    // Merge each material bucket into a single ultra-fast GPU mesh!
+    let bucketIdx = 0;
+    for (const [mat, list] of buckets.entries()) {
+      const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
+      if (merged) {
+        merged.name = `gs_armory_chunk_${bucketIdx++}`;
+        merged.parent = this.stageRoot;
+        merged.material = mat;
+        merged.isPickable = false;
+        merged.checkCollisions = false;
+        this.stageMeshes.push(merged);
+      }
+    }
+
+    // Focused 4-point Armory Studio Lighting (strictly disabled outside Gunsmith!)
     const addStudioLight = (
       id: string,
       x: number,
@@ -187,25 +542,70 @@ export class GunsmithShowcaseRig {
       z: number,
       color: Color3,
       intensity: number,
+      range = 9.5,
     ): void => {
       const light = new PointLight(`gs_light_${id}`, new Vector3(x, y, z), this.scene);
       light.parent = this.stageRoot;
       light.diffuse = color;
       light.specular = color;
-      light.range = 8.5;
+      light.range = range;
       light.intensity = 0;
       light.setEnabled(false);
       this.stageLights.push({ light, activeIntensity: intensity });
     };
-    addStudioLight('key', 0.90, 1.30, 1.40, new Color3(0.95, 0.98, 1.0), 2.15);
-    addStudioLight('rim', -1.25, 1.02, -0.82, new Color3(1.0, 0.80, 0.48), 2.05);
-    addStudioLight('fill', -0.90, 0.46, 1.32, new Color3(0.68, 0.86, 1.0), 1.45);
-    // Soft cool steel backlight grazing the gun wall behind the firearm so matte-black optics & barrels silhouette cleanly!
-    addStudioLight('wall_wash', 0.14, 0.58, -1.22, new Color3(0.45, 0.68, 0.96), 1.55);
+    addStudioLight('key', 0.85, 1.38, 1.35, new Color3(0.97, 0.99, 1.0), 2.25, 10.5);
+    addStudioLight('rim', -1.25, 1.05, -0.82, new Color3(1.0, 0.84, 0.56), 2.0, 9.5);
+    addStudioLight('fill', -0.95, 0.56, 1.48, new Color3(0.74, 0.88, 1.0), 1.55, 10.0);
+    addStudioLight('wall_wash', 0.08, 0.86, -1.16, new Color3(0.56, 0.78, 1.0), 1.65, 9.0);
+  }
+
+  /** Lazily instantiates real CC-BY Sketchfab workshop props once loaded in the asset registry. */
+  private ensureArmoryPropsLoaded(): void {
+    if (!this.assetRegistry) return;
+    const placements: Array<{
+      key: string;
+      rel: string;
+      pos: [number, number, number];
+      rotY: number;
+      scale: number;
+    }> = [
+      { key: 'terminal', rel: 'props/prop_security_terminal.glb', pos: [2.42, -0.88, -1.12], rotY: -0.58, scale: 0.92 },
+      { key: 'crate_bench', rel: 'props/prop_crate.glb', pos: [0.84, -0.70, -0.06], rotY: 0.14, scale: 0.58 },
+      { key: 'crate_left', rel: 'props/prop_crate.glb', pos: [-2.35, -0.88, -1.12], rotY: 0.24, scale: 0.86 },
+      { key: 'pallet_rear', rel: 'props/prop_pallet_crates.glb', pos: [2.36, -0.88, 2.05], rotY: -0.35, scale: 0.88 },
+      { key: 'drum_rear', rel: 'props/prop_oil_drum.glb', pos: [-2.52, -0.88, 2.15], rotY: 0.50, scale: 0.90 },
+      { key: 'extinguisher', rel: 'props/prop_extinguisher.glb', pos: [-3.12, -0.88, 1.65], rotY: 0.85, scale: 0.92 },
+    ];
+
+    for (const p of placements) {
+      if (this.placedStagePropKeys.has(p.key)) continue;
+      if (!this.assetRegistry.hasContainer(p.rel)) continue;
+      const inst = this.assetRegistry.instantiate(p.rel, `gs_prop_${p.key}`, false, true);
+      if (!inst || inst.rootNodes.length === 0) continue;
+      this.placedStagePropKeys.add(p.key);
+      this.stagePropInsts.push(inst);
+      const root = inst.rootNodes[0] as TransformNode;
+      root.parent = this.stageRoot;
+      root.position.set(p.pos[0], p.pos[1], p.pos[2]);
+      root.rotationQuaternion = null;
+      root.rotation.set(0, p.rotY, 0);
+      root.scaling.set(p.scale, p.scale, p.scale);
+      for (const m of root.getChildMeshes(false)) {
+        m.isPickable = false;
+        m.checkCollisions = false;
+        if (m.material instanceof PBRMaterial) {
+          m.material.usePhysicalLightFalloff = false;
+          m.material.environmentIntensity = 0.65;
+        }
+      }
+    }
   }
 
   public setActive(active: boolean): void {
     this.active = active;
+    if (active) {
+      this.ensureArmoryPropsLoaded();
+    }
     this.stageRoot.setEnabled(active);
     for (const entry of this.stageLights) {
       entry.light.setEnabled(active);
@@ -244,6 +644,18 @@ export class GunsmithShowcaseRig {
     for (let i = 0; i < this.stageMeshes.length; i++) {
       const m = this.stageMeshes[i];
       if (!m.isDisposed()) out.push(m);
+    }
+    for (let i = 0; i < this.stagePropInsts.length; i++) {
+      const inst = this.stagePropInsts[i];
+      for (let r = 0; r < inst.rootNodes.length; r++) {
+        const root = inst.rootNodes[r];
+        if (root.isDisposed()) continue;
+        const kids = root.getChildMeshes(false);
+        for (let k = 0; k < kids.length; k++) {
+          const km = kids[k];
+          if (!km.isDisposed()) out.push(km);
+        }
+      }
     }
     for (let i = 0; i < this.proceduralMeshes.length; i++) {
       const m = this.proceduralMeshes[i];
@@ -817,7 +1229,15 @@ export class GunsmithShowcaseRig {
       entry.light.dispose();
     }
     this.stageLights.length = 0;
+    for (const inst of this.stagePropInsts) inst.dispose();
+    this.stagePropInsts.length = 0;
+    this.placedStagePropKeys.clear();
     for (const m of this.stageMeshes) if (!m.isDisposed()) m.dispose(false, true);
+    this.stageMeshes.length = 0;
+    for (const mat of this.stageMaterials) mat.dispose(false, false);
+    this.stageMaterials.length = 0;
+    for (const tex of this.stageTextures) tex.dispose();
+    this.stageTextures.length = 0;
     this.weaponMount.dispose();
     this.turntable.dispose();
     this.stageRoot.dispose();

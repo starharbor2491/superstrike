@@ -40,6 +40,7 @@ export interface ViewmodelAnimInput {
   inspectProgress: number;
   meleeProgress?: number;
   meleeMode?: 'quick' | 'fast' | 'heavy';
+  meleeComboIndex?: number;
   equipProgress?: number;
   boltCycleProgress?: number;
   opticZoomAlpha?: number;
@@ -819,7 +820,7 @@ export class FirstPersonViewmodel {
             isHatchet ? 0.16 : isBayonet ? 0.12 : 0.14,
             isHatchet ? -0.10 : -0.06,
           );
-          rightPivot.scaling.set(armScale * 0.96, armScale * 0.92, armScale * 0.96);
+          rightPivot.scaling.set(armScale * 0.94, armScale * 0.90, armScale * 1.48);
         } else {
           rightFinalPos.y += spec.weaponClass === 'sidearm' ? 0.004 : 0.011;
           rightFinalPos.z -= spec.weaponClass === 'sidearm' ? 0.0 : 0.013;
@@ -2131,6 +2132,7 @@ export class FirstPersonViewmodel {
       isDryReload,
       inspectProgress,
       meleeMode = 'quick',
+      meleeComboIndex = 0,
       equipProgress = 1,
       boltCycleProgress = 0,
       opticZoomAlpha = 0,
@@ -2172,36 +2174,102 @@ export class FirstPersonViewmodel {
     let posZ = baseZ + (this.sprintPos.z - baseZ) * sprintBlend + tacStanceBlend * 0.025 + input.recoilKickZ;
 
     const hipWeight = (1 - adsAlpha) * (1 - sprintBlend);
-    let rotX = input.recoilKickPitch * (1 - adsAlpha * 0.35) - sprintBlend * (isMelee ? 0.12 : 0.22) - this.swaySmoothY * 1.15;
-    let rotY = hipWeight * (isMelee ? 0.22 : 0.036) + sprintBlend * (isMelee ? 0.16 : 0.38) - this.swaySmoothX * 2.1;
+    // Per-melee idle stance character (distinct carry angles & weight feel)
+    let meleeIdleRotX = 0;
+    let meleeIdleRotY = isMelee ? 0.22 : 0.036;
+    let meleeIdleRotZ = isMelee ? 0.16 : -0.022;
+    if (isMelee && meleeKind === 'karambit') {
+      // Reverse-grip talon poised low & slightly curved inward with subtle finger-ring sway
+      meleeIdleRotX = 0.08 + Math.sin(this.bobPhase * 0.65) * 0.03;
+      meleeIdleRotY = 0.34;
+      meleeIdleRotZ = 0.28 + Math.cos(this.bobPhase * 0.5) * 0.025;
+    } else if (isMelee && meleeKind === 'bayonet') {
+      // Upright military saber-grip combat hold
+      meleeIdleRotX = -0.04;
+      meleeIdleRotY = 0.16;
+      meleeIdleRotZ = 0.06;
+    } else if (isMelee && meleeKind === 'butterfly') {
+      // Nimble high-ready Balisong poise
+      meleeIdleRotX = 0.04;
+      meleeIdleRotY = 0.26 + Math.sin(this.bobPhase * 0.8) * 0.035;
+      meleeIdleRotZ = 0.18;
+    } else if (isMelee && meleeKind === 'hatchet') {
+      // Heavy breaching tomahawk cocked slightly rearward with shoulder weight
+      posX += 0.024 * hipWeight;
+      posY -= 0.012 * hipWeight;
+      meleeIdleRotX = 0.14;
+      meleeIdleRotY = 0.12;
+      meleeIdleRotZ = -0.14;
+    }
+
+    let rotX =
+      input.recoilKickPitch * (1 - adsAlpha * 0.35) +
+      hipWeight * meleeIdleRotX -
+      sprintBlend * (isMelee ? (meleeKind === 'hatchet' ? 0.24 : 0.10) : 0.22) -
+      this.swaySmoothY * 1.15;
+    let rotY = hipWeight * meleeIdleRotY + sprintBlend * (isMelee ? 0.22 : 0.38) - this.swaySmoothX * 2.1;
     let rotZ =
-      hipWeight * (isMelee ? 0.16 : -0.022) +
-      sprintBlend * -0.16 +
+      hipWeight * meleeIdleRotZ +
+      sprintBlend * (isMelee && meleeKind === 'hatchet' ? -0.32 : -0.16) +
       tacStanceBlend * 0.36 +
       this.leanSmooth * (1 - adsAlpha) * 0.09 +
       this.swaySmoothX * 1.35;
 
-    // Smooth weapon draw / equip sweep (plus Karambit ring-spin & Balisong fan-open on draw!)
+    // Smooth bespoke weapon draw / equip sweep (4 unique melee draws!)
     if (equipProgress < 0.999) {
-      const eOut = 1 - Math.pow(1 - Math.max(0, Math.min(1, equipProgress)), 3);
+      const p = Math.max(0, Math.min(1, equipProgress));
+      const eOut = 1 - Math.pow(1 - p, 3);
       const rem = 1 - eOut;
-      posY -= rem * 0.16;
-      posZ += rem * 0.08;
-      rotX -= rem * 0.42;
       if (isMelee && meleeKind === 'karambit') {
-        rotX += rem * Math.PI * 2.0;
+        // Reverse-grip full 360° finger-ring whip spin draw
+        posX += Math.sin(p * Math.PI) * 0.045;
+        posY -= rem * 0.13;
+        posZ += rem * 0.06;
+        rotX += (1 - eOut) * Math.PI * 2.0;
+        rotZ += Math.sin(p * Math.PI) * 0.55;
+      } else if (isMelee && meleeKind === 'bayonet') {
+        // Crisp palm-roll flip-catch draw (CS2 M9 Bayonet signature!)
+        const arc = Math.sin(p * Math.PI);
+        posY -= rem * 0.15 - arc * 0.055;
+        posZ += rem * 0.08 - arc * 0.04;
+        rotX -= rem * 0.35;
+        rotY += (1 - eOut) * Math.PI * 1.15;
+        rotZ -= arc * 1.35;
       } else if (isMelee && meleeKind === 'butterfly') {
-        rotZ += Math.sin(equipProgress * Math.PI) * 1.1;
+        // Multi-beat Y2K aerial Balisong flip-open draw!
+        const beat = Math.sin(p * Math.PI * 2.0);
+        const arc = Math.sin(p * Math.PI);
+        posX -= arc * 0.04;
+        posY -= rem * 0.12 - arc * 0.045;
+        posZ += rem * 0.06;
+        rotX += beat * 0.72;
+        rotY += arc * 0.85;
+        rotZ += Math.sin(p * Math.PI * 1.5) * 1.55;
+      } else if (isMelee && meleeKind === 'hatchet') {
+        // Heavy shoulder-heft breaching draw with weighty settle overshoot
+        const settle = Math.sin(p * Math.PI) * 0.04;
+        posX += rem * 0.08;
+        posY -= rem * 0.22 - settle;
+        posZ += rem * 0.12;
+        rotX -= rem * 0.95;
+        rotZ -= rem * 0.65;
+      } else {
+        posY -= rem * 0.16;
+        posZ += rem * 0.08;
+        rotX -= rem * 0.42;
       }
     }
 
-    // Articulated Balisong twin-handle fan-open during draw & inspect!
+    // Articulated Balisong twin-handle choreography across draw, slash, heavy, and inspect!
+    const meleeProgress = input.meleeProgress ?? 0;
     if (this.balisongHandleL && this.balisongHandleR) {
       let fanAngle = 0;
       if (equipProgress < 0.999) {
-        fanAngle = Math.sin(equipProgress * Math.PI) * 2.35;
+        fanAngle = Math.abs(Math.sin(equipProgress * Math.PI * 2.0)) * 2.65;
+      } else if (meleeProgress > 0 && isMelee && meleeKind === 'butterfly') {
+        fanAngle = Math.sin(meleeProgress * Math.PI) * (meleeMode === 'heavy' ? 1.85 : 1.05);
       } else if (inspectProgress > 0) {
-        fanAngle = Math.abs(Math.sin(inspectProgress * Math.PI * 2)) * 2.55;
+        fanAngle = Math.abs(Math.sin(inspectProgress * Math.PI * 3.0)) * 2.85;
       }
       this.balisongHandleL.rotation.x = fanAngle;
       this.balisongHandleR.rotation.x = -fanAngle;
@@ -2234,12 +2302,40 @@ export class FirstPersonViewmodel {
 
       if (inspectProgress > 0) {
         const arc = Math.sin(inspectProgress * Math.PI);
-        posX -= arc * 0.05;
-        posY += arc * 0.03;
         if (isMelee && meleeKind === 'karambit') {
-          rotX += inspectProgress * Math.PI * 4;
-          rotY += arc * 0.35;
+          // Continuous double-revolution 720° finger-ring karambit spin inspect
+          posX -= arc * 0.075;
+          posY += arc * 0.05;
+          posZ -= arc * 0.03;
+          rotX += inspectProgress * Math.PI * 4.0;
+          rotY += arc * 0.42;
+          rotZ += Math.sin(inspectProgress * Math.PI * 2) * 0.22;
+        } else if (isMelee && meleeKind === 'bayonet') {
+          // Flat edge-tilt military blade inspection (front fuller -> flip -> spine serrations)
+          posX -= arc * 0.085;
+          posY += arc * 0.04;
+          posZ -= arc * 0.06;
+          rotY += arc * 1.15;
+          rotZ += Math.sin(inspectProgress * Math.PI * 2) * 0.92;
+          rotX -= arc * 0.22;
+        } else if (isMelee && meleeKind === 'butterfly') {
+          // Hypnotic 3-beat Balisong roll & aerial catch inspect
+          posX -= arc * 0.065;
+          posY += arc * 0.06 + Math.abs(Math.sin(inspectProgress * Math.PI * 3)) * 0.025;
+          rotX += Math.sin(inspectProgress * Math.PI * 3) * 0.95;
+          rotY += inspectProgress * Math.PI * 2.0;
+          rotZ += Math.cos(inspectProgress * Math.PI * 2) * 0.65;
+        } else if (isMelee && meleeKind === 'hatchet') {
+          // Weighty tomahawk balance check & pry-bar head tilt inspect
+          posX -= arc * 0.09;
+          posY += arc * 0.045;
+          posZ -= arc * 0.04;
+          rotX += Math.sin(inspectProgress * Math.PI * 2) * 0.35;
+          rotY += arc * 0.92;
+          rotZ += arc * 0.78;
         } else {
+          posX -= arc * 0.05;
+          posY += arc * 0.03;
           rotY += arc * 0.55;
           rotZ += arc * 0.42;
         }
@@ -2272,26 +2368,128 @@ export class FirstPersonViewmodel {
       this.boltCarrier.position.z = this.boltRestPos.z;
     }
 
-    const meleeProgress = input.meleeProgress ?? 0;
     if (meleeProgress > 0) {
-      const thrust = Math.sin(meleeProgress * Math.PI);
+      const t = Math.max(0, Math.min(1, meleeProgress));
+      const thrust = Math.sin(t * Math.PI);
+      const isAlt = meleeComboIndex % 2 === 1;
+
       if (isMelee && meleeMode === 'fast') {
-        // Snappy horizontal-diagonal tactical knife slash across center screen
-        const sweep = Math.sin(meleeProgress * Math.PI * 1.15);
-        posX -= sweep * 0.26;
-        posZ -= thrust * 0.14;
-        posY += Math.sin(meleeProgress * Math.PI * 2) * 0.03;
-        rotY += sweep * 1.05;
-        rotZ += sweep * 0.85;
+        if (meleeKind === 'karambit') {
+          // Curved reverse-grip figure-8 talon hook (tight wrist whip anchored to right shoulder)
+          const sweep = Math.sin(t * Math.PI * 1.1);
+          const dir = isAlt ? -1 : 1;
+          posX += isAlt ? -0.10 + sweep * 0.16 : -sweep * 0.17;
+          posY += isAlt ? -0.05 + sweep * 0.11 : 0.02 - sweep * 0.08;
+          posZ -= thrust * 0.08;
+          rotX += dir * sweep * 0.56;
+          rotY += dir * sweep * 0.48;
+          rotZ += dir * sweep * 0.92;
+        } else if (meleeKind === 'bayonet') {
+          // Crisp CQB diagonal saber-slash (combo 0: high-right -> low-left; combo 1: backhand low-left -> high-right)
+          const sweep = Math.sin(t * Math.PI);
+          if (!isAlt) {
+            posX -= sweep * 0.16;
+            posY += Math.cos(t * Math.PI) * 0.08;
+            posZ -= thrust * 0.11;
+            rotX -= sweep * 0.54;
+            rotY += sweep * 0.44;
+            rotZ += sweep * 0.78;
+          } else {
+            posX += -0.12 * (1 - t) + sweep * 0.14;
+            posY += -0.07 + sweep * 0.14;
+            posZ -= thrust * 0.10;
+            rotX += sweep * 0.42;
+            rotY -= sweep * 0.42;
+            rotZ -= sweep * 0.74;
+          }
+        } else if (meleeKind === 'butterfly') {
+          // Rapid Balisong whip-flick with crisp wrist roll & blade fan
+          const snap = Math.sin(Math.pow(t, 0.72) * Math.PI);
+          const dir = isAlt ? -1 : 1;
+          posX -= dir * snap * 0.14 + (isAlt ? 0.06 * thrust : 0);
+          posY += Math.sin(t * Math.PI * 2) * 0.06;
+          posZ -= thrust * 0.09;
+          rotX += snap * (isAlt ? 0.44 : -0.38);
+          rotY += dir * snap * 0.46;
+          rotZ += dir * snap * 0.98;
+        } else if (meleeKind === 'hatchet') {
+          // Brutal weighted diagonal breaching-axe cleave (clear windup -> crushing arc -> follow-through)
+          const swing =
+            t < 0.24 ? -(t / 0.24) * 0.45 : Math.sin(((t - 0.24) / 0.76) * Math.PI);
+          if (!isAlt) {
+            posX += swing < 0 ? -swing * 0.10 : -swing * 0.16;
+            posY += swing < 0 ? -swing * 0.15 : -swing * 0.12;
+            posZ -= Math.max(0, swing) * 0.11;
+            rotX -= swing * 1.05;
+            rotY += Math.max(0, swing) * 0.36;
+            rotZ += swing * 0.68;
+          } else {
+            posX += swing < 0 ? swing * 0.09 : -0.08 + swing * 0.16;
+            posY += swing < 0 ? -swing * 0.10 : -swing * 0.07;
+            posZ -= Math.max(0, swing) * 0.10;
+            rotX -= swing * 0.82;
+            rotY -= Math.max(0, swing) * 0.38;
+            rotZ -= swing * 0.72;
+          }
+        } else {
+          const sweep = Math.sin(t * Math.PI * 1.15);
+          posX -= sweep * 0.16;
+          posZ -= thrust * 0.09;
+          rotY += sweep * 0.46;
+          rotZ += sweep * 0.72;
+        }
       } else if (isMelee && meleeMode === 'heavy') {
-        // Powerful overhead/forward lunge stab or breaching tomahawk chop!
-        const windup = meleeProgress < 0.28 ? -(meleeProgress / 0.28) : Math.sin(((meleeProgress - 0.28) / 0.72) * Math.PI);
-        posZ -= windup * 0.24;
-        posX -= Math.max(0, windup) * 0.16;
-        posY += windup < 0 ? -windup * 0.07 : -windup * 0.05;
-        rotX -= windup * (meleeKind === 'hatchet' ? 1.15 : 0.72);
-        rotZ += Math.max(0, windup) * 0.48;
+        if (meleeKind === 'karambit') {
+          // High-pull downward hooked talon rip with dramatic reverse wrist roll
+          const drive =
+            t < 0.26 ? -(t / 0.26) : Math.sin(((t - 0.26) / 0.74) * Math.PI);
+          posX -= Math.max(0, drive) * 0.14;
+          posY += drive < 0 ? -drive * 0.12 : -drive * 0.14;
+          posZ -= drive * 0.14;
+          rotX -= drive * 1.12;
+          rotY += Math.max(0, drive) * 0.42;
+          rotZ += drive * 0.82;
+        } else if (meleeKind === 'bayonet') {
+          // Lethal horizontal-blade straight lunging bayonet thrust stab!
+          const drive =
+            t < 0.24 ? -(t / 0.24) * 0.65 : Math.sin(((t - 0.24) / 0.76) * Math.PI);
+          posX -= Math.max(0, drive) * 0.10;
+          posY += drive < 0 ? -drive * 0.03 : 0.015 * drive;
+          posZ -= drive * 0.22;
+          rotX -= Math.max(0, drive) * 0.24;
+          rotY += Math.max(0, drive) * 0.22;
+          rotZ += Math.max(0, drive) * 1.05;
+        } else if (meleeKind === 'butterfly') {
+          // Flashy reverse-grip aerial catch & downward icepick drive!
+          const drive =
+            t < 0.30 ? -(t / 0.30) : Math.sin(((t - 0.30) / 0.70) * Math.PI);
+          posX -= Math.max(0, drive) * 0.12;
+          posY += drive < 0 ? -drive * 0.11 : -drive * 0.09;
+          posZ -= drive * 0.16;
+          rotX -= drive * 0.92;
+          rotY += (t < 0.30 ? (t / 0.30) : (1 - (t - 0.30) / 0.70)) * 0.48;
+          rotZ += Math.max(0, drive) * 0.78;
+        } else if (meleeKind === 'hatchet') {
+          // Crushing two-beat overhead breaching tomahawk slam (high windup pause -> vertical smash!)
+          const drive =
+            t < 0.34
+              ? -(t / 0.34)
+              : Math.sin(Math.pow((t - 0.34) / 0.66, 0.72) * Math.PI);
+          posX -= Math.max(0, drive) * 0.10;
+          posY += drive < 0 ? -drive * 0.18 : -drive * 0.19;
+          posZ -= drive * 0.16;
+          rotX -= drive * 1.48;
+          rotZ += Math.max(0, drive) * 0.24;
+        } else {
+          const windup = t < 0.28 ? -(t / 0.28) : Math.sin(((t - 0.28) / 0.72) * Math.PI);
+          posZ -= windup * 0.15;
+          posX -= Math.max(0, windup) * 0.12;
+          posY += windup < 0 ? -windup * 0.07 : -windup * 0.05;
+          rotX -= windup * 0.72;
+          rotZ += Math.max(0, windup) * 0.48;
+        }
       } else {
+        // Quick gun-butt / knife bash (`V` while holding a firearm)
         posZ -= thrust * 0.22;
         posX -= thrust * 0.14;
         posY += thrust * 0.025;

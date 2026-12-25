@@ -1774,7 +1774,7 @@ function createVoltBatteryTexture(scene: Scene): DynamicTexture {
   ctx.font = 'bold 26px monospace';
   ctx.fillText('CED-12V', 90, 112);
   ctx.font = 'bold 17px monospace';
-  ctx.fillText('VOLT // HV', 90, 144);
+  ctx.fillText('VOLT · HV', 90, 144);
   ctx.font = 'bold 14px monospace';
   ctx.fillStyle = '#9aa8b8';
   ctx.fillText('DANGER HIGH VOLTAGE', 34, 232);

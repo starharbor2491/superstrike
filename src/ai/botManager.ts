@@ -583,6 +583,29 @@ export class TacticalBotManager {
       return;
     }
 
+    if (mode === 'endless') {
+      // Endless Wave Survival: 9 hostile defender NPCs spawned farthest from player's start spawn, zero friendly bots!
+      const playerStart = atkSpawns[0]?.position ?? this.mapWorld.spawnFootPos;
+      const farSpawns = [...atkSpawns.slice(1), ...defSpawns].sort(
+        (a, b) => Vector3.DistanceSquared(b.position, playerStart) - Vector3.DistanceSquared(a.position, playerStart),
+      );
+      const hostileSlots = roster.filter((s) => !humanSlotIds.has(s.slotId) && s.team === 'defender');
+      hostileSlots.forEach((slot, idx) => {
+        const sp = farSpawns[idx % Math.max(1, farSpawns.length)];
+        const pos = sp ? sp.position.clone() : this.mapWorld.spawnFootPos.clone();
+        const yaw = sp ? sp.yawRad : this.mapWorld.spawnYawRad;
+        if (this.navMesh.isReady()) {
+          const snapped = this.navMesh.getClosestPoint(pos);
+          if (Vector3.Distance(snapped, pos) < 2.2 && Math.abs(snapped.y - pos.y) <= 0.45) {
+            pos.copyFrom(snapped);
+          }
+        }
+        this.spawnSingleBot(slot.slotId, 'defender', slot.operatorId, 'roamer_1', pos, yaw);
+      });
+      this.flushThinInstanceBatches();
+      return;
+    }
+
     if (mode === 'training_grounds') {
       // Solo / Co-op Training Grounds: spawn 8 Defender bots fortified across all 3 stories!
       const thCount = 8;
@@ -1166,9 +1189,11 @@ export class TacticalBotManager {
         this.attackerBlackboard.setDefuserCarrier(nextCarrier?.slotId ?? null);
       }
 
-      // Start snappy 2.2s respawn timer in FFA & TDM modes!
+      // Start snappy respawn timer in FFA, TDM (2.2s), and Endless (1.5s nonstop wave!)
       if (this.activeMode === 'tdm' || this.activeMode === 'ffa') {
         bot.respawnTimerSec = 2.2;
+      } else if (this.activeMode === 'endless') {
+        bot.respawnTimerSec = 1.5;
       }
 
       this.callbacks.onBotEliminatedTarget({
@@ -1318,8 +1343,11 @@ export class TacticalBotManager {
       return;
     }
 
-    // Handle FFA & TDM automatic bot respawns (2.2s, farthest-from-enemy smart spawn selection)
-    if ((this.activeMode === 'tdm' || this.activeMode === 'ffa') && this.activePhase === 'action_phase') {
+    // Handle FFA, TDM & Endless automatic bot respawns (farthest-from-enemy smart spawn selection)
+    if (
+      (this.activeMode === 'tdm' || this.activeMode === 'ffa' || this.activeMode === 'endless') &&
+      this.activePhase === 'action_phase'
+    ) {
       for (let i = 0; i < this.bots.length; i++) {
         const b = this.bots[i];
         if (!b.alive && b.respawnTimerSec > 0) {
@@ -2181,13 +2209,21 @@ export class TacticalBotManager {
 
     bot.leanDir = 0;
 
-    // 2. FREE-FOR-ALL & TEAM DEATHMATCH MODE: Aggressive multi-floor roaming, hunting & continuous maze-loop cycling!
-    if (this.activeMode === 'tdm' || this.activeMode === 'ffa') {
+    // 2. FREE-FOR-ALL, TEAM DEATHMATCH & ENDLESS WAVE MODE: Aggressive multi-floor hunting & continuous maze-loop cycling!
+    if (this.activeMode === 'tdm' || this.activeMode === 'ffa' || this.activeMode === 'endless') {
       bot.crouch = false;
       const intel = bb.getNearestEnemyIntel(bot.footPos, 7.5);
       const validIntel = intel && intel.targetId !== bot.slotId ? intel : null;
       const alert = bb.getLatestAudioAlert(5.0);
       let huntGoal: Vector3 | null = validIntel?.lastKnownPos ?? alert?.origin ?? null;
+      if (!huntGoal && this.activeMode === 'endless') {
+        const local = this.callbacks.getLocalPlayerState();
+        // Two-thirds of wave bots converge toward the player; one-third flank through loop waypoints
+        const botHash = bot.slotId.charCodeAt(bot.slotId.length - 1) % 3;
+        if (local.alive && botHash !== 0) {
+          huntGoal = local.footPos;
+        }
+      }
       if (!huntGoal) {
         const wps = this.mapWorld.tacticalWaypoints;
         if (wps.length > 0) {

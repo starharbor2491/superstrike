@@ -7,7 +7,7 @@
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0e12'/%3E%3Cpath d='M16 4v8M16 20v8M4 16h8M20 16h8' stroke='%23f5b83d' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%2338bdf8'/%3E%3C/svg%3E"
+      href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiBmaWxsPSIjMDkwZDE0Ii8+PHBvbHlnb24gcG9pbnRzPSIxNiwzIDI3LDkuNSAyNywyMi41IDE2LDI5IDUsMjIuNSA1LDkuNSIgZmlsbD0icmdiYSgyMzUsMjQ2LDI1NSwwLjE4KSIgc3Ryb2tlPSIjZTZmMmZmIiBzdHJva2Utd2lkdGg9IjEuNiIvPjxwYXRoIGQ9Ik0xNiA3djVNMTYgMjB2NU03IDE2aDVNMjAgMTZoNSIgc3Ryb2tlPSIjZmZmZmZmIiBzdHJva2Utd2lkdGg9IjEuOCIvPjxjaXJjbGUgY3g9IjE2IiBjeT0iMTYiIHI9IjIiIGZpbGw9IiNlZjQ0NDQiLz48L3N2Zz4="
     />
     <link rel="stylesheet" href="./src/styles/main.css" />
     <style>
@@ -18,9 +18,9 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #080a0e;
-        color: #f3f6fa;
-        font-family: 'Barlow Condensed', 'DIN Condensed', 'Arial Narrow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        background: #070a0f;
+        color: #f3f7fc;
+        font-family: 'Barlow', 'DIN Alternate', 'Bahnschrift', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
       }
       #boot-splash {
         position: fixed;
@@ -31,51 +31,82 @@
         align-items: center;
         justify-content: center;
         background:
-          radial-gradient(ellipse 78% 60% at 50% 45%, rgba(28, 38, 52, 0.72) 0%, rgba(7, 9, 13, 0.99) 74%),
-          #07090d;
+          radial-gradient(ellipse 74% 58% at 50% 44%, rgba(34, 48, 66, 0.72) 0%, rgba(8, 11, 17, 0.98) 76%),
+          #070a0f;
         transition: opacity 220ms ease;
         user-select: none;
+      }
+      #boot-splash::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image:
+          conic-gradient(from 0deg at 9px 1px, transparent 270deg, rgba(255, 255, 255, 0.14) 270deg),
+          conic-gradient(from 0deg at 1px 9px, transparent 270deg, rgba(255, 255, 255, 0.14) 270deg);
+        background-size: 64px 64px;
+        background-position: 28px 32px, 32px 28px;
       }
       #boot-splash.hidden {
         opacity: 0;
         pointer-events: none;
       }
       .bs-inner {
-        width: min(520px, 86vw);
+        position: relative;
+        z-index: 1;
+        width: min(500px, 86vw);
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 14px;
+        gap: 12px;
         text-align: center;
       }
+      .bs-hex-emblem {
+        position: relative;
+        width: 68px;
+        height: 78px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        clip-path: polygon(50% 0%, 96% 25%, 96% 75%, 50% 100%, 4% 75%, 4% 25%);
+        background: linear-gradient(155deg, rgba(235, 246, 255, 0.28) 0%, rgba(198, 220, 242, 0.10) 100%);
+      }
+      .bs-hex-emblem svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
       .bs-kicker {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         font-size: 11px;
+        font-style: italic;
         font-weight: 700;
         letter-spacing: 0.34em;
-        color: #f5b83d;
+        color: rgba(218, 234, 250, 0.84);
         text-transform: uppercase;
       }
       .bs-title {
         margin: 0;
         font-size: clamp(42px, 6vw, 62px);
-        font-weight: 900;
-        letter-spacing: 0.22em;
-        line-height: 1;
+        font-style: italic;
+        font-weight: 800;
+        letter-spacing: 0.18em;
+        line-height: 0.96;
         color: #ffffff;
-        text-shadow: 0 6px 32px rgba(0, 0, 0, 0.75);
+        text-shadow: 0 6px 32px rgba(0, 0, 0, 0.72);
       }
       .bs-bar-track {
         width: 100%;
-        height: 2px;
-        background: rgba(255, 255, 255, 0.14);
+        height: 3px;
+        background: rgba(218, 232, 248, 0.16);
         overflow: hidden;
-        margin-top: 12px;
+        margin-top: 10px;
+        clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
       }
       #boot-splash-bar-fill {
         width: 6%;
         height: 100%;
-        background: linear-gradient(90deg, #f5b83d 0%, #fff0c2 100%);
+        background: linear-gradient(90deg, rgba(198, 224, 248, 0.82) 0%, #ffffff 100%);
         transition: width 160ms ease-out;
       }
       .bs-meta {
@@ -84,10 +115,11 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: 10.5px;
+        font-size: 11px;
+        font-weight: 600;
         letter-spacing: 0.14em;
-        color: rgba(235, 241, 248, 0.7);
+        text-transform: uppercase;
+        color: rgba(218, 232, 248, 0.72);
       }
       #boot-splash-stage {
         overflow: hidden;
@@ -96,7 +128,9 @@
       }
       #boot-splash-pct {
         color: #ffffff;
+        font-style: italic;
         font-weight: 700;
+        font-variant-numeric: tabular-nums;
         flex-shrink: 0;
       }
     </style>
@@ -104,7 +138,23 @@
   <body>
     <div id="boot-splash" role="status" aria-live="polite">
       <div class="bs-inner">
-        <div class="bs-kicker">KILLBOX // SECTOR-09</div>
+        <div class="bs-hex-emblem" aria-hidden="true">
+          <svg viewBox="0 0 100 112" fill="none">
+            <polygon points="50,3 95,28 95,84 50,109 5,84 5,28" stroke="rgba(255,255,255,0.86)" stroke-width="2" />
+            <g stroke="rgba(255,255,255,0.18)" stroke-width="1.2">
+              <line x1="50" y1="56" x2="50" y2="12" />
+              <line x1="50" y1="56" x2="86" y2="34" />
+              <line x1="50" y1="56" x2="86" y2="78" />
+              <line x1="50" y1="56" x2="50" y2="100" />
+              <line x1="50" y1="56" x2="14" y2="78" />
+              <line x1="50" y1="56" x2="14" y2="34" />
+            </g>
+            <circle cx="50" cy="56" r="15" stroke="#ffffff" stroke-width="2.4" />
+            <path d="M50 32v14M50 66v14M26 56h14M60 56h14" stroke="#ffffff" stroke-width="2.6" stroke-linecap="square" />
+            <circle cx="50" cy="56" r="2.8" fill="#ef4444" />
+          </svg>
+        </div>
+        <div class="bs-kicker">TACTICAL ARENA FPS</div>
         <h1 class="bs-title">SUPERSTRIKE</h1>
         <div class="bs-bar-track">
           <div id="boot-splash-bar-fill"></div>

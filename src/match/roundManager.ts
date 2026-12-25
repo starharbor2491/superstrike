@@ -9,7 +9,7 @@ import {
 import type { BombSiteZone } from '../intel/droneAndCameras';
 import type { KillcamMetadata } from './killcam';
 
-export type GameMode = 'ffa' | 'tdm' | 'sandbox' | 'bomb_5v5' | 'training_grounds';
+export type GameMode = 'ffa' | 'tdm' | 'endless' | 'sandbox' | 'bomb_5v5' | 'training_grounds';
 
 export type MatchPhase =
   | 'sandbox'
@@ -96,6 +96,9 @@ export interface MatchHudSnapshot {
   tdmTargetKills: number;
   ffaTargetKills: number;
   ffaWinnerCallsign: string | null;
+  endlessWave: number;
+  endlessElapsedSec: number;
+  endlessRunEnded: boolean;
   localStreak: number;
   localBestStreak: number;
   localMultiKill: number;
@@ -120,9 +123,11 @@ export interface RoundManagerCallbacks {
 }
 
 /**
- * Complete SUPERSTRIKE V2 Match State Machine (`ffa`, `tdm`, plus legacy compatibility):
- * - Free-For-All (10 combatants, first to 25 kills, 2.2s / instant Space respawn, +22 HP/s regen)
- * - Team Deathmatch (5v5, first to 40 kills, 2.2s / instant Space respawn, +22 HP/s regen)
+ * Complete SUPERSTRIKE Match State Machine (`ffa`, `tdm`, `endless`, plus legacy compatibility):
+ * - Free-For-All (10 combatants, first to 50 kills, 2.2s / instant Space respawn, +22 HP/s regen)
+ * - Team Deathmatch (5v5, first to 85 kills, 2.2s / instant Space respawn, +22 HP/s regen)
+ * - Endless Wave Survival (1 vs infinite respawning wave of 9 hostile NPCs, 200 HP, 2x regen +44 HP/s
+ *   after 1.75s, 0.5x reload time, permadeath immediately ends the run to Post-Match Stats)
  */
 export class TacticalRoundManager {
   public static readonly OPERATOR_SELECT_SEC = 20.0;
@@ -132,6 +137,12 @@ export class TacticalRoundManager {
   public static readonly TDM_DURATION_SEC = 600.0;
   public static readonly TRAINING_DURATION_SEC = 300.0;
   public static readonly TDM_RESPAWN_SEC = 2.2;
+  public static readonly ENDLESS_HOSTILE_RESPAWN_SEC = 1.5;
+  public static readonly ENDLESS_LOCAL_MAX_HP = 200;
+  public static readonly ENDLESS_REGEN_RATE_PER_SEC = 44;
+  public static readonly ENDLESS_REGEN_DELAY_SEC = 1.75;
+  public static readonly STANDARD_REGEN_RATE_PER_SEC = 22;
+  public static readonly STANDARD_REGEN_DELAY_SEC = 3.5;
   public static readonly POST_PLANT_SEC = 45.0;
   public static readonly PLANT_CHANNEL_SEC = 7.0;
   public static readonly DISARM_CHANNEL_SEC = 7.0;
@@ -149,6 +160,9 @@ export class TacticalRoundManager {
   private tdmTargetKills = 85;
   private ffaTargetKills = 50;
   private ffaWinnerCallsign: string | null = null;
+  private endlessWave = 1;
+  private endlessElapsedSec = 0;
+  private endlessRunEnded = false;
   private localStreak = 0;
   private localBestStreak = 0;
   private localMultiKill = 0;
@@ -277,8 +291,14 @@ export class TacticalRoundManager {
     if (local) {
       local.operatorId = operatorId;
       local.callsign = op.callsign;
-      local.maxHp = op.maxHp;
-      local.hp = op.maxHp;
+      const modeMaxHp =
+        this.mode === 'endless'
+          ? TacticalRoundManager.ENDLESS_LOCAL_MAX_HP
+          : this.mode === 'ffa' || this.mode === 'tdm'
+            ? 100
+            : op.maxHp;
+      local.maxHp = modeMaxHp;
+      local.hp = modeMaxHp;
     }
   }
 
@@ -304,13 +324,16 @@ export class TacticalRoundManager {
     this.tdmTargetKills = options?.tdmTargetKills ?? 85;
     this.ffaTargetKills = options?.ffaTargetKills ?? 50;
     this.ffaWinnerCallsign = null;
+    this.endlessWave = 1;
+    this.endlessElapsedSec = 0;
+    this.endlessRunEnded = false;
     this.localStreak = 0;
     this.localBestStreak = 0;
     this.localMultiKill = 0;
     this.lastLocalKillTimestampMs = 0;
     this.customTeamCounts = options?.customTeamCounts ?? null;
     this.hostilesRemaining =
-      mode === 'training_grounds' ? (this.customTeamCounts?.defenders ?? 8) : 8;
+      mode === 'training_grounds' ? (this.customTeamCounts?.defenders ?? 8) : 9;
     this.localRespawnTimerSec = 0;
     this.localDamageCooldownSec = 0;
     this.lastLocalKillerCallsign = null;
@@ -328,12 +351,18 @@ export class TacticalRoundManager {
     this.cumulativeStats.clear();
     this.slotRespawnTimers.clear();
     this.localPlayerTeam =
-      mode === 'training_grounds' || mode === 'ffa'
+      mode === 'training_grounds' || mode === 'ffa' || mode === 'endless'
         ? 'attacker'
         : (options?.localTeam ?? 'attacker');
     this.localSlotId =
       options?.localSlotId ??
-      (mode === 'ffa' ? 'ffa_0' : this.localPlayerTeam === 'attacker' ? 'atk_0' : 'def_0');
+      (mode === 'ffa'
+        ? 'ffa_0'
+        : mode === 'endless'
+          ? 'endless_0'
+          : this.localPlayerTeam === 'attacker'
+            ? 'atk_0'
+            : 'def_0');
 
     // Ensure local operator matches side
     if (OPERATORS[this.localOperatorId].team !== this.localPlayerTeam) {
@@ -357,7 +386,7 @@ export class TacticalRoundManager {
       this.transitionTo(
         'action_phase',
         TacticalRoundManager.FFA_DURATION_SEC,
-        `FREE-FOR-ALL // FIRST TO ${this.ffaTargetKills} KILLS`,
+        `FREE-FOR-ALL · FIRST TO ${this.ffaTargetKills}`,
       );
       return;
     }
@@ -366,7 +395,16 @@ export class TacticalRoundManager {
       this.transitionTo(
         'action_phase',
         TacticalRoundManager.TDM_DURATION_SEC,
-        `TEAM DEATHMATCH // FIRST TO ${this.tdmTargetKills} KILLS`,
+        `TEAM DEATHMATCH · FIRST TO ${this.tdmTargetKills}`,
+      );
+      return;
+    }
+
+    if (mode === 'endless') {
+      this.transitionTo(
+        'action_phase',
+        0,
+        'ENDLESS WAVE 01 · SURVIVE',
       );
       return;
     }
@@ -375,29 +413,42 @@ export class TacticalRoundManager {
       this.transitionTo(
         'action_phase',
         TacticalRoundManager.TRAINING_DURATION_SEC,
-        `TRAINING GROUNDS // ELIMINATE ${this.hostilesRemaining} HOSTILES`,
+        `TRAINING GROUNDS · ${this.hostilesRemaining} HOSTILES`,
       );
       return;
     }
 
-    this.transitionTo('operator_select', TacticalRoundManager.OPERATOR_SELECT_SEC, `ROUND ${this.roundNumber} // SELECT OPERATOR`);
+    this.transitionTo('operator_select', TacticalRoundManager.OPERATOR_SELECT_SEC, `ROUND ${this.roundNumber} · SELECT OPERATOR`);
+  }
+
+  /** Allows the player to voluntarily conclude an Endless Wave run and inspect their post-match stats. */
+  public endEndlessRunEarly(): boolean {
+    if (this.mode !== 'endless' || this.phase === 'match_victory') return false;
+    this.endlessRunEnded = true;
+    this.matchWinner = 'defender';
+    this.transitionTo(
+      'match_victory',
+      0,
+      `ENDLESS ENDED · WAVE ${String(this.endlessWave).padStart(2, '0')} · ${this.attackerScore} KILLS`,
+    );
+    return true;
   }
 
   public setTdmTargetKills(kills: number): void {
     this.tdmTargetKills = Math.max(1, Math.round(kills));
     if (this.mode === 'tdm' && this.phase === 'action_phase') {
-      this.phaseBanner = `TEAM DEATHMATCH // FIRST TO ${this.tdmTargetKills} KILLS`;
+      this.phaseBanner = `TEAM DEATHMATCH · FIRST TO ${this.tdmTargetKills}`;
     }
   }
 
   public setFfaTargetKills(kills: number): void {
     this.ffaTargetKills = Math.max(1, Math.round(kills));
     if (this.mode === 'ffa' && this.phase === 'action_phase') {
-      this.phaseBanner = `FREE-FOR-ALL // FIRST TO ${this.ffaTargetKills} KILLS`;
+      this.phaseBanner = `FREE-FOR-ALL · FIRST TO ${this.ffaTargetKills}`;
     }
   }
 
-  /** Instant respawn (Spacebar) in FFA & TDM while eliminated (offline / Host authority). */
+  /** Instant respawn (Spacebar) in FFA & TDM while eliminated (offline / Host authority). Never in Endless! */
   public requestInstantRespawn(): boolean {
     if (
       (this.mode !== 'ffa' && this.mode !== 'tdm') ||
@@ -445,7 +496,7 @@ export class TacticalRoundManager {
     if (this.phase !== 'operator_select') return false;
     if (this.networkClientAuthority) {
       this.localClientReadyWaiting = true;
-      this.phaseBanner = 'OPERATOR LOCKED IN // WAITING FOR HOST';
+      this.phaseBanner = 'OPERATOR LOCKED · WAITING FOR HOST';
       return true;
     }
     this.localClientReadyWaiting = false;
@@ -462,8 +513,8 @@ export class TacticalRoundManager {
       'prep_phase',
       TacticalRoundManager.PREP_PHASE_SEC,
       this.localPlayerTeam === 'attacker'
-        ? 'PREP PHASE // PILOT DRONE TO LOCATE BOMB SITES'
-        : 'PREP PHASE // REINFORCE WALLS & DEPLOY GADGETS',
+        ? 'PREP PHASE · LOCATE BOMB SITES'
+        : 'PREP PHASE · REINFORCE SITE',
     );
   }
 
@@ -472,8 +523,8 @@ export class TacticalRoundManager {
       'action_phase',
       TacticalRoundManager.ACTION_PHASE_SEC,
       this.localPlayerTeam === 'attacker'
-        ? 'ACTION PHASE // BREACH & PLANT DEFUSER'
-        : 'ACTION PHASE // DEFEND BOMB SITES',
+        ? 'ACTION PHASE · BREACH & PLANT'
+        : 'ACTION PHASE · DEFEND SITES',
     );
   }
 
@@ -528,6 +579,52 @@ export class TacticalRoundManager {
   private buildRosterForRound(): void {
     this.roster.length = 0;
     this.lastLocalKillerCallsign = null;
+
+    if (this.mode === 'endless') {
+      // Solo player (200 HP) vs infinite respawning wave of 9 hostile NPCs (100 HP)
+      const localOp = OPERATORS[this.localOperatorId];
+      const localSt = this.getOrCreateStat('endless_0');
+      this.roster.push({
+        slotId: 'endless_0',
+        squadMemberName: 'YOU',
+        team: 'attacker',
+        operatorId: this.localOperatorId,
+        callsign: 'YOU',
+        isLocalPlayer: true,
+        alive: true,
+        hp: TacticalRoundManager.ENDLESS_LOCAL_MAX_HP,
+        maxHp: TacticalRoundManager.ENDLESS_LOCAL_MAX_HP,
+        kills: localSt.kills,
+        deaths: localSt.deaths,
+        assists: localSt.assists,
+      });
+      void localOp;
+
+      const hostileCount = 9;
+      this.hostilesRemaining = hostileCount;
+      const allHostileOps: OperatorId[] = [...DEFENDER_IDS, ...ATTACKER_IDS];
+      for (let i = 0; i < hostileCount; i++) {
+        const slotId = `endless_def_${i}`;
+        const opId = allHostileOps[i % allHostileOps.length];
+        const op = OPERATORS[opId];
+        const st = this.getOrCreateStat(slotId);
+        this.roster.push({
+          slotId,
+          squadMemberName: `HOSTILE-${i + 1}`,
+          team: 'defender',
+          operatorId: opId,
+          callsign: op.callsign,
+          isLocalPlayer: false,
+          alive: true,
+          hp: 100,
+          maxHp: 100,
+          kills: st.kills,
+          deaths: st.deaths,
+          assists: st.assists,
+        });
+      }
+      return;
+    }
 
     if (this.mode === 'ffa') {
       const ffaCount = 10;
@@ -723,7 +820,13 @@ export class TacticalRoundManager {
     if (this.killfeed.length > 5) this.killfeed.pop();
 
     const getStatKeyForSlot = (slot: RosterSlot): string => {
-      if (slot.slotId.startsWith('th_def_') || slot.slotId.startsWith('ffa_')) return slot.slotId;
+      if (
+        slot.slotId.startsWith('th_def_') ||
+        slot.slotId.startsWith('ffa_') ||
+        slot.slotId.startsWith('endless_')
+      ) {
+        return slot.slotId;
+      }
       const idx = Number(slot.slotId.split('_').pop() ?? 0);
       return this.getSquadKey(slot.team, idx);
     };
@@ -797,6 +900,34 @@ export class TacticalRoundManager {
     };
 
     if (this.phase === 'action_phase' || this.phase === 'post_plant') {
+      if (this.mode === 'endless') {
+        if (victimSlot?.isLocalPlayer) {
+          // Strict Endless Permadeath: dying immediately concludes the run with ZERO respawn!
+          this.localRespawnTimerSec = 0;
+          this.endlessRunEnded = true;
+          this.matchWinner = 'defender';
+          this.transitionTo(
+            'match_victory',
+            0,
+            `ELIMINATED ON WAVE ${String(this.endlessWave).padStart(2, '0')} · ${this.attackerScore} KILLS`,
+          );
+          return;
+        }
+        if (victimSlot && victimSlot.team === 'defender') {
+          this.attackerScore += 1;
+          const nextWave = 1 + Math.floor(this.attackerScore / 10);
+          if (nextWave > this.endlessWave) {
+            this.endlessWave = nextWave;
+          }
+          this.phaseBanner = `ENDLESS WAVE ${String(this.endlessWave).padStart(2, '0')} · ${this.attackerScore} KILLS`;
+          victimSlot.alive = false;
+          victimSlot.hp = 0;
+          // Nonstop enemy respawn loop (1.5s)
+          this.slotRespawnTimers.set(victimSlot.slotId, TacticalRoundManager.ENDLESS_HOSTILE_RESPAWN_SEC);
+        }
+        return;
+      }
+
       if (this.mode === 'ffa') {
         const local = this.getLocalSlot();
         this.attackerScore = local?.kills ?? 0;
@@ -820,7 +951,7 @@ export class TacticalRoundManager {
           this.transitionTo(
             'match_victory',
             0,
-            `${this.ffaWinnerCallsign} WINS FREE-FOR-ALL // ${killerSlot.kills} KILLS`,
+            `${this.ffaWinnerCallsign} WINS FREE-FOR-ALL · ${killerSlot.kills} KILLS`,
           );
         }
         return;
@@ -842,7 +973,7 @@ export class TacticalRoundManager {
           this.transitionTo(
             'match_victory',
             0,
-            `TDM ${this.matchWinner.toUpperCase()} VICTORY // ${this.attackerScore} - ${this.defenderScore}`,
+            `TDM ${this.matchWinner.toUpperCase()} VICTORY · ${this.attackerScore} - ${this.defenderScore}`,
           );
         }
         return;
@@ -852,16 +983,16 @@ export class TacticalRoundManager {
         if (params.victimTeam === 'defender') {
           this.hostilesRemaining = Math.max(0, this.hostilesRemaining - 1);
           this.attackerScore += 1;
-          this.phaseBanner = `TRAINING GROUNDS // ${this.hostilesRemaining} HOSTILES REMAINING`;
+          this.phaseBanner = `TRAINING GROUNDS · ${this.hostilesRemaining} HOSTILES REMAINING`;
           if (this.hostilesRemaining <= 0) {
             this.matchWinner = 'attacker';
-            this.transitionTo('match_victory', 0, 'TRAINING GROUNDS COMPLETE // ALL HOSTILES ELIMINATED');
+            this.transitionTo('match_victory', 0, 'TRAINING GROUNDS COMPLETE · ALL HOSTILES ELIMINATED');
           }
         } else {
           const aliveAtkTh = this.roster.filter((r) => r.team === 'attacker' && r.alive).length;
           if (aliveAtkTh === 0) {
             this.matchWinner = 'defender';
-            this.transitionTo('match_victory', 0, 'TRAINING GROUNDS FAILED // OPERATOR ELIMINATED');
+            this.transitionTo('match_victory', 0, 'TRAINING GROUNDS FAILED · OPERATOR ELIMINATED');
           }
         }
         return;
@@ -899,7 +1030,10 @@ export class TacticalRoundManager {
         : amount <= 0
           ? 0
           : Math.max(1, Math.round(amount * TacticalRoundManager.LOCAL_PLAYER_DAMAGE_TAKEN_MULT));
-    this.localDamageCooldownSec = 3.5;
+    this.localDamageCooldownSec =
+      this.mode === 'endless'
+        ? TacticalRoundManager.ENDLESS_REGEN_DELAY_SEC
+        : TacticalRoundManager.STANDARD_REGEN_DELAY_SEC;
     slot.hp = Math.max(0, slot.hp - effectiveAmount);
     if (slot.hp <= 0) {
       slot.alive = false;
@@ -940,12 +1074,13 @@ export class TacticalRoundManager {
   public healLocalPlayer(amount: number, maxOverheal = 145): number {
     const slot = this.getLocalSlot();
     if (!slot || !slot.alive) return 0;
-    slot.hp = Math.min(maxOverheal, slot.hp + amount);
+    const cap = Math.max(slot.maxHp, maxOverheal);
+    slot.hp = Math.min(cap, slot.hp + amount);
     return slot.hp;
   }
 
   /**
-   * Evaluates player proximity to Bomb Sites A/B, FFA/TDM regeneration & respawns, and timers.
+   * Evaluates player proximity to Bomb Sites A/B, FFA/TDM/Endless regeneration & respawns, and timers.
    */
   public update(dt: number, playerFootPos: Vector3, holdingInteractKey: boolean): void {
     // Decay killfeed entries
@@ -954,7 +1089,7 @@ export class TacticalRoundManager {
       if (this.killfeed[i].remainingSec <= 0) this.killfeed.splice(i, 1);
     }
 
-    // Overheal decay above maxHp & FFA/TDM fast out-of-combat HP regeneration (+22 HP/s after 3.5s)
+    // Overheal decay above maxHp & out-of-combat HP regeneration (FFA/TDM: +22 HP/s; Endless: 2x regen +44 HP/s after 1.75s)
     const local = this.getLocalSlot();
     if (this.localDamageCooldownSec > 0) {
       this.localDamageCooldownSec = Math.max(0, this.localDamageCooldownSec - dt);
@@ -963,18 +1098,25 @@ export class TacticalRoundManager {
       if (local.hp > local.maxHp) {
         local.hp = Math.max(local.maxHp, local.hp - dt * 0.65);
       } else if (
-        (this.mode === 'tdm' || this.mode === 'ffa') &&
+        (this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'endless') &&
         this.phase === 'action_phase' &&
         local.hp < local.maxHp &&
         this.localDamageCooldownSec <= 0
       ) {
-        local.hp = Math.min(local.maxHp, local.hp + dt * 22);
+        const regenRate =
+          this.mode === 'endless'
+            ? TacticalRoundManager.ENDLESS_REGEN_RATE_PER_SEC
+            : TacticalRoundManager.STANDARD_REGEN_RATE_PER_SEC;
+        local.hp = Math.min(local.maxHp, local.hp + dt * regenRate);
       }
     }
 
-    // FFA & TDM local player & remote-slot 2.2s respawn countdowns
-    if ((this.mode === 'tdm' || this.mode === 'ffa') && this.phase === 'action_phase') {
-      if (local && !local.alive) {
+    // FFA, TDM & Endless respawn countdowns (Endless ONLY respawns hostile NPCs; NEVER respawns local player!)
+    if (
+      (this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'endless') &&
+      this.phase === 'action_phase'
+    ) {
+      if (this.mode !== 'endless' && local && !local.alive) {
         this.localRespawnTimerSec = Math.max(0, this.localRespawnTimerSec - dt);
         if (this.localRespawnTimerSec <= 0) {
           local.alive = true;
@@ -1016,6 +1158,15 @@ export class TacticalRoundManager {
 
     if (this.phase === 'sandbox' || this.phase === 'match_victory') return;
 
+    if (this.mode === 'endless' && this.phase === 'action_phase') {
+      // Endless counts UP survival duration forever until player dies or ends the run!
+      this.endlessElapsedSec += dt;
+      this.phaseTimer = this.endlessElapsedSec;
+      this.defuser.isPlanting = false;
+      this.defuser.plantProgressSec = 0;
+      return;
+    }
+
     this.phaseTimer = Math.max(0, this.phaseTimer - dt);
 
     if (this.phase === 'operator_select') {
@@ -1045,14 +1196,14 @@ export class TacticalRoundManager {
             this.transitionTo(
               'match_victory',
               0,
-              `TIME UP // ${this.ffaWinnerCallsign} WINS WITH ${top?.kills ?? 0} KILLS`,
+              `TIME UP · ${this.ffaWinnerCallsign} WINS WITH ${top?.kills ?? 0} KILLS`,
             );
           } else if (this.mode === 'tdm') {
             this.matchWinner = this.attackerScore >= this.defenderScore ? 'attacker' : 'defender';
             this.transitionTo(
               'match_victory',
               0,
-              `TDM TIME UP // ${this.matchWinner.toUpperCase()} WINS ${this.attackerScore} - ${this.defenderScore}`,
+              `TDM TIME UP · ${this.matchWinner.toUpperCase()} WINS ${this.attackerScore} - ${this.defenderScore}`,
             );
           } else {
             this.matchWinner = 'defender';
@@ -1239,7 +1390,7 @@ export class TacticalRoundManager {
     this.transitionTo(
       'round_end_killcam',
       TacticalRoundManager.KILLCAM_SEC,
-      `${winner.toUpperCase()}S WIN ROUND ${this.roundNumber} // ${reason}`,
+      `${winner.toUpperCase()}S WIN ROUND ${this.roundNumber} · ${reason}`,
     );
   }
 
@@ -1251,7 +1402,7 @@ export class TacticalRoundManager {
       this.transitionTo(
         'match_victory',
         0,
-        `${this.matchWinner.toUpperCase()} VICTORY // ${this.attackerScore} - ${this.defenderScore}`,
+        `${this.matchWinner.toUpperCase()} VICTORY · ${this.attackerScore} - ${this.defenderScore}`,
       );
       return;
     }
@@ -1275,7 +1426,7 @@ export class TacticalRoundManager {
       this.transitionTo(
         'side_swap',
         TacticalRoundManager.SIDE_SWAP_SEC,
-        `SIDE SWAP // YOU ARE NOW ${this.localPlayerTeam.toUpperCase()}`,
+        `SIDE SWAP · YOU ARE NOW ${this.localPlayerTeam.toUpperCase()}`,
       );
       return;
     }
@@ -1294,7 +1445,7 @@ export class TacticalRoundManager {
     this.transitionTo(
       'operator_select',
       TacticalRoundManager.OPERATOR_SELECT_SEC,
-      `ROUND ${this.roundNumber} // SELECT ${this.localPlayerTeam.toUpperCase()} OPERATOR`,
+      `ROUND ${this.roundNumber} · SELECT ${this.localPlayerTeam.toUpperCase()} OPERATOR`,
     );
   }
 
@@ -1466,25 +1617,27 @@ export class TacticalRoundManager {
     if (phaseChanged) {
       let nextBanner: string | null = null;
       if (snap.phase === 'operator_select') {
-        nextBanner = `ROUND ${snap.roundNumber} // SELECT ${this.localPlayerTeam.toUpperCase()} OPERATOR`;
+        nextBanner = `ROUND ${snap.roundNumber} · SELECT ${this.localPlayerTeam.toUpperCase()} OPERATOR`;
       } else if (snap.phase === 'prep_phase') {
         nextBanner =
           this.localPlayerTeam === 'attacker'
-            ? 'PREP PHASE // PILOT DRONE TO LOCATE BOMB SITES'
-            : 'PREP PHASE // REINFORCE WALLS & DEPLOY GADGETS';
+            ? 'PREP PHASE · LOCATE BOMB SITES'
+            : 'PREP PHASE · REINFORCE SITE';
       } else if (snap.phase === 'action_phase') {
         nextBanner =
           this.mode === 'ffa'
-            ? `FREE-FOR-ALL // FIRST TO ${this.ffaTargetKills} KILLS`
+            ? `FREE-FOR-ALL · FIRST TO ${this.ffaTargetKills}`
             : this.mode === 'tdm'
-              ? `TEAM DEATHMATCH // FIRST TO ${this.tdmTargetKills} KILLS`
-              : this.mode === 'training_grounds'
-                ? `TRAINING GROUNDS // ${this.hostilesRemaining} HOSTILES REMAINING`
-                : this.localPlayerTeam === 'attacker'
-                  ? 'ACTION PHASE // BREACH & PLANT DEFUSER'
-                  : 'ACTION PHASE // DEFEND BOMB SITES';
+              ? `TEAM DEATHMATCH · FIRST TO ${this.tdmTargetKills}`
+              : this.mode === 'endless'
+                ? `ENDLESS WAVE ${String(this.endlessWave).padStart(2, '0')} · SURVIVE`
+                : this.mode === 'training_grounds'
+                  ? `TRAINING GROUNDS · ${this.hostilesRemaining} HOSTILES`
+                  : this.localPlayerTeam === 'attacker'
+                    ? 'ACTION PHASE · BREACH & PLANT'
+                    : 'ACTION PHASE · DEFEND SITES';
       } else if (snap.phase === 'post_plant') {
-        nextBanner = `DEFUSER PLANTED AT SITE ${snap.defuserSite ?? 'A'} // 45S TIMER`;
+        nextBanner = `DEFUSER PLANTED AT SITE ${snap.defuserSite ?? 'A'} · 45S TIMER`;
       } else if (snap.phase === 'round_end_killcam') {
         nextBanner = snap.roundWinReason ?? 'ROUND COMPLETE';
       }
@@ -1553,6 +1706,9 @@ export class TacticalRoundManager {
       tdmTargetKills: this.tdmTargetKills,
       ffaTargetKills: this.ffaTargetKills,
       ffaWinnerCallsign: this.ffaWinnerCallsign,
+      endlessWave: this.endlessWave,
+      endlessElapsedSec: Number(this.endlessElapsedSec.toFixed(1)),
+      endlessRunEnded: this.endlessRunEnded,
       localStreak: this.localStreak,
       localBestStreak: this.localBestStreak,
       localMultiKill: this.localMultiKill,

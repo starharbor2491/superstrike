@@ -1320,7 +1320,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
   knife_karambit: {
     id: 'knife_karambit',
-    name: 'KARAMBIT // CARBON',
+    name: 'KARAMBIT CARBON',
     weaponClass: 'melee',
     caliber: 'CURVED TALON',
     fireMode: 'semi',
@@ -1372,7 +1372,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
   knife_bayonet: {
     id: 'knife_bayonet',
-    name: 'M9 BAYONET // TAC',
+    name: 'M9 BAYONET',
     weaponClass: 'melee',
     caliber: 'CLIP-POINT',
     fireMode: 'semi',
@@ -1424,7 +1424,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
   knife_butterfly: {
     id: 'knife_butterfly',
-    name: 'BALISONG // APEX',
+    name: 'APEX BALISONG',
     weaponClass: 'melee',
     caliber: 'SPEAR-POINT',
     fireMode: 'semi',
@@ -1476,7 +1476,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
   knife_hatchet: {
     id: 'knife_hatchet',
-    name: 'TOMAHAWK // BREACH',
+    name: 'BREACH TOMAHAWK',
     weaponClass: 'melee',
     caliber: 'BREACH AXE',
     fireMode: 'semi',
@@ -1532,12 +1532,27 @@ export const WEAPON_IDS = Object.keys(WEAPONS) as WeaponId[];
 export const KNIFE_WEAPON_IDS: readonly WeaponId[] = WEAPON_IDS.filter(
   (id) => WEAPONS[id].weaponClass === 'melee',
 );
-export const FIREARM_WEAPON_IDS: readonly WeaponId[] = WEAPON_IDS.filter(
-  (id) => WEAPONS[id].weaponClass !== 'melee',
+export const SECONDARY_WEAPON_IDS: readonly WeaponId[] = [
+  'p226_tac',
+  'deagle_50',
+  'smg11_sec',
+  'super_shorty',
+];
+const SECONDARY_SET: ReadonlySet<WeaponId> = new Set(SECONDARY_WEAPON_IDS);
+export const PRIMARY_WEAPON_IDS: readonly WeaponId[] = WEAPON_IDS.filter(
+  (id) => WEAPONS[id].weaponClass !== 'melee' && !SECONDARY_SET.has(id),
 );
+export const FIREARM_WEAPON_IDS: readonly WeaponId[] = [
+  ...PRIMARY_WEAPON_IDS,
+  ...SECONDARY_WEAPON_IDS,
+];
 
 export function isMeleeWeapon(id: WeaponId): boolean {
   return WEAPONS[id]?.weaponClass === 'melee';
+}
+
+export function isSecondaryWeapon(id: WeaponId): boolean {
+  return SECONDARY_SET.has(id);
 }
 
 export function computeGunsmithStats(loadout: WeaponLoadout): GunsmithStatBars {

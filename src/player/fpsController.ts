@@ -1468,27 +1468,6 @@ export class FpsController {
     );
     this.camera.position.copyFrom(this.tmpEye);
 
-    const totalYaw = this.yawRad + this.recoilYawRad + this.shakeYawRad;
-    const totalPitch = Math.max(
-      -MAX_PITCH,
-      Math.min(MAX_PITCH, this.pitchRad + this.recoilPitchRad + this.shakePitchRad + this.downedAlpha * 0.18),
-    );
-    const slideTiltRad = this.slideRemainingSec > 0 ? 0.075 : 0;
-    this.currentRollRad =
-      (effectiveLeanDist / LEAN_LATERAL_M) * LEAN_ROLL_RAD +
-      slideTiltRad +
-      this.rappelInvertAlpha * Math.PI +
-      this.downedAlpha * 0.26 +
-      this.shakeRollRad;
-
-    Quaternion.RotationAxisToRef(AXIS_Y, totalYaw, this.qYaw);
-    Quaternion.RotationAxisToRef(AXIS_X, totalPitch, this.qPitch);
-    Quaternion.RotationAxisToRef(AXIS_Z, -this.currentRollRad, this.qRoll);
-
-    this.qYaw.multiplyToRef(this.qPitch, this.qFinal);
-    this.qFinal.multiplyInPlace(this.qRoll);
-    this.camera.rotationQuaternion!.copyFrom(this.qFinal);
-
     // Subtle kinetic +4.5 deg FOV surge while sprinting hipfire (0 during ADS so optic zoom stays 100% exact!)
     const sprintFovTarget = this.isSprintingNow && !this.adsActive ? 1 : 0;
     this.sprintFovAlpha += (sprintFovTarget - this.sprintFovAlpha) * (1 - Math.exp(-9.5 * dt));
@@ -1502,6 +1481,40 @@ export class FpsController {
     );
     const adsVFov = computeAdsVerticalFovRad(baseHipVFov, this.adsMagnification);
     this.camera.fov = dynamicHipVFov + (adsVFov - dynamicHipVFov) * this.adsAlpha;
+
+    // Camera-relative recoil & trauma shake:
+    // 1) Scale angular recoil by tan(liveFov/2) / tan(hipFov/2) so screen-space recoil kick while ADS at 1.5x–10x
+    //    is 100% identical to non-ADS hipfire recoil (no massive magnified jump!).
+    // 2) Rotate recoil vector by active lean/slide camera roll so vertical kick always rises straight UP in screen space!
+    const hipTanHalf = Math.max(1e-4, Math.tan(baseHipVFov * 0.5));
+    const fovRecoilScale = Math.max(0.06, Math.min(1.15, Math.tan(this.camera.fov * 0.5) / hipTanHalf));
+    const slideTiltRad = this.slideRemainingSec > 0 ? 0.075 : 0;
+    const baseCameraRoll =
+      (effectiveLeanDist / LEAN_LATERAL_M) * LEAN_ROLL_RAD +
+      slideTiltRad +
+      this.rappelInvertAlpha * Math.PI +
+      this.downedAlpha * 0.26;
+    const cosRoll = Math.cos(baseCameraRoll);
+    const sinRoll = Math.sin(baseCameraRoll);
+    const camSpacePitch = (this.recoilPitchRad + this.shakePitchRad) * fovRecoilScale;
+    const camSpaceYaw = (this.recoilYawRad + this.shakeYawRad) * fovRecoilScale;
+    const appliedRecoilPitch = camSpacePitch * cosRoll + camSpaceYaw * sinRoll;
+    const appliedRecoilYaw = camSpaceYaw * cosRoll - camSpacePitch * sinRoll;
+
+    const totalYaw = this.yawRad + appliedRecoilYaw;
+    const totalPitch = Math.max(
+      -MAX_PITCH,
+      Math.min(MAX_PITCH, this.pitchRad + appliedRecoilPitch + this.downedAlpha * 0.18),
+    );
+    this.currentRollRad = baseCameraRoll + this.shakeRollRad * fovRecoilScale;
+
+    Quaternion.RotationAxisToRef(AXIS_Y, totalYaw, this.qYaw);
+    Quaternion.RotationAxisToRef(AXIS_X, totalPitch, this.qPitch);
+    Quaternion.RotationAxisToRef(AXIS_Z, -this.currentRollRad, this.qRoll);
+
+    this.qYaw.multiplyToRef(this.qPitch, this.qFinal);
+    this.qFinal.multiplyInPlace(this.qRoll);
+    this.camera.rotationQuaternion!.copyFrom(this.qFinal);
 
     this.viewmodelCamera.position.copyFrom(this.camera.position);
     this.viewmodelCamera.rotationQuaternion!.copyFrom(this.qFinal);

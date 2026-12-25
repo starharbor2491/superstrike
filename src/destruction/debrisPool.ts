@@ -7,7 +7,16 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 
-export type DebrisKind = 'drywall' | 'wood' | 'glass' | 'spark' | 'concrete';
+export type DebrisKind =
+  | 'drywall'
+  | 'wood'
+  | 'glass'
+  | 'spark'
+  | 'concrete'
+  | 'brick'
+  | 'sandstone'
+  | 'marble'
+  | 'metal';
 
 interface DebrisSlot {
   active: boolean;
@@ -163,12 +172,14 @@ function createSoftBlastFlashTexture(scene: Scene): DynamicTexture {
 }
 
 /**
- * Pooled Thin-Instance debris, splinter, glass-shard, spark, blast flash, and
- * soft-feathered volumetric billboard CO2/smoke plume renderer — renders up to 640
- * dynamic physical fragments in 4 draw calls total with zero hot-loop allocations.
+ * Pooled Thin-Instance all-material debris (drywall, wood, glass, spark, concrete,
+ * brick, sandstone, marble, metal), blast flash, and soft-feathered volumetric billboard
+ * CO2/smoke plume renderer — inactive channels cost 0 draw calls with zero hot-loop allocations.
  */
 export class DestructionDebrisPool {
   private readonly channels: Record<DebrisKind, DebrisChannel>;
+  private readonly channelKeys: ReadonlyArray<DebrisKind>;
+  private readonly channelList: ReadonlyArray<DebrisChannel>;
   private readonly smokePlumes: SmokePlume[] = [];
   private readonly smokeTex: DynamicTexture;
   private readonly blastFlashTex: DynamicTexture;
@@ -208,6 +219,30 @@ export class DestructionDebrisPool {
     concreteMat.metallic = 0.03;
     concreteMat.usePhysicalLightFalloff = false;
 
+    const brickMat = new PBRMaterial('debris_brick_mat', scene);
+    brickMat.albedoColor = new Color3(0.58, 0.24, 0.17);
+    brickMat.roughness = 0.88;
+    brickMat.metallic = 0.02;
+    brickMat.usePhysicalLightFalloff = false;
+
+    const sandstoneMat = new PBRMaterial('debris_sandstone_mat', scene);
+    sandstoneMat.albedoColor = new Color3(0.76, 0.59, 0.36);
+    sandstoneMat.roughness = 0.92;
+    sandstoneMat.metallic = 0.02;
+    sandstoneMat.usePhysicalLightFalloff = false;
+
+    const marbleMat = new PBRMaterial('debris_marble_mat', scene);
+    marbleMat.albedoColor = new Color3(0.84, 0.82, 0.78);
+    marbleMat.roughness = 0.34;
+    marbleMat.metallic = 0.06;
+    marbleMat.usePhysicalLightFalloff = false;
+
+    const metalMat = new PBRMaterial('debris_metal_mat', scene);
+    metalMat.albedoColor = new Color3(0.26, 0.29, 0.33);
+    metalMat.roughness = 0.36;
+    metalMat.metallic = 0.86;
+    metalMat.usePhysicalLightFalloff = false;
+
     // Jagged beveled triangular shard mesh for realistic shattered glass (replaces flat square cards!)
     const glassShard = MeshBuilder.CreateCylinder(
       'debris_glass_pool',
@@ -230,6 +265,40 @@ export class DestructionDebrisPool {
     );
     concreteChunk.scaling.set(1.15, 0.82, 0.96);
     concreteChunk.bakeCurrentTransformIntoVertices();
+
+    // Fractured terracotta brick chunk mesh
+    const brickChunk = MeshBuilder.CreatePolyhedron(
+      'debris_brick_pool',
+      { type: 1, size: 0.035 },
+      scene,
+    );
+    brickChunk.scaling.set(1.32, 0.72, 0.88);
+    brickChunk.bakeCurrentTransformIntoVertices();
+
+    // Weathered ochre sandstone chunk mesh
+    const sandstoneChunk = MeshBuilder.CreatePolyhedron(
+      'debris_sandstone_pool',
+      { type: 1, size: 0.034 },
+      scene,
+    );
+    sandstoneChunk.scaling.set(1.18, 0.80, 0.92);
+    sandstoneChunk.bakeCurrentTransformIntoVertices();
+
+    // Cleaved pale ivory marble shard mesh
+    const marbleChunk = MeshBuilder.CreatePolyhedron(
+      'debris_marble_pool',
+      { type: 1, size: 0.034 },
+      scene,
+    );
+    marbleChunk.scaling.set(1.24, 0.56, 1.04);
+    marbleChunk.bakeCurrentTransformIntoVertices();
+
+    // Torn industrial gunmetal plate/shrapnel flake
+    const metalPlate = MeshBuilder.CreateBox(
+      'debris_metal_pool',
+      { width: 0.064, height: 0.042, depth: 0.008 },
+      scene,
+    );
 
     this.channels = {
       drywall: this.createChannel(
@@ -262,7 +331,43 @@ export class DestructionDebrisPool {
         -14.2,
         0.20,
       ),
+      brick: this.createChannel(
+        brickChunk,
+        brickMat,
+        -14.0,
+        0.18,
+      ),
+      sandstone: this.createChannel(
+        sandstoneChunk,
+        sandstoneMat,
+        -13.8,
+        0.19,
+      ),
+      marble: this.createChannel(
+        marbleChunk,
+        marbleMat,
+        -14.5,
+        0.26,
+      ),
+      metal: this.createChannel(
+        metalPlate,
+        metalMat,
+        -14.6,
+        0.36,
+      ),
     };
+    this.channelKeys = [
+      'drywall',
+      'wood',
+      'glass',
+      'spark',
+      'concrete',
+      'brick',
+      'sandstone',
+      'marble',
+      'metal',
+    ];
+    this.channelList = this.channelKeys.map((k) => this.channels[k]);
 
     // Pre-allocate soft-feathered volumetric billboard CO2 / smoke plume slots (zero mid-fight allocations!)
     this.smokeTex = createSoftSmokeCloudTexture(scene);
@@ -536,8 +641,10 @@ export class DestructionDebrisPool {
 
   public getActiveDebrisCount(): number {
     let total = 0;
-    for (const key of Object.keys(this.channels) as DebrisKind[]) {
-      const slots = this.channels[key].slots;
+    for (let k = 0; k < this.channelList.length; k++) {
+      const ch = this.channelList[k];
+      if (!ch.mesh.isVisible && !ch.dirty) continue;
+      const slots = ch.slots;
       for (let i = 0; i < slots.length; i++) {
         if (slots[i].active) total += 1;
       }
@@ -554,7 +661,12 @@ export class DestructionDebrisPool {
       usesThinInstances:
         this.channels.drywall.mesh.hasThinInstances &&
         this.channels.wood.mesh.hasThinInstances &&
-        this.channels.glass.mesh.hasThinInstances,
+        this.channels.glass.mesh.hasThinInstances &&
+        this.channels.concrete.mesh.hasThinInstances &&
+        this.channels.brick.mesh.hasThinInstances &&
+        this.channels.sandstone.mesh.hasThinInstances &&
+        this.channels.marble.mesh.hasThinInstances &&
+        this.channels.metal.mesh.hasThinInstances,
       activeDebris: this.getActiveDebrisCount(),
       activeSmokePlumes: this.getActiveSmokePlumeCount(),
     };
@@ -562,8 +674,8 @@ export class DestructionDebrisPool {
 
   /** Clears all pooled debris fragments, active smoke plumes, and blast flashes for a clean new round. */
   public clearAll(): void {
-    for (const key of Object.keys(this.channels) as DebrisKind[]) {
-      const ch = this.channels[key];
+    for (let k = 0; k < this.channelList.length; k++) {
+      const ch = this.channelList[k];
       ch.dirty = false;
       for (let i = 0; i < POOL_SIZE; i++) {
         ch.slots[i].active = false;
@@ -589,10 +701,11 @@ export class DestructionDebrisPool {
 
   public update(dt: number, cameraPos?: Vector3): void {
     const sparkNearCullSq = 0.58 * 0.58;
-    // 1. Update Thin Instance debris channels
-    for (const key of Object.keys(this.channels) as DebrisKind[]) {
-      const ch = this.channels[key];
-      const isSpark = key === 'spark';
+    // 1. Update Thin Instance debris channels (zero-GC indexed loop; idle channels skipped in O(1))
+    for (let k = 0; k < this.channelList.length; k++) {
+      const ch = this.channelList[k];
+      if (!ch.mesh.isVisible && !ch.dirty) continue;
+      const isSpark = this.channelKeys[k] === 'spark';
       let anyUpdated = ch.dirty;
       let anyActive = false;
       ch.dirty = false;
@@ -708,8 +821,8 @@ export class DestructionDebrisPool {
   }
 
   public flushThinInstances(): void {
-    for (const key of Object.keys(this.channels) as DebrisKind[]) {
-      const ch = this.channels[key];
+    for (let k = 0; k < this.channelList.length; k++) {
+      const ch = this.channelList[k];
       if (ch.dirty) {
         ch.mesh.thinInstanceBufferUpdated('matrix');
         ch.dirty = false;
@@ -718,8 +831,8 @@ export class DestructionDebrisPool {
   }
 
   public dispose(): void {
-    for (const key of Object.keys(this.channels) as DebrisKind[]) {
-      this.channels[key].mesh.dispose(false, true);
+    for (let k = 0; k < this.channelList.length; k++) {
+      this.channelList[k].mesh.dispose(false, true);
     }
     for (const p of this.smokePlumes) {
       for (const m of p.meshes) m.dispose();

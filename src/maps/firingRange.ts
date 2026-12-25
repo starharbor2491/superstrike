@@ -1462,9 +1462,9 @@ function createRangeFloorTexture(scene: Scene): DynamicTexture {
   ctx.fillStyle = 'rgba(215, 220, 228, 0.20)';
   ctx.font = 'bold 34px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('LANE 01 // CQB', 128, 108);
-  ctx.fillText('LANE 02 // BALLISTICS', 384, 108);
-  ctx.fillText('LANE 03 // OPTICS', 640, 108);
+  ctx.fillText('LANE 01 · CQB', 128, 108);
+  ctx.fillText('LANE 02 · BALLISTICS', 384, 108);
+  ctx.fillText('LANE 03 · OPTICS', 640, 108);
   ctx.fillText('KILLHOUSE ACCESS', 896, 108);
 
   tex.update(true);
@@ -1600,7 +1600,7 @@ function createCalibrationMaterial(scene: Scene): PBRMaterial {
   ctx.fillStyle = '#181c22';
   ctx.font = 'bold 28px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('RECOIL CALIBRATION // 15M', 256, 46);
+  ctx.fillText('RECOIL CALIBRATION · 15M', 256, 46);
   tex.update(true);
 
   const mat = new PBRMaterial('recoil_calib_mat', scene);

@@ -85,6 +85,7 @@ interface DeployedCharge {
   barricade?: DoorBarricade;
   hatch?: CeilingHatch;
   verticalFloor?: VerticalFloorPanel;
+  concreteVol?: DestructibleConcreteVolume;
   burnTimer: number; // > 0 while thermite is cutting steel!
 }
 
@@ -544,8 +545,9 @@ export class ExplosivesSystem {
     const barricade = meta.barricade as DoorBarricade | undefined;
     const hatch = meta.ceilingHatch as CeilingHatch | undefined;
     const verticalFloor = meta.verticalFloor as VerticalFloorPanel | undefined;
+    const concreteVol = meta.destructibleConcrete as DestructibleConcreteVolume | undefined;
 
-    if (!softWall && !barricade && !hatch && !verticalFloor) {
+    if (!softWall && !barricade && !hatch && !verticalFloor && !concreteVol) {
       this.setStatus('SURFACE INDESTRUCTIBLE', 1.4);
       return { ok: false, action: 'no_surface' };
     }
@@ -619,6 +621,7 @@ export class ExplosivesSystem {
       barricade,
       hatch,
       verticalFloor,
+      concreteVol,
       burnTimer: 0,
     };
 
@@ -682,16 +685,29 @@ export class ExplosivesSystem {
       }
       this.onClearDecals?.(blastPos, 1.4);
     }
+    if (ch.concreteVol) {
+      ch.concreteVol.applyExplosion(blastPos, isThermite ? 3.2 : 2.6, isThermite ? 290 : 195);
+      this.onClearDecals?.(blastPos, 1.5);
+    }
 
-    // Directional breach shockwave across the wall without rebuilding ch.softWall twice or bleeding into separate rooms
-    this.triggerRadialExplosion(blastPos, 2.2, isThermite ? 140 : 120, isThermite, ch.softWall, preAffected);
+    // Directional breach shockwave across the wall without rebuilding ch.softWall/ch.concreteVol twice or bleeding into separate rooms
+    this.triggerRadialExplosion(
+      blastPos,
+      2.2,
+      isThermite ? 140 : 120,
+      isThermite,
+      ch.softWall,
+      preAffected,
+      ch.concreteVol,
+    );
     this.setStatus(isThermite ? 'THERMITE BREACH COMPLETE!' : 'BREACH DETONATED!', 1.8);
     return true;
   }
 
   /**
    * Executes a full tactical explosion:
-   * - Soft walls (blocked if reinforced unless `piercesReinforcement`), vertical floors, hatches, barricades
+   * - Soft walls (blocked if reinforced unless `piercesReinforcement`), all-material 3D voxel volumes,
+   *   vertical floors, hatches, barricades
    * - Shatterable glass, shootable lights, dynamic Havok clutter & CO2 extinguishers, Havok ragdolls
    * - Line-of-sight occluded splash damage on targets
    */
@@ -702,6 +718,7 @@ export class ExplosivesSystem {
     piercesReinforcement = false,
     skipSoftWall?: SoftWallPanel,
     seedAffected?: RadialBlastAffected,
+    skipConcreteVol?: DestructibleConcreteVolume,
   ): void {
     this.lastExplosionCount += 1;
     this.onClearDecals?.(origin, Math.max(1.6, radius * 0.75));
@@ -739,10 +756,16 @@ export class ExplosivesSystem {
       }
     }
 
-    // 1b. Destructible 3D voxel concrete pillars & cover barriers (localized crater, zero full-collapse)
+    // 1b. Universal all-material 3D voxel destruction (wood, sandstone, brick, concrete, marble, metal)
+    // Passes realistic yield-scaled blast damage so grenades blow huge holes in wood, crater stone/brick/concrete/marble, and breach metal panels!
     if (this.world.concreteVolumes) {
-      for (const cv of this.world.concreteVolumes) {
-        cv.applyBlast(origin, radius, piercesReinforcement ? 175 : 135);
+      const baseVoxelBlastDmg = piercesReinforcement
+        ? Math.max(255, Math.round(maxDamage * 1.75))
+        : Math.max(165, Math.round(maxDamage * 1.25));
+      for (let i = 0; i < this.world.concreteVolumes.length; i++) {
+        const cv = this.world.concreteVolumes[i];
+        if (cv === skipConcreteVol) continue;
+        cv.applyExplosion(origin, radius, baseVoxelBlastDmg);
       }
     }
 

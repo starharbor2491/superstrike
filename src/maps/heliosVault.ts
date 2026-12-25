@@ -4,6 +4,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Constants } from '@babylonjs/core/Engines/constants';
@@ -11,7 +12,6 @@ import { Constants } from '@babylonjs/core/Engines/constants';
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
 import {
   createWallStencilSignFaceUV,
-  createWallStencilSignMaterial,
   forgeMultiChannelPbrMaterial,
 } from '../engine/pbrMaterialForge';
 import { CqbMapBuilder } from './mapBuilderKit';
@@ -62,15 +62,15 @@ function hvClampByte(v: number): number {
 }
 
 /**
- * Generates a tileable 512px warm-veined Calacatta architectural marble PBR material
- * (Albedo + Sobel Normal Map + packed ORM/AO) for Swiss-vault structural walls & shearable pillars.
+ * Generates a tileable 256px warm gold-veined white Calacatta architectural marble PBR material
+ * (Albedo + Sobel Normal Map + packed ORM/AO) for Swiss bank walls, teller counters & columns.
  */
 function createVeinedMarblePbr(
   scene: Scene,
   name: string,
   uvScale = 0.65,
 ): { material: PBRMaterial; textures: Texture[] } {
-  const size = 512;
+  const size = 256;
   const albedoData = new Uint8Array(size * size * 4);
   const ormData = new Uint8Array(size * size * 4);
   const height = new Float32Array(size * size);
@@ -87,44 +87,39 @@ function createVeinedMarblePbr(
       const fine = hvTileableFbm(u, v, 16, 2, 733);
       const micro = hvHash2D(px, py, 919);
 
-      // Recessed architectural 2x2 honed marble slab joints
       const slabU = (u * 2) % 1;
       const slabV = (v * 2) % 1;
       const distJoint = Math.min(slabU, 1 - slabU, slabV, 1 - slabV);
-      const joint = distJoint < 0.009 ? 1 - distJoint / 0.009 : 0;
+      const joint = distJoint < 0.011 ? 1 - distJoint / 0.011 : 0;
 
-      // Domain-warped Calacatta cool-slate primary veins + warm champagne-gold micro veins
       const primaryPhase = Math.sin((u * 2.0 + v * 1.5) * Math.PI * 2 + (warpA - 0.5) * 6.4 + (warpB - 0.5) * 2.1);
       const primaryVein = Math.pow(Math.max(0, 1 - Math.abs(primaryPhase) * 4.4), 2.4);
 
       const goldPhase = Math.sin((u * 1.0 - v * 2.0) * Math.PI * 2 + (warpB - 0.5) * 5.8 + (fine - 0.5) * 1.8);
-      const goldVein = Math.pow(Math.max(0, 1 - Math.abs(goldPhase) * 6.5), 2.8) * 0.72;
+      const goldVein = Math.pow(Math.max(0, 1 - Math.abs(goldPhase) * 6.2), 2.6) * 0.85;
 
-      const baseTone = 0.93 + (warpA - 0.5) * 0.11 + (fine - 0.5) * 0.05;
-      let r = 216 * baseTone;
-      let g = 212 * baseTone;
-      let b = 203 * baseTone;
+      const baseTone = 0.94 + (warpA - 0.5) * 0.10 + (fine - 0.5) * 0.05;
+      let r = 228 * baseTone;
+      let g = 223 * baseTone;
+      let b = 212 * baseTone;
 
-      // Blend cool mineral slate vein
-      r = r * (1 - primaryVein * 0.42) + 128 * (primaryVein * 0.42);
-      g = g * (1 - primaryVein * 0.42) + 134 * (primaryVein * 0.42);
-      b = b * (1 - primaryVein * 0.42) + 144 * (primaryVein * 0.42);
+      r = r * (1 - primaryVein * 0.38) + 126 * (primaryVein * 0.38);
+      g = g * (1 - primaryVein * 0.38) + 134 * (primaryVein * 0.38);
+      b = b * (1 - primaryVein * 0.38) + 146 * (primaryVein * 0.38);
 
-      // Blend warm champagne-gold mineral vein
-      r = r * (1 - goldVein * 0.36) + 188 * (goldVein * 0.36);
-      g = g * (1 - goldVein * 0.36) + 160 * (goldVein * 0.36);
-      b = b * (1 - goldVein * 0.36) + 114 * (goldVein * 0.36);
+      r = r * (1 - goldVein * 0.42) + 204 * (goldVein * 0.42);
+      g = g * (1 - goldVein * 0.42) + 170 * (goldVein * 0.42);
+      b = b * (1 - goldVein * 0.42) + 108 * (goldVein * 0.42);
 
-      // Darken architectural panel joint seams
-      const jointDark = 1 - joint * 0.40;
-      r = r * jointDark + (micro - 0.5) * 6;
-      g = g * jointDark + (micro - 0.5) * 6;
-      b = b * jointDark + (micro - 0.5) * 6;
+      const jointDark = 1 - joint * 0.38;
+      r = r * jointDark + (micro - 0.5) * 5;
+      g = g * jointDark + (micro - 0.5) * 5;
+      b = b * jointDark + (micro - 0.5) * 5;
 
       const h = 0.60 + (fine - 0.5) * 0.07 - primaryVein * 0.08 - joint * 0.48;
       const ao = 0.96 - joint * 0.44 - primaryVein * 0.06;
-      const rough = Math.min(0.88, 0.44 + primaryVein * 0.12 + joint * 0.34 + (fine - 0.5) * 0.06);
-      const metal = 0.03 + goldVein * 0.12;
+      const rough = Math.min(0.86, 0.40 + primaryVein * 0.12 + joint * 0.34 + (fine - 0.5) * 0.06);
+      const metal = 0.03 + goldVein * 0.14;
 
       albedoData[p4] = hvClampByte(r);
       albedoData[p4 + 1] = hvClampByte(g);
@@ -213,33 +208,78 @@ function createVeinedMarblePbr(
   mat.ambientTextureStrength = 0.68;
   mat.roughness = 1.0;
   mat.metallic = 1.0;
-  mat.specularIntensity = 0.42;
-  mat.environmentIntensity = 0.78;
+  mat.specularIntensity = 0.44;
+  mat.environmentIntensity = 0.80;
   mat.usePhysicalLightFalloff = false;
 
   return { material: mat, textures: [albedoTex, normalTex, ormTex] };
 }
 
 /**
- * HELIOS // DATA VAULT (`helios_vault`) — 48m × 48m Subterranean Swiss Security Atrium & Tier-4 Datacenter
+ * Clean single-line architectural wayfinding plaque (ZERO subtitles, ZERO slashes).
+ */
+function createCleanVaultPlaqueMaterial(
+  scene: Scene,
+  name: string,
+  title: string,
+  accentHex: string,
+): { material: PBRMaterial; texture: DynamicTexture } {
+  const tex = new DynamicTexture(`${name}_tex`, { width: 512, height: 144 }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.fillStyle = '#11161f';
+  ctx.fillRect(0, 0, 512, 144);
+
+  // Subtle metallic horizontal accent bands top & bottom
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 0, 512, 11);
+  ctx.fillRect(0, 133, 512, 11);
+
+  const maxW = 460;
+  let px = 58;
+  ctx.font = `900 ${px}px "Arial Narrow", "Roboto Condensed", Impact, sans-serif`;
+  while (px > 28 && ctx.measureText(title).width > maxW) {
+    px -= 2;
+    ctx.font = `900 ${px}px "Arial Narrow", "Roboto Condensed", Impact, sans-serif`;
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f3f6fb';
+  ctx.fillText(title, 256, 73, maxW);
+
+  tex.update(false);
+
+  const mat = new PBRMaterial(`${name}_mat`, scene);
+  mat.albedoTexture = tex;
+  mat.emissiveTexture = tex;
+  mat.emissiveColor = new Color3(1.12, 1.12, 1.12);
+  mat.roughness = 0.42;
+  mat.metallic = 0.28;
+  mat.usePhysicalLightFalloff = false;
+  return { material: mat, texture: tex };
+}
+
+/**
+ * HELIOS VAULT (`helios_vault`) — 46m x 56m Asymmetric Luxury Bank & Datacenter Vault
+ * (X in [-23..+23], Z in [-28..+28], N-S Elongated!)
  *
- * Architectural Flow (ZERO Dead Ends!):
- * - Full 360-degree Outer Security Perimeter Loop (`|x| in [19.4, 24.0]`, `|z| in [19.4, 24.0]`)
- *   including the North Maintenance & Freight Bay with 3 vaulted shipping pallet stacks.
- * - 4 Interconnected Datacenter Wings (each opening onto 3+ flanking lanes + soft-wall & glass breaches):
- *     NW: SERVER CORE ALPHA (7× Sketchfab server racks in dual cold-aisle rows + cyan LED trays)
- *     NE: BIOMETRIC OPERATIONS (shatterable security glass walls + 2× Sketchfab security terminals)
- *     SW: EXECUTIVE LOUNGE (2× vaultable Sketchfab sofas + marble lounge divider + glass walls)
- *     SE: SERVER CORE OMEGA (mirror 7× Sketchfab server racks + overhead liquid-cooling conduits)
- * - Central Vault Rotunda (`[-7..+7, -7..+7]`): Double-height recessed Skylight Oculus (`8.4m`),
- *   iconic brushed-steel circular Bank Vault Blast Door + Safety Deposit Wall on the North bulkhead,
- *   4 shearable 3D-voxel marble/concrete columns exposing internal steel rebar, and low security desks.
- * - Continuous 360-degree 2F Glass & Titanium Mezzanine Ring (`y = 3.20m`) overlooking the Rotunda
- *   with 2 opposing East/West architectural staircases, 2F VIP Gallery sofas, and 2F Security Overlook.
- *
- * Performance Craft:
- * - Strictly 6 custom static PBR materials (+2 internal from addBankVaultDoor = 8 PBR buckets total)
- *   so live draw calls remain well under 145 with 25 Thin-Instanced Sketchfab props.
+ * Inspired by R6S Bank + CoD Highrise / Estate Interior with ZERO dead ends:
+ * - North Grand Banking Atrium (Z -28..-8.5): Sunlit 8.4m double-height white-marble lobby,
+ *   sweeping 2F Executive Mezzanine Balcony (y = 3.4m) with center promontory & twin 3.0m wide
+ *   grand staircases (slope 0.515), shatterable glass railings, and destructible marble teller
+ *   counters & fluted marble columns (`materialKind: 'marble'`).
+ * - Central Vault Rotunda (X -8.5..+8.5, Z -8.5..+8.5): Iconic Armored Bullion Chamber with
+ *   3 massive open blast-door arches (N/E/S) + 2 West flanking arches around the circular steel
+ *   Bank Vault Blast Door, gold bullion core pedestal, 4 destructible concrete security piers
+ *   (`materialKind: 'concrete'`), and 8.4m overhead octagonal skylight oculus.
+ * - West Cold-Aisle Server Farm (X -23..-8.5, Z -8.5..+16): Cobalt-lit Tier-4 datacenter aisles
+ *   with 10 Sketchfab server racks, security terminals, destructible sheet-metal bulkheads
+ *   (`materialKind: 'metal'`), glass observation walls, and soft breach shortcuts.
+ * - East Executive Suites & Boardroom (X +8.5..+23, Z -8.5..+16): Warm walnut-wood & white-marble
+ *   VIP offices with destructible walnut wall dividers (`materialKind: 'wood'`), soft drywall
+ *   breaches, conference table, executive sofas, chairs & monitors.
+ * - South Armored Loading Dock (Z +16..+28): Concrete cash-transport garage with parked armored
+ *   SWAT BearCat, destructible brick security booth (`materialKind: 'brick'`), concrete dock
+ *   barriers (`materialKind: 'concrete'`), shipping pallets, and dual flanking return corridors.
  */
 export function buildHeliosVaultMap(
   scene: Scene,
@@ -248,13 +288,13 @@ export function buildHeliosVaultMap(
 ): TacticalMapWorld {
   const b = new CqbMapBuilder(scene, 'helios_vault', assetRegistry);
 
-  // Sleek cool subterranean atmospheric haze for crisp depth separation without darkening rooms
+  // Crisp cool subterranean twilight atmosphere preserving razor contrast across 56m N-S sightlines
   scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogDensity = 0.0052;
-  scene.fogColor = new Color3(0.075, 0.115, 0.175);
+  scene.fogDensity = 0.0044;
+  scene.fogColor = new Color3(0.08, 0.12, 0.18);
 
   // =========================================================================
-  // 1. ULTRA-SLEEK OBSIDIAN, MARBLE & TITANIUM PBR PALETTE (<= 8 PBR BUCKETS)
+  // 1. LUXURY MARBLE, OBSIDIAN, WALNUT, COBALT STEEL & GARAGE PBR PALETTE
   // =========================================================================
   const registerForged = (
     name: string,
@@ -267,65 +307,94 @@ export function buildHeliosVaultMap(
     return bundle.material;
   };
 
-  // Bucket 1: Dark polished obsidian / slate floor tiles (`y = 0`)
+  // Bucket 1: Honed dark obsidian-slate lobby floor (`y = 0`)
   const floorObsidian = registerForged(
     'floor_obsidian',
     'wet_concrete_floor',
-    { baseHex: '#252e3a', accentHex: '#0e131b', seed: 19, size: 512, normalStrength: 1.15, uvScale: 0.72 },
+    { baseHex: '#232c38', accentHex: '#0d121a', seed: 19, size: 256, normalStrength: 1.15, uvScale: 0.72 },
     false,
   );
-  floorObsidian.roughness = 0.60;
-  floorObsidian.specularIntensity = 0.44;
+  floorObsidian.roughness = 0.56;
+  floorObsidian.specularIntensity = 0.46;
 
-  // Bucket 2: Warm-veined white Calacatta architectural marble (structural walls + 12 shearable concrete volumes!)
-  const marbleBundle = createVeinedMarblePbr(scene, 'hv_marble_wall', 0.64);
+  // Bucket 2: Warm gold-veined white Calacatta architectural marble (Atrium, Vault, destructible counters & columns!)
+  const marbleBundle = createVeinedMarblePbr(scene, 'hv_marble_wall', 0.62);
   b.registerMaterial(marbleBundle.material, marbleBundle.textures, true);
   const marbleWall = marbleBundle.material;
 
-  // Bucket 3: Dark brushed architectural titanium / gunmetal steel (trims, soffits, railings, skylight trusses, conduits)
+  // Bucket 3: Dark brushed architectural titanium / steel (frames, skylight trusses, server bulkheads)
   const titaniumDark = registerForged(
     'titanium_dark',
     'brushed_metal_trim',
-    { baseHex: '#2b3442', accentHex: '#121720', seed: 71, size: 512, normalStrength: 0.72, uvScale: 0.90 },
+    { baseHex: '#293342', accentHex: '#10151e', seed: 71, size: 256, normalStrength: 0.78, uvScale: 0.90 },
     true,
   );
 
-  // Bucket 4: Fine brushed titanium deck plate (2F Mezzanine walking deck, stair treads, Rotunda floor inlay)
+  // Bucket 4: Fine brushed titanium deck plate (2F Mezzanine walking surface, stair treads, cold-aisle grating)
   const titaniumDeck = registerForged(
     'titanium_deck',
     'diamond_plate',
-    { baseHex: '#505c6e', accentHex: '#1f2733', seed: 89, size: 512, normalStrength: 1.85, uvScale: 1.25 },
+    { baseHex: '#505e70', accentHex: '#1f2834', seed: 89, size: 256, normalStrength: 1.80, uvScale: 1.25 },
     true,
   );
 
-  // Bucket 5: Matte obsidian-slate acoustic ceiling baffles & datacenter bulkhead cladding
-  const obsidianPanel = registerForged(
-    'obsidian_panel',
+  // Bucket 5: Matte obsidian-slate acoustic ceiling & clerestory cladding
+  const obsidianCeiling = registerForged(
+    'obsidian_ceiling',
     'acoustic_ceiling',
-    { baseHex: '#1d2532', accentHex: '#0e131b', seed: 137, size: 256, normalStrength: 2.0, uvScale: 0.72 },
+    { baseHex: '#1c2432', accentHex: '#0e131b', seed: 137, size: 256, normalStrength: 1.9, uvScale: 0.72 },
     false,
   );
 
-  // Bucket 6: Brushed warm-champagne Swiss-bank brass trim (Vault wheel, Rotunda floor inlay, planter coping)
+  // Bucket 6: Brushed warm champagne-gold Swiss-bank brass trim
   const champagneGold = registerForged(
     'champagne_gold',
     'brushed_metal_trim',
     {
-      baseHex: '#c8a866',
-      accentHex: '#6c562c',
+      baseHex: '#d2b068',
+      accentHex: '#70582a',
       seed: 173,
       size: 256,
       normalStrength: 0.55,
-      roughnessScale: 0.62,
-      metallicBase: 0.78,
+      roughnessScale: 0.60,
+      metallicBase: 0.80,
       uvScale: 1.0,
     },
     false,
   );
-  champagneGold.metallic = 0.76;
-  champagneGold.roughness = 0.36;
+  champagneGold.metallic = 0.78;
+  champagneGold.roughness = 0.34;
 
-  // HDR Emissive architectural LED strips (StandardMaterial — triggers subtle FrameGraphBloomTask glow!)
+  // Bucket 7: Rich architectural walnut wood paneling (East Executive Suites & destructible wood dividers!)
+  const walnutWood = registerForged(
+    'walnut_wood',
+    'plywood_softwall',
+    { baseHex: '#70472b', accentHex: '#331d0f', seed: 211, size: 256, normalStrength: 2.2, uvScale: 0.82 },
+    true,
+  );
+  walnutWood.roughness = 0.68;
+  walnutWood.specularIntensity = 0.32;
+
+  // Bucket 8: Reinforced structural concrete (Vault security piers & South Armored Loading Dock!)
+  const concreteGarage = registerForged(
+    'concrete_garage',
+    'formwork_concrete',
+    { baseHex: '#707780', accentHex: '#3c424b', seed: 241, size: 256, normalStrength: 2.3, uvScale: 0.64 },
+    true,
+  );
+  concreteGarage.roughness = 0.82;
+  concreteGarage.specularIntensity = 0.24;
+
+  // Bucket 9: Security masonry red-brown brick (South Loading Dock guard booth!)
+  const brickSecurity = registerForged(
+    'brick_security',
+    'tactical_brick',
+    { baseHex: '#8d4838', accentHex: '#3e1e17', seed: 277, size: 256, normalStrength: 2.8, uvScale: 0.84 },
+    true,
+  );
+  brickSecurity.roughness = 0.84;
+
+  // Bucket 10 & 11: HDR Emissive architectural LED strips (Cobalt Server Blue + Warm Champagne Gold)
   const makeHdrStripMat = (name: string, r: number, g: number, bl: number): StandardMaterial => {
     const m = new StandardMaterial(`hv_led_${name}`, scene);
     m.emissiveColor = new Color3(r, g, bl);
@@ -335,16 +404,16 @@ export function buildHeliosVaultMap(
     b.registerMaterial(m);
     return m;
   };
-  const glowCyan = makeHdrStripMat('cyan', 0.38, 1.85, 2.55);
-  const glowChampagne = makeHdrStripMat('champagne', 2.30, 1.82, 1.08);
+  const glowCobalt = makeHdrStripMat('cobalt', 0.26, 1.55, 2.70);
+  const glowChampagne = makeHdrStripMat('champagne', 2.40, 1.86, 1.02);
 
-  // Deep twilight alpine sky dome visible overhead through the grand Central Vault Rotunda skylight oculus
-  b.addSkyBackdrop('#0b1628', '#1a2f4d', '#2b476b');
+  // Alpine twilight sky backdrop visible through Grand Atrium & Vault Rotunda skylights
+  b.addSkyBackdrop('#0c182c', '#1f3658', '#33537b');
 
   // Elevations
-  const H = 5.4; // Outer wing ceiling height (gives generous 2.2m clearance from 2F Mezzanine overlook!)
-  const MEZ_Y = 3.2; // 2F Glass & Titanium Mezzanine Ring elevation
-  const H_ROT = 8.4; // Double-height Central Vault Rotunda skylight oculus elevation
+  const MEZ_Y = 3.4; // 2F Executive Mezzanine Balcony elevation
+  const H_WING = 5.6; // West Server Farm, East Executive Suites & South Loading Dock height
+  const H_ATRIUM = 8.4; // Double-height North Grand Banking Atrium & Central Vault Rotunda height
 
   // =========================================================================
   // ARCHITECTURAL HELPERS (ZERO COPLANAR Z-FIGHTING — INSET LONG AXIS!)
@@ -359,34 +428,28 @@ export function buildHeliosVaultMap(
     z1: number,
     mat: PBRMaterial,
     accentLed?: StandardMaterial,
+    ledHeight = 3.15,
   ): void => {
     b.addSolid(name, x0, y0, z0, x1, y1, z1, mat, 'concrete', true);
     const dx = Math.abs(x1 - x0);
     const dz = Math.abs(z1 - z0);
+    if (dx < 0.16 || dz < 0.16) return;
     const thinX = dx < dz;
-    const tx0 = thinX ? x0 - 0.028 : x0 + 0.024;
-    const tx1 = thinX ? x1 + 0.028 : x1 - 0.024;
-    const tz0 = thinX ? z0 + 0.024 : z0 - 0.028;
-    const tz1 = thinX ? z1 - 0.024 : z1 + 0.028;
-    // Recessed titanium plinth baseboard & top structural crown beam
-    b.addDeco(`${name}_base`, tx0, y0, tz0, tx1, y0 + 0.30, tz1, titaniumDark);
-    b.addDeco(`${name}_cap`, tx0, y1 - 0.24, tz0, tx1, y1, tz1, titaniumDark);
-    if (accentLed && y1 - y0 >= 3.4) {
-      const chx0 = thinX ? x0 - 0.026 : x0 + 0.026;
-      const chx1 = thinX ? x1 + 0.026 : x1 - 0.026;
-      const chz0 = thinX ? z0 + 0.026 : z0 - 0.026;
-      const chz1 = thinX ? z1 - 0.026 : z1 + 0.026;
-      b.addDeco(`${name}_led_ch`, chx0, y0 + 2.98, chz0, chx1, y0 + 3.16, chz1, titaniumDark);
-      const lx0 = thinX ? x0 - 0.036 : x0 + 0.036;
-      const lx1 = thinX ? x1 + 0.036 : x1 - 0.036;
-      const lz0 = thinX ? z0 + 0.036 : z0 - 0.036;
-      const lz1 = thinX ? z1 - 0.036 : z1 + 0.036;
-      b.addDeco(`${name}_led`, lx0, y0 + 3.04, lz0, lx1, y0 + 3.10, lz1, accentLed);
+    const tx0 = thinX ? x0 - 0.026 : x0 + 0.024;
+    const tx1 = thinX ? x1 + 0.026 : x1 - 0.024;
+    const tz0 = thinX ? z0 + 0.024 : z0 - 0.026;
+    const tz1 = thinX ? z1 - 0.024 : z1 + 0.026;
+    if (tx1 > tx0 + 0.04 && tz1 > tz0 + 0.04) {
+      b.addDeco(`${name}_base`, tx0, y0, tz0, tx1, Math.min(y1, y0 + 0.28), tz1, titaniumDark);
+      b.addDeco(`${name}_cap`, tx0, y1 - 0.24, tz0, tx1, y1, tz1, titaniumDark);
+      if (accentLed && y1 - y0 >= ledHeight + 0.4) {
+        const lx0 = thinX ? x0 - 0.034 : x0 + 0.030;
+        const lx1 = thinX ? x1 + 0.034 : x1 - 0.030;
+        const lz0 = thinX ? z0 + 0.030 : z0 - 0.034;
+        const lz1 = thinX ? z1 - 0.030 : z1 + 0.034;
+        b.addDeco(`${name}_led`, lx0, y0 + ledHeight, lz0, lx1, y0 + ledHeight + 0.06, lz1, accentLed);
+      }
     }
-  };
-
-  const addTitaniumPilaster = (name: string, cx: number, cz: number, height = H, halfSize = 0.24): void => {
-    b.addSolid(name, cx - halfSize, 0, cz - halfSize, cx + halfSize, height, cz + halfSize, titaniumDark, 'reinforced_steel', true);
   };
 
   const addArchitecturalLight = (
@@ -399,7 +462,7 @@ export function buildHeliosVaultMap(
     color: [number, number, number],
     intensity: number,
     range: number,
-    length = 2.4,
+    length = 2.6,
   ): void => {
     const hw = alongX ? length * 0.5 : 0.16;
     const hd = alongX ? 0.16 : length * 0.5;
@@ -415,21 +478,22 @@ export function buildHeliosVaultMap(
     });
   };
 
-  const addWingSign = (
+  const addWingPlaque = (
     name: string,
     x: number,
     y: number,
     z: number,
     yawRad: number,
     title: string,
-    subtitle: string,
     accentHex: string,
+    width = 2.6,
+    height = 0.72,
   ): void => {
-    const sign = createWallStencilSignMaterial(scene, `hv_sign_${name}`, title, subtitle, accentHex, true);
+    const sign = createCleanVaultPlaqueMaterial(scene, `hv_plaque_${name}`, title, accentHex);
     b.registerMaterial(sign.material, [sign.texture], false);
     const panel = MeshBuilder.CreateBox(
-      `hv_sign_mesh_${name}`,
-      { width: 2.3, height: 0.72, depth: 0.05, faceUV: createWallStencilSignFaceUV() },
+      `hv_plaque_mesh_${name}`,
+      { width, height, depth: 0.05, faceUV: createWallStencilSignFaceUV() },
       scene,
     );
     panel.position.set(x, y, z);
@@ -441,302 +505,206 @@ export function buildHeliosVaultMap(
   };
 
   // =========================================================================
-  // 2. 48m × 48m OBSIDIAN FLOOR SLAB, ARCHITECTURAL INLAYS & OUTER SHELL
+  // 2. 46m x 56m FLOOR SLAB, ARCHITECTURAL INLAYS & OUTER PERIMETER SHELL
   // =========================================================================
-  b.addSolid('floor_obsidian_main', -24.2, -0.4, -24.2, 24.2, 0.0, 24.2, floorObsidian, 'concrete', true);
+  b.addSolid('floor_obsidian_main', -23.4, -0.4, -28.4, 23.4, 0.0, 28.4, floorObsidian, 'concrete', true);
 
-  // Central Vault Rotunda raised architectural marble & champagne-gold perimeter framing (non-overlapping Y layers!)
-  b.addDeco('rotunda_floor_frame_n', -6.8, 0.003, -6.95, 6.8, 0.011, -6.55, titaniumDeck);
-  b.addDeco('rotunda_floor_frame_s', -6.8, 0.003, 6.55, 6.8, 0.011, 6.95, titaniumDeck);
-  b.addDeco('rotunda_floor_frame_w', -6.95, 0.003, -6.55, -6.55, 0.011, 6.55, titaniumDeck);
-  b.addDeco('rotunda_floor_frame_e', 6.55, 0.003, -6.55, 6.95, 0.011, 6.55, titaniumDeck);
+  // North Grand Banking Atrium marble & champagne-gold ceremonial floor runner (`Z -24..-8.5`)
+  b.addDeco('atrium_marble_runner', -3.6, 0.003, -23.8, 3.6, 0.009, -8.6, marbleWall);
+  b.addDeco('atrium_gold_rail_w', -3.82, 0.004, -23.8, -3.64, 0.011, -8.6, champagneGold);
+  b.addDeco('atrium_gold_rail_e', 3.64, 0.004, -23.8, 3.82, 0.011, -8.6, champagneGold);
 
-  // Champagne-gold vault carpet inlay rails framing the Rotunda sightline toward the North Vault Door
-  b.addDeco('rotunda_gold_inlay_n', -6.45, 0.004, -6.48, 6.45, 0.012, -6.34, champagneGold);
-  b.addDeco('rotunda_gold_inlay_s', -6.45, 0.004, 6.34, 6.45, 0.012, 6.48, champagneGold);
-  b.addDeco('rotunda_gold_inlay_w', -6.48, 0.004, -6.34, -6.34, 0.012, 6.34, champagneGold);
-  b.addDeco('rotunda_gold_inlay_e', 6.34, 0.004, -6.34, 6.48, 0.012, 6.34, champagneGold);
-  b.addDeco('rotunda_vault_runner', -2.6, 0.003, -6.30, 0.0, 0.009, 0.70, marbleWall);
+  // Central Vault Rotunda octagonal-framed titanium & champagne-gold floor sanctuary
+  b.addDeco('rotunda_frame_n', -6.8, 0.003, -6.95, 6.8, 0.010, -6.55, champagneGold);
+  b.addDeco('rotunda_frame_s', -6.8, 0.003, 6.55, 6.8, 0.010, 6.95, champagneGold);
+  b.addDeco('rotunda_frame_w', -6.95, 0.003, -6.55, -6.55, 0.010, 6.55, champagneGold);
+  b.addDeco('rotunda_frame_e', 6.55, 0.003, -6.55, 6.95, 0.010, 6.55, champagneGold);
+  // Glowing gold/cobalt core pedestal dais under central bullion stack
+  b.addDeco('vault_core_dais', -1.85, 0.003, -1.45, 1.85, 0.011, 1.45, titaniumDeck);
+  b.addDeco('vault_core_halo_n', -1.92, 0.005, -1.52, 1.92, 0.014, -1.44, glowCobalt);
+  b.addDeco('vault_core_halo_s', -1.92, 0.005, 1.44, 1.92, 0.014, 1.52, glowCobalt);
+  b.addDeco('vault_core_halo_w', -1.92, 0.005, -1.44, -1.84, 0.014, 1.44, glowChampagne);
+  b.addDeco('vault_core_halo_e', 1.84, 0.005, -1.44, 1.92, 0.014, 1.44, glowChampagne);
 
-  // Datacenter cold-aisle metallic floor grating strips in Server Core Alpha & Omega
-  b.addDeco('alpha_cold_grate', -15.65, 0.003, -17.6, -13.55, 0.010, -12.6, titaniumDeck);
-  b.addDeco('omega_cold_grate', 13.55, 0.003, 12.6, 15.65, 0.010, 17.6, titaniumDeck);
-  // Subtle recessed cool-cyan floor guide strips along cold aisles
-  b.addDeco('alpha_led_floor_w', -15.76, 0.004, -17.5, -15.68, 0.011, -12.7, glowCyan);
-  b.addDeco('alpha_led_floor_e', -13.52, 0.004, -17.5, -13.44, 0.011, -12.7, glowCyan);
-  b.addDeco('omega_led_floor_w', 13.44, 0.004, 12.7, 13.52, 0.011, 17.5, glowCyan);
-  b.addDeco('omega_led_floor_e', 15.68, 0.004, 12.7, 15.76, 0.011, 17.5, glowCyan);
+  // West Server Farm cold-aisle titanium floor grating & cobalt guide strips
+  b.addDeco('srv_grate_n', -16.6, 0.003, -6.4, -14.2, 0.010, -1.6, titaniumDeck);
+  b.addDeco('srv_grate_s', -16.6, 0.003, 2.0, -14.2, 0.010, 12.2, titaniumDeck);
+  b.addDeco('srv_led_w', -16.72, 0.004, -6.2, -16.64, 0.011, 12.0, glowCobalt);
+  b.addDeco('srv_led_e', -14.16, 0.004, -6.2, -14.08, 0.011, 12.0, glowCobalt);
 
-  // Outer 48m × 48m Perimeter Security Containment Shell (`x = ±24`, `z = ±24`, height `H = 5.4m`)
-  addFramedWall('perim_north_w', -24.4, 0, -24.4, -0.25, H, -24.0, marbleWall, glowCyan);
-  addFramedWall('perim_north_e', 0.25, 0, -24.4, 24.4, H, -24.0, marbleWall, glowChampagne);
-  addFramedWall('perim_south_w', -24.4, 0, 24.0, -0.25, H, 24.4, marbleWall, glowChampagne);
-  addFramedWall('perim_south_e', 0.25, 0, 24.0, 24.4, H, 24.4, marbleWall, glowCyan);
-  addFramedWall('perim_west_n', -24.4, 0, -24.0, -24.0, H, -0.25, marbleWall, glowCyan);
-  addFramedWall('perim_west_s', -24.4, 0, 0.25, -24.0, H, 24.0, marbleWall, glowChampagne);
-  addFramedWall('perim_east_n', 24.0, 0, -24.0, 24.4, H, -0.25, marbleWall, glowChampagne);
-  addFramedWall('perim_east_s', 24.0, 0, 0.25, 24.4, H, 24.0, marbleWall, glowCyan);
+  // East Executive Suites warm walnut floor inlay & VIP carpet runner
+  b.addDeco('exec_wood_inlay_n', 10.6, 0.003, -6.6, 17.8, 0.009, 2.2, walnutWood);
+  b.addDeco('exec_wood_inlay_s', 10.6, 0.003, 5.6, 17.8, 0.009, 14.4, walnutWood);
 
-  // Mid-perimeter titanium bulkhead pilasters anchoring the LED transitions cleanly
-  addTitaniumPilaster('perim_pil_n', 0.0, -24.05, H, 0.30);
-  addTitaniumPilaster('perim_pil_s', 0.0, 24.05, H, 0.30);
-  addTitaniumPilaster('perim_pil_w', -24.05, 0.0, H, 0.30);
-  addTitaniumPilaster('perim_pil_e', 24.05, 0.0, H, 0.30);
+  // South Armored Loading Dock raw concrete garage apron (`Z +16.2..+27.8`)
+  b.addDeco('dock_concrete_slab', -22.6, 0.003, 16.4, 22.6, 0.009, 27.6, concreteGarage);
+  b.addDeco('dock_bay_stripe_n', -12.0, 0.005, 19.2, 4.0, 0.011, 19.38, champagneGold);
+  b.addDeco('dock_bay_stripe_s', -12.0, 0.005, 24.6, 4.0, 0.011, 24.78, champagneGold);
 
-  // Perimeter decorative structural titanium wall ribs for crisp Swiss-bank architectural rhythm
-  for (const offset of [-16.0, -8.0, 8.0, 16.0]) {
-    b.addDeco(`perim_rib_n_${offset}`, offset - 0.16, 0.30, -24.02, offset + 0.16, H - 0.24, -23.86, titaniumDark);
-    b.addDeco(`perim_rib_s_${offset}`, offset - 0.16, 0.30, 23.86, offset + 0.16, H - 0.24, 24.02, titaniumDark);
-    b.addDeco(`perim_rib_w_${offset}`, -24.02, 0.30, offset - 0.16, -23.86, H - 0.24, offset + 0.16, titaniumDark);
-    b.addDeco(`perim_rib_e_${offset}`, 23.86, 0.30, offset - 0.16, 24.02, H - 0.24, offset + 0.16, titaniumDark);
+  // Outer 46m x 56m Indestructible Perimeter Containment Shell (`X = +-23`, `Z = +-28`)
+  addFramedWall('perim_north', -23.4, 0, -28.4, 23.4, H_ATRIUM, -28.0, marbleWall, glowChampagne, 3.6);
+  addFramedWall('perim_south', -23.4, 0, 28.0, 23.4, H_WING, 28.4, concreteGarage, glowChampagne, 3.3);
+  addFramedWall('perim_west_atrium', -23.4, 0, -28.0, -23.0, H_ATRIUM, -9.0, marbleWall, glowChampagne, 3.6);
+  addFramedWall('perim_west_srv', -23.4, 0, -9.0, -23.0, H_WING, 16.0, titaniumDark, glowCobalt, 3.15);
+  addFramedWall('perim_west_dock', -23.4, 0, 16.0, -23.0, H_WING, 28.0, concreteGarage);
+  addFramedWall('perim_east_atrium', 23.0, 0, -28.0, 23.4, H_ATRIUM, -9.0, marbleWall, glowChampagne, 3.6);
+  addFramedWall('perim_east_exec', 23.0, 0, -9.0, 23.4, H_WING, 16.0, walnutWood, glowChampagne, 3.15);
+  addFramedWall('perim_east_dock', 23.0, 0, 16.0, 23.4, H_WING, 28.0, concreteGarage);
+
+  // Rolled armored steel garage bay doors recessed decoratively along South Perimeter (`Z = +27.95`)
+  for (const bx of [-14.0, 0.0, 14.0]) {
+    b.addDeco(`dock_bay_door_${bx}`, bx - 3.6, 0.02, 27.86, bx + 3.6, 4.2, 28.0, titaniumDark);
+    b.addDeco(`dock_bay_hdr_${bx}`, bx - 3.8, 4.2, 27.78, bx + 3.8, 4.5, 28.0, champagneGold);
   }
 
-  // Outer wing roof slabs (`y = 5.40..5.75`) leaving double-height Rotunda + Stair Hall (`[-12..+12, -9.8..+9.8]`) open to 8.4m!
-  b.addSolid('roof_wing_n', -24.2, H, -24.2, 24.2, H + 0.35, -9.8, obsidianPanel, 'concrete', false);
-  b.addSolid('roof_wing_s', -24.2, H, 9.8, 24.2, H + 0.35, 24.2, obsidianPanel, 'concrete', false);
-  b.addSolid('roof_wing_w', -24.2, H, -9.8, -12.0, H + 0.35, 9.8, obsidianPanel, 'concrete', false);
-  b.addSolid('roof_wing_e', 12.0, H, -9.8, 24.2, H + 0.35, 9.8, obsidianPanel, 'concrete', false);
-
-  // Sleek dark titanium ceiling beams spanning the outer corridors & wings
-  for (const offset of [-21.7, -14.6, 14.6, 21.7]) {
-    b.addDeco(`ceil_beam_x_${offset}`, -23.9, H - 0.32, offset - 0.14, 23.9, H, offset + 0.14, titaniumDark);
+  // Rhythmic architectural wall pilasters along North Atrium & Wings
+  for (const px of [-16.0, -8.0, 0.0, 8.0, 16.0]) {
+    b.addDeco(`perim_rib_n_${px}`, px - 0.22, 0.28, -28.02, px + 0.22, H_ATRIUM - 0.24, -27.84, titaniumDark);
   }
-  for (const offset of [-21.7, -14.6, 14.6, 21.7]) {
-    b.addDeco(`ceil_beam_z_n_${offset}`, offset - 0.14, H - 0.32, -23.9, offset + 0.14, H, -9.85, titaniumDark);
-    b.addDeco(`ceil_beam_z_s_${offset}`, offset - 0.14, H - 0.32, 9.85, offset + 0.14, H, 23.9, titaniumDark);
+  for (const pz of [-22.0, -14.0, -4.0, 4.0, 12.0, 22.0]) {
+    const hMax = pz < -9.0 ? H_ATRIUM - 0.24 : H_WING - 0.24;
+    b.addDeco(`perim_rib_w_${pz}`, -23.02, 0.28, pz - 0.20, -22.86, hMax, pz + 0.20, titaniumDark);
+    b.addDeco(`perim_rib_e_${pz}`, 22.86, 0.28, pz - 0.20, 23.02, hMax, pz + 0.20, titaniumDark);
   }
 
   // =========================================================================
-  // 3. DOUBLE-HEIGHT ROTUNDA CLERESTORY & RECESSED SKYLIGHT OCULUS (`y = 8.4m`)
+  // 3. ROOFS, DOUBLE-HEIGHT ATRIUM SKYLIGHT & VAULT ROTUNDA OCULUS (y = 8.4m)
   // =========================================================================
-  // Clerestory perimeter walls rising from wing roof (`y = 5.40`) to Rotunda skylight roof (`y = 8.40`)
-  b.addSolid('rot_clere_n', -12.2, H, -10.1, 12.2, H_ROT, -9.75, marbleWall, 'concrete', false);
-  b.addSolid('rot_clere_s', -12.2, H, 9.75, 12.2, H_ROT, 10.1, marbleWall, 'concrete', false);
-  b.addSolid('rot_clere_w', -12.2, H, -9.75, -11.85, H_ROT, 9.75, marbleWall, 'concrete', false);
-  b.addSolid('rot_clere_e', 11.85, H, -9.75, 12.2, H_ROT, 9.75, marbleWall, 'concrete', false);
-  // Warm champagne LED clerestory cove accent rings inside double-height Rotunda
-  b.addDeco('rot_cove_n', -11.6, H + 0.12, -9.74, 11.6, H + 0.22, -9.66, glowChampagne);
-  b.addDeco('rot_cove_s', -11.6, H + 0.12, 9.66, 11.6, H + 0.22, 9.74, glowChampagne);
-  b.addDeco('rot_cove_w', -11.84, H + 0.12, -9.5, -11.76, H + 0.22, 9.5, glowCyan);
-  b.addDeco('rot_cove_e', 11.76, H + 0.12, -9.5, 11.84, H + 0.22, 9.5, glowCyan);
+  // 5.6m Roofs over West Server Farm, East Executive Suites, South Apron & South Loading Dock
+  b.addSolid('roof_west_srv', -23.2, H_WING, -9.0, -9.0, H_WING + 0.35, 16.0, obsidianCeiling, 'concrete', false);
+  b.addSolid('roof_east_exec', 9.0, H_WING, -9.0, 23.2, H_WING + 0.35, 16.0, obsidianCeiling, 'concrete', false);
+  b.addSolid('roof_south_dock', -23.2, H_WING, 16.0, 23.2, H_WING + 0.35, 28.2, obsidianCeiling, 'concrete', false);
+  b.addSolid('roof_south_apron', -9.0, H_WING, 9.0, 9.0, H_WING + 0.35, 16.0, obsidianCeiling, 'concrete', false);
 
-  // Recessed Skylight Oculus ceiling surround (`y = 8.05..8.40`) framing open central `[-5.8..+5.8]` sky well
-  b.addSolid('oculus_roof_n', -12.0, H_ROT - 0.35, -9.8, 12.0, H_ROT, -5.8, obsidianPanel, 'concrete', false);
-  b.addSolid('oculus_roof_s', -12.0, H_ROT - 0.35, 5.8, 12.0, H_ROT, 9.8, obsidianPanel, 'concrete', false);
-  b.addSolid('oculus_roof_w', -12.0, H_ROT - 0.35, -5.8, -5.8, H_ROT, 5.8, obsidianPanel, 'concrete', false);
-  b.addSolid('oculus_roof_e', 5.8, H_ROT - 0.35, -5.8, 12.0, H_ROT, 5.8, obsidianPanel, 'concrete', false);
+  // Structural ceiling beams inside 5.6m wings
+  for (const bz of [-4.0, 4.0, 12.0]) {
+    b.addDeco(`wing_beam_w_${bz}`, -22.9, H_WING - 0.30, bz - 0.15, -9.1, H_WING, bz + 0.15, titaniumDark);
+    b.addDeco(`wing_beam_e_${bz}`, 9.1, H_WING - 0.30, bz - 0.15, 22.9, H_WING, bz + 0.15, titaniumDark);
+  }
+  for (const bx of [-15.0, -5.0, 5.0, 15.0]) {
+    b.addDeco(`dock_beam_${bx}`, bx - 0.16, H_WING - 0.32, 16.1, bx + 0.16, H_WING, 27.9, titaniumDark);
+  }
 
-  // Sleek chamfered titanium oculus ring & architectural skylight louver ribs
-  b.addDeco('oculus_curb_n', -6.0, H_ROT - 0.55, -6.0, 6.0, H_ROT - 0.08, -5.65, titaniumDark);
-  b.addDeco('oculus_curb_s', -6.0, H_ROT - 0.55, 5.65, 6.0, H_ROT - 0.08, 6.0, titaniumDark);
-  b.addDeco('oculus_curb_w', -6.0, H_ROT - 0.55, -5.65, -5.65, H_ROT - 0.08, 5.65, titaniumDark);
-  b.addDeco('oculus_curb_e', 5.65, H_ROT - 0.55, -5.65, 6.0, H_ROT - 0.08, 5.65, titaniumDark);
-  // Warm-champagne recessed LED oculus halo under skylight lip
-  b.addDeco('oculus_halo_n', -5.62, H_ROT - 0.52, -5.68, 5.62, H_ROT - 0.44, -5.60, glowChampagne);
-  b.addDeco('oculus_halo_s', -5.62, H_ROT - 0.52, 5.60, 5.62, H_ROT - 0.44, 5.68, glowChampagne);
-  b.addDeco('oculus_halo_w', -5.68, H_ROT - 0.52, -5.60, -5.60, H_ROT - 0.44, 5.60, glowChampagne);
-  b.addDeco('oculus_halo_e', 5.60, H_ROT - 0.52, -5.60, 5.68, H_ROT - 0.44, 5.60, glowChampagne);
-  // Diagonal octagonal corner spandrels framing the skylight into a Swiss-vault oculus
+  // Clerestory Vertical Seals rising from Wing Roof (5.6m) to Double-Height Skylight Roof (8.4m)
+  b.addSolid('clere_atrium_sw', -23.2, H_WING, -9.2, -9.0, H_ATRIUM, -8.85, marbleWall, 'concrete', false);
+  b.addSolid('clere_atrium_se', 9.0, H_WING, -9.2, 23.2, H_ATRIUM, -8.85, marbleWall, 'concrete', false);
+  b.addSolid('clere_vault_w', -9.2, H_WING, -9.0, -8.85, H_ATRIUM, 9.2, marbleWall, 'concrete', false);
+  b.addSolid('clere_vault_e', 8.85, H_WING, -9.0, 9.2, H_ATRIUM, 9.2, marbleWall, 'concrete', false);
+  b.addSolid('clere_vault_s', -9.2, H_WING, 8.85, 9.2, H_ATRIUM, 9.2, marbleWall, 'concrete', false);
+
+  // Clerestory glowing cove strips
+  b.addDeco('clere_cove_w', -8.84, H_WING + 0.12, -8.6, -8.76, H_WING + 0.22, 8.6, glowCobalt);
+  b.addDeco('clere_cove_e', 8.76, H_WING + 0.12, -8.6, 8.84, H_WING + 0.22, 8.6, glowChampagne);
+  b.addDeco('clere_cove_s', -8.6, H_WING + 0.12, 8.76, 8.6, H_WING + 0.22, 8.84, glowChampagne);
+
+  // North Grand Banking Atrium Roof (`Y = 8.05..8.40`) framing massive sunlit central skylight (`X [-12..+12], Z [-21.5..-11.5]`)
+  b.addSolid('atrium_roof_n', -23.2, H_ATRIUM - 0.35, -28.2, 23.2, H_ATRIUM, -21.5, obsidianCeiling, 'concrete', false);
+  b.addSolid('atrium_roof_s', -23.2, H_ATRIUM - 0.35, -11.5, 23.2, H_ATRIUM, -8.9, obsidianCeiling, 'concrete', false);
+  b.addSolid('atrium_roof_w', -23.2, H_ATRIUM - 0.35, -21.5, -12.0, H_ATRIUM, -11.5, obsidianCeiling, 'concrete', false);
+  b.addSolid('atrium_roof_e', 12.0, H_ATRIUM - 0.35, -21.5, 23.2, H_ATRIUM, -11.5, obsidianCeiling, 'concrete', false);
+
+  // Atrium Skylight Curbs, Titanium Louvers & Champagne Halo
+  b.addDeco('atr_sky_n', -12.2, H_ATRIUM - 0.52, -21.7, 12.2, H_ATRIUM - 0.08, -21.35, titaniumDark);
+  b.addDeco('atr_sky_s', -12.2, H_ATRIUM - 0.52, -11.65, 12.2, H_ATRIUM - 0.08, -11.3, titaniumDark);
+  b.addDeco('atr_sky_w', -12.2, H_ATRIUM - 0.52, -21.35, -11.85, H_ATRIUM - 0.08, -11.65, titaniumDark);
+  b.addDeco('atr_sky_e', 11.85, H_ATRIUM - 0.52, -21.35, 12.2, H_ATRIUM - 0.08, -11.65, titaniumDark);
+  b.addDeco('atr_halo_n', -11.8, H_ATRIUM - 0.50, -21.40, 11.8, H_ATRIUM - 0.42, -21.32, glowChampagne);
+  b.addDeco('atr_halo_s', -11.8, H_ATRIUM - 0.50, -11.68, 11.8, H_ATRIUM - 0.42, -11.60, glowChampagne);
+  for (const lx of [-8.0, -4.0, 0.0, 4.0, 8.0]) {
+    b.addDeco(`atr_louver_${lx}`, lx - 0.12, H_ATRIUM - 0.34, -21.4, lx + 0.12, H_ATRIUM - 0.06, -11.6, titaniumDark);
+  }
+  b.addDeco('atr_spine_z', -11.9, H_ATRIUM - 0.42, -16.65, 11.9, H_ATRIUM - 0.18, -16.35, titaniumDark);
+
+  // Vault Rotunda Overhead Skylight Ring (`Y = 8.05..8.40`, open well `X [-5.6..+5.6], Z [-5.6..+5.6]`)
+  b.addSolid('rot_roof_n', -9.1, H_ATRIUM - 0.35, -8.9, 9.1, H_ATRIUM, -5.6, obsidianCeiling, 'concrete', false);
+  b.addSolid('rot_roof_s', -9.1, H_ATRIUM - 0.35, 5.6, 9.1, H_ATRIUM, 9.1, obsidianCeiling, 'concrete', false);
+  b.addSolid('rot_roof_w', -9.1, H_ATRIUM - 0.35, -5.6, -5.6, H_ATRIUM, 5.6, obsidianCeiling, 'concrete', false);
+  b.addSolid('rot_roof_e', 5.6, H_ATRIUM - 0.35, -5.6, 9.1, H_ATRIUM, 5.6, obsidianCeiling, 'concrete', false);
+
+  b.addDeco('oculus_curb_n', -5.85, H_ATRIUM - 0.54, -5.85, 5.85, H_ATRIUM - 0.08, -5.50, titaniumDark);
+  b.addDeco('oculus_curb_s', -5.85, H_ATRIUM - 0.54, 5.50, 5.85, H_ATRIUM - 0.08, 5.85, titaniumDark);
+  b.addDeco('oculus_curb_w', -5.85, H_ATRIUM - 0.54, -5.50, -5.50, H_ATRIUM - 0.08, 5.50, titaniumDark);
+  b.addDeco('oculus_curb_e', 5.50, H_ATRIUM - 0.54, -5.50, 5.85, H_ATRIUM - 0.08, 5.50, titaniumDark);
+  b.addDeco('oculus_halo_n', -5.48, H_ATRIUM - 0.52, -5.54, 5.48, H_ATRIUM - 0.44, -5.46, glowChampagne);
+  b.addDeco('oculus_halo_s', -5.48, H_ATRIUM - 0.52, 5.46, 5.48, H_ATRIUM - 0.44, 5.54, glowChampagne);
+  b.addDeco('oculus_halo_w', -5.54, H_ATRIUM - 0.52, -5.46, -5.46, H_ATRIUM - 0.44, 5.46, glowCobalt);
+  b.addDeco('oculus_halo_e', 5.46, H_ATRIUM - 0.52, -5.46, 5.54, H_ATRIUM - 0.44, 5.46, glowCobalt);
+
+  // Diagonal octagonal oculus spandrels & skylight cross-ribs
   for (const [cx, cz, yaw] of [
-    [-4.95, -4.95, Math.PI * 0.25],
-    [4.95, -4.95, -Math.PI * 0.25],
-    [-4.95, 4.95, -Math.PI * 0.25],
-    [4.95, 4.95, Math.PI * 0.25],
+    [-4.85, -4.85, Math.PI * 0.25],
+    [4.85, -4.85, -Math.PI * 0.25],
+    [-4.85, 4.85, -Math.PI * 0.25],
+    [4.85, 4.85, Math.PI * 0.25],
   ] as const) {
-    const spandrel = MeshBuilder.CreateBox(`hv_oculus_sp_${cx}_${cz}`, { width: 2.6, height: 0.42, depth: 0.55 }, scene);
-    spandrel.position.set(cx, H_ROT - 0.34, cz);
+    const spandrel = MeshBuilder.CreateBox(`hv_oculus_sp_${cx}_${cz}`, { width: 2.5, height: 0.42, depth: 0.52 }, scene);
+    spandrel.position.set(cx, H_ATRIUM - 0.34, cz);
     spandrel.rotation.y = yaw;
     b.addBucketMesh(spandrel, titaniumDark);
   }
-  // Overhead titanium skylight louvers slicing twilight sunbeams dramatically onto the marble floor
-  for (const lz of [-3.6, -1.2, 1.2, 3.6]) {
-    b.addDeco(`oculus_louver_z_${lz}`, -5.65, H_ROT - 0.30, lz - 0.10, 5.65, H_ROT - 0.04, lz + 0.10, titaniumDark);
+  for (const lz of [-2.8, 0.0, 2.8]) {
+    b.addDeco(`oculus_rib_${lz}`, -5.55, H_ATRIUM - 0.30, lz - 0.10, 5.55, H_ATRIUM - 0.05, lz + 0.10, titaniumDark);
   }
-  b.addDeco('oculus_spine_x_w', -2.6, H_ROT - 0.42, -5.65, -2.4, H_ROT - 0.16, 5.65, titaniumDark);
-  b.addDeco('oculus_spine_x_e', 2.4, H_ROT - 0.42, -5.65, 2.6, H_ROT - 0.16, 5.65, titaniumDark);
 
   // =========================================================================
-  // 4. CENTRAL VAULT ROTUNDA (`[-7..+7]`), BANK VAULT DOOR & 2F MEZZANINE RING
+  // 4. NORTH GRAND BANKING ATRIUM: 2F MEZZANINE, TWIN GRAND STAIRS & MARBLE COVER
   // =========================================================================
-  // Iconic North Vault Bulkhead (`x ∈ [-3.2, +4.0], z ∈ [-7.9, -7.4], y = 0..3.00`) tucked flush under North Mezzanine soffit!
-  // Leaves wide 3.6m West-North Archway (`[-6.8..-3.2]`) & 2.8m East-North Archway (`[+4.0..+6.8]`) for 360-deg flanking!
-  b.addSolid('vault_bulkhead_core', -3.2, 0, -7.9, 4.0, MEZ_Y - 0.20, -7.4, titaniumDark, 'reinforced_steel', true);
-  b.addDeco('vault_bulkhead_marble_back', -3.14, 0.30, -7.96, 3.94, MEZ_Y - 0.26, -7.90, marbleWall);
-  b.addDeco('vault_bulkhead_pil_w', -3.44, 0, -7.94, -3.20, MEZ_Y - 0.20, -7.26, marbleWall);
-  b.addDeco('vault_bulkhead_pil_e', 4.00, 0, -7.94, 4.24, MEZ_Y - 0.20, -7.26, marbleWall);
-  b.addDeco('vault_bulkhead_gold_hdr', -3.18, 2.80, -7.40, 3.98, 2.94, -7.24, champagneGold);
-  b.addDeco('vault_bulkhead_led', -2.96, 2.94, -7.36, 3.76, 2.99, -7.28, glowChampagne);
-
-  // Monumental Circular Brushed-Steel Bank Vault Blast Door + Safety Deposit Box Wall Bank!
-  b.addBankVaultDoor('hv_main_vault_door', -1.3, 0, -7.4, '+z', titaniumDark, champagneGold);
-
-  // 4 Shearable 3D Voxel Marble/Concrete Rotunda Columns (`±4.4, ±4.4`) + Upper Structural Titanium Shafts to Oculus!
-  for (const [cx, cz, tag] of [
-    [-4.4, -4.4, 'nw'],
-    [4.4, -4.4, 'ne'],
-    [-4.4, 4.4, 'sw'],
-    [4.4, 4.4, 'se'],
-  ] as const) {
-    b.addDestructibleConcrete({
-      id: `hv_rotunda_col_${tag}`,
-      x0: cx - 0.45,
-      y0: 0,
-      z0: cz - 0.45,
-      x1: cx + 0.45,
-      y1: 3.8,
-      z1: cz + 0.45,
-      material: marbleWall,
-      voxelSizeM: 0.22,
-      voxelHp: 95,
-      solidTopAnchorFromY: 3.1,
-      includeRebar: true,
-      castShadow: true,
-    });
-    // Floor marble/titanium base collar + upper structural titanium shaft climbing cleanly to Skylight Oculus (`3.8..8.1`)
-    b.addDeco(`rot_col_base_${tag}`, cx - 0.52, 0.0, cz - 0.52, cx + 0.52, 0.10, cz + 0.52, titaniumDark);
-    b.addDeco(`rot_col_cap_${tag}`, cx - 0.50, 3.74, cz - 0.50, cx + 0.50, 3.92, cz + 0.50, champagneGold);
-    b.addSolid(`rot_col_upper_${tag}`, cx - 0.38, 3.92, cz - 0.38, cx + 0.38, H_ROT - 0.30, cz + 0.38, titaniumDark, 'reinforced_steel', false);
-  }
-
-  // 2 Shearable Marble Security Counters/Barriers in Rotunda South-Center (leaving wide 1.6m vault approach!)
-  b.addDestructibleConcrete({
-    id: 'hv_rotunda_desk_w',
-    x0: -2.6,
-    y0: 0,
-    z0: 1.0,
-    x1: -0.8,
-    y1: 1.16,
-    z1: 1.72,
-    material: marbleWall,
-    voxelSizeM: 0.20,
-    voxelHp: 90,
-    includeRebar: true,
-    castShadow: true,
-    vaultAxis: 'z',
-  });
-  b.addDestructibleConcrete({
-    id: 'hv_rotunda_desk_e',
-    x0: 0.8,
-    y0: 0,
-    z0: 1.0,
-    x1: 2.6,
-    y1: 1.16,
-    z1: 1.72,
-    material: marbleWall,
-    voxelSizeM: 0.20,
-    voxelHp: 90,
-    includeRebar: true,
-    castShadow: true,
-    vaultAxis: 'z',
-  });
-
-  // Low Marble & Champagne-Gold Architectural Security Planters flanking West & East Rotunda edges (vaultable cover!)
-  for (const [tag, px] of [
-    ['w', -5.6],
-    ['e', 5.6],
-  ] as const) {
-    b.addVaultCover(`rot_planter_${tag}`, px - 0.48, 0, -1.5, px + 0.48, 0.86, 1.5, marbleWall, 'x', 'concrete');
-    b.addDeco(`rot_planter_base_${tag}`, px - 0.52, 0.0, -1.54, px + 0.52, 0.14, 1.54, titaniumDark);
-    b.addDeco(`rot_planter_gold_${tag}`, px - 0.52, 0.78, -1.54, px + 0.52, 0.88, 1.54, champagneGold);
-  }
-
-  // --- CONTINUOUS 360-DEGREE 2F MEZZANINE RING (`y = 3.20m`) ---
   const addMezzanineDeck = (name: string, x0: number, z0: number, x1: number, z1: number): void => {
-    // Structural dark-titanium underside soffit (`3.00..3.175`) + brushed titanium top deck (`3.175..3.20`)
-    b.addSolid(name, x0, MEZ_Y - 0.20, z0, x1, MEZ_Y - 0.025, z1, titaniumDark, 'thin_metal', true);
-    b.addSolid(`${name}_tread`, x0, MEZ_Y - 0.025, z0, x1, MEZ_Y, z1, titaniumDeck, 'thin_metal', true);
+    b.addSolid(name, x0, MEZ_Y - 0.22, z0, x1, MEZ_Y - 0.03, z1, titaniumDark, 'thin_metal', true);
+    b.addSolid(`${name}_tread`, x0, MEZ_Y - 0.03, z0, x1, MEZ_Y, z1, titaniumDeck, 'thin_metal', true);
   };
-  addMezzanineDeck('mez_north_bridge', -9.38, -9.38, 9.38, -7.0);
-  addMezzanineDeck('mez_south_vip', -9.38, 7.0, 9.38, 9.38);
-  addMezzanineDeck('mez_west_deck', -9.38, -7.0, -7.0, 7.0);
-  addMezzanineDeck('mez_east_deck', 7.0, -7.0, 9.38, 7.0);
-  // Opposing West & East Upper Stair Landings connecting seamlessly into the 360-degree Mezzanine Ring
-  addMezzanineDeck('mez_landing_w', -11.55, -3.8, -9.38, -1.4);
-  addMezzanineDeck('mez_landing_e', 9.38, 1.4, 11.55, 3.8);
 
-  // Dark titanium perimeter fascia beams + recessed champagne underside LED coves around Rotunda well
-  const addMezFasciaX = (id: string, x0: number, x1: number, zEdge: number): void => {
-    b.addDeco(id, x0, MEZ_Y - 0.23, zEdge - 0.045, x1, MEZ_Y + 0.03, zEdge + 0.045, titaniumDark);
-  };
-  const addMezFasciaZ = (id: string, xEdge: number, z0: number, z1: number): void => {
-    b.addDeco(id, xEdge - 0.045, MEZ_Y - 0.23, z0, xEdge + 0.045, MEZ_Y + 0.03, z1, titaniumDark);
-  };
-  addMezFasciaX('mez_fas_in_n', -7.04, 7.04, -7.0);
-  addMezFasciaX('mez_fas_in_s', -7.04, 7.04, 7.0);
-  addMezFasciaZ('mez_fas_in_w', -7.0, -7.04, 7.04);
-  addMezFasciaZ('mez_fas_in_e', 7.0, -7.04, 7.04);
-  // Recessed warm-champagne LED underside glow accent lining the 2F Mezzanine soffit
-  b.addDeco('mez_glow_in_n', -6.8, MEZ_Y - 0.25, -7.04, 6.8, MEZ_Y - 0.20, -6.96, glowChampagne);
-  b.addDeco('mez_glow_in_s', -6.8, MEZ_Y - 0.25, 6.96, 6.8, MEZ_Y - 0.20, 7.04, glowChampagne);
-  b.addDeco('mez_glow_in_w', -7.04, MEZ_Y - 0.25, -6.8, -6.96, MEZ_Y - 0.20, 6.8, glowCyan);
-  b.addDeco('mez_glow_in_e', 6.96, MEZ_Y - 0.25, -6.8, 7.04, MEZ_Y - 0.20, 6.8, glowCyan);
+  // Sweeping North Executive Mezzanine Balcony (`y = 3.4m`)
+  addMezzanineDeck('mez_north_main', -17.4, -27.95, 17.4, -22.2);
+  addMezzanineDeck('mez_west_spur', -22.95, -27.95, -17.4, -16.0);
+  addMezzanineDeck('mez_east_spur', 17.4, -27.95, 22.95, -16.0);
+  addMezzanineDeck('mez_center_prom', -4.4, -22.2, 4.4, -18.8);
 
-  // Grounded structural titanium support columns carrying the 2F Mezzanine & Stair Landings (ZERO corner wall overlaps!)
-  for (const [px, pz, id] of [
-    [-7.18, -7.18, 'in_nw'],
-    [7.18, -7.18, 'in_ne'],
-    [-7.18, 7.18, 'in_sw'],
-    [7.18, 7.18, 'in_se'],
-    [-9.16, -9.16, 'out_nw'],
-    [9.16, -9.16, 'out_ne'],
-    [-9.16, 9.16, 'out_sw'],
-    [9.16, 9.16, 'out_se'],
-    [-11.37, -3.62, 'land_w_n'],
-    [11.37, 3.62, 'land_e_s'],
+  // Champagne-gold underside fascia & LED cove along Mezzanine edge
+  b.addDeco('mez_fas_w', -17.4, MEZ_Y - 0.26, -22.26, -4.4, MEZ_Y + 0.02, -22.14, champagneGold);
+  b.addDeco('mez_fas_e', 4.4, MEZ_Y - 0.26, -22.26, 17.4, MEZ_Y + 0.02, -22.14, champagneGold);
+  b.addDeco('mez_fas_c', -4.46, MEZ_Y - 0.26, -18.86, 4.46, MEZ_Y + 0.02, -18.74, champagneGold);
+  b.addDeco('mez_led_c', -4.1, MEZ_Y - 0.28, -18.84, 4.1, MEZ_Y - 0.22, -18.76, glowChampagne);
+
+  // Grounded structural columns supporting the 2F Executive Mezzanine (`y = 0..3.18m`)
+  for (const [cx, cz, tag] of [
+    [-17.4, -22.4, 'mw'],
+    [-4.4, -22.4, 'mcw'],
+    [4.4, -22.4, 'mce'],
+    [17.4, -22.4, 'me'],
+    [-4.15, -19.05, 'pw'],
+    [4.15, -19.05, 'pe'],
+    [-17.6, -16.25, 'sw'],
+    [17.6, -16.25, 'se'],
   ] as const) {
-    b.addSolid(`mez_col_${id}`, px - 0.18, 0, pz - 0.18, px + 0.18, MEZ_Y - 0.20, pz + 0.18, titaniumDark, 'reinforced_steel', true);
+    b.addSolid(`mez_col_${tag}`, cx - 0.24, 0, cz - 0.24, cx + 0.24, MEZ_Y - 0.22, cz + 0.24, marbleWall, 'concrete', true);
+    b.addDeco(`mez_col_cap_${tag}`, cx - 0.28, MEZ_Y - 0.36, cz - 0.28, cx + 0.28, MEZ_Y - 0.22, cz + 0.28, champagneGold);
   }
 
-  // Open-Bar Brushed Titanium & Champagne-Gold Safety Railings along ALL 2F Mezzanine & Landing Edges!
-  const addOpenMezRailX = (id: string, x0: number, x1: number, zMid: number): void => {
-    b.addSolid(`${id}_top`, x0, MEZ_Y + 0.90, zMid - 0.04, x1, MEZ_Y + 0.98, zMid + 0.04, champagneGold, 'thin_metal', false);
-    b.addDeco(`${id}_mid1`, x0, MEZ_Y + 0.60, zMid - 0.025, x1, MEZ_Y + 0.65, zMid + 0.025, titaniumDark);
-    b.addDeco(`${id}_mid2`, x0, MEZ_Y + 0.32, zMid - 0.025, x1, MEZ_Y + 0.37, zMid + 0.025, titaniumDark);
-    b.addDeco(`${id}_toe`, x0, MEZ_Y + 0.02, zMid - 0.04, x1, MEZ_Y + 0.12, zMid + 0.04, titaniumDark);
-    const posts = Math.max(2, Math.round(Math.abs(x1 - x0) / 1.4));
-    for (let i = 0; i <= posts; i++) {
-      const px = x0 + (x1 - x0) * (i / posts);
-      b.addDeco(`${id}_p${i}`, px - 0.035, MEZ_Y, zMid - 0.035, px + 0.035, MEZ_Y + 0.96, zMid + 0.035, titaniumDark);
-    }
-  };
-  const addOpenMezRailZ = (id: string, xMid: number, z0: number, z1: number): void => {
-    b.addSolid(`${id}_top`, xMid - 0.04, MEZ_Y + 0.90, z0, xMid + 0.04, MEZ_Y + 0.98, z1, champagneGold, 'thin_metal', false);
-    b.addDeco(`${id}_mid1`, xMid - 0.025, MEZ_Y + 0.60, z0, xMid + 0.025, MEZ_Y + 0.65, z1, titaniumDark);
-    b.addDeco(`${id}_mid2`, xMid - 0.025, MEZ_Y + 0.32, z0, xMid + 0.025, MEZ_Y + 0.37, z1, titaniumDark);
-    b.addDeco(`${id}_toe`, xMid - 0.04, MEZ_Y + 0.02, z0, xMid + 0.04, MEZ_Y + 0.12, z1, titaniumDark);
-    const posts = Math.max(2, Math.round(Math.abs(z1 - z0) / 1.4));
-    for (let i = 0; i <= posts; i++) {
-      const pz = z0 + (z1 - z0) * (i / posts);
-      b.addDeco(`${id}_p${i}`, xMid - 0.035, MEZ_Y, pz - 0.035, xMid + 0.035, MEZ_Y + 0.96, pz + 0.035, titaniumDark);
-    }
-  };
-
-  // Inner Rotunda Overlook Railings (full 360-deg view down into Vault Rotunda!)
-  addOpenMezRailX('rail_in_n', -7.04, 7.04, -7.04);
-  addOpenMezRailX('rail_in_s', -7.04, 7.04, 7.04);
-  addOpenMezRailZ('rail_in_w', -7.04, -7.0, 7.0);
-  addOpenMezRailZ('rail_in_e', 7.04, -7.0, 7.0);
-
-  // Outer Mezzanine Overlook Railings (overlooking North/South Foyers & West/East Corridors, leaving stair landing portals OPEN!)
-  addOpenMezRailX('rail_out_n', -9.34, 9.34, -9.34);
-  addOpenMezRailX('rail_out_s', -9.34, 9.34, 9.34);
-  addOpenMezRailZ('rail_out_w_n', -9.34, -9.30, -3.82);
-  addOpenMezRailZ('rail_out_w_s', -9.34, -1.38, 9.30);
-  addOpenMezRailZ('rail_out_e_n', 9.34, -9.30, 1.38);
-  addOpenMezRailZ('rail_out_e_s', 9.34, 3.82, 9.30);
-  // Stair Landing Outer Guard Railings
-  addOpenMezRailX('rail_land_w_n', -11.51, -9.38, -3.76);
-  addOpenMezRailZ('rail_land_w_w', -11.51, -3.76, -1.4);
-  addOpenMezRailX('rail_land_e_s', 9.38, 11.51, 3.76);
-  addOpenMezRailZ('rail_land_e_e', 11.51, 1.4, 3.76);
-
-  // 2 Sleek Opposing Architectural Staircase Flights (West & East Flanks: 28.9-deg smooth rise `0 -> 3.20m`!)
+  // Twin Wide Grand Staircases (`width = 3.0m`, `run = 6.6m`, `rise = 3.4m`, slope `0.515 <= 0.55`!)
   b.addStaircase({
-    name: 'hv_stairs_west',
-    x0: -11.55,
-    z0: -1.4,
-    x1: -9.42,
-    z1: 4.4,
+    name: 'hv_grand_stairs_west',
+    x0: -22.9,
+    z0: -16.0,
+    x1: -19.9,
+    z1: -9.4,
+    yLow: 0,
+    yHigh: MEZ_Y,
+    riseAxis: '-z',
+    treadMat: titaniumDeck,
+    railMat: titaniumDark,
+    surface: 'thin_metal',
+    railSides: 'max',
+  });
+  // Solid marble under-stair soffit enclosure eliminating low crawl wedge beneath West Grand Stairs
+  b.addSolid('hv_stairs_west_soffit', -22.88, 0, -15.96, -19.94, 1.48, -13.0, marbleWall, 'concrete', true);
+
+  b.addStaircase({
+    name: 'hv_grand_stairs_east',
+    x0: 19.9,
+    z0: -16.0,
+    x1: 22.9,
+    z1: -9.4,
     yLow: 0,
     yHigh: MEZ_Y,
     riseAxis: '-z',
@@ -745,682 +713,753 @@ export function buildHeliosVaultMap(
     surface: 'thin_metal',
     railSides: 'min',
   });
-  b.addStaircase({
-    name: 'hv_stairs_east',
-    x0: 9.42,
-    z0: -4.4,
-    x1: 11.55,
-    z1: 1.4,
-    yLow: 0,
-    yHigh: MEZ_Y,
-    riseAxis: '+z',
-    treadMat: titaniumDeck,
-    railMat: titaniumDark,
-    surface: 'thin_metal',
-    railSides: 'max',
-  });
+  b.addSolid('hv_stairs_east_soffit', 19.94, 0, -15.96, 22.88, 1.48, -13.0, marbleWall, 'concrete', true);
 
-  // =========================================================================
-  // 5. 4 INTERCONNECTED DATACENTER WINGS (3+ OPEN LANES EACH + 6 SOFT WALLS + 6 GLASS WALLS)
-  // =========================================================================
+  // Shatterable Glass Mezzanine Railings overlooking North Grand Atrium (`y = 3.4..4.46m`!)
+  const mezGlassSpecs: Array<[string, number, number, number]> = [
+    ['hv_glass_mez_w1', -14.2, -22.25, 3.6],
+    ['hv_glass_mez_w2', -8.0, -22.25, 3.6],
+    ['hv_glass_mez_center', 0.0, -18.85, 5.2],
+    ['hv_glass_mez_e1', 8.0, -22.25, 3.6],
+    ['hv_glass_mez_e2', 14.2, -22.25, 3.6],
+  ];
+  for (const [id, gx, gz, w] of mezGlassSpecs) {
+    b.addGlassPartition({
+      id,
+      position: new Vector3(gx, MEZ_Y + 0.54, gz),
+      yawRad: 0,
+      width: w,
+      height: 1.02,
+      roomA: 'hv_mezzanine_2f',
+      roomB: 'hv_grand_atrium',
+      frameMat: titaniumDark,
+      floorY: MEZ_Y,
+      ceilingY: MEZ_Y + 1.08,
+    });
+  }
 
-  // --- NW WING: SERVER CORE ALPHA (`x ∈ [-19.4, -9.6], z ∈ [-19.4, -9.6]`) ---
-  // North wall (`z = -19.4`): Drone Vent #1 + 3.4m Open Portal + Shatterable Glass Gallery #5
-  b.addWallWithDroneVent({
-    name: 'hv_vent_alpha_n',
-    x0: -19.6,
-    z0: -19.6,
-    x1: -16.4,
-    z1: -19.2,
+  // Open titanium-gold side guard railings along Mezzanine spurs & center promontory sides
+  const addMezSideRailZ = (id: string, xMid: number, z0: number, z1: number): void => {
+    b.addSolid(`${id}_top`, xMid - 0.04, MEZ_Y + 0.96, z0, xMid + 0.04, MEZ_Y + 1.04, z1, champagneGold, 'thin_metal', false);
+    b.addDeco(`${id}_mid`, xMid - 0.025, MEZ_Y + 0.54, z0, xMid + 0.025, MEZ_Y + 0.60, z1, titaniumDark);
+    b.addDeco(`${id}_toe`, xMid - 0.04, MEZ_Y + 0.02, z0, xMid + 0.04, MEZ_Y + 0.12, z1, titaniumDark);
+    const posts = Math.max(2, Math.round(Math.abs(z1 - z0) / 1.4));
+    for (let i = 0; i <= posts; i++) {
+      const pz = z0 + (z1 - z0) * (i / posts);
+      b.addDeco(`${id}_p${i}`, xMid - 0.035, MEZ_Y, pz - 0.035, xMid + 0.035, MEZ_Y + 1.02, pz + 0.035, titaniumDark);
+    }
+  };
+  addMezSideRailZ('rail_prom_w', -4.38, -22.2, -18.85);
+  addMezSideRailZ('rail_prom_e', 4.38, -22.2, -18.85);
+  addMezSideRailZ('rail_spur_w', -17.42, -22.2, -17.4);
+  addMezSideRailZ('rail_spur_e', 17.42, -22.2, -17.4);
+
+  // Destructible Marble Bank Teller Counters (`materialKind: 'marble'`, 2 volumes, vaultable!)
+  b.addDestructibleMaterial({
+    id: 'hv_marble_teller_w',
+    x0: -12.2,
     y0: 0,
-    y1: H,
-    ventOffsetAlongWall: 1.6,
-    mat: marbleWall,
-    trimMat: titaniumDark,
-    roomExt: 'hv_north_concourse',
-    roomInt: 'hv_server_alpha',
-    extNormal: new Vector3(0, 0, -1),
-  });
-  addTitaniumPilaster('alpha_n_jamb_l', -16.25, -19.4, H, 0.15);
-  addTitaniumPilaster('alpha_n_jamb_r', -13.05, -19.4, H, 0.15);
-  b.addGlassPartition({
-    id: 'hv_glass_alpha_view',
-    position: new Vector3(-11.4, 1.46, -19.4),
-    width: 2.8,
-    height: 2.76,
-    yawRad: 0,
-    roomA: 'hv_north_concourse',
-    roomB: 'hv_server_alpha',
-    frameMat: titaniumDark,
-    floorY: 0,
-    ceilingY: H,
-  });
-  addFramedWall('alpha_n_jamb_e', -9.91, 0, -19.6, -9.4, H, -19.2, marbleWall);
-
-  // West wall (`x = -19.4`): 3.4m Open West Portal
-  addFramedWall('alpha_w_n', -19.6, 0, -19.2, -19.2, H, -16.2, marbleWall, glowCyan);
-  addFramedWall('alpha_w_s', -19.6, 0, -12.8, -19.2, H, -9.4, marbleWall, glowCyan);
-
-  // South wall (`z = -9.6`): Soft Wall #2 (`hv_soft_alpha_w_corr`) + 3.6m Open South Portal
-  addFramedWall('alpha_s_jamb_w', -19.2, 0, -9.8, -18.6, H, -9.4, marbleWall);
-  b.addSoftWall({
-    id: 'hv_soft_alpha_w_corr',
-    position: new Vector3(-17.2, 0, -9.6),
-    width: 2.8,
-    height: 3.0,
-    yawRad: 0,
-    roomA: 'hv_server_alpha',
-    roomB: 'hv_north_concourse',
-  });
-  b.addSolid('alpha_s_soft_hdr', -18.6, 3.0, -9.8, -15.8, H, -9.4, titaniumDark, 'reinforced_steel', false);
-  addFramedWall('alpha_s_pier', -15.8, 0, -9.8, -15.2, H, -9.4, marbleWall);
-  addFramedWall('alpha_s_e', -11.6, 0, -9.8, -9.4, H, -9.4, marbleWall, glowCyan);
-
-  // East wall (`x = -9.6`): Soft Wall #1 (`hv_soft_alpha_n_foyer`) + 3.6m Open East Portal
-  addFramedWall('alpha_e_jamb_n', -9.8, 0, -19.2, -9.4, H, -18.4, marbleWall);
-  b.addSoftWall({
-    id: 'hv_soft_alpha_n_foyer',
-    position: new Vector3(-9.6, 0, -17.0),
-    width: 2.8,
-    height: 3.0,
-    yawRad: Math.PI * 0.5,
-    roomA: 'hv_server_alpha',
-    roomB: 'hv_north_concourse',
-  });
-  b.addSolid('alpha_e_soft_hdr', -9.8, 3.0, -18.4, -9.4, H, -15.6, titaniumDark, 'reinforced_steel', false);
-  addFramedWall('alpha_e_pier', -9.8, 0, -15.6, -9.4, H, -15.0, marbleWall);
-  addFramedWall('alpha_e_s', -9.8, 0, -11.4, -9.4, H, -9.8, marbleWall);
-
-  // Overhead datacenter cyan cable trays & liquid-cooling conduits in Server Core Alpha
-  b.addDeco('alpha_tray_w', -17.1, 3.85, -18.0, -16.5, 4.02, -12.4, titaniumDark);
-  b.addDeco('alpha_tray_e', -12.7, 3.85, -18.0, -12.1, 4.02, -13.6, titaniumDark);
-  b.addDeco('alpha_tray_led', -14.72, 4.25, -18.2, -14.48, 4.33, -12.0, glowCyan);
-  addWingSign('alpha', -17.8, 3.55, -19.16, 0, 'SERVER CORE ALPHA', 'COLD AISLE 01  <-->  VAULT', '#38bdf8');
-
-  // --- NE WING: BIOMETRIC OPERATIONS (`x ∈ [+9.6, +19.4], z ∈ [-19.4, -9.6]`) ---
-  // North wall (`z = -19.4`): 3.4m Open North Portal + Drone Vent #2
-  addFramedWall('bio_n_w', 9.4, 0, -19.6, 12.8, H, -19.2, marbleWall, glowChampagne);
-  b.addWallWithDroneVent({
-    name: 'hv_vent_bio_n',
-    x0: 16.2,
-    z0: -19.6,
-    x1: 19.6,
-    z1: -19.2,
-    y0: 0,
-    y1: H,
-    ventOffsetAlongWall: 1.7,
-    mat: marbleWall,
-    trimMat: titaniumDark,
-    roomExt: 'hv_north_concourse',
-    roomInt: 'hv_biometric_ops',
-    extNormal: new Vector3(0, 0, -1),
-  });
-
-  // East wall (`x = +19.4`): 3.4m Open East Portal
-  addFramedWall('bio_e_n', 19.2, 0, -19.2, 19.6, H, -16.2, marbleWall, glowChampagne);
-  addFramedWall('bio_e_s', 19.2, 0, -12.8, 19.6, H, -9.4, marbleWall, glowChampagne);
-
-  // West wall (`x = +9.6`): Soft Wall #3 + 2.6m Open Portal + Shatterable Security Glass #1
-  addFramedWall('bio_w_jamb_n', 9.4, 0, -19.2, 9.8, H, -18.4, marbleWall);
-  b.addSoftWall({
-    id: 'hv_soft_bio_n_foyer',
-    position: new Vector3(9.6, 0, -17.0),
-    width: 2.8,
-    height: 3.0,
-    yawRad: Math.PI * 0.5,
-    roomA: 'hv_biometric_ops',
-    roomB: 'hv_north_concourse',
-  });
-  b.addSolid('bio_w_soft_hdr', 9.4, 3.0, -18.4, 9.8, H, -15.6, titaniumDark, 'reinforced_steel', false);
-  addFramedWall('bio_w_pier', 9.4, 0, -15.6, 9.8, H, -15.2, marbleWall);
-  b.addGlassPartition({
-    id: 'hv_glass_bio_west',
-    position: new Vector3(9.6, 1.46, -11.2),
-    width: 2.6,
-    height: 2.76,
-    yawRad: Math.PI * 0.5,
-    roomA: 'hv_biometric_ops',
-    roomB: 'hv_north_concourse',
-    frameMat: titaniumDark,
-    floorY: 0,
-    ceilingY: H,
-  });
-  // Single clean SW corner jamb for Biometric Ops (`[9.4..9.81] x [-9.81..-9.4]`) — ZERO overlap!
-  addFramedWall('bio_sw_corner_jamb', 9.4, 0, -9.81, 9.81, H, -9.4, marbleWall);
-
-  // South wall (`z = -9.6`): Shatterable Security Glass #2 + 3.0m Open Portal + Soft Wall #4
-  b.addGlassPartition({
-    id: 'hv_glass_bio_south',
-    position: new Vector3(11.2, 1.46, -9.6),
-    width: 2.6,
-    height: 2.76,
-    yawRad: 0,
-    roomA: 'hv_biometric_ops',
-    roomB: 'hv_north_concourse',
-    frameMat: titaniumDark,
-    floorY: 0,
-    ceilingY: H,
-  });
-  addFramedWall('bio_s_pier', 15.6, 0, -9.8, 15.8, H, -9.4, marbleWall);
-  b.addSoftWall({
-    id: 'hv_soft_bio_e_corr',
-    position: new Vector3(17.2, 0, -9.6),
-    width: 2.8,
-    height: 3.0,
-    yawRad: 0,
-    roomA: 'hv_biometric_ops',
-    roomB: 'hv_north_concourse',
-  });
-  b.addSolid('bio_s_soft_hdr', 15.8, 3.0, -9.8, 18.6, H, -9.4, titaniumDark, 'reinforced_steel', false);
-  addFramedWall('bio_s_jamb_e', 18.6, 0, -9.8, 19.2, H, -9.4, marbleWall);
-  addWingSign('biometric', 11.1, 3.55, -19.16, 0, 'BIOMETRIC OPS', 'SECURITY CONTROL  <-->  ATRIUM', '#fbbf24');
-
-  // --- SW WING: EXECUTIVE LOUNGE (`x ∈ [-19.4, -9.6], z ∈ [+9.6, +19.4]`) ---
-  // South wall (`z = +19.4`): Drone Vent #3 + 3.4m Open South Portal
-  b.addWallWithDroneVent({
-    name: 'hv_vent_lounge_s',
-    x0: -19.6,
-    z0: 19.2,
-    x1: -16.2,
-    z1: 19.6,
-    y0: 0,
-    y1: H,
-    ventOffsetAlongWall: 1.7,
-    mat: marbleWall,
-    trimMat: titaniumDark,
-    roomExt: 'hv_south_concourse',
-    roomInt: 'hv_exec_lounge',
-    extNormal: new Vector3(0, 0, 1),
-  });
-  addFramedWall('lounge_s_e', -12.8, 0, 19.2, -9.4, H, 19.6, marbleWall, glowChampagne);
-
-  // West wall (`x = -19.4`): 3.4m Open West Portal
-  addFramedWall('lounge_w_n', -19.6, 0, 9.4, -19.2, H, 12.8, marbleWall, glowChampagne);
-  addFramedWall('lounge_w_s', -19.6, 0, 16.2, -19.2, H, 19.2, marbleWall, glowChampagne);
-
-  // North wall (`z = +9.6`): Soft Wall #5 + 3.0m Open Portal + Shatterable Executive Glass #4
-  addFramedWall('lounge_n_jamb_w', -19.2, 0, 9.4, -18.6, H, 9.8, marbleWall);
-  b.addSoftWall({
-    id: 'hv_soft_lounge_w_corr',
-    position: new Vector3(-17.2, 0, 9.6),
-    width: 2.8,
-    height: 3.0,
-    yawRad: 0,
-    roomA: 'hv_exec_lounge',
-    roomB: 'hv_south_concourse',
-  });
-  b.addSolid('lounge_n_soft_hdr', -18.6, 3.0, 9.4, -15.8, H, 9.8, titaniumDark, 'reinforced_steel', false);
-  addFramedWall('lounge_n_pier', -15.8, 0, 9.4, -15.6, H, 9.8, marbleWall);
-  b.addGlassPartition({
-    id: 'hv_glass_lounge_north',
-    position: new Vector3(-11.2, 1.46, 9.6),
-    width: 2.6,
-    height: 2.76,
-    yawRad: 0,
-    roomA: 'hv_exec_lounge',
-    roomB: 'hv_south_concourse',
-    frameMat: titaniumDark,
-    floorY: 0,
-    ceilingY: H,
-  });
-  // Single clean NE corner jamb for Executive Lounge (`[-9.81..-9.4] x [9.4..9.81]`) — ZERO overlap!
-  addFramedWall('lounge_ne_corner_jamb', -9.81, 0, 9.4, -9.4, H, 9.81, marbleWall);
-
-  // East wall (`x = -9.6`): Shatterable Executive Glass #3 + 3.6m Open East Portal
-  b.addGlassPartition({
-    id: 'hv_glass_lounge_east',
-    position: new Vector3(-9.6, 1.46, 11.2),
-    width: 2.6,
-    height: 2.76,
-    yawRad: Math.PI * 0.5,
-    roomA: 'hv_exec_lounge',
-    roomB: 'hv_south_concourse',
-    frameMat: titaniumDark,
-    floorY: 0,
-    ceilingY: H,
-  });
-  addFramedWall('lounge_e_s', -9.8, 0, 16.2, -9.4, H, 19.2, marbleWall, glowChampagne);
-  addWingSign('lounge', -11.1, 3.55, 19.16, Math.PI, 'EXECUTIVE LOUNGE', 'VIP GALLERY  <-->  ATRIUM', '#f59e0b');
-
-  // --- SE WING: SERVER CORE OMEGA (`x ∈ [+9.6, +19.4], z ∈ [+9.6, +19.4]`) ---
-  // South wall (`z = +19.4`): Shatterable Glass Gallery #6 + 3.4m Open South Portal + Drone Vent #4
-  addFramedWall('omega_s_jamb_w', 9.4, 0, 19.2, 9.91, H, 19.6, marbleWall);
-  b.addGlassPartition({
-    id: 'hv_glass_omega_view',
-    position: new Vector3(11.4, 1.46, 19.4),
-    width: 2.8,
-    height: 2.76,
-    yawRad: 0,
-    roomA: 'hv_south_concourse',
-    roomB: 'hv_server_omega',
-    frameMat: titaniumDark,
-    floorY: 0,
-    ceilingY: H,
-  });
-  addTitaniumPilaster('omega_s_jamb_l', 13.05, 19.4, H, 0.15);
-  addTitaniumPilaster('omega_s_jamb_r', 16.25, 19.4, H, 0.15);
-  b.addWallWithDroneVent({
-    name: 'hv_vent_omega_s',
-    x0: 16.4,
-    z0: 19.2,
-    x1: 19.6,
-    z1: 19.6,
-    y0: 0,
-    y1: H,
-    ventOffsetAlongWall: 1.6,
-    mat: marbleWall,
-    trimMat: titaniumDark,
-    roomExt: 'hv_south_concourse',
-    roomInt: 'hv_server_omega',
-    extNormal: new Vector3(0, 0, 1),
-  });
-
-  // East wall (`x = +19.4`): 3.4m Open East Portal
-  addFramedWall('omega_e_n', 19.2, 0, 9.4, 19.6, H, 12.8, marbleWall, glowCyan);
-  addFramedWall('omega_e_s', 19.2, 0, 16.2, 19.6, H, 19.2, marbleWall, glowCyan);
-
-  // North wall (`z = +9.6`): 3.6m Open North Portal
-  addFramedWall('omega_n_w', 9.4, 0, 9.4, 11.6, H, 9.8, marbleWall, glowCyan);
-  addFramedWall('omega_n_e', 15.2, 0, 9.4, 19.2, H, 9.8, marbleWall, glowCyan);
-
-  // West wall (`x = +9.6`): 3.6m Open West Portal + Soft Wall #6 (`hv_soft_omega_s_foyer`)
-  addFramedWall('omega_w_n', 9.4, 0, 9.8, 9.8, H, 11.4, marbleWall);
-  addFramedWall('omega_w_pier', 9.4, 0, 15.0, 9.8, H, 15.6, marbleWall);
-  b.addSoftWall({
-    id: 'hv_soft_omega_s_foyer',
-    position: new Vector3(9.6, 0, 17.0),
-    width: 2.8,
-    height: 3.0,
-    yawRad: Math.PI * 0.5,
-    roomA: 'hv_server_omega',
-    roomB: 'hv_south_concourse',
-  });
-  b.addSolid('omega_w_soft_hdr', 9.4, 3.0, 15.6, 9.8, H, 18.4, titaniumDark, 'reinforced_steel', false);
-  addFramedWall('omega_w_jamb_s', 9.4, 0, 18.4, 9.8, H, 19.2, marbleWall);
-
-  // Overhead datacenter cooling conduits & liquid manifolds in Server Core Omega
-  b.addDeco('omega_conduit_e', 16.5, 3.85, 12.4, 17.1, 4.08, 18.2, titaniumDark);
-  b.addDeco('omega_conduit_w', 12.1, 3.85, 13.6, 12.7, 4.08, 18.2, titaniumDark);
-  b.addDeco('omega_manifold_x', 12.2, 4.18, 15.4, 17.0, 4.44, 15.85, titaniumDark);
-  b.addDeco('omega_manifold_led', 14.48, 4.25, 12.0, 14.72, 4.33, 18.2, glowCyan);
-  addWingSign('omega', 17.8, 3.55, 19.16, Math.PI, 'SERVER CORE OMEGA', 'COLD AISLE 02  <-->  VAULT', '#38bdf8');
-
-  // =========================================================================
-  // 6. REMAINING 6 SHEARABLE 3D-VOXEL MARBLE/CONCRETE BLAST WALLS & PILLARS (TOTAL = 12!)
-  // =========================================================================
-  // 4 Cardinal Corridor Marble Security Blast Walls (break long N-S & E-W sightlines; corners shear off to rebar!)
-  b.addDestructibleConcrete({
-    id: 'hv_baffle_north',
-    x0: -1.8,
-    y0: 0,
-    z0: -14.8,
-    x1: 1.8,
-    y1: 2.8,
-    z1: -13.9,
+    z0: -18.2,
+    x1: -6.0,
+    y1: 1.18,
+    z1: -17.3,
     material: marbleWall,
-    voxelSizeM: 0.24,
-    voxelHp: 105,
+    materialKind: 'marble',
+    voxelSizeM: 0.22,
+    voxelHp: 120,
     includeRebar: true,
     castShadow: true,
+    vaultAxis: 'z',
   });
-  b.addDestructibleConcrete({
-    id: 'hv_baffle_south',
-    x0: -1.8,
+  b.addDestructibleMaterial({
+    id: 'hv_marble_teller_e',
+    x0: 6.0,
     y0: 0,
-    z0: 13.9,
-    x1: 1.8,
-    y1: 2.8,
-    z1: 14.8,
+    z0: -18.2,
+    x1: 12.2,
+    y1: 1.18,
+    z1: -17.3,
     material: marbleWall,
-    voxelSizeM: 0.24,
-    voxelHp: 105,
+    materialKind: 'marble',
+    voxelSizeM: 0.22,
+    voxelHp: 120,
     includeRebar: true,
     castShadow: true,
-  });
-  b.addDestructibleConcrete({
-    id: 'hv_baffle_west',
-    x0: -15.8,
-    y0: 0,
-    z0: -1.8,
-    x1: -14.9,
-    y1: 2.8,
-    z1: 1.8,
-    material: marbleWall,
-    voxelSizeM: 0.24,
-    voxelHp: 105,
-    includeRebar: true,
-    castShadow: true,
-  });
-  b.addDestructibleConcrete({
-    id: 'hv_baffle_east',
-    x0: 14.9,
-    y0: 0,
-    z0: -1.8,
-    x1: 15.8,
-    y1: 2.8,
-    z1: 1.8,
-    material: marbleWall,
-    voxelSizeM: 0.24,
-    voxelHp: 105,
-    includeRebar: true,
-    castShadow: true,
+    vaultAxis: 'z',
   });
 
-  // 2 Diagonal Outer-Ring Architectural Marble Pillars (NW & SE corners; solid ceiling capital above y=3.4!)
+  // Destructible Fluted Marble Atrium Columns (`materialKind: 'marble'`, 2 hero columns + upper shafts to 8.4m!)
   for (const [cx, cz, tag] of [
-    [-21.7, -21.7, 'nw'],
-    [21.7, 21.7, 'se'],
+    [-9.2, -13.0, 'nw'],
+    [9.2, -13.0, 'ne'],
   ] as const) {
-    b.addDestructibleConcrete({
-      id: `hv_ring_pillar_${tag}`,
-      x0: cx - 0.45,
+    b.addDestructibleMaterial({
+      id: `hv_marble_col_${tag}`,
+      x0: cx - 0.48,
       y0: 0,
-      z0: cz - 0.45,
-      x1: cx + 0.45,
-      y1: 4.2,
-      z1: cz + 0.45,
+      z0: cz - 0.48,
+      x1: cx + 0.48,
+      y1: 4.0,
+      z1: cz + 0.48,
       material: marbleWall,
+      materialKind: 'marble',
       voxelSizeM: 0.22,
-      voxelHp: 95,
-      solidTopAnchorFromY: 3.4,
+      voxelHp: 125,
+      solidTopAnchorFromY: 3.3,
       includeRebar: true,
       castShadow: true,
     });
-    b.addDeco(`ring_pil_base_${tag}`, cx - 0.52, 0.0, cz - 0.52, cx + 0.52, 0.10, cz + 0.52, titaniumDark);
-    b.addSolid(`ring_pil_top_${tag}`, cx - 0.48, 4.2, cz - 0.48, cx + 0.48, H, cz + 0.48, titaniumDark, 'reinforced_steel', false);
+    b.addDeco(`atr_col_base_${tag}`, cx - 0.55, 0.0, cz - 0.55, cx + 0.55, 0.12, cz + 0.55, titaniumDark);
+    b.addDeco(`atr_col_cap_${tag}`, cx - 0.54, 3.94, cz - 0.54, cx + 0.54, 4.12, cz + 0.54, champagneGold);
+    b.addSolid(`atr_col_upper_${tag}`, cx - 0.42, 4.12, cz - 0.42, cx + 0.42, H_ATRIUM - 0.30, cz + 0.42, marbleWall, 'concrete', false);
   }
 
-  // Sleek outer-ring waist-high marble & titanium security cover barriers (vaultable!)
-  const ringCovers: Array<[string, number, number, number, number, 'x' | 'z']> = [
-    ['hv_cov_w_n', -21.7, -6.5, 0.72, 2.0, 'x'],
-    ['hv_cov_w_s', -21.7, 6.5, 0.72, 2.0, 'x'],
-    ['hv_cov_e_n', 21.7, -6.5, 0.72, 2.0, 'x'],
-    ['hv_cov_e_s', 21.7, 6.5, 0.72, 2.0, 'x'],
-    ['hv_cov_s_w', -6.5, 21.7, 2.0, 0.72, 'z'],
-    ['hv_cov_s_e', 6.5, 21.7, 2.0, 0.72, 'z'],
-  ];
-  for (const [id, cx, cz, sx, sz, axis] of ringCovers) {
-    b.addVaultCover(id, cx - sx * 0.5, 0, cz - sz * 0.5, cx + sx * 0.5, 1.06, cz + sz * 0.5, marbleWall, axis, 'concrete');
-    b.addDeco(`${id}_cap`, cx - sx * 0.52, 1.00, cz - sz * 0.52, cx + sx * 0.52, 1.09, cz + sz * 0.52, titaniumDark);
+  // Clean Grand Atrium Plaque mounted flush inside the solid North Atrium marble wall above 2F Mezzanine
+  addWingPlaque('atrium', 0.0, 5.95, -27.94, 0, 'GRAND ATRIUM', '#d4b26a', 3.0, 0.72);
+
+  // =========================================================================
+  // 5. CENTRAL VAULT ROTUNDA (`X -8.5..+8.5, Z -8.5..+8.5`)
+  // =========================================================================
+  // North Vault Partition Wall (`Z = -8.5`) — leaves huge 8.8m Open Vault North Archway `X [-4.4..+4.4]`!
+  addFramedWall('vault_n_wing_w', -8.7, 0, -8.75, -4.4, H_WING, -8.25, marbleWall, glowChampagne);
+  addFramedWall('vault_n_wing_e', 4.4, 0, -8.75, 8.7, H_WING, -8.25, marbleWall, glowChampagne);
+  b.addSolid('vault_n_arch_hdr', -4.4, 4.45, -8.75, 4.4, H_WING, -8.25, titaniumDark, 'reinforced_steel', false);
+  b.addDeco('vault_n_arch_gold', -4.36, 4.38, -8.79, 4.36, 4.50, -8.21, champagneGold);
+  addWingPlaque('vault', 0.0, 5.02, -8.80, 0, 'VAULT ROTUNDA', '#d4b26a', 2.8, 0.72);
+
+  // South Vault Partition Wall (`Z = +8.5`) — leaves huge 8.8m Open Vault South Archway `X [-4.4..+4.4]`!
+  addFramedWall('vault_s_wing_w', -8.7, 0, 8.25, -4.4, H_WING, 8.75, marbleWall, glowChampagne);
+  addFramedWall('vault_s_wing_e', 4.4, 0, 8.25, 8.7, H_WING, 8.75, marbleWall, glowChampagne);
+  b.addSolid('vault_s_arch_hdr', -4.4, 4.45, 8.25, 4.4, H_WING, 8.75, titaniumDark, 'reinforced_steel', false);
+  b.addDeco('vault_s_arch_gold', -4.36, 4.38, 8.21, 4.36, 4.50, 8.79, champagneGold);
+
+  // West Vault Armored Bulkhead (`X = -8.5, Z [-3.4..+3.4]`) hosting Monumental Circular Bank Vault Blast Door
+  // Leaves wide 4.4m NW Blast Arch `[-7.8..-3.4]` & 4.4m SW Blast Arch `[+3.4..+7.8]` into Server Farm!
+  b.addSolid('vault_w_bulkhead', -8.70, 0, -3.4, -8.10, 4.45, 3.4, titaniumDark, 'reinforced_steel', true);
+  b.addSolid('vault_w_arch_hdr', -8.70, 4.45, -8.25, -8.10, H_WING, 8.25, titaniumDark, 'reinforced_steel', false);
+  b.addDeco('vault_w_gold_hdr', -8.74, 4.38, -3.4, -8.06, 4.50, 3.4, champagneGold);
+  b.addDeco('vault_w_led', -8.06, 4.26, -3.2, -8.00, 4.34, 3.2, glowChampagne);
+  b.addBankVaultDoor('hv_main_vault_door', -8.10, 0, -1.6, '+x', titaniumDark, champagneGold);
+
+  // East Vault Wall (`X = +8.5`) — huge 8.4m Open East Blast Arch `[-4.2..+4.2]` + twin Shatterable Glass Walls!
+  b.addSolid('vault_e_pier_n', 8.25, 0, -4.8, 8.75, H_WING, -4.2, marbleWall, 'concrete', true);
+  b.addSolid('vault_e_pier_s', 8.25, 0, 4.2, 8.75, H_WING, 4.8, marbleWall, 'concrete', true);
+  b.addSolid('vault_e_arch_hdr', 8.25, 4.45, -4.2, 8.75, H_WING, 4.2, titaniumDark, 'reinforced_steel', false);
+  b.addDeco('vault_e_gold_hdr', 8.21, 4.38, -4.16, 8.79, 4.50, 4.16, champagneGold);
+  b.addGlassPartition({
+    id: 'hv_glass_boardroom_w',
+    position: new Vector3(8.5, 1.48, -6.5),
+    yawRad: Math.PI * 0.5,
+    width: 3.0,
+    height: 2.8,
+    roomA: 'hv_vault_rotunda',
+    roomB: 'hv_exec_suites',
+    frameMat: titaniumDark,
+    floorY: 0,
+    ceilingY: H_WING,
+  });
+  b.addGlassPartition({
+    id: 'hv_glass_lounge_w',
+    position: new Vector3(8.5, 1.48, 6.5),
+    yawRad: Math.PI * 0.5,
+    width: 3.0,
+    height: 2.8,
+    roomA: 'hv_vault_rotunda',
+    roomB: 'hv_exec_suites',
+    frameMat: titaniumDark,
+    floorY: 0,
+    ceilingY: H_WING,
+  });
+
+  // Glowing Gold Bullion Core Pedestal at Rotunda Center `(0, 0, 0)`
+  b.addGoldBullionPallet('hv_vault_bullion', 0.0, 0, 0.0, walnutWood, champagneGold, titaniumDark);
+
+  // 4 Destructible Reinforced Concrete Security Piers (`materialKind: 'concrete'`) framing Vault Corners (`+-4.9, +-4.9`)
+  for (const [cx, cz, tag] of [
+    [-4.9, -4.9, 'nw'],
+    [4.9, -4.9, 'ne'],
+    [-4.9, 4.9, 'sw'],
+    [4.9, 4.9, 'se'],
+  ] as const) {
+    b.addDestructibleMaterial({
+      id: `hv_vault_pier_${tag}`,
+      x0: cx - 0.46,
+      y0: 0,
+      z0: cz - 0.46,
+      x1: cx + 0.46,
+      y1: 3.9,
+      z1: cz + 0.46,
+      material: concreteGarage,
+      materialKind: 'concrete',
+      voxelSizeM: 0.22,
+      voxelHp: 115,
+      solidTopAnchorFromY: 3.2,
+      includeRebar: true,
+      castShadow: true,
+    });
+    b.addDeco(`vp_base_${tag}`, cx - 0.52, 0.0, cz - 0.52, cx + 0.52, 0.12, cz + 0.52, titaniumDark);
+    b.addDeco(`vp_cap_${tag}`, cx - 0.52, 3.84, cz - 0.52, cx + 0.52, 4.02, cz + 0.52, champagneGold);
+    b.addSolid(`vp_upper_${tag}`, cx - 0.38, 4.02, cz - 0.38, cx + 0.38, H_ATRIUM - 0.30, cz + 0.38, titaniumDark, 'reinforced_steel', false);
   }
 
-  // Interior architectural desks & lounge table (grounded cleanly on floorY = 0)
-  b.addTacticalDeskOrTable('hv_desk_bio', 11.4, 0, -14.6, 13.6, 0.86, -13.7, titaniumDark, marbleWall, 'z');
-  b.addTacticalDeskOrTable('hv_desk_lounge', -17.6, 0, 11.0, -15.4, 0.86, 11.9, titaniumDark, marbleWall, 'z');
-  b.addVaultCover('hv_table_lounge', -15.6, 0, 13.8, -13.6, 0.62, 14.8, marbleWall, 'z', 'concrete');
-  b.addDeco('hv_table_lounge_trim', -15.64, 0.56, 13.76, -13.56, 0.64, 14.84, champagneGold);
+  // Low vaultable champagne-trimmed marble security planters flanking Vault East & South-West approaches
+  b.addVaultCover('hv_rot_planter_e', 5.2, 0, -1.4, 6.1, 0.88, 1.4, marbleWall, 'x', 'concrete');
+  b.addDeco('hv_rot_planter_e_gold', 5.16, 0.80, -1.44, 6.14, 0.90, 1.44, champagneGold);
 
   // =========================================================================
-  // 7. REAL SKETCHFAB THIN-INSTANCED PROPS (ALL STRICTLY GROUNDED AT 0 OR 3.2!)
+  // 6. WEST COLD-AISLE SERVER FARM (`X -23..-8.5, Z -8.5..+16.0`)
   // =========================================================================
+  // North Bulkhead (`Z = -8.5`): 3.6m West Corridor Portal + 3.0m Cold-Aisle Portal + Glass Wall + Drone Vent
+  addFramedWall('srv_n_pier_w', -19.4, 0, -8.75, -18.4, H_WING, -8.25, titaniumDark);
+  b.addSolid('srv_n_hdr_w', -23.0, 4.2, -8.75, -19.4, H_WING, -8.25, titaniumDark, 'reinforced_steel', false);
+  b.addSolid('srv_n_hdr_mid', -18.4, 4.2, -8.75, -15.4, H_WING, -8.25, titaniumDark, 'reinforced_steel', false);
+  b.addGlassPartition({
+    id: 'hv_glass_srv_north',
+    position: new Vector3(-13.8, 1.48, -8.5),
+    yawRad: 0,
+    width: 3.0,
+    height: 2.8,
+    roomA: 'hv_grand_atrium',
+    roomB: 'hv_server_farm',
+    frameMat: titaniumDark,
+    floorY: 0,
+    ceilingY: H_WING,
+  });
+  b.addWallWithDroneVent({
+    name: 'hv_vent_srv_n',
+    x0: -12.2,
+    z0: -8.75,
+    x1: -8.7,
+    z1: -8.25,
+    y0: 0,
+    y1: H_WING,
+    ventOffsetAlongWall: 1.75,
+    mat: titaniumDark,
+    trimMat: champagneGold,
+    roomExt: 'hv_grand_atrium',
+    roomInt: 'hv_server_farm',
+    extNormal: new Vector3(0, 0, -1),
+  });
+  addWingPlaque('server_core', -16.9, 4.88, -8.80, 0, 'SERVER CORE', '#38bdf8', 2.6, 0.68);
 
-  // 14× Datacenter Server Racks (`prop_server_rack`) arranged in clean cold aisles (7 Alpha + 7 Omega!)
+  // West Outer Maintenance Corridor Partition (`X = -19.4`) with Soft Wall + 3 Wide Open Portals!
+  addFramedWall('srv_w_seg_n', -19.65, 0, -5.0, -19.15, H_WING, -1.6, titaniumDark, glowCobalt);
+  b.addSoftWall({
+    id: 'hv_soft_srv_west',
+    position: new Vector3(-19.4, 0, -0.2),
+    yawRad: Math.PI * 0.5,
+    width: 2.8,
+    height: 3.0,
+    roomA: 'hv_server_farm',
+    roomB: 'hv_west_corridor',
+  });
+  b.addSolid('srv_w_soft_hdr', -19.65, 3.0, -1.6, -19.15, H_WING, 1.2, titaniumDark, 'reinforced_steel', false);
+  addFramedWall('srv_w_seg_s', -19.65, 0, 6.6, -19.15, H_WING, 11.6, titaniumDark, glowCobalt);
+
+  // Overhead Cobalt Datacenter Cable Trays
+  b.addDeco('srv_tray_w', -18.2, 4.05, -6.8, -17.6, 4.24, 13.6, titaniumDark);
+  b.addDeco('srv_tray_e', -12.8, 4.05, -6.8, -12.2, 4.24, 13.6, titaniumDark);
+  b.addDeco('srv_tray_led', -15.52, 4.32, -6.8, -15.28, 4.40, 13.6, glowCobalt);
+
+  // 2 Destructible Sheet-Metal Server Bulkheads (`materialKind: 'metal'`) breaking N-S server sightlines!
+  b.addDestructibleMaterial({
+    id: 'hv_metal_bulkhead_n',
+    x0: -16.7,
+    y0: 0,
+    z0: -5.8,
+    x1: -14.1,
+    y1: 2.35,
+    z1: -5.2,
+    material: titaniumDark,
+    materialKind: 'metal',
+    voxelSizeM: 0.22,
+    voxelHp: 165,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addDestructibleMaterial({
+    id: 'hv_metal_bulkhead_s',
+    x0: -16.7,
+    y0: 0,
+    z0: 6.2,
+    x1: -14.1,
+    y1: 2.35,
+    z1: 6.8,
+    material: titaniumDark,
+    materialKind: 'metal',
+    voxelSizeM: 0.22,
+    voxelHp: 165,
+    includeRebar: true,
+    castShadow: true,
+  });
+
+  // 10 Real Sketchfab Server Racks (`prop_server_rack`) in crisp dual cold-aisle rows
   const serverRacks: Array<[string, number, number, number]> = [
-    // NW Server Core Alpha — West Bank (facing +X)
-    ['hv_rack_a1', -16.8, -17.0, Math.PI * 0.5],
-    ['hv_rack_a2', -16.8, -15.8, Math.PI * 0.5],
-    ['hv_rack_a3', -16.8, -14.6, Math.PI * 0.5],
-    ['hv_rack_a4', -16.8, -13.4, Math.PI * 0.5],
-    // NW Server Core Alpha — East Bank (facing -X)
-    ['hv_rack_a5', -12.4, -17.0, -Math.PI * 0.5],
-    ['hv_rack_a6', -12.4, -15.8, -Math.PI * 0.5],
-    ['hv_rack_a7', -12.4, -14.6, -Math.PI * 0.5],
-    // SE Server Core Omega — East Bank (facing -X)
-    ['hv_rack_o1', 16.8, 13.4, -Math.PI * 0.5],
-    ['hv_rack_o2', 16.8, 14.6, -Math.PI * 0.5],
-    ['hv_rack_o3', 16.8, 15.8, -Math.PI * 0.5],
-    ['hv_rack_o4', 16.8, 17.0, -Math.PI * 0.5],
-    // SE Server Core Omega — West Bank (facing +X)
-    ['hv_rack_o5', 12.4, 14.6, Math.PI * 0.5],
-    ['hv_rack_o6', 12.4, 15.8, Math.PI * 0.5],
-    ['hv_rack_o7', 12.4, 17.0, Math.PI * 0.5],
+    ['hv_rack_w1', -17.9, -4.4, Math.PI * 0.5],
+    ['hv_rack_w2', -17.9, -3.1, Math.PI * 0.5],
+    ['hv_rack_w3', -17.9, 2.4, Math.PI * 0.5],
+    ['hv_rack_w4', -17.9, 3.7, Math.PI * 0.5],
+    ['hv_rack_w5', -17.9, 8.8, Math.PI * 0.5],
+    ['hv_rack_w6', -17.9, 10.1, Math.PI * 0.5],
+    ['hv_rack_e1', -12.8, -4.4, -Math.PI * 0.5],
+    ['hv_rack_e2', -12.8, -3.1, -Math.PI * 0.5],
+    ['hv_rack_e3', -12.8, 8.8, -Math.PI * 0.5],
+    ['hv_rack_e4', -12.8, 10.1, -Math.PI * 0.5],
   ];
   for (const [name, rx, rz, yaw] of serverRacks) {
     b.addSketchfabServerRack(name, rx, 0, rz, yaw, 1.0);
   }
 
-  // 4× High-Tech Security Terminals (`prop_security_terminal`) in Biometric Ops, Rotunda & 2F Overlook
-  b.addSketchfabSecurityTerminal('hv_term_bio_1', 13.4, 0, -16.8, 0, 1.0);
-  b.addSketchfabSecurityTerminal('hv_term_bio_2', 17.6, 0, -11.2, -Math.PI * 0.5, 1.0);
-  b.addSketchfabSecurityTerminal('hv_term_rotunda', 0.0, 0, 4.8, 0, 1.0);
-  b.addSketchfabSecurityTerminal('hv_term_mez_2f', 0.0, MEZ_Y, -8.78, 0, 1.0);
-
-  // 4× Vaultable Executive Sofas (`prop_tactical_sofa`) in SW Executive Lounge & 2F South VIP Gallery
-  b.addTacticalSofa('hv_sofa_lounge_s', -14.6, 0, 16.8, Math.PI, 1.0);
-  b.addTacticalSofa('hv_sofa_lounge_e', -11.8, 0, 14.6, -Math.PI * 0.5, 1.0);
-  b.addTacticalSofa('hv_sofa_vip_w', -3.6, MEZ_Y, 8.76, Math.PI, 1.0);
-  b.addTacticalSofa('hv_sofa_vip_e', 3.6, MEZ_Y, 8.76, Math.PI, 1.0);
-
-  // 3× Vaultable Server/Gold Shipping Pallet Crates (`prop_pallet_crates`) in North Maintenance Bay
-  b.addSketchfabPalletCrates('hv_pallet_maint_w', -5.6, 0, -22.6, 0.08, 1.0, true);
-  b.addSketchfabPalletCrates('hv_pallet_maint_c', 0.0, 0, -22.7, 0.0, 1.0, true);
-  b.addSketchfabPalletCrates('hv_pallet_maint_e', 5.6, 0, -22.6, -0.08, 1.0, true);
+  // High-Tech Security Terminals (`prop_security_terminal`) in Server Core, South Vault Apron & 2F Mezzanine
+  b.addSketchfabSecurityTerminal('hv_term_srv_mid', -15.4, 0, 0.2, 0, 1.0);
+  b.addSketchfabSecurityTerminal('hv_term_srv_s', -15.4, 0, 13.2, Math.PI, 1.0);
+  b.addSketchfabSecurityTerminal('hv_term_apron', 0.0, 0, 11.8, Math.PI, 1.0);
+  b.addSketchfabSecurityTerminal('hv_term_mez_2f', 0.0, MEZ_Y, -21.2, 0, 1.0);
 
   // =========================================================================
-  // 8. 12× DYNAMIC HAVOK PHYSICS CLUTTER PROPS (OPS BOOTHS, LOUNGE & ROTUNDA)
+  // 7. EAST EXECUTIVE SUITES & BOARDROOM (`X +8.5..+23, Z -8.5..+16.0`)
   // =========================================================================
-  b.addClutter('hv_mon_bio_1', 'monitor', new Vector3(12.1, 0.86, -14.15), 0);
-  b.addClutter('hv_mon_bio_2', 'monitor', new Vector3(13.0, 0.86, -14.15), 0.16);
-  b.addClutter('hv_chair_bio_1', 'office_chair', new Vector3(12.5, 0, -15.25), 0.12);
-  b.addClutter('hv_chair_bio_2', 'office_chair', new Vector3(15.6, 0, -11.4), -1.4);
-  b.addClutter('hv_mon_lounge', 'monitor', new Vector3(-16.5, 0.86, 11.45), Math.PI);
-  b.addClutter('hv_chair_lounge_1', 'office_chair', new Vector3(-16.5, 0, 10.45), 3.0);
-  b.addClutter('hv_chair_lounge_2', 'office_chair', new Vector3(-17.8, 0, 17.6), 0.72);
-  b.addClutter('hv_ext_alpha', 'extinguisher', new Vector3(-10.3, 0, -18.5), 0);
-  b.addClutter('hv_ext_omega', 'extinguisher', new Vector3(10.3, 0, 18.5), 0);
-  b.addClutter('hv_ext_rotunda_w', 'extinguisher', new Vector3(-3.75, 0, -7.15), 0);
-  b.addClutter('hv_ext_rotunda_e', 'extinguisher', new Vector3(4.55, 0, -7.15), 0);
-  b.addClutter('hv_crate_maint', 'crate', new Vector3(-2.8, 0, -22.8), 0.12);
+  // North Bulkhead (`Z = -8.5`): 4.2m Boardroom Portal + Soft Wall + 3.6m East Gallery Portal
+  addFramedWall('exec_n_pier_w', 8.7, 0, -8.75, 10.2, H_WING, -8.25, walnutWood);
+  b.addSolid('exec_n_hdr_mid', 10.2, 4.2, -8.75, 14.4, H_WING, -8.25, walnutWood, 'concrete', false);
+  addFramedWall('exec_n_pier_c', 14.4, 0, -8.75, 15.6, H_WING, -8.25, marbleWall);
+  b.addSoftWall({
+    id: 'hv_soft_exec_north',
+    position: new Vector3(17.0, 0, -8.5),
+    yawRad: 0,
+    width: 2.8,
+    height: 3.0,
+    roomA: 'hv_grand_atrium',
+    roomB: 'hv_exec_suites',
+  });
+  b.addSolid('exec_n_soft_hdr', 15.6, 3.0, -8.75, 18.4, H_WING, -8.25, walnutWood, 'concrete', false);
+  addFramedWall('exec_n_pier_e', 18.4, 0, -8.75, 19.4, H_WING, -8.25, marbleWall);
+  b.addSolid('exec_n_hdr_e', 19.4, 4.2, -8.75, 23.0, H_WING, -8.25, walnutWood, 'concrete', false);
+  addWingPlaque('exec_wing', 12.3, 4.88, -8.80, 0, 'EXECUTIVE WING', '#f59e0b', 2.8, 0.68);
+
+  // Destructible Walnut-Wood Wall Dividers (`materialKind: 'wood'`, 2 volumes!)
+  b.addDestructibleMaterial({
+    id: 'hv_wood_div_boardroom',
+    x0: 11.4,
+    y0: 0,
+    z0: 3.4,
+    x1: 16.8,
+    y1: 2.65,
+    z1: 3.92,
+    material: walnutWood,
+    materialKind: 'wood',
+    voxelSizeM: 0.22,
+    voxelHp: 38,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addDestructibleMaterial({
+    id: 'hv_wood_div_gallery',
+    x0: 19.1,
+    y0: 0,
+    z0: -3.0,
+    x1: 19.62,
+    y1: 2.80,
+    z1: 1.6,
+    material: walnutWood,
+    materialKind: 'wood',
+    voxelSizeM: 0.22,
+    voxelHp: 38,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addSolid('exec_gal_wood_hdr', 19.1, 2.80, -3.0, 19.62, H_WING, 1.6, walnutWood, 'concrete', false);
+
+  // East Outer Gallery South Partition (`X = +19.4`) with Soft Wall + wide open portals!
+  b.addSoftWall({
+    id: 'hv_soft_exec_gallery_s',
+    position: new Vector3(19.4, 0, 8.0),
+    yawRad: Math.PI * 0.5,
+    width: 2.8,
+    height: 3.0,
+    roomA: 'hv_exec_suites',
+    roomB: 'hv_east_gallery',
+  });
+  b.addSolid('exec_gal_soft_hdr', 19.15, 3.0, 6.6, 19.65, H_WING, 9.4, walnutWood, 'concrete', false);
+  addFramedWall('exec_gal_pier_s', 19.15, 0, 9.4, 19.65, H_WING, 11.4, marbleWall);
+
+  // Boardroom Conference Table, VIP Sofas (`prop_tactical_sofa`) & Executive Desk
+  b.addTacticalDeskOrTable('hv_boardroom_table', 12.6, 0, -4.4, 15.8, 0.86, -1.0, walnutWood, titaniumDark, 'z');
+  b.addTacticalDeskOrTable('hv_exec_desk', 10.8, 0, 6.6, 13.0, 0.86, 7.6, walnutWood, marbleWall, 'z');
+  b.addTacticalSofa('hv_sofa_vip_s', 14.0, 0, 13.0, Math.PI, 1.0);
+  b.addTacticalSofa('hv_sofa_vip_e', 17.2, 0, 9.6, -Math.PI * 0.5, 1.0);
+  b.addTacticalSofa('hv_sofa_mez_w', -10.8, MEZ_Y, -26.8, 0, 1.0);
+  b.addTacticalSofa('hv_sofa_mez_e', 10.8, MEZ_Y, -26.8, 0, 1.0);
 
   // =========================================================================
-  // 9. 16 BALANCED CLUSTERED INTERIOR LIGHTS (ZERO PITCH-BLACK ROOMS!)
+  // 8. SOUTH ARMORED LOADING DOCK (`X -23..+23, Z +16.0..+28.0`)
   // =========================================================================
-  // Central Vault Rotunda & 2F Mezzanine skylight/downlight rig (4 lights)
+  // North Bulkhead of Loading Dock (`Z = +16.0`) connecting all 5 North-South lanes!
+  b.addSolid('dock_n_hdr_w', -23.0, 4.2, 15.75, -19.4, H_WING, 16.25, concreteGarage, 'concrete', false);
+  b.addWallWithDroneVent({
+    name: 'hv_vent_dock_w',
+    x0: -19.4,
+    z0: 15.75,
+    x1: -16.2,
+    z1: 16.25,
+    y0: 0,
+    y1: H_WING,
+    ventOffsetAlongWall: 1.6,
+    mat: concreteGarage,
+    trimMat: titaniumDark,
+    roomExt: 'hv_loading_dock',
+    roomInt: 'hv_server_farm',
+    extNormal: new Vector3(0, 0, 1),
+  });
+  b.addGlassPartition({
+    id: 'hv_glass_srv_south',
+    position: new Vector3(-14.6, 1.48, 16.0),
+    yawRad: 0,
+    width: 3.0,
+    height: 2.8,
+    roomA: 'hv_server_farm',
+    roomB: 'hv_loading_dock',
+    frameMat: titaniumDark,
+    floorY: 0,
+    ceilingY: H_WING,
+  });
+  addFramedWall('dock_n_pier_wl', -13.0, 0, 15.75, -12.0, H_WING, 16.25, concreteGarage);
+  addFramedWall('dock_n_bulk_w', -8.5, 0, 15.75, -4.6, H_WING, 16.25, concreteGarage, glowChampagne);
+  b.addSolid('dock_n_center_hdr', -4.6, 4.25, 15.75, 4.6, H_WING, 16.25, titaniumDark, 'reinforced_steel', false);
+  b.addDeco('dock_n_center_gold', -4.56, 4.18, 15.71, 4.56, 4.30, 16.29, champagneGold);
+  addWingPlaque('armored_dock', 0.0, 4.92, 16.30, Math.PI, 'ARMORED DOCK', '#f59e0b', 2.8, 0.72);
+  addFramedWall('dock_n_bulk_e', 4.6, 0, 15.75, 8.5, H_WING, 16.25, concreteGarage, glowChampagne);
+  addFramedWall('dock_n_pier_el', 12.2, 0, 15.75, 13.0, H_WING, 16.25, concreteGarage);
+  b.addSoftWall({
+    id: 'hv_soft_exec_south',
+    position: new Vector3(14.4, 0, 16.0),
+    yawRad: 0,
+    width: 2.8,
+    height: 3.0,
+    roomA: 'hv_exec_suites',
+    roomB: 'hv_loading_dock',
+  });
+  b.addSolid('dock_n_soft_hdr', 13.0, 3.0, 15.75, 15.8, H_WING, 16.25, concreteGarage, 'concrete', false);
+  b.addWallWithDroneVent({
+    name: 'hv_vent_dock_e',
+    x0: 15.8,
+    z0: 15.75,
+    x1: 19.4,
+    z1: 16.25,
+    y0: 0,
+    y1: H_WING,
+    ventOffsetAlongWall: 1.8,
+    mat: concreteGarage,
+    trimMat: titaniumDark,
+    roomExt: 'hv_loading_dock',
+    roomInt: 'hv_exec_suites',
+    extNormal: new Vector3(0, 0, 1),
+  });
+  b.addSolid('dock_n_hdr_e', 19.4, 4.2, 15.75, 23.0, H_WING, 16.25, concreteGarage, 'concrete', false);
+
+  // Armored Cash-Transport Cover (`prop_swat_bearcat`) parked cleanly in South Garage Bay
+  b.addSwatBearCat('hv_dock_bearcat', -4.2, 0, 22.0, Math.PI * 0.44, 1.0);
+
+  // Destructible Brick Security Guard Booth (`materialKind: 'brick'`, 2 L-shaped open-backed walls — ZERO dead end!)
+  b.addDestructibleMaterial({
+    id: 'hv_brick_booth_w',
+    x0: 5.2,
+    y0: 0,
+    z0: 19.4,
+    x1: 5.8,
+    y1: 2.75,
+    z1: 23.2,
+    material: brickSecurity,
+    materialKind: 'brick',
+    voxelSizeM: 0.22,
+    voxelHp: 95,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addDestructibleMaterial({
+    id: 'hv_brick_booth_n',
+    x0: 5.8,
+    y0: 0,
+    z0: 19.4,
+    x1: 9.2,
+    y1: 2.75,
+    z1: 20.0,
+    material: brickSecurity,
+    materialKind: 'brick',
+    voxelSizeM: 0.22,
+    voxelHp: 95,
+    includeRebar: true,
+    castShadow: true,
+  });
+  b.addTacticalDeskOrTable('hv_booth_desk', 6.4, 0, 20.4, 8.6, 0.86, 21.3, titaniumDark, concreteGarage, 'z');
+
+  // Destructible Concrete Loading Dock Barriers (`materialKind: 'concrete'`, 2 vaultable barriers!)
+  b.addDestructibleMaterial({
+    id: 'hv_dock_barrier_w',
+    x0: -14.2,
+    y0: 0,
+    z0: 21.4,
+    x1: -11.0,
+    y1: 1.16,
+    z1: 22.2,
+    material: concreteGarage,
+    materialKind: 'concrete',
+    voxelSizeM: 0.20,
+    voxelHp: 115,
+    includeRebar: true,
+    castShadow: true,
+    vaultAxis: 'z',
+  });
+  b.addDestructibleMaterial({
+    id: 'hv_dock_barrier_e',
+    x0: 12.6,
+    y0: 0,
+    z0: 21.4,
+    x1: 15.8,
+    y1: 1.16,
+    z1: 22.2,
+    material: concreteGarage,
+    materialKind: 'concrete',
+    voxelSizeM: 0.20,
+    voxelHp: 115,
+    includeRebar: true,
+    castShadow: true,
+    vaultAxis: 'z',
+  });
+
+  // Vaultable Shipping Pallet Crates (`prop_pallet_crates`) framing Loading Dock corners
+  b.addSketchfabPalletCrates('hv_dock_pallet_w', -18.2, 0, 26.0, 0.08, 1.0, true);
+  b.addSketchfabPalletCrates('hv_dock_pallet_c', 3.6, 0, 26.0, 0.0, 1.0, true);
+  b.addSketchfabPalletCrates('hv_dock_pallet_e', 18.2, 0, 26.0, -0.10, 1.0, true);
+
+  // =========================================================================
+  // 9. 12 DYNAMIC HAVOK CLUTTER PROPS (MONITORS, CHAIRS, CRATES, EXTINGUISHERS)
+  // =========================================================================
+  b.addClutter('hv_mon_board_1', 'monitor', new Vector3(13.6, 0.86, -2.7), -Math.PI * 0.5);
+  b.addClutter('hv_mon_board_2', 'monitor', new Vector3(14.8, 0.86, -2.7), Math.PI * 0.5);
+  b.addClutter('hv_chair_board_1', 'office_chair', new Vector3(11.6, 0, -2.7), Math.PI * 0.5);
+  b.addClutter('hv_chair_board_2', 'office_chair', new Vector3(16.8, 0, -2.7), -Math.PI * 0.5);
+  b.addClutter('hv_mon_exec', 'monitor', new Vector3(11.9, 0.86, 7.1), 0);
+  b.addClutter('hv_chair_exec', 'office_chair', new Vector3(11.9, 0, 8.4), Math.PI);
+  b.addClutter('hv_mon_booth', 'monitor', new Vector3(7.5, 0.86, 20.85), Math.PI);
+  b.addClutter('hv_chair_booth', 'office_chair', new Vector3(7.5, 0, 22.1), 0);
+  b.addClutter('hv_ext_atrium_w', 'extinguisher', new Vector3(-12.8, 0, -17.8), 0);
+  b.addClutter('hv_ext_atrium_e', 'extinguisher', new Vector3(12.8, 0, -17.8), 0);
+  b.addClutter('hv_ext_srv', 'extinguisher', new Vector3(-10.2, 0, -6.8), 0);
+  b.addClutter('hv_crate_dock', 'crate', new Vector3(-16.2, 0, 26.2), 0.14);
+
+  // =========================================================================
+  // 10. 16 CLUSTERED ARCHITECTURAL LIGHTS (DRAMATIC GOLD vs COBALT CONTRAST!)
+  // =========================================================================
+  // North Grand Banking Atrium & 2F Executive Mezzanine (4 warm sunlit luxury lights)
   b.addRoomLight({
-    id: 'hv_l_vault_hero',
-    position: new Vector3(-1.0, 2.86, -5.6),
-    color: [1.0, 0.90, 0.72],
-    intensity: 4.6,
-    range: 18.0,
+    id: 'hv_l_atrium_sky_w',
+    position: new Vector3(-6.2, 6.4, -15.6),
+    color: [1.0, 0.95, 0.86],
+    intensity: 5.2,
+    range: 25.0,
     shootableFixture: false,
   });
   b.addRoomLight({
-    id: 'hv_l_rotunda_sky_nw',
-    position: new Vector3(-3.2, 6.2, -2.4),
-    color: [0.76, 0.92, 1.0],
-    intensity: 4.8,
-    range: 22.0,
-    shootableFixture: false,
-  });
-  b.addRoomLight({
-    id: 'hv_l_rotunda_sky_se',
-    position: new Vector3(3.2, 6.2, 2.8),
+    id: 'hv_l_atrium_sky_e',
+    position: new Vector3(6.2, 6.4, -15.6),
     color: [1.0, 0.94, 0.84],
-    intensity: 4.6,
-    range: 22.0,
+    intensity: 5.2,
+    range: 25.0,
+    shootableFixture: false,
+  });
+  addArchitecturalLight('hv_l_mez_w', -10.6, H_ATRIUM - 0.50, -24.8, true, glowChampagne, [1.0, 0.90, 0.72], 4.4, 21.0, 3.2);
+  addArchitecturalLight('hv_l_mez_e', 10.6, H_ATRIUM - 0.50, -24.8, true, glowChampagne, [1.0, 0.90, 0.72], 4.4, 21.0, 3.2);
+
+  // Central Vault Rotunda & Bullion Core (3 hero lights)
+  b.addRoomLight({
+    id: 'hv_l_vault_core',
+    position: new Vector3(0.0, 5.8, 0.0),
+    color: [1.0, 0.92, 0.76],
+    intensity: 5.4,
+    range: 23.0,
     shootableFixture: false,
   });
   b.addRoomLight({
-    id: 'hv_l_rotunda_south',
-    position: new Vector3(0.0, 2.86, 6.2),
-    color: [1.0, 0.91, 0.76],
-    intensity: 3.8,
-    range: 17.0,
+    id: 'hv_l_vault_door',
+    position: new Vector3(-6.0, 3.1, -1.2),
+    color: [0.68, 0.90, 1.0],
+    intensity: 4.5,
+    range: 17.5,
     shootableFixture: false,
   });
+  addArchitecturalLight('hv_l_south_apron', 0.0, H_WING - 0.18, 12.2, true, glowChampagne, [0.96, 0.92, 0.84], 4.2, 18.5, 3.0);
 
-  // 4 Interconnected Datacenter Wings + 4 Cardinal Foyers/Corridors (8 recessed architectural luminaires)
-  addArchitecturalLight('hv_l_alpha_core', -14.6, H - 0.18, -15.2, false, glowCyan, [0.30, 0.86, 1.0], 5.2, 20.0, 3.2);
-  addArchitecturalLight('hv_l_bio_ops', 14.6, H - 0.18, -14.8, true, glowCyan, [0.74, 0.94, 1.0], 5.0, 20.0, 2.8);
-  addArchitecturalLight('hv_l_exec_lounge', -14.6, H - 0.18, 14.8, true, glowChampagne, [1.0, 0.86, 0.62], 5.0, 20.0, 2.8);
-  addArchitecturalLight('hv_l_omega_core', 14.6, H - 0.18, 15.2, false, glowCyan, [0.30, 0.86, 1.0], 5.2, 20.0, 3.2);
+  // West Cold-Aisle Server Farm (3 crisp cobalt datacenter luminaires)
+  addArchitecturalLight('hv_l_srv_n', -15.4, H_WING - 0.18, -3.2, false, glowCobalt, [0.24, 0.82, 1.0], 5.4, 21.0, 3.4);
+  addArchitecturalLight('hv_l_srv_s', -15.4, H_WING - 0.18, 9.6, false, glowCobalt, [0.24, 0.82, 1.0], 5.4, 21.0, 3.4);
+  addArchitecturalLight('hv_l_west_corr', -21.2, H_WING - 0.18, 4.0, false, glowCobalt, [0.58, 0.88, 1.0], 4.4, 20.0, 3.2);
 
-  addArchitecturalLight('hv_l_foyer_n', 0.0, H - 0.18, -12.2, true, glowCyan, [0.86, 0.94, 1.0], 4.2, 19.0, 2.8);
-  addArchitecturalLight('hv_l_foyer_s', 0.0, H - 0.18, 12.2, true, glowChampagne, [1.0, 0.92, 0.80], 4.2, 19.0, 2.8);
-  addArchitecturalLight('hv_l_corr_w', -14.2, H - 0.18, 1.2, false, glowChampagne, [0.92, 0.94, 0.98], 4.4, 19.5, 2.8);
-  addArchitecturalLight('hv_l_corr_e', 14.2, H - 0.18, -1.2, false, glowCyan, [0.90, 0.94, 1.0], 4.4, 19.5, 2.8);
+  // East Executive Suites & Boardroom (3 warm champagne VIP luminaires)
+  addArchitecturalLight('hv_l_boardroom', 14.2, H_WING - 0.18, -2.8, true, glowChampagne, [1.0, 0.88, 0.66], 5.0, 20.0, 3.2);
+  addArchitecturalLight('hv_l_vip_lounge', 14.2, H_WING - 0.18, 10.2, true, glowChampagne, [1.0, 0.86, 0.62], 5.0, 20.0, 3.2);
+  addArchitecturalLight('hv_l_east_gal', 21.2, H_WING - 0.18, 4.0, false, glowChampagne, [1.0, 0.90, 0.72], 4.4, 20.0, 3.2);
 
-  // Outer 360-degree Security Perimeter Ring (4 recessed architectural luminaires)
-  addArchitecturalLight('hv_l_ring_n', 0.0, H - 0.18, -21.7, true, glowCyan, [0.80, 0.92, 1.0], 4.4, 22.0, 3.6);
-  addArchitecturalLight('hv_l_ring_s', 0.0, H - 0.18, 21.7, true, glowChampagne, [1.0, 0.92, 0.78], 4.4, 22.0, 3.6);
-  addArchitecturalLight('hv_l_ring_w', -21.7, H - 0.18, 0.0, false, glowCyan, [0.72, 0.90, 1.0], 4.4, 22.0, 3.6);
-  addArchitecturalLight('hv_l_ring_e', 21.7, H - 0.18, 0.0, false, glowChampagne, [0.95, 0.92, 0.85], 4.4, 22.0, 3.6);
-
-  // =========================================================================
-  // 10. 4 LIVE MAP CCTV CAMERAS
-  // =========================================================================
-  b.addMapCctv({
-    id: 'hv_cam_rotunda',
-    label: 'CAM 01 · VAULT ROTUNDA',
-    position: new Vector3(6.4, 5.8, 6.2),
-    lookTarget: new Vector3(-1.0, 1.4, -7.0),
-  });
-  b.addMapCctv({
-    id: 'hv_cam_alpha',
-    label: 'CAM 02 · SERVER CORE ALPHA',
-    position: new Vector3(-18.6, 4.6, -10.4),
-    lookTarget: new Vector3(-14.2, 1.2, -16.8),
-  });
-  b.addMapCctv({
-    id: 'hv_cam_bio',
-    label: 'CAM 03 · BIOMETRIC OPS',
-    position: new Vector3(18.6, 4.6, -18.6),
-    lookTarget: new Vector3(12.6, 1.1, -13.0),
-  });
-  b.addMapCctv({
-    id: 'hv_cam_omega',
-    label: 'CAM 04 · SERVER CORE OMEGA',
-    position: new Vector3(18.6, 4.6, 10.4),
-    lookTarget: new Vector3(14.2, 1.2, 16.8),
-  });
+  // South Armored Loading Dock (3 industrial garage bays)
+  addArchitecturalLight('hv_l_dock_w', -14.2, H_WING - 0.18, 22.0, true, glowCobalt, [0.84, 0.92, 1.0], 4.6, 22.0, 3.6);
+  addArchitecturalLight('hv_l_dock_c', -1.0, H_WING - 0.18, 22.0, true, glowChampagne, [1.0, 0.94, 0.82], 5.0, 23.0, 3.6);
+  addArchitecturalLight('hv_l_dock_e', 14.2, H_WING - 0.18, 22.0, true, glowChampagne, [0.96, 0.92, 0.84], 4.6, 22.0, 3.6);
 
   // =========================================================================
-  // 11. 8 NAMED ACOUSTIC ROOMS & CONNECTING PORTALS
+  // 11. 4 LIVE MAP CCTV CAMERAS
+  // =========================================================================
+  b.addMapCctv({
+    id: 'hv_cam_atrium',
+    label: 'CAM 01 GRAND ATRIUM',
+    position: new Vector3(-16.8, 6.2, -21.8),
+    lookTarget: new Vector3(0.0, 1.4, -10.0),
+  });
+  b.addMapCctv({
+    id: 'hv_cam_vault',
+    label: 'CAM 02 VAULT ROTUNDA',
+    position: new Vector3(6.8, 5.8, 6.8),
+    lookTarget: new Vector3(-6.0, 1.4, -1.6),
+  });
+  b.addMapCctv({
+    id: 'hv_cam_servers',
+    label: 'CAM 03 SERVER CORE',
+    position: new Vector3(-18.6, 4.6, 14.8),
+    lookTarget: new Vector3(-14.6, 1.2, -2.0),
+  });
+  b.addMapCctv({
+    id: 'hv_cam_dock',
+    label: 'CAM 04 ARMORED DOCK',
+    position: new Vector3(21.6, 4.6, 26.8),
+    lookTarget: new Vector3(-3.0, 1.3, 21.6),
+  });
+
+  // =========================================================================
+  // 12. 8 NAMED ACOUSTIC ROOMS & CONNECTING PORTALS
   // =========================================================================
   const rooms: Array<Parameters<CqbMapBuilder['addRoom']>[0]> = [
-    { id: 'hv_rotunda_1f', calloutName: 'VAULT ROTUNDA', floor: '1F', min: [-9.6, 0, -9.6], max: [9.6, 3.15, 9.8], surface: 'tile' },
-    { id: 'hv_mezzanine_2f', calloutName: '2F MEZZANINE RING', floor: '2F', min: [-11.8, 3.15, -9.8], max: [11.8, H_ROT, 9.8], surface: 'metal' },
-    { id: 'hv_server_alpha', calloutName: 'SERVER CORE ALPHA', floor: '1F', min: [-19.4, 0, -19.4], max: [-9.6, H, -9.6], surface: 'tile' },
-    { id: 'hv_biometric_ops', calloutName: 'BIOMETRIC OPS', floor: '1F', min: [9.6, 0, -19.4], max: [19.4, H, -9.6], surface: 'tile' },
-    { id: 'hv_exec_lounge', calloutName: 'EXECUTIVE LOUNGE', floor: '1F', min: [-19.4, 0, 9.6], max: [-9.6, H, 19.4], surface: 'carpet' },
-    { id: 'hv_server_omega', calloutName: 'SERVER CORE OMEGA', floor: '1F', min: [9.6, 0, 9.6], max: [19.4, H, 19.4], surface: 'tile' },
-    { id: 'hv_north_concourse', calloutName: 'NORTH VAULT CONCOURSE', floor: '1F', min: [-24.0, 0, -24.0], max: [24.0, H, 0.0], surface: 'tile' },
-    { id: 'hv_south_concourse', calloutName: 'SOUTH ATRIUM CONCOURSE', floor: '1F', min: [-24.0, 0, 0.0], max: [24.0, H, 24.0], surface: 'tile' },
+    { id: 'hv_mezzanine_2f', calloutName: '2F EXECUTIVE MEZZANINE', floor: '2F', min: [-23.0, 3.2, -28.0], max: [23.0, H_ATRIUM, -16.0], surface: 'metal' },
+    { id: 'hv_grand_atrium', calloutName: 'GRAND ATRIUM', floor: '1F', min: [-23.0, 0, -28.0], max: [23.0, H_ATRIUM, -8.5], surface: 'tile' },
+    { id: 'hv_vault_rotunda', calloutName: 'VAULT ROTUNDA', floor: '1F', min: [-8.5, 0, -8.5], max: [8.5, H_ATRIUM, 8.5], surface: 'tile' },
+    { id: 'hv_west_corridor', calloutName: 'WEST SERVICE HALL', floor: '1F', min: [-23.0, 0, -8.5], max: [-19.4, H_WING, 16.0], surface: 'tile' },
+    { id: 'hv_server_farm', calloutName: 'SERVER CORE', floor: '1F', min: [-19.4, 0, -8.5], max: [-8.5, H_WING, 16.0], surface: 'metal' },
+    { id: 'hv_east_gallery', calloutName: 'EAST EXECUTIVE GALLERY', floor: '1F', min: [19.4, 0, -8.5], max: [23.0, H_WING, 16.0], surface: 'wood' },
+    { id: 'hv_exec_suites', calloutName: 'EXECUTIVE WING', floor: '1F', min: [8.5, 0, -8.5], max: [19.4, H_WING, 16.0], surface: 'wood' },
+    { id: 'hv_loading_dock', calloutName: 'ARMORED DOCK', floor: '1F', min: [-23.0, 0, 8.5], max: [23.0, H_WING, 28.0], surface: 'concrete' },
   ];
   for (const room of rooms) {
     b.addRoom(room);
   }
 
   const openPortals: Array<[string, string, string, [number, number, number]]> = [
-    ['hv_p_n_s_w', 'hv_north_concourse', 'hv_south_concourse', [-21.7, 1.6, 0.0]],
-    ['hv_p_n_s_e', 'hv_north_concourse', 'hv_south_concourse', [21.7, 1.6, 0.0]],
-    ['hv_p_n_s_cw', 'hv_north_concourse', 'hv_south_concourse', [-13.2, 1.6, 0.0]],
-    ['hv_p_n_s_ce', 'hv_north_concourse', 'hv_south_concourse', [13.2, 1.6, 0.0]],
-    ['hv_p_alpha_n', 'hv_server_alpha', 'hv_north_concourse', [-14.7, 1.6, -19.4]],
-    ['hv_p_alpha_w', 'hv_server_alpha', 'hv_north_concourse', [-19.4, 1.6, -14.5]],
-    ['hv_p_alpha_e', 'hv_server_alpha', 'hv_north_concourse', [-9.6, 1.6, -13.2]],
-    ['hv_p_alpha_s', 'hv_server_alpha', 'hv_north_concourse', [-13.4, 1.6, -9.6]],
-    ['hv_p_bio_n', 'hv_biometric_ops', 'hv_north_concourse', [14.5, 1.6, -19.4]],
-    ['hv_p_bio_e', 'hv_biometric_ops', 'hv_north_concourse', [19.4, 1.6, -14.5]],
-    ['hv_p_bio_w', 'hv_biometric_ops', 'hv_north_concourse', [9.6, 1.6, -13.9]],
-    ['hv_p_bio_s', 'hv_biometric_ops', 'hv_north_concourse', [14.1, 1.6, -9.6]],
-    ['hv_p_lounge_s', 'hv_exec_lounge', 'hv_south_concourse', [-14.5, 1.6, 19.4]],
-    ['hv_p_lounge_w', 'hv_exec_lounge', 'hv_south_concourse', [-19.4, 1.6, 14.5]],
-    ['hv_p_lounge_e', 'hv_exec_lounge', 'hv_south_concourse', [-9.6, 1.6, 14.4]],
-    ['hv_p_lounge_n', 'hv_exec_lounge', 'hv_south_concourse', [-14.1, 1.6, 9.6]],
-    ['hv_p_omega_s', 'hv_server_omega', 'hv_south_concourse', [14.7, 1.6, 19.4]],
-    ['hv_p_omega_e', 'hv_server_omega', 'hv_south_concourse', [19.4, 1.6, 14.5]],
-    ['hv_p_omega_w', 'hv_server_omega', 'hv_south_concourse', [9.6, 1.6, 13.2]],
-    ['hv_p_omega_n', 'hv_server_omega', 'hv_south_concourse', [13.4, 1.6, 9.6]],
-    ['hv_p_rot_n_w', 'hv_north_concourse', 'hv_rotunda_1f', [-5.0, 1.6, -7.6]],
-    ['hv_p_rot_n_e', 'hv_north_concourse', 'hv_rotunda_1f', [5.4, 1.6, -7.6]],
-    ['hv_p_rot_s', 'hv_south_concourse', 'hv_rotunda_1f', [0.0, 1.6, 9.8]],
-    ['hv_p_rot_w', 'hv_north_concourse', 'hv_rotunda_1f', [-9.6, 1.6, -5.2]],
-    ['hv_p_rot_e', 'hv_south_concourse', 'hv_rotunda_1f', [9.6, 1.6, 5.2]],
-    ['hv_p_rot_mez', 'hv_rotunda_1f', 'hv_mezzanine_2f', [0.0, MEZ_Y, 0.0]],
+    ['hv_p_atr_mez', 'hv_grand_atrium', 'hv_mezzanine_2f', [0.0, MEZ_Y, -18.8]],
+    ['hv_p_atr_vault', 'hv_grand_atrium', 'hv_vault_rotunda', [0.0, 1.8, -8.5]],
+    ['hv_p_atr_srv', 'hv_grand_atrium', 'hv_server_farm', [-16.9, 1.8, -8.5]],
+    ['hv_p_atr_wcorr', 'hv_grand_atrium', 'hv_west_corridor', [-21.2, 1.8, -8.5]],
+    ['hv_p_atr_exec', 'hv_grand_atrium', 'hv_exec_suites', [12.3, 1.8, -8.5]],
+    ['hv_p_atr_egal', 'hv_grand_atrium', 'hv_east_gallery', [21.2, 1.8, -8.5]],
+    ['hv_p_vault_srv_n', 'hv_vault_rotunda', 'hv_server_farm', [-8.5, 1.8, -5.6]],
+    ['hv_p_vault_srv_s', 'hv_vault_rotunda', 'hv_server_farm', [-8.5, 1.8, 5.6]],
+    ['hv_p_vault_exec', 'hv_vault_rotunda', 'hv_exec_suites', [8.5, 1.8, 0.0]],
+    ['hv_p_vault_dock', 'hv_vault_rotunda', 'hv_loading_dock', [0.0, 1.8, 8.5]],
+    ['hv_p_srv_wcorr_n', 'hv_server_farm', 'hv_west_corridor', [-19.4, 1.8, -6.8]],
+    ['hv_p_srv_wcorr_m', 'hv_server_farm', 'hv_west_corridor', [-19.4, 1.8, 3.8]],
+    ['hv_p_srv_wcorr_s', 'hv_server_farm', 'hv_west_corridor', [-19.4, 1.8, 13.8]],
+    ['hv_p_exec_egal_n', 'hv_exec_suites', 'hv_east_gallery', [19.4, 1.8, -5.8]],
+    ['hv_p_exec_egal_m', 'hv_exec_suites', 'hv_east_gallery', [19.4, 1.8, 4.2]],
+    ['hv_p_exec_egal_s', 'hv_exec_suites', 'hv_east_gallery', [19.4, 1.8, 13.6]],
+    ['hv_p_srv_dock', 'hv_server_farm', 'hv_loading_dock', [-10.2, 1.8, 16.0]],
+    ['hv_p_wcorr_dock', 'hv_west_corridor', 'hv_loading_dock', [-21.2, 1.8, 16.0]],
+    ['hv_p_exec_dock', 'hv_exec_suites', 'hv_loading_dock', [10.4, 1.8, 16.0]],
+    ['hv_p_egal_dock', 'hv_east_gallery', 'hv_loading_dock', [21.2, 1.8, 16.0]],
   ];
   for (const [id, roomA, roomB, position] of openPortals) {
     b.addPortal({ id, roomA, roomB, position, kind: 'open', openness: 1.0 });
   }
 
   // =========================================================================
-  // 12. 16 VERIFIED SPAWNS (8 ATK + 8 DEF, y = 0.05, >= 2.1m CLEAR!) + DRONES + 24 WAYPOINTS
+  // 13. 16 VERIFIED SPAWNS (8 ATK + 8 DEF) + 4 DRONES + 28 TACTICAL WAYPOINTS
   // =========================================================================
   const attackerSpawns: SpawnPointSpec[] = [
-    { id: 'hv_sp_atk_nw_ring', label: 'WEST RING NORTH', team: 'attacker', position: new Vector3(-21.7, 0.05, -14.5), yawRad: Math.PI },
-    { id: 'hv_sp_atk_n_west', label: 'NORTH BAY WEST', team: 'attacker', position: new Vector3(-11.5, 0.05, -21.7), yawRad: -Math.PI * 0.5 },
-    { id: 'hv_sp_atk_w_mid', label: 'WEST RING CENTER', team: 'attacker', position: new Vector3(-21.7, 0.05, 0.0), yawRad: -Math.PI * 0.5 },
-    { id: 'hv_sp_atk_sw_corner', label: 'SOUTH-WEST CORNER', team: 'attacker', position: new Vector3(-21.7, 0.05, 21.7), yawRad: -Math.PI * 0.5 },
-    { id: 'hv_sp_atk_sw_ring', label: 'WEST RING SOUTH', team: 'attacker', position: new Vector3(-21.7, 0.05, 14.5), yawRad: 0 },
-    { id: 'hv_sp_atk_alpha', label: 'SERVER CORE ALPHA', team: 'attacker', position: new Vector3(-14.2, 0.05, -11.6), yawRad: Math.PI },
-    { id: 'hv_sp_atk_w_corr_s', label: 'WEST CORRIDOR', team: 'attacker', position: new Vector3(-14.6, 0.05, 6.4), yawRad: -Math.PI * 0.5 },
-    { id: 'hv_sp_atk_n_foyer_w', label: 'NORTH VAULT FOYER', team: 'attacker', position: new Vector3(-5.6, 0.05, -14.4), yawRad: Math.PI },
+    { id: 'hv_sp_atk_north_c', label: 'GRAND ATRIUM NORTH', team: 'attacker', position: new Vector3(0.0, 0.05, -25.4), yawRad: Math.PI },
+    { id: 'hv_sp_atk_north_w', label: 'NORTH ARCADE WEST', team: 'attacker', position: new Vector3(-13.5, 0.05, -25.4), yawRad: Math.PI },
+    { id: 'hv_sp_atk_north_e', label: 'NORTH ARCADE EAST', team: 'attacker', position: new Vector3(13.5, 0.05, -25.4), yawRad: Math.PI },
+    { id: 'hv_sp_atk_atrium_w', label: 'ATRIUM WEST FLOOR', team: 'attacker', position: new Vector3(-15.8, 0.05, -13.0), yawRad: Math.PI * 0.85 },
+    { id: 'hv_sp_atk_atrium_e', label: 'ATRIUM EAST FLOOR', team: 'attacker', position: new Vector3(15.8, 0.05, -13.0), yawRad: -Math.PI * 0.85 },
+    { id: 'hv_sp_atk_w_corr', label: 'WEST SERVICE HALL', team: 'attacker', position: new Vector3(-21.2, 0.05, -5.2), yawRad: Math.PI },
+    { id: 'hv_sp_atk_mez_w', label: '2F MEZZANINE WEST', team: 'attacker', position: new Vector3(-10.8, MEZ_Y + 0.05, -24.4), yawRad: Math.PI },
+    { id: 'hv_sp_atk_mez_e', label: '2F MEZZANINE EAST', team: 'attacker', position: new Vector3(10.8, MEZ_Y + 0.05, -24.4), yawRad: Math.PI },
   ];
   const defenderSpawns: SpawnPointSpec[] = [
-    { id: 'hv_sp_def_se_ring', label: 'EAST RING SOUTH', team: 'defender', position: new Vector3(21.7, 0.05, 14.5), yawRad: 0 },
-    { id: 'hv_sp_def_s_east', label: 'SOUTH RING EAST', team: 'defender', position: new Vector3(12.5, 0.05, 21.7), yawRad: Math.PI * 0.5 },
-    { id: 'hv_sp_def_e_mid', label: 'EAST RING CENTER', team: 'defender', position: new Vector3(21.7, 0.05, 0.0), yawRad: Math.PI * 0.5 },
-    { id: 'hv_sp_def_ne_corner', label: 'NORTH-EAST CORNER', team: 'defender', position: new Vector3(21.7, 0.05, -21.7), yawRad: Math.PI * 0.5 },
-    { id: 'hv_sp_def_ne_ring', label: 'EAST RING NORTH', team: 'defender', position: new Vector3(21.7, 0.05, -14.5), yawRad: Math.PI },
-    { id: 'hv_sp_def_omega', label: 'SERVER CORE OMEGA', team: 'defender', position: new Vector3(14.2, 0.05, 11.6), yawRad: 0 },
-    { id: 'hv_sp_def_e_corr_n', label: 'EAST CORRIDOR', team: 'defender', position: new Vector3(14.6, 0.05, -6.4), yawRad: Math.PI * 0.5 },
-    { id: 'hv_sp_def_s_foyer_e', label: 'SOUTH ATRIUM FOYER', team: 'defender', position: new Vector3(5.6, 0.05, 14.4), yawRad: 0 },
+    { id: 'hv_sp_def_dock_c', label: 'ARMORED DOCK CENTER', team: 'defender', position: new Vector3(-0.6, 0.05, 25.8), yawRad: 0 },
+    { id: 'hv_sp_def_dock_w', label: 'ARMORED DOCK WEST', team: 'defender', position: new Vector3(-13.2, 0.05, 25.6), yawRad: 0 },
+    { id: 'hv_sp_def_dock_e', label: 'ARMORED DOCK EAST', team: 'defender', position: new Vector3(13.2, 0.05, 25.6), yawRad: 0 },
+    { id: 'hv_sp_def_dock_sw', label: 'SOUTH-WEST GARAGE', team: 'defender', position: new Vector3(-21.2, 0.05, 19.6), yawRad: 0 },
+    { id: 'hv_sp_def_dock_se', label: 'SOUTH-EAST GARAGE', team: 'defender', position: new Vector3(21.2, 0.05, 19.6), yawRad: 0 },
+    { id: 'hv_sp_def_e_gal', label: 'EAST EXECUTIVE GALLERY', team: 'defender', position: new Vector3(21.2, 0.05, 4.4), yawRad: 0 },
+    { id: 'hv_sp_def_w_mid', label: 'WEST SERVICE MID', team: 'defender', position: new Vector3(-21.2, 0.05, 4.4), yawRad: 0 },
+    { id: 'hv_sp_def_vip', label: 'EXECUTIVE VIP LOUNGE', team: 'defender', position: new Vector3(14.0, 0.05, 9.6), yawRad: 0 },
   ];
   for (const sp of attackerSpawns) {
     b.attackerSpawns.push(sp);
   }
 
-  // 4 Recon Drone Spawns aligned cleanly outside the 4 wing HVAC Drone Vents
+  // 4 Recon Drone Spawns aligned cleanly outside the Drone Vents
   b.droneSpawns.push(
-    { pos: new Vector3(-18.0, 0.14, -21.2), yawRad: Math.PI },
-    { pos: new Vector3(17.9, 0.14, -21.2), yawRad: Math.PI },
-    { pos: new Vector3(-17.9, 0.14, 21.2), yawRad: 0 },
-    { pos: new Vector3(18.0, 0.14, 21.2), yawRad: 0 },
+    { pos: new Vector3(-10.4, 0.14, -10.8), yawRad: Math.PI },
+    { pos: new Vector3(-17.8, 0.14, 18.2), yawRad: 0 },
+    { pos: new Vector3(17.6, 0.14, 18.2), yawRad: 0 },
+    { pos: new Vector3(0.0, 0.14, -22.5), yawRad: Math.PI },
   );
 
   // 1 Site Pair matching MAP_CATALOG.helios_vault.sitePairs[0] (`hv_core`)
   b.addSitePair(
     {
       id: 'hv_core',
-      label: 'Vault Rotunda & Datacenter Loops',
+      label: 'Vault Rotunda & Datacenter Core',
       floorLabel: '1F',
-      siteA: { callout: '1F · VAULT ROTUNDA', floor: '1F', center: new Vector3(-2.4, 0, -2.2), radiusM: 3.6 },
-      siteB: { callout: '1F · VAULT ROTUNDA', floor: '1F', center: new Vector3(2.4, 0, 2.6), radiusM: 3.6 },
+      siteA: { callout: '1F VAULT ROTUNDA', floor: '1F', center: new Vector3(-2.6, 0, -2.6), radiusM: 3.6 },
+      siteB: { callout: '1F VAULT ROTUNDA', floor: '1F', center: new Vector3(2.8, 0, 2.8), radiusM: 3.6 },
       defenderSpawns,
     },
     false,
   );
 
-  // 24 Tactical Waypoints (18 on 1F continuous loops + 6 on 2F Mezzanine Ring — 100% collider-clear!)
+  // 28 Tactical Waypoints spanning 1F & 2F Continuous Loops (100% collider-clear!)
   const waypoints: Array<[string, '1F' | '2F', 'roam' | 'approach' | 'anchor', number, number, number]> = [
-    // 1F Outer Security Ring (11)
-    ['hv_wp_ring_nw', '1F', 'roam', -21.7, 0, -14.5],
-    ['hv_wp_ring_n_w', '1F', 'roam', -11.5, 0, -21.7],
-    ['hv_wp_ring_n_c', '1F', 'roam', 0.0, 0, -20.5],
-    ['hv_wp_ring_n_e', '1F', 'roam', 11.5, 0, -21.7],
-    ['hv_wp_ring_ne', '1F', 'roam', 21.7, 0, -14.5],
-    ['hv_wp_ring_e_mid', '1F', 'roam', 21.7, 0, 0.0],
-    ['hv_wp_ring_se', '1F', 'roam', 21.7, 0, 14.5],
-    ['hv_wp_ring_s_e', '1F', 'roam', 11.5, 0, 21.7],
-    ['hv_wp_ring_s_w', '1F', 'roam', -11.5, 0, 21.7],
-    ['hv_wp_ring_sw', '1F', 'roam', -21.7, 0, 14.5],
-    ['hv_wp_ring_w_mid', '1F', 'roam', -21.7, 0, 0.0],
-    // 1F 4 Datacenter Wings & Foyers (5)
-    ['hv_wp_alpha_aisle', '1F', 'approach', -14.6, 0, -15.6],
-    ['hv_wp_bio_ops', '1F', 'approach', 15.6, 0, -15.0],
-    ['hv_wp_lounge', '1F', 'approach', -14.2, 0, 12.2],
-    ['hv_wp_omega_aisle', '1F', 'approach', 14.6, 0, 15.6],
-    ['hv_wp_foyer_n', '1F', 'approach', -5.2, 0, -13.0],
-    // 1F Central Vault Rotunda (2)
-    ['hv_wp_rotunda_c', '1F', 'anchor', 0.0, 0, -2.4],
-    ['hv_wp_rotunda_s', '1F', 'anchor', 2.8, 0, 4.8],
-    // 2F Continuous Mezzanine Ring Loop (6)
-    ['hv_wp_mez_n', '2F', 'roam', 0.0, MEZ_Y, -7.7],
-    ['hv_wp_mez_ne', '2F', 'roam', 8.2, MEZ_Y, -8.2],
-    ['hv_wp_mez_e', '2F', 'roam', 8.2, MEZ_Y, 1.8],
-    ['hv_wp_mez_s', '2F', 'anchor', 0.0, MEZ_Y, 7.8],
-    ['hv_wp_mez_sw', '2F', 'roam', -8.2, MEZ_Y, 8.2],
-    ['hv_wp_mez_w', '2F', 'roam', -8.2, MEZ_Y, -1.8],
+    // North Grand Banking Atrium 1F (6)
+    ['hv_wp_atr_nw', '1F', 'roam', -13.5, 0, -25.4],
+    ['hv_wp_atr_nc', '1F', 'roam', 0.0, 0, -25.4],
+    ['hv_wp_atr_ne', '1F', 'roam', 13.5, 0, -25.4],
+    ['hv_wp_atr_mid_w', '1F', 'approach', -15.8, 0, -13.0],
+    ['hv_wp_atr_mid_c', '1F', 'approach', 0.0, 0, -14.2],
+    ['hv_wp_atr_mid_e', '1F', 'approach', 15.8, 0, -13.0],
+    // 2F Executive Mezzanine Loop (6)
+    ['hv_wp_mez_w_spur', '2F', 'roam', -20.2, MEZ_Y, -18.5],
+    ['hv_wp_mez_nw', '2F', 'roam', -15.2, MEZ_Y, -24.6],
+    ['hv_wp_mez_w', '2F', 'anchor', -6.8, MEZ_Y, -24.4],
+    ['hv_wp_mez_prom', '2F', 'anchor', 0.0, MEZ_Y, -20.0],
+    ['hv_wp_mez_e', '2F', 'anchor', 6.8, MEZ_Y, -24.4],
+    ['hv_wp_mez_e_spur', '2F', 'roam', 20.2, MEZ_Y, -18.5],
+    // Central Vault Rotunda & South Apron (4)
+    ['hv_wp_vault_n', '1F', 'anchor', 0.0, 0, -4.4],
+    ['hv_wp_vault_e', '1F', 'anchor', 3.4, 0, 0.0],
+    ['hv_wp_vault_s', '1F', 'anchor', 0.0, 0, 4.4],
+    ['hv_wp_apron_s', '1F', 'approach', 3.6, 0, 12.0],
+    // West Cold-Aisle Server Farm & West Service Corridor (4)
+    ['hv_wp_srv_n', '1F', 'approach', -15.4, 0, -3.2],
+    ['hv_wp_srv_mid', '1F', 'approach', -15.4, 0, 3.6],
+    ['hv_wp_srv_s', '1F', 'approach', -10.4, 0, 12.6],
+    ['hv_wp_wcorr_mid', '1F', 'roam', -21.2, 0, 4.4],
+    // East Executive Suites & East Gallery (4)
+    ['hv_wp_board_n', '1F', 'approach', 14.2, 0, -6.4],
+    ['hv_wp_exec_mid', '1F', 'approach', 10.2, 0, 2.0],
+    ['hv_wp_vip_s', '1F', 'approach', 14.0, 0, 9.6],
+    ['hv_wp_egal_mid', '1F', 'roam', 21.2, 0, 4.4],
+    // South Armored Loading Dock (4)
+    ['hv_wp_dock_w', '1F', 'roam', -18.5, 0, 19.6],
+    ['hv_wp_dock_sw', '1F', 'roam', -12.6, 0, 25.4],
+    ['hv_wp_dock_c', '1F', 'roam', -0.6, 0, 25.8],
+    ['hv_wp_dock_e', '1F', 'roam', 14.2, 0, 25.4],
   ];
   for (const [id, floor, role, x, y, z] of waypoints) {
     b.tacticalWaypoints.push({ id, floor, role, position: new Vector3(x, y, z) });
@@ -1428,7 +1467,7 @@ export function buildHeliosVaultMap(
 
   return b.finalize({
     defaultSpawn: attackerSpawns[0],
-    calibFocalPoint: new Vector3(-1.3, 1.45, -7.1),
+    calibFocalPoint: new Vector3(0.0, 1.4, 0.0),
     initialSitePairIndex,
   });
 }

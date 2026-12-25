@@ -138,12 +138,13 @@ export class WeaponController {
   private reloadElapsed = 0;
   private reloadDuration = 2.0;
   private reloadStage = 0;
+  private reloadSpeedMult = 1.0;
 
   private inspectElapsed = 0;
-  private readonly inspectDuration = 1.45;
+  private readonly inspectDuration = 1.65;
 
   private equipElapsed = 0;
-  private readonly equipDuration = 0.28;
+  private readonly equipDuration = 0.34;
 
   private boltCycleElapsed = 0;
   private readonly boltCycleDuration = 0.68;
@@ -152,6 +153,7 @@ export class WeaponController {
   private meleeElapsed = 0;
   private meleeDuration = 0.34;
   private meleeStrikeMode: 'quick' | 'fast' | 'heavy' = 'quick';
+  private meleeComboIndex = 0;
   private meleeCooldown = 0;
 
   private recoilKickZ = 0;
@@ -510,6 +512,14 @@ export class WeaponController {
     this.adsWanted = active;
   }
 
+  public setReloadSpeedMult(mult: number): void {
+    this.reloadSpeedMult = Math.max(0.25, Math.min(2.0, mult));
+  }
+
+  public getReloadSpeedMult(): number {
+    return this.reloadSpeedMult;
+  }
+
   public startReload(): boolean {
     if (this.fireBlocked) return false;
     const spec = WEAPONS[this.loadout.weaponId];
@@ -521,7 +531,8 @@ export class WeaponController {
     this.isReloading = true;
     this.isDryReload = this.ammoInMag === 0;
     this.reloadElapsed = 0;
-    this.reloadDuration = this.isDryReload ? spec.dryReloadTime : spec.tacticalReloadTime;
+    const baseReload = this.isDryReload ? spec.dryReloadTime : spec.tacticalReloadTime;
+    this.reloadDuration = Math.max(0.28, baseReload * this.reloadSpeedMult);
     this.reloadStage = 0;
     this.inspectElapsed = 0;
     this.audio.playMechanicalClick('mag_out');
@@ -560,8 +571,36 @@ export class WeaponController {
     const spec = WEAPONS[this.loadout.weaponId];
     const isKnifeEquipped = spec.weaponClass === 'melee';
     this.meleeStrikeMode = strikeMode;
-    this.meleeDuration = strikeMode === 'fast' ? 0.28 : strikeMode === 'heavy' ? 0.44 : 0.34;
-    this.meleeCooldown = strikeMode === 'fast' ? 0.30 : strikeMode === 'heavy' ? 0.50 : 0.46;
+    if (strikeMode === 'fast') {
+      this.meleeComboIndex = (this.meleeComboIndex + 1) % 2;
+    }
+    const mk = spec.meleeKind;
+    this.meleeDuration =
+      strikeMode === 'fast'
+        ? mk === 'hatchet'
+          ? 0.36
+          : mk === 'butterfly'
+            ? 0.25
+            : mk === 'karambit'
+              ? 0.27
+              : 0.30
+        : strikeMode === 'heavy'
+          ? mk === 'hatchet'
+            ? 0.54
+            : 0.44
+          : 0.34;
+    this.meleeCooldown =
+      strikeMode === 'fast'
+        ? mk === 'hatchet'
+          ? 0.38
+          : mk === 'butterfly'
+            ? 0.26
+            : 0.30
+        : strikeMode === 'heavy'
+          ? mk === 'hatchet'
+            ? 0.58
+            : 0.50
+          : 0.46;
     this.meleeElapsed = 0.001;
     this.isReloading = false;
     this.reloadElapsed = 0;
@@ -683,17 +722,30 @@ export class WeaponController {
 
     const concreteVol = meta.destructibleConcrete as DestructibleConcreteVolume | undefined;
     if (concreteVol) {
-      const chipDmg = strikeMode === 'heavy' ? 54 : 34;
-      const res = concreteVol.applyBallisticDamage(point, normal, chipDmg, 0.22);
+      const powerMult = mk === 'hatchet' ? 1.35 : 1.0;
+      const res = concreteVol.applyMeleeDamage(point, normal, strikeMode, powerMult);
+      const kind = concreteVol.materialKind;
       if (res.brokenVoxels > 0) {
-        this.clearBulletImpactsInSphere(point, 0.32);
-        this.audio.playDrywallBreak();
-        this.addTrauma(0.10);
+        this.clearBulletImpactsInSphere(point, kind === 'wood' ? 0.42 : 0.32);
+        if (kind === 'wood') {
+          this.audio.playWoodSplinter();
+        } else {
+          this.audio.playDrywallBreak();
+        }
+        this.addTrauma(kind === 'wood' ? 0.13 : 0.10);
+      } else if (res.chipped && !res.ricocheted) {
+        this.spawnBulletImpact(point, normal);
+        if (kind === 'wood') {
+          this.audio.playWoodSplinter();
+        } else {
+          this.audio.playDrywallBreak();
+        }
+        this.addTrauma(0.06);
       } else {
         this.spawnBulletImpact(point, normal);
         this.audio.playMetalRicochet();
       }
-      return { hit: true, kind: 'concrete', detail: concreteVol.id };
+      return { hit: true, kind, detail: concreteVol.id };
     }
 
     const barricade = meta.barricade as DoorBarricade | undefined;
@@ -1163,6 +1215,7 @@ export class WeaponController {
       inspectProgress: this.inspectElapsed > 0 ? this.inspectElapsed / this.inspectDuration : 0,
       meleeProgress: this.meleeElapsed > 0 ? this.meleeElapsed / this.meleeDuration : 0,
       meleeMode: this.meleeStrikeMode,
+      meleeComboIndex: this.meleeComboIndex,
       equipProgress: this.equipElapsed > 0 ? this.equipElapsed / this.equipDuration : 1,
       boltCycleProgress: this.boltCycleElapsed > 0 ? this.boltCycleElapsed / this.boltCycleDuration : 0,
       opticZoomAlpha: zoomAlpha,
@@ -1552,42 +1605,60 @@ export class WeaponController {
             continue;
           }
 
-          // Case 8b: Shearable 3D Voxel Reinforced Concrete Pillars & Cover Barriers (tougher than wood; zero full-collapse!)
+          // Case 8b: Universal All-Material 3D Voxel Destruction (wood, sandstone, brick, concrete, marble, metal — zero full-collapse!)
           const concreteVol = meta.destructibleConcrete as DestructibleConcreteVolume | undefined;
           if (concreteVol) {
             if (!this.touchedConcrete.has(concreteVol)) {
               concreteVol.beginBatch();
               this.touchedConcrete.add(concreteVol);
             }
-            const concreteChipDmg =
+            const voxelChipDmg =
               spec.id === 'barrett_50'
-                ? 95
+                ? 105
                 : spec.weaponClass === 'sniper'
-                  ? 72
+                  ? 78
                   : spec.weaponClass === 'dmr' || spec.id === 'deagle_50'
-                    ? 42
+                    ? 46
                     : spec.weaponClass === 'assault_rifle' || spec.weaponClass === 'lmg'
                       ? 34
                       : isShotgun
                         ? 16
                         : 24;
-            const concreteRadius =
+            const voxelRadius =
               spec.id === 'barrett_50'
                 ? 0.25
                 : spec.weaponClass === 'sniper'
                   ? 0.22
                   : isShotgun
                     ? 0.19
-                    : 0.17;
-            const res = concreteVol.applyBallisticDamage(point, normal, concreteChipDmg, concreteRadius);
+                    : spec.weaponClass === 'dmr' || spec.id === 'deagle_50'
+                      ? 0.18
+                      : spec.weaponClass === 'assault_rifle' || spec.weaponClass === 'lmg'
+                        ? 0.17
+                        : 0.16;
+            const res = concreteVol.applyBulletDamage(point, normal, voxelChipDmg, voxelRadius);
             if (res.brokenVoxels > 0) {
-              this.clearBulletImpactsInSphere(point, 0.30);
-              if (p === 0) this.audio.playDrywallBreak();
+              this.clearBulletImpactsInSphere(point, 0.32);
             } else {
               this.spawnBulletImpact(point, normal);
             }
+            if (p === 0) {
+              const mk = concreteVol.materialKind;
+              if (mk === 'wood') {
+                this.audio.playWoodSplinter();
+              } else if (mk === 'metal') {
+                this.audio.playMetalRicochet();
+              } else {
+                this.audio.playDrywallBreak();
+              }
+            }
             this.onWorldSurfaceHit?.(mesh, point, normal, this.scratchDir, spec);
-            break;
+            const step = resolvePenetrationStep(penPower, damageMult, matId);
+            if (!step.continues) break;
+            surfacesPierced += 1;
+            penPower = step.nextPenPower;
+            damageMult = step.nextDamageMult;
+            continue;
           }
 
           // Case 9: Static architectural surfaces (indestructible concrete/brick/steel joists or calibration board)

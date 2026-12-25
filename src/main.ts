@@ -35,6 +35,7 @@ import {
   WEAPON_IDS,
   computeGunsmithStats,
   isMeleeWeapon,
+  isSecondaryWeapon,
   type GunsmithStatBars,
   type OpticId,
   type ReticleColorId,
@@ -93,6 +94,7 @@ import {
   type GameMode,
   type MatchHudSnapshot,
 } from './match/roundManager';
+import { MatchStatsTracker, type MatchStatsSnapshot } from './match/matchStats';
 import { P2pNetSync, type P2pNetTelemetry } from './net/netSync';
 import {
   computeReservedHumanSlotIds,
@@ -445,6 +447,10 @@ export interface SuperstrikeDebugHandle {
   requestInstantRespawn: () => boolean;
   setFfaScoreLimit: (kills: number) => void;
   getGunsmithStats: () => GunsmithStatBars;
+  getMatchStats: () => MatchStatsSnapshot;
+  endEndlessRun: () => boolean;
+  getOperatorSelection: () => OperatorSelectionState;
+  getReloadSpeedMult: () => number;
   getConcurrentActionState: () => {
     isSprinting: boolean;
     isSliding: boolean;
@@ -540,6 +546,8 @@ function getRequiredAssetsForMap(
     set.add('props/prop_extinguisher.glb');
     set.add('props/prop_monitor.glb');
     set.add('props/prop_cctv.glb');
+    set.add('props/prop_swat_bearcat.glb');
+    set.add('props/prop_office_chair.glb');
   } else if (mapId === 'cargo_yard') {
     set.add('props/prop_cargo_container.glb');
     set.add('props/prop_oil_drum.glb');
@@ -550,6 +558,8 @@ function getRequiredAssetsForMap(
     set.add('props/prop_crate.glb');
     set.add('props/prop_extinguisher.glb');
     set.add('props/prop_cctv.glb');
+    set.add('props/prop_monitor.glb');
+    set.add('props/prop_office_chair.glb');
   } else if (mapId === 'helios_vault') {
     set.add('props/prop_server_rack.glb');
     set.add('props/prop_security_terminal.glb');
@@ -559,6 +569,9 @@ function getRequiredAssetsForMap(
     set.add('props/prop_monitor.glb');
     set.add('props/prop_ceiling_light.glb');
     set.add('props/prop_cctv.glb');
+    set.add('props/prop_swat_bearcat.glb');
+    set.add('props/prop_extinguisher.glb');
+    set.add('props/prop_crate.glb');
   } else if (mapId === 'sandstorm_souk') {
     set.add('props/prop_sandbags.glb');
     set.add('props/prop_pallet_crates.glb');
@@ -568,6 +581,10 @@ function getRequiredAssetsForMap(
     set.add('props/prop_embassy_fountain.glb');
     set.add('props/prop_crate.glb');
     set.add('props/prop_cctv.glb');
+    set.add('props/prop_swat_bearcat.glb');
+    set.add('props/prop_hedge_bush.glb');
+    set.add('props/prop_office_chair.glb');
+    set.add('props/prop_extinguisher.glb');
   } else if (mapId === 'suburban_compound') {
     set.add('props/prop_swat_bearcat.glb');
     set.add('props/prop_tactical_sofa.glb');
@@ -613,28 +630,28 @@ interface LobbyHeroVistaSpec {
 
 // Geometry-verified unobstructed dramatic Lobby hero camera vistas for all 4 continuous-loop arenas
 const LOBBY_HERO_VISTAS: Partial<Record<MapId, LobbyHeroVistaSpec>> = {
-  // East Atrium vista looking NNW past amber container, 2F open-bar catwalk bridge & sunlit Alpha/Bravo sectors
+  // Open-sky Atrium vista looking NNW past amber container toward 2F Control Tower & Breach Wing
   killbox_maze: {
-    pos: [4.05, 2.05, 5.20],
-    target: [1.10, 2.05, -7.80],
-    sway: [0.35, 0.18, 0.16],
+    pos: [4.6, 2.85, 7.6],
+    target: [-1.2, 2.15, -8.2],
+    sway: [0.32, 0.16, 0.18],
   },
-  // NW Crane Bay upper overlook below yellow gantry bridge looking SE across 2F catwalk, containers & sunlit dockyard
+  // Elevated portside overlook looking NE across Central Gantry Crane Bridge & staggered container alleys
   cargo_yard: {
-    pos: [-6.35, 5.25, -6.35],
-    target: [2.40, 1.65, 3.20],
-    sway: [0.32, 0.14, 0.24],
+    pos: [-7.8, 5.8, 10.4],
+    target: [4.2, 4.2, -5.8],
+    sway: [0.30, 0.14, 0.22],
   },
-  // South-East Rotunda upper atrium vista cleanly inside the 4 marble columns looking NNW onto the monumental Bank Vault Door & 2F Mezzanine
+  // North Grand Banking Atrium mezzanine vista overlooking marble rotunda, blast vault arches & twin staircases
   helios_vault: {
-    pos: [3.20, 4.95, 6.10],
-    target: [-1.20, 1.85, -7.40],
+    pos: [9.8, 5.1, -21.2],
+    target: [-1.8, 1.85, -3.5],
     sway: [0.30, 0.12, 0.16],
   },
-  // Sunlit NW Fountain Plaza upper overlook looking SE across carved bronze fountain, diagonal sandbag bunkers & sandstone cloister arcades
+  // Sunlit NW Fountain Plaza upper overlook looking SE across carved bronze fountain, Kasbah arches & bazaar lanes
   sandstorm_souk: {
-    pos: [-7.55, 4.75, -7.55],
-    target: [1.40, 1.45, 1.80],
+    pos: [-8.4, 5.1, -7.8],
+    target: [0.6, 1.65, 0.6],
     sway: [0.30, 0.14, 0.22],
   },
 };
@@ -1639,10 +1656,15 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     telemetry?.resetSimStats();
   };
 
-  // Milestone 4/6 — Complete Siege Match Loop State Machine (`5v5 Bomb`, `TDM`, `Training Grounds`)
+  // Live Combat Analytics & Post-Match Graphs tracker
+  const matchStats = new MatchStatsTracker();
+
+  // Milestone 4/6 — Complete Match Loop State Machine (`ffa`, `tdm`, `endless`, plus legacy modes)
   roundManager = new TacticalRoundManager({
     onPhaseChanged: (phase, _roundNum, localTeam) => {
       const inMatch = phase !== 'sandbox';
+      const activeModeNow = roundManager.getMode();
+      weapon.setReloadSpeedMult(activeModeNow === 'endless' ? 0.5 : 1.0);
       fps.setRappelZones(inMatch && localTeam === 'defender' ? [] : range.rappelZones);
       explosives.setMatchMode(inMatch);
       explosives.setThermiteBurnDuration(inMatch ? 3.2 : 0.85);
@@ -1680,12 +1702,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         }
         range.setKillcamVictimVisual(null, false);
         applyCameraFeedMode('fps');
-        // FFA, TDM & Training Grounds skip Prep Phase -> ALWAYS spawn a fresh squad on entry to Action Phase!
-        const activeModeNow = roundManager.getMode();
+        // FFA, TDM, Endless & Training Grounds skip Prep Phase -> ALWAYS spawn a fresh squad on entry to Action Phase!
         if (
           botManager &&
           (activeModeNow === 'ffa' ||
             activeModeNow === 'tdm' ||
+            activeModeNow === 'endless' ||
             activeModeNow === 'training_grounds' ||
             botManager.getAllBots().length === 0)
         ) {
@@ -1694,9 +1716,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           botManager?.setPhase('action_phase');
         }
         const localSlotIdx = parseInt(roundManager.getLocalSlot()?.slotId.split('_')[1] ?? '0', 10) || 0;
-        if (activeModeNow === 'ffa') {
-          const ffaSpawn = range.attackerSpawns[0] ?? range.defenderSpawns[0];
-          if (ffaSpawn) fps.teleportFoot(ffaSpawn.position, ffaSpawn.yawRad, 0);
+        if (activeModeNow === 'ffa' || activeModeNow === 'endless') {
+          const soloSpawn = range.attackerSpawns[0] ?? range.defenderSpawns[0];
+          if (soloSpawn) fps.teleportFoot(soloSpawn.position, soloSpawn.yawRad, 0);
         } else if (localTeam === 'attacker') {
           const atkSpawn = range.attackerSpawns[localSlotIdx % Math.max(1, range.attackerSpawns.length)];
           if (atkSpawn) fps.teleportFoot(atkSpawn.position, atkSpawn.yawRad, 0);
@@ -1728,6 +1750,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           botManager?.clearAllBots();
           refreshCombinedBlastTargets();
         }
+        if (phase === 'match_victory' && document.pointerLockElement) {
+          try {
+            document.exitPointerLock();
+          } catch {
+            // Headless browser safe
+          }
+        }
         if (phase === 'side_swap' && netSync?.session.isConnected() && netSync.session.getIsHost()) {
           // Atomically flip every P2P peer's team, slotId, uniform & combat alignment across the mesh!
           netSync.session.swapAllMemberTeams();
@@ -1749,7 +1778,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         syncInputLock();
       }
     },
-    onRoundReset: () => {
+    onRoundReset: (roundNum) => {
+      if (roundNum <= 1) {
+        matchStats.reset(roundManager.getMode(), range.mapName);
+      }
+      weapon.setReloadSpeedMult(roundManager.getMode() === 'endless' ? 0.5 : 1.0);
       botManager?.clearAllBots();
       refreshCombinedBlastTargets();
       gunshotRadarBlips.length = 0;
@@ -1816,17 +1849,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   });
   roundManager.setBombSites(range.killhouse.bombSites);
 
-  // Milestone 6 — Full Tactical AI Bots (FFA 10-combatant & TDM 5v5, Thin-Instanced Rifles, Recast Pathing)
+  // Milestone 6 — Full Tactical AI Bots (FFA 10-combatant, TDM 5v5, Endless Wave, Thin-Instanced Rifles, Recast Pathing)
   botManager = new TacticalBotManager(scene, range, navMesh, portalAudio, assets, {
     getLocalPlayerState: () => {
       const st = fps.getState();
       const localSlot = roundManager.getLocalSlot();
       const op = OPERATORS[operatorSelection.operatorId];
+      const modeNow = roundManager.getMode();
       return {
         footPos: st.footPosition,
         eyePos: st.eyePosition,
-        team: roundManager.getMode() === 'sandbox' ? op.team : roundManager.getLocalTeam(),
-        callsign: roundManager.getMode() === 'ffa' ? 'YOU' : op.callsign,
+        team: modeNow === 'sandbox' ? op.team : roundManager.getLocalTeam(),
+        callsign: modeNow === 'ffa' || modeNow === 'endless' ? 'YOU' : op.callsign,
         alive: roundManager.isLocalPlayerAlive(),
         slotId: localSlot?.slotId ?? 'local_0',
       };
@@ -1858,7 +1892,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         gadgets.showToast('AEGIS SHIELD BLOCKED INCOMING FIRE');
         return;
       }
-      roundManager.applyDamageToLocalPlayer(ev.damage, {
+      const prevHp = roundManager.getLocalSlot()?.hp ?? 0;
+      const dmgRes = roundManager.applyDamageToLocalPlayer(ev.damage, {
         killerSlotId: ev.killerSlotId,
         killerCallsign: ev.killerCallsign,
         killerTeam: ev.killerTeam,
@@ -1866,6 +1901,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         headshot: ev.headshot,
         distanceM: Vector3.Distance(st.eyePosition, ev.fromPos),
       });
+      const dealtToLocal = Math.max(0, prevHp - dmgRes.hp);
+      if (dealtToLocal > 0) matchStats.recordDamageTaken(dealtToLocal);
+      if (!dmgRes.alive) matchStats.recordDeath();
       triggerDamageFeedback(ev.fromPos);
       syncInputLock();
     },
@@ -2360,6 +2398,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   };
   weapon.onGunshotFired = (muzzlePos, spec, suppressed) => {
     shotFiredSinceLastKillcamSample = true;
+    matchStats.recordShot(spec.id, spec.name);
     portalAudio.emitSpatialGunshot(muzzlePos, spec, suppressed);
     lightingRig.triggerMuzzleFlash(muzzlePos, suppressed);
     if (!suppressed) {
@@ -2508,23 +2547,36 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       portalAudio.unlock();
       fps.requestPointerLock();
     },
-    onSelectLoadout: (nextLoadout) => {
-      if (isMeleeWeapon(nextLoadout.weaponId)) {
+    onUiSound: (kind) => {
+      audio.unlock();
+      if (kind === 'hover') audio.playUiHover();
+      else if (kind === 'equip') audio.playUiEquip();
+      else if (kind === 'confirm') audio.playUiConfirm();
+      else audio.playUiClick();
+    },
+    onSelectLoadout: (nextLoadout, explicitSlot) => {
+      const targetSlot: 'primary' | 'secondary' | 'melee' =
+        explicitSlot ??
+        (isMeleeWeapon(nextLoadout.weaponId)
+          ? 'melee'
+          : isSecondaryWeapon(nextLoadout.weaponId)
+            ? 'secondary'
+            : 'primary');
+      if (targetSlot === 'melee') {
         operatorSelection.knifeLoadout = { ...nextLoadout };
         operatorSelection.activeSlot = 'melee';
         gadgets.setShieldStowed(true);
         weapon.setFireBlocked(false);
+      } else if (targetSlot === 'secondary') {
+        operatorSelection.secondaryLoadout = { ...nextLoadout };
+        operatorSelection.activeSlot = 'secondary';
+        gadgets.setShieldStowed(true);
+        weapon.setFireBlocked(false);
       } else {
-        if (operatorSelection.activeSlot === 'melee') {
-          operatorSelection.activeSlot = 'primary';
-        }
-        if (operatorSelection.activeSlot === 'primary') {
-          operatorSelection.primaryLoadout = { ...nextLoadout };
-        } else {
-          operatorSelection.secondaryLoadout = { ...nextLoadout };
-        }
-        gadgets.setShieldStowed(operatorSelection.activeSlot !== 'primary');
-        weapon.setFireBlocked(operatorSelection.activeSlot === 'primary' && gadgets.isShieldExtended());
+        operatorSelection.primaryLoadout = { ...nextLoadout };
+        operatorSelection.activeSlot = 'primary';
+        gadgets.setShieldStowed(false);
+        weapon.setFireBlocked(gadgets.isShieldExtended());
       }
       weapon.equipLoadout(nextLoadout);
       gunsmithShowcase.setLoadout(nextLoadout);
@@ -2567,6 +2619,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     onRequestInstantRespawn: () => {
       roundManager.requestInstantRespawn();
+    },
+    onEndEndlessRun: () => {
+      roundManager.endEndlessRunEarly();
     },
     onChangeSettings: (nextSettings) => {
       applyPlayerSettings(nextSettings);
@@ -2620,7 +2675,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     onStartGameMode: (mode) => {
       const preservedTeam: TeamSide =
-        mode === 'training_grounds' || mode === 'ffa'
+        mode === 'training_grounds' || mode === 'ffa' || mode === 'endless'
           ? 'attacker'
           : roundManager.getMode() === 'sandbox'
             ? OPERATORS[operatorSelection.operatorId].team
@@ -2650,18 +2705,21 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
             await ensureActiveNavMeshReady();
           }
           const primaryWid = operatorSelection.primaryLoadout.weaponId;
-          const primaryRel = `weapons/${primaryWid}.glb`;
-          if (!assets.hasContainer(primaryRel)) {
-            await assets.loadContainer(primaryRel);
-            weapon.refreshViewmodelMesh();
-            lightingRig.enforceClusteredMaterialCompatibility();
-            fg.refreshObjectLists();
+          const secondaryWid = operatorSelection.secondaryLoadout.weaponId;
+          for (const rel of [`weapons/${primaryWid}.glb`, `weapons/${secondaryWid}.glb`]) {
+            if (!assets.hasContainer(rel)) {
+              await assets.loadContainer(rel);
+            }
           }
+          weapon.refreshViewmodelMesh();
+          lightingRig.enforceClusteredMaterialCompatibility();
+          fg.refreshObjectLists();
           hud.closeAllOverlays();
           if (mode === 'sandbox') {
             roundManager.returnToSandbox();
           } else {
-            const team: TeamSide = mode === 'training_grounds' || mode === 'ffa' ? 'attacker' : side;
+            const team: TeamSide =
+              mode === 'training_grounds' || mode === 'ffa' || mode === 'endless' ? 'attacker' : side;
             roundManager.startMatch(mode, { localTeam: team });
           }
           fps.syncCameraNow();
@@ -2798,6 +2856,24 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       (isAiBotTarget || isRemotePeerTarget);
     if (!suppressOptimisticClientFlash) {
       hud.flashHit(report);
+      const activeWepId = weapon.getLoadout().weaponId;
+      const activeSpec = WEAPONS[activeWepId];
+      matchStats.recordHit({
+        weaponId: activeWepId,
+        weaponName: activeSpec.name,
+        damage: report.damage,
+        zone: report.zone,
+      });
+      if (report.killed) {
+        matchStats.recordKill({
+          weaponId: activeWepId,
+          weaponName: activeSpec.name,
+          headshot: report.zone === 'head',
+          wallbang: Boolean(report.wallbang),
+          isMelee: Boolean(report.melee || isMeleeWeapon(activeWepId)),
+          distanceM: report.distance,
+        });
+      }
     }
     if (report.killed && !isAiBotTarget && !isRemotePeerTarget) {
       recordTargetElimination(
@@ -4054,6 +4130,15 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     requestInstantRespawn: () => roundManager.requestInstantRespawn(),
     setFfaScoreLimit: (kills: number) => roundManager.setFfaTargetKills(kills),
     getGunsmithStats: () => computeGunsmithStats(weapon.getLoadout()),
+    getMatchStats: () => matchStats.getSnapshot(),
+    endEndlessRun: () => roundManager.endEndlessRunEarly(),
+    getOperatorSelection: () => ({
+      ...operatorSelection,
+      primaryLoadout: { ...operatorSelection.primaryLoadout },
+      secondaryLoadout: { ...operatorSelection.secondaryLoadout },
+      knifeLoadout: { ...operatorSelection.knifeLoadout },
+    }),
+    getReloadSpeedMult: () => weapon.getReloadSpeedMult(),
     getConcurrentActionState: () => {
       const p = fps.getState();
       const w = weapon.getHudSnapshot();
@@ -4139,6 +4224,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     gadgets.update(dt, fpsSt.footPosition, fpsSt.eyePosition, scratchAimDir, fps.camera, wSnapStep.adsAlpha);
     intel.update(dt, fps.camera);
     roundManager.update(dt, fpsSt.footPosition, holdingInteractKey);
+    if (roundManager.getPhase() === 'action_phase') {
+      matchStats.tick(dt, roundManager.getSnapshot().endlessWave);
+    }
 
     roundManager.copyDefuserStateToRef(defuserStateScratch);
     botManager.update(dt, defuserStateScratch);
@@ -4753,6 +4841,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         explosives.getHudState(),
         {
           match: matchSnap,
+          matchStats: matchSnap.phase === 'match_victory' ? matchStats.getSnapshot() : undefined,
           gadgets: gadgets.getHudSnapshot(),
           intel: intelSnap,
           killcam: killcamSnap,

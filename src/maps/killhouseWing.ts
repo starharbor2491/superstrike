@@ -473,7 +473,7 @@ export function buildKillhouseWing(
   sctx.font = 'bold 34px monospace';
   sctx.textAlign = 'center';
   sctx.textBaseline = 'middle';
-  sctx.fillText('KILLHOUSE // BREACH WING', 320, 38);
+  sctx.fillText('KILLHOUSE · BREACH WING', 320, 38);
   sctx.fillStyle = '#cfd8e3';
   sctx.font = 'bold 14px monospace';
   sctx.fillText('[V] MELEE · [3] GADGET · [G] SECONDARY · [F] REINFORCE', 320, 78);
@@ -999,7 +999,7 @@ function createBombCanisterTexture(scene: Scene): DynamicTexture {
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 16px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('CHEM-C4 // ARMED', offsetX + 128, 174);
+    ctx.fillText('CHEM-C4 · ARMED', offsetX + 128, 174);
   }
 
   // Cylindrical side UV has v=1 at top -> invertY=true keeps text and pressure gauges upright on every angle!
