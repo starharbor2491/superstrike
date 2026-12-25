@@ -1337,7 +1337,7 @@ export function buildHeliosVaultMap(
   // 12. 8 NAMED ACOUSTIC ROOMS & CONNECTING PORTALS
   // =========================================================================
   const rooms: Array<Parameters<CqbMapBuilder['addRoom']>[0]> = [
-    { id: 'hv_mezzanine_2f', calloutName: '2F EXECUTIVE MEZZANINE', floor: '2F', min: [-23.0, 3.2, -28.0], max: [23.0, H_ATRIUM, -16.0], surface: 'metal' },
+    { id: 'hv_mezzanine_2f', calloutName: 'EXECUTIVE MEZZANINE', floor: '2F', min: [-23.0, 3.2, -28.0], max: [23.0, H_ATRIUM, -16.0], surface: 'metal' },
     { id: 'hv_grand_atrium', calloutName: 'GRAND ATRIUM', floor: '1F', min: [-23.0, 0, -28.0], max: [23.0, H_ATRIUM, -8.5], surface: 'tile' },
     { id: 'hv_vault_rotunda', calloutName: 'VAULT ROTUNDA', floor: '1F', min: [-8.5, 0, -8.5], max: [8.5, H_ATRIUM, 8.5], surface: 'tile' },
     { id: 'hv_west_corridor', calloutName: 'WEST SERVICE HALL', floor: '1F', min: [-23.0, 0, -8.5], max: [-19.4, H_WING, 16.0], surface: 'tile' },

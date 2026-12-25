@@ -602,6 +602,7 @@ export class WeaponController {
             : 0.50
           : 0.46;
     this.meleeElapsed = 0.001;
+    this.equipElapsed = 0;
     this.isReloading = false;
     this.reloadElapsed = 0;
     this.inspectElapsed = 0;

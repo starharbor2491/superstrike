@@ -1210,8 +1210,8 @@ export function buildSandstormSoukMap(
   // 12. 8 NAMED ACOUSTIC ROOMS & CONNECTING PORTALS
   // =========================================================================
   const rooms: Array<[string, string, '1F' | '2F', number, number, number, number, number, number, 'concrete' | 'wood' | 'carpet']> = [
-    ['ss_kasbah_2f', '2F KASBAH PALACE', '2F', -21.4, 3.1, -10.0, -10.8, 8.0, 8.4, 'concrete'],
-    ['ss_east_deck_2f', '2F SNIPER DECK', '2F', 10.8, 3.1, -10.0, 22.0, 8.0, 6.4, 'concrete'],
+    ['ss_kasbah_2f', 'KASBAH PALACE', '2F', -21.4, 3.1, -10.0, -10.8, 8.0, 8.4, 'concrete'],
+    ['ss_east_deck_2f', 'SNIPER DECK', '2F', 10.8, 3.1, -10.0, 22.0, 8.0, 6.4, 'concrete'],
     ['ss_kasbah_1f', 'KASBAH COLONNADE', '1F', -21.4, 0, -10.0, -10.8, 3.1, 8.4, 'carpet'],
     ['ss_mosque_house', 'MOSQUE CONNECTOR', '1F', 10.8, 0, -10.0, 19.2, 3.1, 6.4, 'carpet'],
     ['ss_fountain_plaza', 'FOUNTAIN PLAZA', '1F', -10.8, 0, -10.0, 10.8, 8.0, 12.2, 'concrete'],

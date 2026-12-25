@@ -1100,8 +1100,10 @@ body {
 /* --- Bottom-Right: Borderless Weapon & Ammo Cluster --- */
 .hud-bottom-right {
   position: absolute;
-  bottom: 24px;
-  right: 26px;
+  bottom: 18px;
+  right: 18px;
+  padding: 16px 14px 8px 42px;
+  background: radial-gradient(ellipse at 86% 84%, rgba(6, 10, 18, 0.70) 0%, rgba(6, 10, 18, 0.38) 54%, transparent 82%);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
