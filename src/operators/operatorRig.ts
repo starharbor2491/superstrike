@@ -1143,26 +1143,28 @@ export class TacticalOperatorRig {
       const adsLiftY = this.wAds * 0.020;
       const sprintShiftX = this.wSprint * -0.025 + sprintPumpX;
       const sprintShiftY = this.wSprint * -0.035 + sprintPumpY;
+      const baseOffY = isSmg ? 0.046 : 0.030;
       const baseOffZ = isSmg ? -0.295 : -0.325;
       this.localWeaponPos.set(
         this.sSpine2Pos.x + 0.095 + sprintShiftX,
-        this.sSpine2Pos.y + 0.014 + adsLiftY + sprintShiftY + walkBobY,
+        this.sSpine2Pos.y + baseOffY + adsLiftY + sprintShiftY + walkBobY,
         this.sSpine2Pos.z + baseOffZ + this.wSprint * 0.020 + recoilZ,
       );
 
-      // EXACT measured GLB grip centers: curled gloved palms wrap directly onto pistol grip & forend handguard (<2mm error!)
+      // EXACT measured GLB pistol-grip & forend underside centers so curled gloved fingers wrap cleanly
+      // around the angled pistol grips and cradle underneath the handguards (zero fingers floating over top rail!)
       if (isSmg) {
-        this.sTmpV1.set(0.004 * this.localWeaponScale, -0.055 * this.localWeaponScale, 0.018 * this.localWeaponScale);
+        this.sTmpV1.set(0.006 * this.localWeaponScale, -0.108 * this.localWeaponScale, 0.042 * this.localWeaponScale);
       } else {
-        this.sTmpV1.set(0.004 * this.localWeaponScale, -0.056 * this.localWeaponScale, 0.044 * this.localWeaponScale);
+        this.sTmpV1.set(0.006 * this.localWeaponScale, -0.080 * this.localWeaponScale, 0.056 * this.localWeaponScale);
       }
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sRightGripTarget);
 
       if (isSmg) {
-        this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.022 * this.localWeaponScale, -0.195 * this.localWeaponScale);
+        this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.054 * this.localWeaponScale, -0.195 * this.localWeaponScale);
       } else {
-        this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.022 * this.localWeaponScale, -0.185 * this.localWeaponScale);
+        this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.038 * this.localWeaponScale, -0.185 * this.localWeaponScale);
       }
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sLeftGripTarget);

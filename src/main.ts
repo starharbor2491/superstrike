@@ -468,6 +468,7 @@ declare global {
 // Remaining optics, weapons, fractured prop variants, and extra map props stream immediately after Lobby mounts!
 const CORE_BOOT_ASSETS: string[] = [
   'weapons/m4_cqb.glb',
+  'weapons/mp5_k.glb',
   'weapons/knife_karambit.glb',
   'optics/optic_holo.glb',
   'viewmodel/fp_gloves.glb',
@@ -484,7 +485,6 @@ const BACKGROUND_ASSETS: string[] = [
   'optics/optic_lpvo.glb',
   'optics/optic_sniper.glb',
   'weapons/ak_tac.glb',
-  'weapons/mp5_k.glb',
   'weapons/p226_tac.glb',
   'weapons/deagle_50.glb',
   'weapons/smg11_sec.glb',
