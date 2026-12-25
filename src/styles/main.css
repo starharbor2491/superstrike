@@ -95,9 +95,8 @@ body {
   position: relative;
   width: 172px;
   height: 172px;
-  background: rgba(8, 12, 18, 0.62);
+  background: rgba(8, 12, 18, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(4px);
   overflow: hidden;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
@@ -1591,10 +1590,9 @@ body {
   pointer-events: auto;
   width: 304px;
   padding: 13px 16px;
-  background: rgba(9, 13, 19, 0.80);
+  background: rgba(9, 13, 19, 0.90);
   border-top: 2px solid var(--fps-gold);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(8px);
 }
 
 .gs-stats-header-row {
@@ -1963,10 +1961,9 @@ body {
   max-height: calc(100vh - 118px);
   width: calc(100% - 56px);
   margin: auto;
-  background: rgba(10, 14, 20, 0.92);
+  background: rgba(10, 14, 20, 0.96);
   border-top: 2px solid var(--fps-gold);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(12px);
   padding: 20px 26px 22px 26px;
   overflow-y: auto;
   box-shadow: var(--shadow-elev);
@@ -2206,12 +2203,11 @@ body {
 
 .sb-container {
   width: min(760px, 92vw);
-  background: rgba(9, 13, 19, 0.90);
+  background: rgba(9, 13, 19, 0.95);
   border-top: 2px solid var(--fps-gold);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   padding: 20px 24px;
   box-shadow: var(--shadow-elev);
-  backdrop-filter: blur(10px);
 }
 
 .sb-header {
@@ -2326,8 +2322,7 @@ body {
   display: none;
   align-items: center;
   justify-content: center;
-  background: rgba(6, 9, 14, 0.72);
-  backdrop-filter: blur(8px);
+  background: rgba(6, 9, 14, 0.86);
   pointer-events: auto;
 }
 

@@ -43,6 +43,7 @@ export interface TacticalFrameGraphHandle {
   setViewmodelCamera: (camera: Camera | undefined) => void;
   setClearColor: (color: Color4) => void;
   setDamageVignette: (intensity01: number) => void;
+  setShadowTaskDisabled: (disabled: boolean) => void;
   refreshObjectLists: () => void;
   rebuildAsync: () => Promise<void>;
   dispose: () => void;
@@ -79,6 +80,7 @@ export async function createTacticalFrameGraph(
 
   let currentWorldCamera: Camera = worldCamera;
   let currentViewmodelCamera: Camera | undefined = viewmodelCamera;
+  let shadowTaskDisabled = false;
   const currentClearColor = clearColor.clone();
 
   const caps = scene.getEngine().getCaps();
@@ -179,6 +181,7 @@ export async function createTacticalFrameGraph(
       shadowTask.normalBias = 0.045;
       shadowTask.darkness = 0.14;
       shadowTask.objectList = shadowList;
+      shadowTask.disabled = shadowTaskDisabled;
       fg.addTask(shadowTask);
     }
 
@@ -461,6 +464,13 @@ export async function createTacticalFrameGraph(
       imgCfg.vignetteColor.r = 0.015 + t * 0.42;
       imgCfg.vignetteColor.g = 0.02 * (1 - t);
       imgCfg.vignetteColor.b = 0.032 * (1 - t);
+    },
+    setShadowTaskDisabled: (disabled: boolean) => {
+      if (shadowTaskDisabled === disabled) return;
+      shadowTaskDisabled = disabled;
+      if (state.shadowTask) {
+        state.shadowTask.disabled = disabled;
+      }
     },
     refreshObjectLists,
     rebuildAsync,

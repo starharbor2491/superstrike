@@ -29,6 +29,16 @@ function hash2D(ix: number, iy: number, seed: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
+interface ForgedPixelCacheEntry {
+  size: number;
+  albedoData: Uint8Array;
+  ormData: Uint8Array;
+  normalData: Uint8Array;
+}
+
+const forgedPixelCache = new Map<string, ForgedPixelCacheEntry>();
+const MAX_FORGED_CACHE = 96;
+
 function tileableValueNoise(x: number, y: number, period: number, seed: number): number {
   const gx = x * period;
   const gy = y * period;
@@ -38,10 +48,12 @@ function tileableValueNoise(x: number, y: number, period: number, seed: number):
   const fy = gy - iy0;
   const sx = fx * fx * (3 - 2 * fx);
   const sy = fy * fy * (3 - 2 * fy);
-  const x0 = ((ix0 % period) + period) % period;
-  const y0 = ((iy0 % period) + period) % period;
-  const x1 = (x0 + 1) % period;
-  const y1 = (y0 + 1) % period;
+  const pow2 = (period & (period - 1)) === 0;
+  const mask = period - 1;
+  const x0 = pow2 ? ix0 & mask : ((ix0 % period) + period) % period;
+  const y0 = pow2 ? iy0 & mask : ((iy0 % period) + period) % period;
+  const x1 = pow2 ? (x0 + 1) & mask : (x0 + 1) % period;
+  const y1 = pow2 ? (y0 + 1) & mask : (y0 + 1) % period;
   const v00 = hash2D(x0, y0, seed);
   const v10 = hash2D(x1, y0, seed);
   const v01 = hash2D(x0, y1, seed);
@@ -79,6 +91,7 @@ function hexToRgb(hex: string): [number, number, number] {
  * Generates a tileable tangent-space Sobel normal map + packed glTF-style
  * ORM (`R=AO, G=Roughness, B=Metallic`) + rich weathered sRGB albedo texture
  * directly in memory with zero external CDN dependencies.
+ * Caches generated pixel buffers by parameter signature so boot & map swaps stay fast.
  */
 export function forgeMultiChannelPbrMaterial(
   scene: Scene,
@@ -95,17 +108,30 @@ export function forgeMultiChannelPbrMaterial(
     uvScale?: number;
   },
 ): ForgedPbrBundle {
-  const size = options.size ?? 256;
+  // Clamp procedural CPU forge to <= 256px (4x faster boot than 512px while staying sharp with 8x anisotropy & mipmaps!)
+  const size = Math.min(256, Math.max(64, options.size ?? 256));
   const seed = options.seed ?? 17;
+  const accentHex = options.accentHex ?? '#161a20';
   const [br, bg, bb] = hexToRgb(options.baseHex);
-  const [ar, ag, ab] = hexToRgb(options.accentHex ?? '#161a20');
+  const [ar, ag, ab] = hexToRgb(accentHex);
   const normalStrength = options.normalStrength ?? 2.6;
   const roughScale = options.roughnessScale ?? 1.0;
   const metalBase = options.metallicBase ?? 0.06;
 
-  const albedoData = new Uint8Array(size * size * 4);
+  const cacheKey = `${kind}|${options.baseHex}|${accentHex}|${seed}|${size}|${normalStrength}|${roughScale}|${metalBase}`;
+  const cached = forgedPixelCache.get(cacheKey);
+  let albedoData: Uint8Array;
+  let ormData: Uint8Array;
+  let normalData: Uint8Array;
+
+  if (cached) {
+    albedoData = cached.albedoData;
+    ormData = cached.ormData;
+    normalData = cached.normalData;
+  } else {
+  albedoData = new Uint8Array(size * size * 4);
   const height = new Float32Array(size * size);
-  const ormData = new Uint8Array(size * size * 4);
+  ormData = new Uint8Array(size * size * 4);
 
   for (let py = 0; py < size; py++) {
     const v = py / size;
@@ -299,7 +325,7 @@ export function forgeMultiChannelPbrMaterial(
   }
 
   // Sobel 3x3 tangent-space normal map computed cleanly from tileable heightfield
-  const normalData = new Uint8Array(size * size * 4);
+  normalData = new Uint8Array(size * size * 4);
   const sampleH = (x: number, y: number): number => {
     const wx = ((x % size) + size) % size;
     const wy = ((y % size) + size) % size;
@@ -332,6 +358,12 @@ export function forgeMultiChannelPbrMaterial(
       normalData[p4 + 2] = clampByte((nz * 0.5 + 0.5) * 255);
       normalData[p4 + 3] = 255;
     }
+  }
+    if (forgedPixelCache.size >= MAX_FORGED_CACHE) {
+      const oldestKey = forgedPixelCache.keys().next().value;
+      if (oldestKey !== undefined) forgedPixelCache.delete(oldestKey);
+    }
+    forgedPixelCache.set(cacheKey, { size, albedoData, ormData, normalData });
   }
 
   const albedoTex = new RawTexture(

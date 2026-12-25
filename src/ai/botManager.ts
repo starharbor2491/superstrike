@@ -168,6 +168,10 @@ export class TacticalBotManager {
   // Brief pooled muzzle tracer bolts (4 reused meshes — 0 allocations during gunfights!)
   private readonly tracerPool: TracerBolt[] = [];
   private tracerMat: StandardMaterial;
+  // Brief pooled 3P gun-barrel muzzle flash starbursts (4 reused meshes — fires visibly from held rifle barrel tip!)
+  private readonly muzzleFlashPool: Array<{ mesh: Mesh; lifeSec: number; maxLifeSec: number }> = [];
+  private muzzleFlashMat: StandardMaterial;
+  private defWeaponUsingFallback = false;
 
   private activeMode: GameMode = 'sandbox';
   private activePhase: MatchPhase = 'sandbox';
@@ -198,6 +202,7 @@ export class TacticalBotManager {
   private readonly allTargetsScratch: BotCombatTarget[] = [];
   private readonly roomQueryScratch: [number, number, number] = [0, 0, 0];
   private readonly scratchHitPoint = new Vector3();
+  private readonly scratchMuzzlePos = new Vector3();
   private staticAabbBounds = new Float32Array(0);
   private staticAabbMeshes: AbstractMesh[] = [];
   private complexOccluders: AbstractMesh[] = [];
@@ -256,6 +261,25 @@ export class TacticalBotManager {
         travelDist: 0,
         streakLen: 1.4,
       });
+    }
+
+    this.muzzleFlashMat = new StandardMaterial('ai_bot_muzzle_flash_mat', scene);
+    this.muzzleFlashMat.emissiveColor = new Color3(2.8, 1.85, 0.72);
+    this.muzzleFlashMat.diffuseColor = Color3.Black();
+    this.muzzleFlashMat.alpha = 0.92;
+    this.muzzleFlashMat.alphaMode = Constants.ALPHA_ADD;
+    this.muzzleFlashMat.disableLighting = true;
+    for (let i = 0; i < 4; i++) {
+      const star = MeshBuilder.CreatePolyhedron(
+        `ai_muzzle_flash_${i}`,
+        { type: 1, size: 0.075 },
+        scene,
+      );
+      star.material = this.muzzleFlashMat;
+      star.isPickable = false;
+      star.checkCollisions = false;
+      star.setEnabled(false);
+      this.muzzleFlashPool.push({ mesh: star, lifeSec: 0, maxLifeSec: 0.042 });
     }
 
     this.initThinInstanceBatches();
@@ -363,10 +387,20 @@ export class TacticalBotManager {
     if (!this.atkWeaponBatch) {
       this.atkWeaponBatch = this.buildWeaponBatch('weapons/m4_cqb.glb', 'm4');
     }
-    if (!this.defWeaponBatch) {
-      this.defWeaponBatch =
+    if (!this.defWeaponBatch || this.defWeaponUsingFallback) {
+      const preferred =
         this.buildWeaponBatch('weapons/mp5_k.glb', 'mp5') ??
         this.buildWeaponBatch('weapons/ak_tac.glb', 'ak_fallback');
+      if (preferred) {
+        if (this.defWeaponBatch) {
+          for (const m of this.defWeaponBatch.meshes) if (!m.isDisposed()) m.dispose(false, true);
+        }
+        this.defWeaponBatch = preferred;
+        this.defWeaponUsingFallback = false;
+      } else if (!this.defWeaponBatch) {
+        this.defWeaponBatch = this.buildWeaponBatch('weapons/m4_cqb.glb', 'm4_def_fallback');
+        this.defWeaponUsingFallback = Boolean(this.defWeaponBatch);
+      }
     }
   }
 
@@ -1239,6 +1273,21 @@ export class TacticalBotManager {
           t.mesh.scaling.set(taper, taper, t.streakLen);
         }
       }
+    }
+    for (let i = 0; i < this.muzzleFlashPool.length; i++) {
+      const f = this.muzzleFlashPool[i];
+      if (f.lifeSec > 0) {
+        f.lifeSec -= dt;
+        if (f.lifeSec <= 0) {
+          f.mesh.setEnabled(false);
+        } else {
+          const s = 0.55 + 0.85 * (f.lifeSec / f.maxLifeSec);
+          f.mesh.scaling.set(s, s, s * 1.4);
+        }
+      }
+    }
+    if (this.defWeaponUsingFallback) {
+      this.ensureWeaponBatchesReady();
     }
 
     if (!this.enabled || this.bots.length === 0) {
@@ -2646,14 +2695,22 @@ export class TacticalBotManager {
     const dirY = toTargetY / dist;
     const dirZ = toTargetZ / dist;
 
-    // Spawn origin cleanly forward of bot's chest/muzzle
-    const muzzleOrigin = new Vector3(
-      bot.eyePos.x + dirX * 0.34,
-      bot.eyePos.y - 0.14 + dirY * 0.34,
-      bot.eyePos.z + dirZ * 0.34,
-    );
+    // Spawn shots directly from the bot's held 3P rifle barrel muzzle tip (NEVER from their face/eyes!)
+    let muzzleOrigin: Vector3;
+    if (bot.rig && bot.rig.getMuzzleWorldPositionToRef(this.scratchMuzzlePos)) {
+      muzzleOrigin = this.scratchMuzzlePos.clone();
+    } else {
+      muzzleOrigin = new Vector3(
+        bot.eyePos.x + dirX * 0.56,
+        bot.eyePos.y - 0.24 + dirY * 0.56,
+        bot.eyePos.z + dirZ * 0.56,
+      );
+    }
 
-    // Fire 1 ballistic round!
+    // Fire 1 ballistic round with visible 3P barrel muzzle flash & rifle recoil kick!
+    bot.rig?.triggerShotRecoil(0.78);
+    this.spawnMuzzleFlash(muzzleOrigin, aimTarget);
+
     const rps = bot.weaponSpec.rpm / 60;
     bot.burstGapSec = 1 / Math.max(4, rps);
     bot.burstShotsLeft -= 1;
@@ -2768,6 +2825,17 @@ export class TacticalBotManager {
     }
   }
 
+  private spawnMuzzleFlash(muzzlePos: Vector3, lookTarget: Vector3): void {
+    const slot = this.muzzleFlashPool.find((f) => f.lifeSec <= 0) ?? this.muzzleFlashPool[0];
+    if (!slot) return;
+    slot.mesh.position.copyFrom(muzzlePos);
+    slot.mesh.lookAt(lookTarget);
+    slot.mesh.rotation.z = Math.random() * Math.PI * 2;
+    slot.mesh.scaling.set(1.25, 1.25, 1.8);
+    slot.mesh.setEnabled(true);
+    slot.lifeSec = slot.maxLifeSec;
+  }
+
   private spawnTracerBolt(start: Vector3, end: Vector3): void {
     const slot = this.tracerPool.find((t) => t.lifeSec <= 0) ?? this.tracerPool[0];
     if (!slot) return;
@@ -2775,14 +2843,15 @@ export class TacticalBotManager {
     const dy = end.y - start.y;
     const dz = end.z - start.z;
     const rawLen = Math.hypot(dx, dy, dz);
-    if (rawLen < 2.2) return;
+    if (rawLen < 1.2) return;
     const invLen = 1 / rawLen;
     const ux = dx * invLen;
     const uy = dy * invLen;
     const uz = dz * invLen;
-    const muzzleOffset = Math.min(1.25, rawLen * 0.2);
-    const travelDist = Math.min(26, rawLen - muzzleOffset);
-    if (travelDist < 1.0) return;
+    // Start tracer right off the rifle barrel tip (0.12m) so rounds clearly erupt from the gun!
+    const muzzleOffset = Math.min(0.12, rawLen * 0.08);
+    const travelDist = Math.min(28, rawLen - muzzleOffset);
+    if (travelDist < 0.8) return;
 
     const streakLen = Math.min(2.0, Math.max(0.85, travelDist * 0.22));
     slot.startX = start.x + ux * muzzleOffset;
@@ -3047,5 +3116,7 @@ export class TacticalBotManager {
     if (this.aoMasterMesh && !this.aoMasterMesh.isDisposed()) this.aoMasterMesh.dispose();
     for (const t of this.tracerPool) if (!t.mesh.isDisposed()) t.mesh.dispose();
     this.tracerMat.dispose();
+    for (const f of this.muzzleFlashPool) if (!f.mesh.isDisposed()) f.mesh.dispose();
+    this.muzzleFlashMat.dispose();
   }
 }

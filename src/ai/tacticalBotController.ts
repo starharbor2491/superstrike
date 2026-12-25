@@ -386,10 +386,16 @@ export class TacticalBotController {
   public aimTowardWorldPoint(pt: Vector3): void {
     const dx = pt.x - this.footPos.x;
     const dz = pt.z - this.footPos.z;
-    if (dx * dx + dz * dz > 1e-4) {
+    const horiz = Math.hypot(dx, dz);
+    if (horiz > 1e-2) {
       this.targetYawRad = Math.atan2(-dx, -dz);
+      const dy = pt.y - this.eyePos.y;
+      const pitch = Math.atan2(dy, horiz);
+      this.aimPitchRad = Math.max(-0.58, Math.min(0.58, pitch));
     }
   }
+
+  public aimPitchRad = 0;
 
   public updateRotationAndAnimation(dt: number): void {
     if (!this.alive) return;
@@ -401,29 +407,41 @@ export class TacticalBotController {
     const maxTurn = 9.5 * dt;
     this.yawRad += Math.max(-maxTurn, Math.min(maxTurn, diff));
 
+    // Gently relax vertical aim pitch toward horizon when not actively engaging a vertical target
+    if (!this.visibleTargetId) {
+      this.aimPitchRad *= Math.exp(-6 * dt);
+    }
+
+    const isCrouched = this.crouch || this.isPlanting || this.isDisarming;
     let desiredAnim: OperatorAnimState = 'idle';
     if (this.networkAnimOverride !== null) {
       desiredAnim = this.networkAnimOverride;
-    } else if (this.crouch || this.isPlanting || this.isDisarming) {
-      desiredAnim = 'crouch';
-    } else if (this.state === 'engage_combat' && this.speedMps > 0.35) {
+    } else if (isCrouched) {
+      desiredAnim = this.speedMps > 0.25 ? 'crouch_walk' : 'crouch';
+    } else if (this.speedMps > this.moveSpeedWalk * 1.12) {
+      desiredAnim = 'sprint';
+    } else if (this.speedMps > this.moveSpeedWalk * 0.72) {
+      desiredAnim = 'run';
+    } else if (this.speedMps > 0.22) {
       desiredAnim = 'walk';
     } else if (this.state === 'engage_combat' || this.state === 'hold_anchor' || this.state === 'hold_post_plant') {
       if (this.leanDir < 0) desiredAnim = 'lean_left';
       else if (this.leanDir > 0) desiredAnim = 'lean_right';
       else desiredAnim = 'ads';
-    } else if (this.speedMps > this.moveSpeedWalk * 1.08) {
-      desiredAnim = 'sprint';
-    } else if (this.speedMps > 0.25) {
-      desiredAnim = 'walk';
     } else {
-      desiredAnim = 'ads';
+      desiredAnim = 'idle';
     }
 
     if (desiredAnim !== this.animState) {
       this.animState = desiredAnim;
       this.rig?.playState(desiredAnim);
     }
+    this.rig?.setLocomotionParams({
+      speedMps: this.speedMps,
+      aimPitchRad: this.aimPitchRad,
+      leanAmount: this.leanDir,
+      weaponHoldStyle: 'rifle',
+    });
 
     this.syncTransform();
   }

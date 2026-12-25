@@ -30,11 +30,13 @@ import {
 } from './weapons/weaponController';
 import {
   FIREARM_WEAPON_IDS,
+  OPTICS,
   WEAPONS,
   WEAPON_IDS,
   computeGunsmithStats,
   isMeleeWeapon,
   type GunsmithStatBars,
+  type OpticId,
   type ReticleColorId,
   type WeaponCamoId,
   type WeaponId,
@@ -462,57 +464,52 @@ declare global {
   }
 }
 
+// Frame-1 boot essentials ONLY (minimal GLB download so Lobby appears in <2s!).
+// Remaining optics, weapons, fractured prop variants, and extra map props stream immediately after Lobby mounts!
 const CORE_BOOT_ASSETS: string[] = [
   'weapons/m4_cqb.glb',
-  'weapons/ak_tac.glb',
-  'weapons/mp5_k.glb',
   'weapons/knife_karambit.glb',
   'optics/optic_holo.glb',
+  'viewmodel/fp_gloves.glb',
+  'operators/op_attacker_base.glb',
+  'operators/op_defender_base.glb',
+  'operators/tactical_anims.glb',
+];
+
+const BACKGROUND_ASSETS: string[] = [
+  // Priority tier 1: remaining scopes & core combat weapons (needed immediately if player opens Gunsmith or deploys)
   'optics/optic_red_dot.glb',
   'optics/optic_reflex.glb',
   'optics/optic_acog.glb',
   'optics/optic_lpvo.glb',
   'optics/optic_sniper.glb',
-  'viewmodel/fp_gloves.glb',
-  'operators/op_attacker_base.glb',
-  'operators/op_defender_base.glb',
-  'operators/tactical_anims.glb',
-  'props/prop_extinguisher.glb',
-  'props/prop_extinguisher_fractured.glb',
-  'props/prop_office_chair.glb',
-  'props/prop_office_chair_fractured.glb',
-  'props/prop_monitor.glb',
-  'props/prop_monitor_fractured.glb',
-  'props/prop_crate.glb',
-  'props/prop_crate_fractured.glb',
-  'props/prop_cctv.glb',
-  'props/prop_cctv_fractured.glb',
-  'props/prop_jersey_barrier.glb',
-  'props/prop_ceiling_light.glb',
-  'props/prop_ceiling_light_fractured.glb',
-  'props/prop_cargo_container.glb',
-  'props/prop_server_rack.glb',
-  'props/prop_oil_drum.glb',
-  'props/prop_pallet_crates.glb',
-];
-
-const BACKGROUND_ASSETS: string[] = [
-  'weapons/awm_338.glb',
-  'weapons/barrett_50.glb',
-  'weapons/m249_saw.glb',
+  'weapons/ak_tac.glb',
+  'weapons/mp5_k.glb',
+  'weapons/p226_tac.glb',
   'weapons/deagle_50.glb',
+  'weapons/smg11_sec.glb',
+  'weapons/super_shorty.glb',
   'weapons/knife_bayonet.glb',
   'weapons/knife_butterfly.glb',
   'weapons/knife_hatchet.glb',
+  // Priority tier 2: fractured prop variants for live combat destruction
+  'props/prop_extinguisher_fractured.glb',
+  'props/prop_office_chair_fractured.glb',
+  'props/prop_monitor_fractured.glb',
+  'props/prop_crate_fractured.glb',
+  'props/prop_cctv_fractured.glb',
+  'props/prop_ceiling_light_fractured.glb',
+  // Priority tier 3: extended armory firearms
+  'weapons/awm_338.glb',
+  'weapons/barrett_50.glb',
+  'weapons/m249_saw.glb',
   'weapons/scar_h.glb',
   'weapons/mp7_sd.glb',
   'weapons/vector_45.glb',
   'weapons/hk417_dmr.glb',
   'weapons/m870_breach.glb',
   'weapons/sasg_auto.glb',
-  'weapons/p226_tac.glb',
-  'weapons/smg11_sec.glb',
-  'weapons/super_shorty.glb',
+  // Priority tier 4: secondary map props
   'props/prop_sandbags.glb',
   'props/prop_security_terminal.glb',
   'props/prop_pine_tree.glb',
@@ -532,11 +529,17 @@ function getRequiredAssetsForMap(
     set.add(`weapons/${wid}.glb`);
   }
   if (mapId === 'killbox_maze') {
+    set.add('props/prop_crate.glb');
+    set.add('props/prop_ceiling_light.glb');
+    set.add('props/prop_cargo_container.glb');
     set.add('props/prop_server_rack.glb');
     set.add('props/prop_oil_drum.glb');
     set.add('props/prop_pallet_crates.glb');
     set.add('props/prop_security_terminal.glb');
     set.add('props/prop_sandbags.glb');
+    set.add('props/prop_extinguisher.glb');
+    set.add('props/prop_monitor.glb');
+    set.add('props/prop_cctv.glb');
   } else if (mapId === 'cargo_yard') {
     set.add('props/prop_cargo_container.glb');
     set.add('props/prop_oil_drum.glb');
@@ -544,11 +547,18 @@ function getRequiredAssetsForMap(
     set.add('props/prop_jersey_barrier.glb');
     set.add('props/prop_security_terminal.glb');
     set.add('props/prop_swat_bearcat.glb');
+    set.add('props/prop_crate.glb');
+    set.add('props/prop_extinguisher.glb');
+    set.add('props/prop_cctv.glb');
   } else if (mapId === 'helios_vault') {
     set.add('props/prop_server_rack.glb');
     set.add('props/prop_security_terminal.glb');
     set.add('props/prop_tactical_sofa.glb');
     set.add('props/prop_pallet_crates.glb');
+    set.add('props/prop_office_chair.glb');
+    set.add('props/prop_monitor.glb');
+    set.add('props/prop_ceiling_light.glb');
+    set.add('props/prop_cctv.glb');
   } else if (mapId === 'sandstorm_souk') {
     set.add('props/prop_sandbags.glb');
     set.add('props/prop_pallet_crates.glb');
@@ -556,21 +566,41 @@ function getRequiredAssetsForMap(
     set.add('props/prop_cargo_container.glb');
     set.add('props/prop_jersey_barrier.glb');
     set.add('props/prop_embassy_fountain.glb');
+    set.add('props/prop_crate.glb');
+    set.add('props/prop_cctv.glb');
   } else if (mapId === 'suburban_compound') {
     set.add('props/prop_swat_bearcat.glb');
     set.add('props/prop_tactical_sofa.glb');
     set.add('props/prop_hedge_bush.glb');
     set.add('props/prop_pine_tree.glb');
+    set.add('props/prop_crate.glb');
+    set.add('props/prop_office_chair.glb');
+    set.add('props/prop_monitor.glb');
+    set.add('props/prop_extinguisher.glb');
+    set.add('props/prop_cctv.glb');
+    set.add('props/prop_ceiling_light.glb');
   } else if (mapId === 'embassy_vault') {
     set.add('props/prop_embassy_fountain.glb');
     set.add('props/prop_tactical_sofa.glb');
     set.add('props/prop_hedge_bush.glb');
     set.add('props/prop_pine_tree.glb');
+    set.add('props/prop_crate.glb');
+    set.add('props/prop_office_chair.glb');
+    set.add('props/prop_monitor.glb');
+    set.add('props/prop_extinguisher.glb');
+    set.add('props/prop_cctv.glb');
+    set.add('props/prop_ceiling_light.glb');
   } else if (mapId === 'mountain_chalet') {
     set.add('props/prop_pine_tree_snow.glb');
     set.add('props/prop_pine_tree.glb');
     set.add('props/prop_tactical_sofa.glb');
     set.add('props/prop_hedge_bush.glb');
+    set.add('props/prop_crate.glb');
+    set.add('props/prop_office_chair.glb');
+    set.add('props/prop_monitor.glb');
+    set.add('props/prop_extinguisher.glb');
+    set.add('props/prop_cctv.glb');
+    set.add('props/prop_ceiling_light.glb');
   }
   return Array.from(set);
 }
@@ -709,21 +739,21 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   setBootSplashProgress(28, `STREAMING TACTICAL ASSETS (0/${initialBootAssets.length})...`);
   await Promise.all([
     assets.preload(initialBootAssets, {
-      concurrency: 6,
+      concurrency: 10,
       onProgress: (loaded, total) => {
         const pct = 28 + (loaded / Math.max(1, total)) * 36;
-        setBootSplashProgress(pct, `STREAMING TACTICAL ASSETS (${loaded}/${total})...`);
+        setBootSplashProgress(pct, `LOADING ASSETS (${loaded}/${total})`);
       },
     }),
     portalAudio.initAudioEngineV2(),
   ]);
-  setBootSplashProgress(66, 'PREPARING OPERATOR RIGS...');
+  setBootSplashProgress(66, 'PREPARING OPERATORS');
   await TacticalOperatorRig.initSharedAnimationLibrary(scene, assets);
 
   const audio = new TacticalAudio();
   audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
-  setBootSplashProgress(72, 'ASSEMBLING KILLBOX // SECTOR-09...');
+  setBootSplashProgress(72, 'LOADING KILLBOX');
   // Active V2 Continuous-Loop CQB Maze Arena (zero dead ends; hot-swappable if requested via API)
   let range: TacticalMapWorld = buildMapById(scene, 'killbox_maze', assets, 0);
   let navMesh = new TacticalNavMeshManager();
@@ -1123,14 +1153,16 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     viewmodelCamera: fps.viewmodelCamera,
     avatarHudCamera: hudAvatarPaperDoll.camera,
     shadowLight: lightingRig.sunLight,
-    getShadowCasters: () => lightingRig.shadowCasters,
+    getShadowCasters: () => (gunsmithShowcase.isActive() ? [] : lightingRig.shadowCasters),
     getWorldMeshes: () =>
-      scene.meshes.filter(
-        (m) =>
-          m.metadata?.isViewmodel !== true &&
-          m.metadata?.isAvatarHud !== true &&
-          m.metadata?.isShadowOnlyProxy !== true,
-      ),
+      gunsmithShowcase.isActive()
+        ? gunsmithShowcase.getStageAndPreviewMeshes()
+        : scene.meshes.filter(
+            (m) =>
+              m.metadata?.isViewmodel !== true &&
+              m.metadata?.isAvatarHud !== true &&
+              m.metadata?.isShadowOnlyProxy !== true,
+          ),
     getViewmodelMeshes: () =>
       gadgets.isShieldExtended()
         ? gadgets.getViewmodelMeshes()
@@ -1305,6 +1337,35 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         fg.refreshObjectLists();
       }
     });
+  };
+
+  const ensureOpticAssetLoaded = (opticId: OpticId): void => {
+    const rel = OPTICS[opticId]?.glbRel;
+    if (!rel || assets.hasContainer(rel)) return;
+    void assets.loadContainer(rel).then((container) => {
+      if (!container) return;
+      let refreshed = false;
+      if (weapon.getLoadout().optic === opticId) {
+        weapon.refreshViewmodelMesh();
+        refreshed = true;
+      }
+      if (gunsmithShowcase.isActive()) {
+        const gsTarget = latestGunsmithPreviewLoadout ?? weapon.getLoadout();
+        if (gsTarget.optic === opticId) {
+          gunsmithShowcase.setLoadout(gsTarget);
+          refreshed = true;
+        }
+      }
+      if (refreshed) {
+        lightingRig.enforceClusteredMaterialCompatibility();
+        fg.refreshObjectLists();
+      }
+    });
+  };
+
+  const ensureLoadoutAssetsLoaded = (loadout: WeaponLoadout): void => {
+    ensureWeaponAssetLoaded(loadout.weaponId);
+    ensureOpticAssetLoaded(loadout.optic);
   };
 
   const switchWeaponSlot = (targetSlot: 'primary' | 'secondary' | 'melee'): void => {
@@ -2468,7 +2529,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       weapon.equipLoadout(nextLoadout);
       gunsmithShowcase.setLoadout(nextLoadout);
       hud.syncOperatorSelection(operatorSelection);
-      ensureWeaponAssetLoaded(nextLoadout.weaponId);
+      ensureLoadoutAssetsLoaded(nextLoadout);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
     },
@@ -2477,7 +2538,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       latestGunsmithPreviewLoadout = previewLoadout;
       const target = previewLoadout ?? weapon.getLoadout();
       gunsmithShowcase.setLoadout(target);
-      ensureWeaponAssetLoaded(target.weaponId);
+      ensureLoadoutAssetsLoaded(target);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
     },
@@ -2485,16 +2546,20 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       gunsmithShowcase.setActive(open);
       if (open) {
         latestGunsmithPreviewLoadout = null;
-        gunsmithShowcase.setLoadout(weapon.getLoadout());
+        const curLoadout = weapon.getLoadout();
+        gunsmithShowcase.setLoadout(curLoadout);
+        ensureLoadoutAssetsLoaded(curLoadout);
         gunsmithShowcase.focusSlot(focusSlot);
         fg.setWorldCamera(gunsmithShowcase.camera);
         fg.setViewmodelCamera(undefined);
+        fg.setShadowTaskDisabled(true);
         viewmodel.setVisible(false);
         gadgets.setViewmodelVisible(false);
       } else {
         latestGunsmithPreviewLoadout = null;
         fg.setWorldCamera(intel.getMode() === 'fps' ? fps.camera : intel.intelCamera);
         fg.setViewmodelCamera(fps.viewmodelCamera);
+        fg.setShadowTaskDisabled(false);
         syncInputLock();
       }
       lightingRig.enforceClusteredMaterialCompatibility();
@@ -4148,11 +4213,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
   });
 
-  // Pre-warm full fixed simulation JIT path & initial FrameGraph shader pass before starting live telemetry
-  setBootSplashProgress(94, 'WARMING SIMULATION...');
-  for (let w = 0; w < 4; w++) {
-    stepFixedSimulation(FIXED_DT);
-  }
+  // Pre-warm single fixed simulation tick & initial FrameGraph pass (bakes Lobby shadow map cleanly in <25ms)
+  setBootSplashProgress(94, 'READYING ARENA');
+  stepFixedSimulation(FIXED_DT);
   scene.render();
   accumulator = 0;
   telemetry.resetSimStats();
@@ -4167,12 +4230,71 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   let loggedSimError = false;
   let loggedRenderError = false;
   let loggedHudError = false;
+  let lastMenuRenderMs = 0;
+  let wasMenuThrottled = false;
+  let staticModalSettleFrames = 0;
+  let lastStaticModalActive = false;
+  let lastRenderedMenuMapId: MapId | null = range.mapId;
+  let lastRenderedCanvasKey = `${canvas.width}x${canvas.height}`;
 
   engine.runRenderLoop(() => {
     // MacBook Air thermal & multi-tab discipline: skip GPU scene rendering when tab is hidden/paused or swapping maps
     if (document.hidden || renderPaused || mapTransitionInFlight) {
       return;
     }
+
+    const netConnected = netSync.session.isConnected();
+    const gunsmithOpen = hud.isGunsmithOpen();
+    const mainMenuOpen = hud.isMainMenuOpen();
+    const anyModalOpen = hud.isAnyModalOpen() || isModalMatchPhase();
+    const anyMenuOverlayOpen = mainMenuOpen || gunsmithOpen || anyModalOpen;
+    const soloMenuPowerSave = anyMenuOverlayOpen && !netConnected;
+    const isStaticModal =
+      soloMenuPowerSave &&
+      !gunsmithOpen &&
+      (hud.isStaticOverlayOpen() || !mainMenuOpen);
+
+    // Detect resize / modal transition / map change so static menus redraw cleanly then idle at 0 GPU renders/sec!
+    const curCanvasKey = `${canvas.width}x${canvas.height}`;
+    const canvasResized = curCanvasKey !== lastRenderedCanvasKey;
+    if (canvasResized) {
+      lastRenderedCanvasKey = curCanvasKey;
+      staticModalSettleFrames = 2;
+    }
+    if (isStaticModal !== lastStaticModalActive) {
+      lastStaticModalActive = isStaticModal;
+      if (isStaticModal) staticModalSettleFrames = 2;
+    }
+    if (visualListsDirty && isStaticModal) {
+      staticModalSettleFrames = Math.max(staticModalSettleFrames, 2);
+    }
+
+    // Menu thermal cap:
+    // - Static modals (Pause / Settings / Custom Lobby): 0 renders/sec after 2 settle frames -> dead-silent fans!
+    // - Idle Play Lobby or idle Gunsmith (not dragging/zooming/pulsing): gentle 24 FPS (~41ms) -> >60% less GPU load!
+    // - Active Gunsmith drag/zoom/equip pulse or live combat: full uncapped 60+ FPS!
+    const nowMs = performance.now();
+    if (soloMenuPowerSave) {
+      if (isStaticModal && staticModalSettleFrames <= 0) {
+        wasMenuThrottled = true;
+        accumulator = 0;
+        return;
+      }
+      const gunsmithNeedsSmooth = gunsmithOpen && gunsmithShowcase.isInteractiveMotionActive();
+      if (!isStaticModal && !gunsmithNeedsSmooth && nowMs - lastMenuRenderMs < 41) {
+        wasMenuThrottled = true;
+        return;
+      }
+      lastMenuRenderMs = nowMs;
+      if (isStaticModal && staticModalSettleFrames > 0) {
+        staticModalSettleFrames -= 1;
+      }
+    } else if (wasMenuThrottled) {
+      wasMenuThrottled = false;
+      accumulator = 0;
+      telemetry.onResumeFromPause();
+    }
+
     if (resetSimClockPending) {
       resetSimClockPending = false;
       // Warm up both alternating AI ticks (perception + Recast repath) & Havok broadphase before live telemetry starts
@@ -4194,14 +4316,21 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     accumulator += dtSec;
     renderFrameTick += 1;
 
+    // Pause 2048px PCF shadow map re-renders during Gunsmith and static/idle menus (re-bake once when Lobby switches maps!)
+    const mapChangedInMenu = soloMenuPowerSave && !gunsmithOpen && lastRenderedMenuMapId !== range.mapId;
+    if (mapChangedInMenu) {
+      lastRenderedMenuMapId = range.mapId;
+    }
+    fg.setShadowTaskDisabled(soloMenuPowerSave && !mapChangedInMenu);
+
     const simStart = performance.now();
-    const soloSimPaused =
-      hud.isSoloPauseModalOpen() && !netSync.session.isConnected();
+    // Freeze Havok physics & AI stepping whenever ANY solo menu/modal/Gunsmith/Lobby is open!
+    const soloSimPaused = soloMenuPowerSave;
     if (soloSimPaused) {
       accumulator = 0;
     } else {
       try {
-        const heavyCombat = botManager.getAllBots().length > 0 || netSync.session.isConnected();
+        const heavyCombat = botManager.getAllBots().length > 0 || netConnected;
         let maxSteps = frameMs > 22 ? 1 : 2;
         if (
           botManager.getAllBots().length > 0 &&
@@ -4241,13 +4370,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
     telemetry.recordCpuSimMs(performance.now() - simStart);
 
-    // Update 3D Gunsmith smooth camera orbit/focus & projected 3D callout pins OR live 3D cinematic lobby sweep over KILLBOX!
-    if (hud.isGunsmithOpen()) {
+    // Update 3D Gunsmith smooth camera orbit/focus & projected 3D callout pins OR live 3D cinematic lobby sweep!
+    if (gunsmithOpen) {
       gunsmithShowcase.update(dtSec);
       hud.updateGunsmithCallouts(
         gunsmithShowcase.getProjectedAttachmentNodes(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight),
       );
-    } else if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
+    } else if (mainMenuOpen && intel.getMode() === 'fps') {
       menuCameraActive = true;
       menuDriftSec += dtSec;
       applyLobbyHeroCamera(range.mapId, menuDriftSec);
@@ -4259,28 +4388,30 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     // Drive HDR ACES post-process damage vignette smoothly from local operator HP
     const localHpNow = roundManager.getLocalSlot()?.hp ?? 100;
     const damageVig =
-      !hud.isAnyModalOpen() && localHpNow < 60
+      !anyModalOpen && localHpNow < 60
         ? Math.min(1, (60 - localHpNow) / 55)
         : 0;
     fg.setDamageVignette(damageVig);
 
     // Sync spatial audio listener & conservative bot rig occlusion culling ONCE per rendered frame
     try {
-      const activeCam = hud.isGunsmithOpen()
+      const activeCam = gunsmithOpen
         ? gunsmithShowcase.camera
         : intel.getMode() === 'fps'
           ? fps.camera
           : intel.intelCamera;
       const camFwd = activeCam.getForwardRay().direction;
-      if (botManager.getAllBots().length > 0 || netSync.session.isConnected()) {
+      if (!gunsmithOpen && (botManager.getAllBots().length > 0 || netConnected)) {
         botManager.updateCameraVisibility(activeCam.position, camFwd);
         botManager.flushThinInstanceBatches(netSync.getExtraThinWeaponTransforms());
       }
-      weapon.flushThinInstances();
-      casings.flushThinInstances();
-      range.killhouse.debris.flushThinInstances();
-      range.flushThinInstances?.();
-      flushRagdollThinInstances(scene);
+      if (!gunsmithOpen) {
+        weapon.flushThinInstances();
+        casings.flushThinInstances();
+        range.killhouse.debris.flushThinInstances();
+        range.flushThinInstances?.();
+        flushRagdollThinInstances(scene);
+      }
       portalAudio.updateListener(activeCam.position, camFwd);
 
       if (visualListsDirty) {

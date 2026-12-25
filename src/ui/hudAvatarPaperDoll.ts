@@ -59,8 +59,6 @@ export class HudAvatarPaperDoll {
   private dirtyMeshList = false;
 
   // Smooth procedural secondary motion state (zero-GC)
-  private smoothRoll = 0;
-  private smoothPitch = 0;
   private smoothYawTwist = 0;
   private smoothDropY = 0;
   private smoothTargetY = 0.90;
@@ -197,16 +195,20 @@ export class HudAvatarPaperDoll {
 
     const fallbackRel = 'weapons/m4_cqb.glb';
     const targetRel = hasReal ? rel : fallbackRel;
+    const spec = WEAPONS[weaponId];
+    const isMelee = spec?.weaponClass === 'melee';
+    const isPistol = spec?.weaponClass === 'sidearm' || spec?.weaponClass === 'machine_pistol';
+    this.rig?.setLocomotionParams({
+      weaponHoldStyle: isMelee ? 'melee' : isPistol ? 'pistol' : 'rifle',
+    });
+
     const inst = this.assets.instantiate(targetRel, `hud_avatar_wep_${weaponId}`, false);
     if (inst && inst.rootNodes.length > 0) {
       this.weaponInst = inst;
       const wRoot = inst.rootNodes[0] as TransformNode;
       wRoot.parent = this.weaponHolder;
-      const spec = WEAPONS[weaponId];
-      const isMelee = spec?.weaponClass === 'melee';
-      const isPistol = spec?.weaponClass === 'sidearm' || spec?.weaponClass === 'machine_pistol';
-      const sc = isMelee ? 1.38 : isPistol ? 1.15 : 1.16;
-      wRoot.scaling.set(sc, sc, sc);
+      // Scale is applied cleanly onto weaponHolder directly from rig.computeWeaponWorldMatrixToRef (zero double scaling!)
+      wRoot.scaling.set(1, 1, 1);
       wRoot.position.set(0, 0, 0);
       wRoot.rotationQuaternion = null;
       wRoot.rotation.set(0, 0, 0);
@@ -267,6 +269,9 @@ export class HudAvatarPaperDoll {
   public setVisible(show: boolean): void {
     if (this.visible === show && !this.dirtyMeshList) return;
     this.visible = show;
+    if (show) {
+      this.lastViewportSyncMs = 0;
+    }
     this.dirtyMeshList = false;
     this.applyVisibility();
     this.onMeshesChanged?.();
@@ -321,9 +326,10 @@ export class HudAvatarPaperDoll {
       this.refreshWeaponIfFallback(weapon.weaponId);
     }
 
-    // Detect shot recoil pulse & melee strike swing
+    // Detect shot recoil pulse & trigger visible 3P rifle/pistol kickback directly on the skeleton!
     if (weapon.shotsFiredTotal > this.prevShotsFired) {
       this.recoilPulse = Math.min(1, this.recoilPulse + 0.65);
+      this.rig.triggerShotRecoil(0.75);
     }
     this.prevShotsFired = weapon.shotsFiredTotal;
     this.recoilPulse *= Math.exp(-14 * dt);
@@ -334,22 +340,41 @@ export class HudAvatarPaperDoll {
       this.meleeSwingPhase *= Math.exp(-12 * dt);
     }
 
-    // Choose retargeted skeletal clip mirroring player state
+    // Choose full articulated skeletal locomotion state mirroring player movement & stance!
+    const isProne = fps.stance === 'prone';
+    const isCrouch = fps.stance === 'crouched';
     let targetState: OperatorAnimState = 'idle';
-    if (fps.isSliding || fps.stance === 'crouched' || fps.stance === 'prone') {
-      targetState = 'crouch';
+    if (fps.isSliding) {
+      targetState = 'slide';
+    } else if (isProne) {
+      targetState = fps.isMoving && fps.speedHoriz > 0.2 ? 'prone_crawl' : 'prone';
+    } else if (isCrouch) {
+      targetState = fps.isMoving && fps.speedHoriz > 0.25 ? 'crouch_walk' : 'crouch';
+    } else if (!fps.grounded) {
+      targetState = 'jump';
+    } else if (fps.isSprinting) {
+      targetState = 'sprint';
+    } else if (fps.isMoving && fps.speedHoriz > 0.25) {
+      targetState = fps.isWalking || fps.speedHoriz < 3.1 ? 'walk' : 'run';
     } else if (fps.leanDir < 0) {
       targetState = 'lean_left';
     } else if (fps.leanDir > 0) {
       targetState = 'lean_right';
-    } else if (fps.isSprinting) {
-      targetState = 'sprint';
     } else if (weapon.adsAlpha > 0.35) {
       targetState = 'ads';
-    } else if (fps.isMoving) {
-      targetState = 'walk';
     }
     this.rig.playState(targetState);
+
+    const spec = WEAPONS[weapon.weaponId];
+    const isMelee = spec?.weaponClass === 'melee';
+    const isPistol = spec?.weaponClass === 'sidearm' || spec?.weaponClass === 'machine_pistol';
+    this.rig.setLocomotionParams({
+      speedMps: fps.speedHoriz,
+      aimPitchRad: Math.max(-0.42, Math.min(0.42, fps.pitchRad * 0.55)),
+      leanAmount: fps.leanAlpha,
+      meleeSwingPhase: this.meleeSwingPhase,
+      weaponHoldStyle: isMelee ? 'melee' : isPistol ? 'pistol' : 'rifle',
+    });
 
     // Subtle Minecraft-Bedrock turn inertia: avatar briefly turns into camera yaw sweeps then settles back to 3/4 view!
     if (this.hasPrevYaw) {
@@ -362,50 +387,18 @@ export class HudAvatarPaperDoll {
     this.hasPrevYaw = true;
     this.smoothYawTwist *= Math.exp(-7.5 * dt);
 
-    // Secondary stance kinematics (tactical slide, horizontal prone, crouch drop, jump air lift, lean shoulder cant)
-    const isProne = fps.stance === 'prone';
-    const isCrouch = fps.stance === 'crouched';
-    const targetPitch = isProne
-      ? -1.24
-      : fps.isSliding
-        ? 0.44
-        : isCrouch
-          ? 0.14
-          : fps.isSprinting
-            ? -0.10
-            : this.recoilPulse * 0.08;
-    const targetRoll =
-      fps.leanAlpha * -0.16 +
-      (fps.isSliding ? 0.14 : 0) +
-      Math.sin(this.meleeSwingPhase * Math.PI) * 0.22;
-    const targetDropY = isProne
-      ? 0.34
-      : fps.isSliding
-        ? -0.26
-        : isCrouch
-          ? -0.30
-          : !fps.grounded
-            ? 0.18
-            : 0.0;
-
     const k = 1 - Math.exp(-14 * dt);
-    this.smoothPitch += (targetPitch - this.smoothPitch) * k;
-    this.smoothRoll += (targetRoll - this.smoothRoll) * k;
+    const targetDropY = !fps.grounded ? 0.06 : 0;
     this.smoothDropY += (targetDropY - this.smoothDropY) * k;
+    this.posePivot.position.set(0, this.smoothDropY, 0);
+    this.posePivot.rotation.set(0, this.smoothYawTwist, 0);
 
-    this.posePivot.position.set(0, this.smoothDropY, isProne ? 0.42 : 0);
-    this.posePivot.rotation.set(
-      this.smoothPitch,
-      this.smoothYawTwist + Math.sin(this.meleeSwingPhase * Math.PI) * -0.35,
-      this.smoothRoll,
-    );
-
-    // Fixed Minecraft-Bedrock reference camera across standing & crouching (zero head clipping & clear crouch height drop!)
-    // Orbits cleanly to a 3/4 side profile while prone so horizontal prone silhouette & rifle read unmistakably.
-    const desiredTargetY = isProne ? 0.42 : 0.90;
-    const desiredCamY = isProne ? 0.88 : 1.04;
-    const desiredDist = isProne ? 2.75 : 3.02;
-    const desiredAzimuth = isProne ? 0.88 : 0.34;
+    // Fixed Minecraft-Bedrock reference camera across standing & crouching (full helmet + boots headroom!)
+    // Orbits cleanly to a 3/4 side profile while prone or sliding so horizontal silhouette & rifle hold read unmistakably.
+    const desiredTargetY = isProne ? 0.34 : fps.isSliding ? 0.48 : 0.94;
+    const desiredCamY = isProne ? 0.86 : fps.isSliding ? 0.88 : 1.08;
+    const desiredDist = isProne ? 3.05 : 3.56;
+    const desiredAzimuth = isProne ? 0.82 : fps.isSliding ? 0.62 : 0.36;
     this.smoothTargetY += (desiredTargetY - this.smoothTargetY) * k;
     this.smoothCamY += (desiredCamY - this.smoothCamY) * k;
     this.smoothCamDist += (desiredDist - this.smoothCamDist) * k;
@@ -419,17 +412,13 @@ export class HudAvatarPaperDoll {
     this.scratchLookAt.set(STAGE_ORIGIN.x, STAGE_ORIGIN.y + this.smoothTargetY, STAGE_ORIGIN.z);
     this.camera.setTarget(this.scratchLookAt);
 
-    // Sync held weapon or tactical knife seamlessly to the operator's live animated hands!
+    // Sync held weapon or tactical knife seamlessly to the operator's live 2-bone IK animated hands!
     if (this.weaponInst && this.rig.computeWeaponWorldMatrixToRef(this.scratchMat)) {
       this.scratchMat.decompose(this.scratchScale, this.scratchQuat, this.scratchPos);
       this.weaponHolder.position.copyFrom(this.scratchPos);
+      this.weaponHolder.scaling.copyFrom(this.scratchScale);
       if (this.weaponHolder.rotationQuaternion) {
         this.weaponHolder.rotationQuaternion.copyFrom(this.scratchQuat);
-      }
-      // Subtle kickback impulse on firing
-      if (this.recoilPulse > 0.01) {
-        this.weaponHolder.position.z += this.recoilPulse * 0.04;
-        this.weaponHolder.position.y += this.recoilPulse * 0.015;
       }
     }
   }

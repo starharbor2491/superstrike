@@ -228,6 +228,42 @@ export class GunsmithShowcaseRig {
     return this.active;
   }
 
+  /** True when the user is actively dragging, camera-easing, or playing an equip bounce in Gunsmith. */
+  public isInteractiveMotionActive(): boolean {
+    if (!this.active) return false;
+    if (this.dragging || this.pulseTimer > 0.005) return true;
+    return (
+      Math.abs(this.targetPitch - this.orbitPitch) > 0.004 ||
+      Math.abs(this.targetDist - this.orbitDist) > 0.004
+    );
+  }
+
+  /** Returns ONLY Gunsmith Armory stage + preview weapon meshes so the main arena can be 100% culled while Gunsmith is open! */
+  public getStageAndPreviewMeshes(): AbstractMesh[] {
+    const out: AbstractMesh[] = [];
+    for (let i = 0; i < this.stageMeshes.length; i++) {
+      const m = this.stageMeshes[i];
+      if (!m.isDisposed()) out.push(m);
+    }
+    for (let i = 0; i < this.proceduralMeshes.length; i++) {
+      const m = this.proceduralMeshes[i];
+      if (!m.isDisposed()) out.push(m);
+    }
+    for (let i = 0; i < this.activeInsts.length; i++) {
+      const inst = this.activeInsts[i];
+      for (let r = 0; r < inst.rootNodes.length; r++) {
+        const root = inst.rootNodes[r];
+        if (root.isDisposed()) continue;
+        const kids = root.getChildMeshes(false);
+        for (let k = 0; k < kids.length; k++) {
+          const km = kids[k];
+          if (!km.isDisposed()) out.push(km);
+        }
+      }
+    }
+    return out;
+  }
+
   public getPreviewMeshCount(): number {
     let count = this.proceduralMeshes.filter((m) => !m.isDisposed()).length;
     for (const inst of this.activeInsts) {

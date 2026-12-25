@@ -2441,6 +2441,13 @@ export class RangeHud {
     return this.shellOpen && this.shellTab === 'gunsmith';
   }
 
+  public isStaticOverlayOpen(): boolean {
+    return (
+      this.pauseMenuOpen ||
+      (this.shellOpen && (this.shellTab === 'settings' || this.shellTab === 'lobby'))
+    );
+  }
+
   public setLaunchLoading(loading: boolean, mapId?: MapId): void {
     const resolvedId = mapId ?? this.currentMapId;
     const mapName = MAP_CATALOG[resolvedId]?.name ?? 'KILLBOX // SECTOR-09';
