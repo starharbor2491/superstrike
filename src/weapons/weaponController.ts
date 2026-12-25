@@ -58,6 +58,7 @@ export interface HitReport {
   wallbang?: boolean;
   surfacesPierced?: number;
   melee?: boolean;
+  weaponId?: WeaponId;
 }
 
 export interface TargetHitHandler {
@@ -699,6 +700,7 @@ export class WeaponController {
           killed: result.killed,
           point: point.clone(),
           melee: true,
+          weaponId: spec.id,
         };
         this.lastShotHit = report;
         this.audio.playHitmarker(zone === 'head', result.killed);
@@ -1380,6 +1382,7 @@ export class WeaponController {
                 point: point.clone(),
                 wallbang: surfacesPierced > 0,
                 surfacesPierced,
+                weaponId: spec.id,
               };
               this.lastShotHit = report;
               this.audio.playHitmarker(zone === 'head', result.killed);

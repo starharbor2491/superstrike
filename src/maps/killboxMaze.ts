@@ -866,7 +866,7 @@ export function buildKillboxMazeMap(
   }
 
   // Clean Loading Bay Sign mounted on East Wall above roll-up doors facing West (ZERO '//'!)
-  addSectorSign('loading_bay', 25.92, 5.45, 0.0, -Math.PI * 0.5, 'LOADING BAY', 'EAST HANGAR', '#f59e0b', 2.65, 0.84);
+  addSectorSign('loading_bay', 25.74, 5.45, 0.0, -Math.PI * 0.5, 'LOADING BAY', 'EAST HANGAR', '#f59e0b', 2.65, 0.84);
 
   // =========================================================================
   // 7. SOUTH LANE: OPEN-AIR JUNKYARD, FIRING LANE & FLANKING TUNNELS (`Z in [+8.4..+22]`)
@@ -912,7 +912,7 @@ export function buildKillboxMazeMap(
   });
 
   // Clean South Lane Sign mounted on South Wall facing North (ZERO '//'!)
-  addSectorSign('south_lane', 0.0, 3.65, 21.92, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
+  addSectorSign('south_lane', 0.0, 3.65, 21.74, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
 
   // =========================================================================
   // 7B. ARCHITECTURAL MICRO-DETAILS (0 EXTRA DRAW CALLS VIA MERGED BUCKETS!)

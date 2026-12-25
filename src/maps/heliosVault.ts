@@ -807,7 +807,7 @@ export function buildHeliosVaultMap(
   }
 
   // Clean Grand Atrium Plaque mounted flush inside the solid North Atrium marble wall above 2F Mezzanine
-  addWingPlaque('atrium', 0.0, 5.95, -27.94, 0, 'GRAND ATRIUM', '#d4b26a', 3.0, 0.72);
+  addWingPlaque('atrium', 0.0, 5.95, -27.80, 0, 'GRAND ATRIUM', '#d4b26a', 3.0, 0.72);
 
   // =========================================================================
   // 5. CENTRAL VAULT ROTUNDA (`X -8.5..+8.5, Z -8.5..+8.5`)

@@ -206,6 +206,7 @@ export function buildCargoYardMap(
   };
 
   // Helper: dockyard floodlight fixture + glowing lens + clustered PointLight (0 extra DC, lean shadow pass)
+  // Pass mountFixture = false for open-sky fill lights that have no roof/bridge overhead so zero boxes float in open sky.
   const addFloodLight = (
     id: string,
     x: number,
@@ -217,11 +218,14 @@ export function buildCargoYardMap(
     range: number,
     shootableFixture = false,
     ceilingY?: number,
+    mountFixture = true,
   ): void => {
-    const hw = alongX ? 0.65 : 0.18;
-    const hd = alongX ? 0.18 : 0.65;
-    b.addDeco(`${id}_hous`, x - hw, y + 0.04, z - hd, x + hw, y + 0.16, z + hd, steelDark, false);
-    b.addDeco(`${id}_lens`, x - hw * 0.84, y - 0.03, z - hd * 0.72, x + hw * 0.84, y + 0.04, z + hd * 0.72, lampGlow, false);
+    if (mountFixture) {
+      const hw = alongX ? 0.65 : 0.18;
+      const hd = alongX ? 0.18 : 0.65;
+      b.addDeco(`${id}_hous`, x - hw, y + 0.04, z - hd, x + hw, y + 0.16, z + hd, steelDark, false);
+      b.addDeco(`${id}_lens`, x - hw * 0.84, y - 0.03, z - hd * 0.72, x + hw * 0.84, y + 0.04, z + hd * 0.72, lampGlow, false);
+    }
     b.addRoomLight({
       id,
       position: new Vector3(x, y - 0.25, z),
@@ -1353,19 +1357,20 @@ export function buildCargoYardMap(
   addFloodLight('cy_l_wh_c', -18.0, WH_H - 0.16, 0.0, true, [1.0, 0.92, 0.78], 4.4, 18.0, false, WH_H);
   addFloodLight('cy_l_wh_s', -18.0, WH_H - 0.16, 8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, false, WH_H);
   // Central Gantry Crane Plaza & Under-Bridge Soffit Fill Lights
-  addFloodLight('cy_l_gantry_n', 0.0, 6.10, -8.5, true, [0.94, 0.98, 1.0], 3.8, 20.0);
-  addFloodLight('cy_l_gantry_s', 0.0, 6.10, 8.5, true, [1.0, 0.92, 0.78], 3.8, 20.0);
-  addFloodLight('cy_l_under_bridge_n', 0.0, CAT_Y - 0.34, -3.0, false, [1.0, 0.88, 0.68], 3.2, 14.0);
-  addFloodLight('cy_l_under_bridge_s', 0.0, CAT_Y - 0.34, 3.0, false, [1.0, 0.88, 0.68], 3.2, 14.0);
-  // Container Yard & Walk-Through Tunnel Alley Floods
-  addFloodLight('cy_l_yard_nw', 11.2, 5.4, -7.2, true, [0.90, 0.96, 1.0], 3.6, 18.5);
-  addFloodLight('cy_l_yard_se', 14.8, 5.4, 7.6, true, [1.0, 0.90, 0.72], 3.6, 18.5);
-  // Fuel Berth & Perimeter Quay Floods
-  addFloodLight('cy_l_fuel_n', 25.0, 5.8, -10.5, false, [1.0, 0.86, 0.64], 3.8, 19.5);
-  addFloodLight('cy_l_fuel_s', 25.0, 5.8, 9.5, false, [0.92, 0.96, 1.0], 3.8, 19.5);
-  addFloodLight('cy_l_west_lane', -27.8, 5.8, 0.0, false, [0.88, 0.95, 1.0], 3.6, 19.0);
-  addFloodLight('cy_l_quay_n', 0.0, 5.8, -19.2, true, [0.92, 0.97, 1.0], 3.4, 19.0);
-  addFloodLight('cy_l_quay_s', 0.0, 5.8, 19.2, true, [1.0, 0.92, 0.76], 3.4, 19.0);
+  // (Open-sky fills omit physical ceiling boxes; only under-bridge soffit lamps bolt onto the gantry underside!)
+  addFloodLight('cy_l_gantry_n', 0.0, 6.10, -8.5, true, [0.94, 0.98, 1.0], 3.8, 20.0, false, undefined, false);
+  addFloodLight('cy_l_gantry_s', 0.0, 6.10, 8.5, true, [1.0, 0.92, 0.78], 3.8, 20.0, false, undefined, false);
+  addFloodLight('cy_l_under_bridge_n', 0.0, CAT_Y - 0.34, -3.0, false, [1.0, 0.88, 0.68], 3.2, 14.0, false, undefined, true);
+  addFloodLight('cy_l_under_bridge_s', 0.0, CAT_Y - 0.34, 3.0, false, [1.0, 0.88, 0.68], 3.2, 14.0, false, undefined, true);
+  // Container Yard & Walk-Through Tunnel Alley Open-Sky Fills
+  addFloodLight('cy_l_yard_nw', 11.2, 5.4, -7.2, true, [0.90, 0.96, 1.0], 3.6, 18.5, false, undefined, false);
+  addFloodLight('cy_l_yard_se', 14.8, 5.4, 7.6, true, [1.0, 0.90, 0.72], 3.6, 18.5, false, undefined, false);
+  // Fuel Berth & Perimeter Quay Open-Sky Fills
+  addFloodLight('cy_l_fuel_n', 25.0, 5.8, -10.5, false, [1.0, 0.86, 0.64], 3.8, 19.5, false, undefined, false);
+  addFloodLight('cy_l_fuel_s', 25.0, 5.8, 9.5, false, [0.92, 0.96, 1.0], 3.8, 19.5, false, undefined, false);
+  addFloodLight('cy_l_west_lane', -27.8, 5.8, 0.0, false, [0.88, 0.95, 1.0], 3.6, 19.0, false, undefined, false);
+  addFloodLight('cy_l_quay_n', 0.0, 5.8, -19.2, true, [0.92, 0.97, 1.0], 3.4, 19.0, false, undefined, false);
+  addFloodLight('cy_l_quay_s', 0.0, 5.8, 19.2, true, [1.0, 0.92, 0.76], 3.4, 19.0, false, undefined, false);
 
   // =========================================================================
   // 9. 4 CCTV CAMERAS, ACOUSTIC ROOMS, 16 CLEAR SPAWNS & 28 WAYPOINTS

@@ -3063,7 +3063,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       (isAiBotTarget || isRemotePeerTarget);
     if (!suppressOptimisticClientFlash) {
       hud.flashHit(report);
-      const activeWepId = weapon.getLoadout().weaponId;
+      const activeWepId = report.weaponId ?? weapon.getLoadout().weaponId;
       const activeSpec = WEAPONS[activeWepId];
       matchStats.recordHit({
         weaponId: activeWepId,

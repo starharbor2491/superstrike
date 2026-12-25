@@ -1210,7 +1210,7 @@ export function buildSandstormSoukMap(
     roomInt: 'ss_fountain_plaza',
     extNormal: new Vector3(0, 0, 1),
   });
-  addDesertWall('convoy_arch_pier_e', 3.4, 0, 12.0, 4.2, 3.85, 12.65, false);
+  b.addSolid('convoy_arch_pier_e', 3.4, 0, 12.0, 4.2, 3.85, 12.65, plasterStucco, 'concrete', false);
   b.addSolid('convoy_arch_hdr', -3.4, 3.15, 12.0, 3.4, 4.20, 12.65, terracottaBrick, 'concrete', false);
   b.addDeco('convoy_arch_cope', -3.5, 4.18, 11.94, 3.5, 4.34, 12.71, sandstoneMasonry);
   addMiragePlaque('convoy_road', 0.0, 3.68, 12.70, Math.PI, 'CONVOY ROAD', '#b45309', 2.8, 0.64);
