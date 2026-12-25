@@ -9,7 +9,7 @@ import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { PointLight } from '@babylonjs/core/Lights/pointLight';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
@@ -72,10 +72,6 @@ export class HudAvatarPaperDoll {
   private meleeSwingPhase = 0;
   private lastViewportSyncMs = 0;
 
-  private readonly scratchMat = Matrix.Identity();
-  private readonly scratchScale = new Vector3();
-  private readonly scratchQuat = Quaternion.Identity();
-  private readonly scratchPos = new Vector3();
   private readonly scratchLookAt = new Vector3();
 
   private onMeshesChanged?: () => void;
@@ -135,6 +131,7 @@ export class HudAvatarPaperDoll {
   }
 
   private spawnOperatorRig(team: OperatorTeam): void {
+    this.weaponHolder.parent = null;
     if (this.rig) {
       this.rig.dispose();
       this.rig = null;
@@ -146,7 +143,9 @@ export class HudAvatarPaperDoll {
       parent: this.posePivot,
       initialState: 'idle',
       externalWeaponManaged: true,
+      manualStep: true,
     });
+    this.rig.attachExternalWeaponHolder(this.weaponHolder);
     for (const m of this.rig.meshes) {
       m.metadata = { ...(m.metadata ?? {}), isAvatarHud: true, isViewmodel: false, isWorldCollider: false };
       m.isPickable = false;
@@ -198,8 +197,9 @@ export class HudAvatarPaperDoll {
     const spec = WEAPONS[weaponId];
     const isMelee = spec?.weaponClass === 'melee';
     const isPistol = spec?.weaponClass === 'sidearm' || spec?.weaponClass === 'machine_pistol';
+    const isSmg = spec?.weaponClass === 'smg';
     this.rig?.setLocomotionParams({
-      weaponHoldStyle: isMelee ? 'melee' : isPistol ? 'pistol' : 'rifle',
+      weaponHoldStyle: isMelee ? 'melee' : isPistol ? 'pistol' : isSmg ? 'smg' : 'rifle',
     });
 
     const inst = this.assets.instantiate(targetRel, `hud_avatar_wep_${weaponId}`, false);
@@ -368,12 +368,13 @@ export class HudAvatarPaperDoll {
     const spec = WEAPONS[weapon.weaponId];
     const isMelee = spec?.weaponClass === 'melee';
     const isPistol = spec?.weaponClass === 'sidearm' || spec?.weaponClass === 'machine_pistol';
+    const isSmg = spec?.weaponClass === 'smg';
     this.rig.setLocomotionParams({
       speedMps: fps.speedHoriz,
       aimPitchRad: Math.max(-0.42, Math.min(0.42, fps.pitchRad * 0.55)),
       leanAmount: fps.leanAlpha,
       meleeSwingPhase: this.meleeSwingPhase,
-      weaponHoldStyle: isMelee ? 'melee' : isPistol ? 'pistol' : 'rifle',
+      weaponHoldStyle: isMelee ? 'melee' : isPistol ? 'pistol' : isSmg ? 'smg' : 'rifle',
     });
 
     // Subtle Minecraft-Bedrock turn inertia: avatar briefly turns into camera yaw sweeps then settles back to 3/4 view!
@@ -393,6 +394,9 @@ export class HudAvatarPaperDoll {
     this.posePivot.position.set(0, this.smoothDropY, 0);
     this.posePivot.rotation.set(0, this.smoothYawTwist, 0);
 
+    // Step skeleton locomotion + 3-pass palm-center IK + attached weaponHolder atomically in ONE pass (zero 1-frame lag!)
+    this.rig.forceStepPoseNow(dt);
+
     // Fixed Minecraft-Bedrock reference camera across standing & crouching (full helmet + boots headroom!)
     // Orbits cleanly to a 3/4 side profile while prone or sliding so horizontal silhouette & rifle hold read unmistakably.
     const desiredTargetY = isProne ? 0.34 : fps.isSliding ? 0.48 : 0.94;
@@ -411,16 +415,6 @@ export class HudAvatarPaperDoll {
     );
     this.scratchLookAt.set(STAGE_ORIGIN.x, STAGE_ORIGIN.y + this.smoothTargetY, STAGE_ORIGIN.z);
     this.camera.setTarget(this.scratchLookAt);
-
-    // Sync held weapon or tactical knife seamlessly to the operator's live 2-bone IK animated hands!
-    if (this.weaponInst && this.rig.computeWeaponWorldMatrixToRef(this.scratchMat)) {
-      this.scratchMat.decompose(this.scratchScale, this.scratchQuat, this.scratchPos);
-      this.weaponHolder.position.copyFrom(this.scratchPos);
-      this.weaponHolder.scaling.copyFrom(this.scratchScale);
-      if (this.weaponHolder.rotationQuaternion) {
-        this.weaponHolder.rotationQuaternion.copyFrom(this.scratchQuat);
-      }
-    }
   }
 
   public getTelemetry() {
@@ -429,6 +423,7 @@ export class HudAvatarPaperDoll {
       team: this.currentTeam,
       weaponId: this.currentWeaponId,
       meshCount: this.activeMeshes.length,
+      gripDiagnostics: this.rig?.getWeaponGripDiagnostics() ?? null,
       viewport: {
         x: Number(this.camera.viewport.x.toFixed(3)),
         y: Number(this.camera.viewport.y.toFixed(3)),
@@ -439,6 +434,7 @@ export class HudAvatarPaperDoll {
   }
 
   public dispose(): void {
+    this.weaponHolder.parent = null;
     this.rig?.dispose();
     this.rig = null;
     if (this.weaponInst) {

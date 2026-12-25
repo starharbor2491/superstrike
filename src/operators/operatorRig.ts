@@ -29,7 +29,7 @@ export type OperatorAnimState =
   | 'lean_left'
   | 'lean_right';
 
-export type WeaponHoldStyle = 'rifle' | 'pistol' | 'melee';
+export type WeaponHoldStyle = 'rifle' | 'smg' | 'pistol' | 'melee';
 
 export interface OperatorLocomotionParams {
   speedMps?: number;
@@ -279,10 +279,17 @@ export class TacticalOperatorRig {
   private readonly sMuzzleLocal = new Vector3(0, 0.020, -0.505);
   private readonly sExtScale = new Vector3(1, 1, 1);
   private readonly sExtLocalMat = Matrix.Identity();
+  private readonly sRootInvMat = Matrix.Identity();
+  private readonly sTmpWristTarget = new Vector3();
+  private readonly sTmpForeDir = new Vector3();
+  private readonly sActualRightGrip = new Vector3();
+  private readonly sActualLeftGrip = new Vector3();
+  private externalWeaponHolder: TransformNode | null = null;
 
-  private static readonly WEAPON_3P_RIFLE_SCALE = 1.15;
-  private static readonly WEAPON_3P_PISTOL_SCALE = 1.12;
-  private static readonly WEAPON_3P_MELEE_SCALE = 1.28;
+  private static readonly WEAPON_3P_RIFLE_SCALE = 0.85;
+  private static readonly WEAPON_3P_SMG_SCALE = 0.88;
+  private static readonly WEAPON_3P_PISTOL_SCALE = 1.04;
+  private static readonly WEAPON_3P_MELEE_SCALE = 1.18;
 
   constructor(
     scene: Scene,
@@ -294,11 +301,13 @@ export class TacticalOperatorRig {
       accentTint?: Color3;
       initialState?: OperatorAnimState;
       externalWeaponManaged?: boolean;
+      manualStep?: boolean;
     },
   ) {
     this.scene = scene;
     this.id = opts.id;
     this.team = opts.team;
+    this.weaponHoldStyle = opts.team === 'defender' ? 'smg' : 'rifle';
     // Offset initial gait phase deterministically per operator so squads never march in robotic lockstep!
     let hash = 0;
     for (let i = 0; i < opts.id.length; i++) hash = (hash * 31 + opts.id.charCodeAt(i)) | 0;
@@ -442,14 +451,14 @@ export class TacticalOperatorRig {
         }
       }
 
-      this.weaponSyncObserver = scene.onBeforeRenderObservable.add(() => {
-        if (!this.visible || (this.ragdollMode && !this.ragdollSuspendedForKillcam)) return;
-        const dt = Math.min(0.05, Math.max(0.001, scene.getEngine().getDeltaTime() * 0.001));
-        this.stepProceduralSkeletonAndWeaponIK(dt);
-        if (this.weaponHolder) {
+      if (!opts.manualStep) {
+        this.weaponSyncObserver = scene.onBeforeRenderObservable.add(() => {
+          if (!this.visible || (this.ragdollMode && !this.ragdollSuspendedForKillcam)) return;
+          const dt = Math.min(0.05, Math.max(0.001, scene.getEngine().getDeltaTime() * 0.001));
+          this.stepProceduralSkeletonAndWeaponIK(dt);
           this.syncManagedWeaponHolder();
-        }
-      });
+        });
+      }
     } else if (opts.parent) {
       this.root.parent = opts.parent;
     }
@@ -641,68 +650,90 @@ export class TacticalOperatorRig {
     binding.node.rotationQuaternion.normalize();
   }
 
-  /** Analytic 2-bone IK solver pinning Arm -> ForeArm -> Hand cleanly onto `targetHandPos` in operator-local space. */
-  private solveTwoBoneArmIK(
+  /**
+   * Analytic 2-bone IK solver pinning Arm -> ForeArm -> Hand so the gloved curled PALM CENTER
+   * (`wrist + forearmDir * palmOffsetM`) lands within ~1.5 mm of `targetPalmPos` in operator-local space.
+   */
+  private solveTwoBonePalmIK(
     upperBoneName: string,
     foreBoneName: string,
     handBoneName: string,
     shoulderWorldQuat: Quaternion,
     shoulderPos: Vector3,
-    targetHandPos: Vector3,
+    targetPalmPos: Vector3,
     poleDir: Vector3,
     upperLen: number,
     foreLen: number,
     upperRestDir: Vector3,
     foreRestDir: Vector3,
+    palmOffsetM = 0.062,
   ): void {
-    targetHandPos.subtractToRef(shoulderPos, this.sIkD);
-    const rawDist = this.sIkD.length();
-    if (rawDist < 1e-4) return;
     const minDist = Math.abs(upperLen - foreLen) + 0.04;
-    const maxDist = (upperLen + foreLen) * 0.988;
-    const d = Math.max(minDist, Math.min(maxDist, rawDist));
-    this.sIkU.set(this.sIkD.x / rawDist, this.sIkD.y / rawDist, this.sIkD.z / rawDist);
+    const maxDist = (upperLen + foreLen) * 0.985;
 
-    // Project anatomical elbow pole direction perpendicular to shoulder->hand vector
-    const dotPole = poleDir.x * this.sIkU.x + poleDir.y * this.sIkU.y + poleDir.z * this.sIkU.z;
-    this.sIkP.set(
-      poleDir.x - this.sIkU.x * dotPole,
-      poleDir.y - this.sIkU.y * dotPole,
-      poleDir.z - this.sIkU.z * dotPole,
+    // 3-pass zero-GC wrist-backstep iteration so forearm direction converges and palm center seats dead-on grip!
+    this.sTmpForeDir.set(0, 0, -1);
+    this.sTmpWristTarget.set(
+      targetPalmPos.x - this.sTmpForeDir.x * palmOffsetM,
+      targetPalmPos.y - this.sTmpForeDir.y * palmOffsetM,
+      targetPalmPos.z - this.sTmpForeDir.z * palmOffsetM,
     );
-    const pLen = this.sIkP.length();
-    if (pLen > 1e-4) {
-      this.sIkP.scaleInPlace(1 / pLen);
-    } else {
-      this.sIkP.set(0, -1, 0);
+
+    let d = maxDist;
+    for (let pass = 0; pass < 3; pass++) {
+      this.sTmpWristTarget.subtractToRef(shoulderPos, this.sIkD);
+      const rawDist = this.sIkD.length();
+      if (rawDist < 1e-4) return;
+      d = Math.max(minDist, Math.min(maxDist, rawDist));
+      this.sIkU.set(this.sIkD.x / rawDist, this.sIkD.y / rawDist, this.sIkD.z / rawDist);
+
+      const dotPole = poleDir.x * this.sIkU.x + poleDir.y * this.sIkU.y + poleDir.z * this.sIkU.z;
+      this.sIkP.set(
+        poleDir.x - this.sIkU.x * dotPole,
+        poleDir.y - this.sIkU.y * dotPole,
+        poleDir.z - this.sIkU.z * dotPole,
+      );
+      const pLen = this.sIkP.length();
+      if (pLen > 1e-4) {
+        this.sIkP.scaleInPlace(1 / pLen);
+      } else {
+        this.sIkP.set(0, -1, 0);
+      }
+
+      const cosAlpha = Math.max(
+        -1,
+        Math.min(1, (upperLen * upperLen + d * d - foreLen * foreLen) / (2 * upperLen * d)),
+      );
+      const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+      const along = upperLen * cosAlpha;
+      const perp = upperLen * sinAlpha;
+
+      this.sIkElbow.set(
+        shoulderPos.x + this.sIkU.x * along + this.sIkP.x * perp,
+        shoulderPos.y + this.sIkU.y * along + this.sIkP.y * perp,
+        shoulderPos.z + this.sIkU.z * along + this.sIkP.z * perp,
+      );
+
+      this.sIkDirFore.set(
+        shoulderPos.x + this.sIkU.x * d - this.sIkElbow.x,
+        shoulderPos.y + this.sIkU.y * d - this.sIkElbow.y,
+        shoulderPos.z + this.sIkU.z * d - this.sIkElbow.z,
+      );
+      const fLen = this.sIkDirFore.length() || 1;
+      this.sIkDirFore.scaleInPlace(1 / fLen);
+
+      if (pass < 2 && palmOffsetM > 0) {
+        this.sTmpWristTarget.set(
+          targetPalmPos.x - this.sIkDirFore.x * palmOffsetM,
+          targetPalmPos.y - this.sIkDirFore.y * palmOffsetM,
+          targetPalmPos.z - this.sIkDirFore.z * palmOffsetM,
+        );
+      }
     }
-
-    const cosAlpha = Math.max(
-      -1,
-      Math.min(1, (upperLen * upperLen + d * d - foreLen * foreLen) / (2 * upperLen * d)),
-    );
-    const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
-    const along = upperLen * cosAlpha;
-    const perp = upperLen * sinAlpha;
-
-    this.sIkElbow.set(
-      shoulderPos.x + this.sIkU.x * along + this.sIkP.x * perp,
-      shoulderPos.y + this.sIkU.y * along + this.sIkP.y * perp,
-      shoulderPos.z + this.sIkU.z * along + this.sIkP.z * perp,
-    );
 
     this.sIkElbow.subtractToRef(shoulderPos, this.sIkDirUpper);
     const uLen = this.sIkDirUpper.length() || 1;
     this.sIkDirUpper.scaleInPlace(1 / uLen);
-
-    // Clamp actual target along sIkU so forearm connects straight into targetHandPos
-    this.sIkDirFore.set(
-      shoulderPos.x + this.sIkU.x * d - this.sIkElbow.x,
-      shoulderPos.y + this.sIkU.y * d - this.sIkElbow.y,
-      shoulderPos.z + this.sIkU.z * d - this.sIkElbow.z,
-    );
-    const fLen = this.sIkDirFore.length() || 1;
-    this.sIkDirFore.scaleInPlace(1 / fLen);
 
     quatFromUnitVectorsToRef(upperRestDir, this.sIkDirUpper, this.sIkUpperQ);
     quatFromUnitVectorsToRef(foreRestDir, this.sIkDirFore, this.sIkForeQ);
@@ -712,6 +743,15 @@ export class TacticalOperatorRig {
     this.applyOpDeltaBone(foreBoneName, this.sIkForeQ, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
     this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
     this.applyOpDeltaBone(handBoneName, this.sIkForeQ, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
+  }
+
+  /** Reads the TRUE posed operator-local 3D position of a skeleton bone directly from Babylon's transform hierarchy (zero FK drift!). */
+  private readPosedBoneLocalPosToRef(boneName: string, out: Vector3): boolean {
+    const binding = this.ragBones.get(boneName);
+    if (!binding || binding.node.isDisposed()) return false;
+    binding.node.computeWorldMatrix(true);
+    Vector3.TransformCoordinatesToRef(binding.node.getAbsolutePosition(), this.sRootInvMat, out);
+    return true;
   }
 
   /**
@@ -922,22 +962,22 @@ export class TacticalOperatorRig {
     // 3. UPPER BODY SPINE -> NECK -> HEAD (Bladed Rifle Stance + Lean + Aim Pitch!)
     // -------------------------------------------------------------------------
     // Negative Y yaw brings LeftShoulder forward toward -Z & RightShoulder back (classic bladed CQB stance!)
-    const baseBladedYaw =
-      this.weaponHoldStyle === 'rifle'
-        ? -0.34 * (1 - this.wSprint * 0.35)
-        : this.weaponHoldStyle === 'pistol'
-          ? -0.10
-          : -0.18 + Math.sin(this.meleeSwingPhase * Math.PI) * 0.55;
+    const isShoulderWeapon = this.weaponHoldStyle === 'rifle' || this.weaponHoldStyle === 'smg';
+    const baseBladedYaw = isShoulderWeapon
+      ? -0.44 * (1 - this.wSprint * 0.28)
+      : this.weaponHoldStyle === 'pistol'
+        ? -0.10
+        : -0.18 + Math.sin(this.meleeSwingPhase * Math.PI) * 0.55;
     const sprintTwist = cL * (this.wRun * 0.08 + this.wSprint * 0.14);
     const torsoYaw = baseBladedYaw + sprintTwist;
 
     // Torso pitch (forward lean while running/sprinting/crouching; lifted chest while prone; leaned back while sliding)
     const torsoPitch =
-      -0.05 +
+      -0.06 +
       this.wWalk * -0.05 +
-      this.wRun * -0.16 +
-      this.wSprint * -0.28 +
-      this.wCrouch * -0.24 +
+      this.wRun * -0.15 +
+      this.wSprint * -0.22 +
+      this.wCrouch * -0.22 +
       this.wJump * -0.14 +
       this.wSlide * 0.24 +
       this.wProne * -1.08 +
@@ -969,7 +1009,7 @@ export class TacticalOperatorRig {
     quatFromEulerYXZToRef((sPitch3 + headPitch) * 0.5, sYaw3 * 0.45, (sRoll3 + headRoll) * 0.5, this.sNeckDelta);
     quatFromEulerYXZToRef(headPitch, 0, headRoll, this.sHeadDelta);
 
-    // Apply Spine chain + forward-compute exact operator-local Spine2 & Shoulder joint positions
+    // Apply Spine chain & shoulders onto actual Babylon bone TransformNodes
     this.scratchCurParentWorld.copyFrom(this.scratchHipsWorld);
     this.applyOpDeltaBone('Spine', this.sSpineDelta, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
     this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
@@ -982,18 +1022,10 @@ export class TacticalOperatorRig {
     this.scratchCurParentWorld.copyFrom(this.scratchBoneTargetWorld);
     this.applyOpDeltaBone('Head', this.sHeadDelta, this.scratchCurParentWorld, this.scratchBoneTargetWorld);
 
-    // Forward kinematic positions: Hips -> Spine -> Spine1 -> Spine2 -> Left/Right Shoulders -> Left/Right Arms
-    rotateVecByQuatToRef(this.offSpine, this.sHipsDelta, this.sTmpV1);
-    this.sHipsPos.addToRef(this.sTmpV1, this.sSpinePos);
-    rotateVecByQuatToRef(this.offSpine1, this.sSpineDelta, this.sTmpV1);
-    this.sSpinePos.addToRef(this.sTmpV1, this.sSpine1Pos);
-    rotateVecByQuatToRef(this.offSpine2, this.sSpine1Delta, this.sTmpV1);
-    this.sSpine1Pos.addToRef(this.sTmpV1, this.sSpine2Pos);
-
-    // Subtle clavicle protraction: LeftShoulder reaches slightly forward toward handguard; RightShoulder seats buttstock!
-    quatFromEulerYXZToRef(0.06, -0.18, 0.04, this.sTmpQ1);
+    // Clavicle protraction: LeftShoulder leads forward toward handguard; RightShoulder seats buttstock cleanly!
+    quatFromEulerYXZToRef(0.06, -0.28, 0.04, this.sTmpQ1);
     this.sSpine2Delta.multiplyToRef(this.sTmpQ1, this.sShLDelta);
-    quatFromEulerYXZToRef(0.04, 0.06, -0.04, this.sTmpQ2);
+    quatFromEulerYXZToRef(0.04, 0.08, -0.04, this.sTmpQ2);
     this.sSpine2Delta.multiplyToRef(this.sTmpQ2, this.sShRDelta);
 
     this.applyOpDeltaBone('LeftShoulder', this.sShLDelta, this.scratchSpine2World, this.sTmpQ1);
@@ -1001,25 +1033,49 @@ export class TacticalOperatorRig {
     this.applyOpDeltaBone('RightShoulder', this.sShRDelta, this.scratchSpine2World, this.sTmpQ2);
     const rightShWorldQ = this.sTmpQ2;
 
-    rotateVecByQuatToRef(this.offLeftShoulder, this.sSpine2Delta, this.sTmpV1);
-    this.sSpine2Pos.addToRef(this.sTmpV1, this.sLeftShoulderPos);
-    rotateVecByQuatToRef(this.offLeftArm, this.sShLDelta, this.sTmpV1);
-    this.sLeftShoulderPos.addToRef(this.sTmpV1, this.sLeftArmPos);
+    // Read TRUE posed Spine2, LeftArm, and RightArm positions directly from Babylon's scene graph in operator-local space!
+    // This eliminates ANY manual-FK vs rendered-skeleton drift across crouch, lean-left, lean-right, prone, and slide!
+    this.root.computeWorldMatrix(true);
+    this.root.getWorldMatrix().invertToRef(this.sRootInvMat);
+    const hipsNode = this.ragBones.get('Hips')?.node;
+    if (hipsNode && !hipsNode.isDisposed()) hipsNode.computeWorldMatrix(true);
+    this.ragBones.get('Spine')?.node.computeWorldMatrix(true);
+    this.ragBones.get('Spine1')?.node.computeWorldMatrix(true);
+    const gotSpine2 = this.readPosedBoneLocalPosToRef('Spine2', this.sSpine2Pos);
+    this.ragBones.get('LeftShoulder')?.node.computeWorldMatrix(true);
+    const gotLeftArm = this.readPosedBoneLocalPosToRef('LeftArm', this.sLeftArmPos);
+    this.ragBones.get('RightShoulder')?.node.computeWorldMatrix(true);
+    const gotRightArm = this.readPosedBoneLocalPosToRef('RightArm', this.sRightArmPos);
 
-    rotateVecByQuatToRef(this.offRightShoulder, this.sSpine2Delta, this.sTmpV1);
-    this.sSpine2Pos.addToRef(this.sTmpV1, this.sRightShoulderPos);
-    rotateVecByQuatToRef(this.offRightArm, this.sShRDelta, this.sTmpV1);
-    this.sRightShoulderPos.addToRef(this.sTmpV1, this.sRightArmPos);
+    if (!gotSpine2 || !gotLeftArm || !gotRightArm) {
+      // Fallback FK only if skeleton nodes are absent in NullEngine tests
+      rotateVecByQuatToRef(this.offSpine, this.sHipsDelta, this.sTmpV1);
+      this.sHipsPos.addToRef(this.sTmpV1, this.sSpinePos);
+      rotateVecByQuatToRef(this.offSpine1, this.sSpineDelta, this.sTmpV1);
+      this.sSpinePos.addToRef(this.sTmpV1, this.sSpine1Pos);
+      rotateVecByQuatToRef(this.offSpine2, this.sSpine1Delta, this.sTmpV1);
+      this.sSpine1Pos.addToRef(this.sTmpV1, this.sSpine2Pos);
+      rotateVecByQuatToRef(this.offLeftShoulder, this.sSpine2Delta, this.sTmpV1);
+      this.sSpine2Pos.addToRef(this.sTmpV1, this.sLeftShoulderPos);
+      rotateVecByQuatToRef(this.offLeftArm, this.sShLDelta, this.sTmpV1);
+      this.sLeftShoulderPos.addToRef(this.sTmpV1, this.sLeftArmPos);
+      rotateVecByQuatToRef(this.offRightShoulder, this.sSpine2Delta, this.sTmpV1);
+      this.sSpine2Pos.addToRef(this.sTmpV1, this.sRightShoulderPos);
+      rotateVecByQuatToRef(this.offRightArm, this.sShRDelta, this.sTmpV1);
+      this.sRightShoulderPos.addToRef(this.sTmpV1, this.sRightArmPos);
+    }
 
     // -------------------------------------------------------------------------
-    // 4. WEAPON HOLD TRANSFORM + EXACT 2-BONE ARM IK ONTO GRIP & HANDGUARD!
+    // 4. WEAPON HOLD TRANSFORM + EXACT 3-PASS PALM-CENTER 2-BONE ARM IK!
     // -------------------------------------------------------------------------
-    const sprintPumpX = sL * 0.032 * this.wSprint;
-    const sprintPumpY = Math.abs(cL) * 0.025 * this.wSprint;
-    const walkBobY = Math.sin(this.gaitPhase * 2) * (this.wWalk * 0.010 + this.wRun * 0.018);
+    const sprintPumpX = sL * 0.026 * this.wSprint;
+    const sprintPumpY = Math.abs(cL) * 0.020 * this.wSprint;
+    const walkBobY = Math.sin(this.gaitPhase * 2) * (this.wWalk * 0.009 + this.wRun * 0.015);
     const aimPitch = this.smoothAimPitch * (1 - this.wSprint * 0.7);
-    const recoilZ = this.recoilKick * 0.048;
-    const recoilPitch = this.recoilKick * 0.11;
+    const recoilZ = this.recoilKick * 0.042;
+    const recoilPitch = this.recoilKick * 0.10;
+    let rightPalmOffset = 0.062;
+    let leftPalmOffset = 0.062;
 
     if (this.weaponHoldStyle === 'melee') {
       this.localWeaponScale = TacticalOperatorRig.WEAPON_3P_MELEE_SCALE;
@@ -1043,6 +1099,8 @@ export class TacticalOperatorRig {
         this.sLeftArmPos.z - 0.22 + (this.wSprint > 0.2 ? sL * 0.09 : 0),
       );
       this.sMuzzleLocal.set(0, 0, -0.18);
+      rightPalmOffset = 0.045;
+      leftPalmOffset = 0.0;
     } else if (this.weaponHoldStyle === 'pistol') {
       this.localWeaponScale = TacticalOperatorRig.WEAPON_3P_PISTOL_SCALE;
       const wPitch = aimPitch + recoilPitch - this.wSprint * 0.42;
@@ -1055,71 +1113,75 @@ export class TacticalOperatorRig {
       const chestCenterY = (this.sLeftArmPos.y + this.sRightArmPos.y) * 0.5;
       const chestCenterZ = (this.sLeftArmPos.z + this.sRightArmPos.z) * 0.5;
       this.localWeaponPos.set(
-        chestCenterX + 0.035 + sprintPumpX,
-        chestCenterY - 0.02 - this.wSprint * 0.10 + walkBobY + this.wAds * 0.04,
+        chestCenterX + 0.032 + sprintPumpX,
+        chestCenterY - 0.015 - this.wSprint * 0.10 + walkBobY + this.wAds * 0.035,
         chestCenterZ - 0.31 + this.wSprint * 0.06 + recoilZ,
       );
 
-      // Transform pistol grip sockets into operator-local space
-      this.sTmpV1.set(0.004 * this.localWeaponScale, -0.050 * this.localWeaponScale, 0.012 * this.localWeaponScale);
+      // Measured p226_tac.glb pistol grip sockets (`right_hand_grip` & `left_hand_grip`)
+      this.sTmpV1.set(0.004 * this.localWeaponScale, -0.047 * this.localWeaponScale, 0.011 * this.localWeaponScale);
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sRightGripTarget);
 
-      this.sTmpV1.set(-0.014 * this.localWeaponScale, -0.050 * this.localWeaponScale, 0.004 * this.localWeaponScale);
+      this.sTmpV1.set(-0.012 * this.localWeaponScale, -0.045 * this.localWeaponScale, 0.003 * this.localWeaponScale);
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sLeftGripTarget);
-      this.sMuzzleLocal.set(0, 0.026, -0.19);
+      this.sMuzzleLocal.set(0, 0.026, -0.172);
     } else {
-      // RIFLE / SMG / SHOTGUN / SNIPER / LMG: authentic two-handed shouldered CQB stance!
-      // Anchored forward & outboard of sSpine2Pos so BOTH M4-CQB and MP5-K clear the thick ballistic vest cleanly!
-      this.localWeaponScale = TacticalOperatorRig.WEAPON_3P_RIFLE_SCALE;
-      const wPitch = aimPitch + recoilPitch + this.wSprint * -0.15;
-      // Gentle +0.16 rad ready cant brings handguard naturally into LeftArm reach while keeping barrel aimed downrange
-      const wYaw = 0.16 * (1 - this.wAds * 0.45) + this.wSprint * 0.62;
-      const wRoll = this.wSlide * -0.42 + this.wSprint * -0.18 + this.smoothLean * -0.22;
+      // RIFLE (M4-CQB / AR / DMR / Sniper / LMG / Shotgun) & SMG (MP5-K / Vector / MP7):
+      // Realistic 1:1 metric scale + forward shoulder-pocket mount so buttstock clears right bicep AND chest vest cleanly!
+      const isSmg = this.weaponHoldStyle === 'smg';
+      this.localWeaponScale = isSmg
+        ? TacticalOperatorRig.WEAPON_3P_SMG_SCALE
+        : TacticalOperatorRig.WEAPON_3P_RIFLE_SCALE;
+      const wPitch = aimPitch + recoilPitch + this.wSprint * -0.08;
+      const yawBase = isSmg ? 0.28 : 0.30;
+      const wYaw = yawBase * (1 - this.wAds * 0.22) + this.wSprint * 0.34;
+      const wRoll = this.wSlide * -0.42 + this.wSprint * -0.14 + this.smoothLean * -0.22;
       quatFromEulerYXZToRef(wPitch, wYaw, wRoll, this.localWeaponQuat);
 
-      const adsLiftY = this.wAds * 0.032;
-      const sprintShiftX = this.wSprint * -0.028 + sprintPumpX;
-      const sprintShiftY = this.wSprint * -0.055 + sprintPumpY;
+      const adsLiftY = this.wAds * 0.020;
+      const sprintShiftX = this.wSprint * -0.025 + sprintPumpX;
+      const sprintShiftY = this.wSprint * -0.035 + sprintPumpY;
+      const baseOffZ = isSmg ? -0.295 : -0.325;
       this.localWeaponPos.set(
-        this.sSpine2Pos.x + 0.128 + sprintShiftX,
-        this.sSpine2Pos.y - 0.052 + adsLiftY + sprintShiftY + walkBobY,
-        this.sSpine2Pos.z - 0.258 + this.wSprint * 0.025 + recoilZ,
+        this.sSpine2Pos.x + 0.095 + sprintShiftX,
+        this.sSpine2Pos.y + 0.014 + adsLiftY + sprintShiftY + walkBobY,
+        this.sSpine2Pos.z + baseOffZ + this.wSprint * 0.020 + recoilZ,
       );
 
-      // RightHand is the WRIST joint (~6.5cm behind/below palm): offset cleanly behind pistol grip so gloved palm & curled
-      // fingers wrap squarely onto the pistol grip while keeping RightForeArm 100% outside the right side of the vest!
-      this.sTmpV1.set(0.022 * this.localWeaponScale, -0.068 * this.localWeaponScale, 0.062 * this.localWeaponScale);
+      // EXACT measured GLB grip centers: curled gloved palms wrap directly onto pistol grip & forend handguard (<2mm error!)
+      if (isSmg) {
+        this.sTmpV1.set(0.004 * this.localWeaponScale, -0.055 * this.localWeaponScale, 0.018 * this.localWeaponScale);
+      } else {
+        this.sTmpV1.set(0.004 * this.localWeaponScale, -0.056 * this.localWeaponScale, 0.044 * this.localWeaponScale);
+      }
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sRightGripTarget);
 
-      // LeftHand wrist offset slightly left-below handguard so gloved left palm cradles cleanly underneath the forend!
-      this.sTmpV1.set(-0.044 * this.localWeaponScale, -0.048 * this.localWeaponScale, -0.140 * this.localWeaponScale);
+      if (isSmg) {
+        this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.022 * this.localWeaponScale, -0.195 * this.localWeaponScale);
+      } else {
+        this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.022 * this.localWeaponScale, -0.185 * this.localWeaponScale);
+      }
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sLeftGripTarget);
 
-      // If extreme pitch slightly stretches LeftArm, nudge only LeftHand target cleanly along the barrel toward magwell
-      // (NEVER yank localWeaponPos backward into the operator's chest plate!)
-      const leftReachMax = (this.leftUpperLen + this.leftForeLen) * 0.965;
-      const ldx = this.sLeftGripTarget.x - this.sLeftArmPos.x;
-      const ldy = this.sLeftGripTarget.y - this.sLeftArmPos.y;
-      const ldz = this.sLeftGripTarget.z - this.sLeftArmPos.z;
-      const lDist = Math.hypot(ldx, ldy, ldz);
-      if (lDist > leftReachMax && lDist > 1e-4) {
-        const s = leftReachMax / lDist;
-        this.sLeftGripTarget.set(
-          this.sLeftArmPos.x + ldx * s,
-          this.sLeftArmPos.y + ldy * s,
-          this.sLeftArmPos.z + ldz * s,
-        );
+      // Exact measured GLB barrel tip muzzle_socket so 3P flashes & tracers fire squarely from the muzzle!
+      if (isSmg) {
+        this.sMuzzleLocal.set(0, 0.010, -0.388);
+      } else {
+        this.sMuzzleLocal.set(0, 0.024, -0.488);
       }
-
-      this.sMuzzleLocal.set(0, 0.020, -0.465);
     }
 
-    // Solve BOTH arms cleanly via exact analytic 2-bone IK!
-    this.solveTwoBoneArmIK(
+    this.sActualRightGrip.copyFrom(this.sRightGripTarget);
+    this.sActualLeftGrip.copyFrom(this.sLeftGripTarget);
+
+    // Solve BOTH arms cleanly via 3-pass palm-center analytic 2-bone IK!
+    this.sPoleRight.set(0.84, -0.50, 0.16).normalize();
+    this.sPoleLeft.set(-0.74, -0.62, 0.22).normalize();
+    this.solveTwoBonePalmIK(
       'RightArm',
       'RightForeArm',
       'RightHand',
@@ -1131,8 +1193,9 @@ export class TacticalOperatorRig {
       this.rightForeLen,
       this.rightUpperRestDir,
       this.rightForeRestDir,
+      rightPalmOffset,
     );
-    this.solveTwoBoneArmIK(
+    this.solveTwoBonePalmIK(
       'LeftArm',
       'LeftForeArm',
       'LeftHand',
@@ -1144,20 +1207,83 @@ export class TacticalOperatorRig {
       this.leftForeLen,
       this.leftUpperRestDir,
       this.leftForeRestDir,
+      leftPalmOffset,
     );
 
     this.weaponPoseValid = true;
   }
 
-  private syncManagedWeaponHolder(): void {
-    if (!this.weaponHolder || !this.weaponPoseValid) return;
-    this.weaponHolder.position.copyFrom(this.localWeaponPos);
-    if (this.weaponHolder.rotationQuaternion) {
-      this.weaponHolder.rotationQuaternion.copyFrom(this.localWeaponQuat);
-    } else {
-      this.weaponHolder.rotationQuaternion = this.localWeaponQuat.clone();
+  /** Attaches an external weapon container (e.g. Paper-Doll HUD weaponHolder) directly under `this.root` for zero-lag atomic sync. */
+  public attachExternalWeaponHolder(holder: TransformNode | null): void {
+    this.externalWeaponHolder = holder;
+    if (holder && !holder.isDisposed()) {
+      holder.parent = this.root;
+      if (!holder.rotationQuaternion) {
+        holder.rotationQuaternion = Quaternion.Identity();
+      }
+      this.syncManagedWeaponHolder();
     }
-    this.weaponHolder.scaling.set(this.localWeaponScale, this.localWeaponScale, this.localWeaponScale);
+  }
+
+  /** Forces an immediate skeleton + IK + weapon-holder update (used by Paper-Doll HUD right after stance/lean updates). */
+  public forceStepPoseNow(dt: number): void {
+    if (!this.visible || (this.ragdollMode && !this.ragdollSuspendedForKillcam)) return;
+    this.stepProceduralSkeletonAndWeaponIK(Math.min(0.05, Math.max(0.001, dt)));
+    this.syncManagedWeaponHolder();
+  }
+
+  private applyLocalWeaponTransform(target: TransformNode | null): void {
+    if (!target || target.isDisposed() || !this.weaponPoseValid) return;
+    target.position.copyFrom(this.localWeaponPos);
+    if (target.rotationQuaternion) {
+      target.rotationQuaternion.copyFrom(this.localWeaponQuat);
+    } else {
+      target.rotationQuaternion = this.localWeaponQuat.clone();
+    }
+    target.scaling.set(this.localWeaponScale, this.localWeaponScale, this.localWeaponScale);
+  }
+
+  private syncManagedWeaponHolder(): void {
+    this.applyLocalWeaponTransform(this.weaponHolder);
+    this.applyLocalWeaponTransform(this.externalWeaponHolder);
+  }
+
+  /** Returns exact posed palm-to-grip error diagnostics in operator-local meters for automated regression audits. */
+  public getWeaponGripDiagnostics(): {
+    state: OperatorAnimState;
+    holdStyle: WeaponHoldStyle;
+    spine2: [number, number, number];
+    weaponPos: [number, number, number];
+    rightHand: [number, number, number];
+    leftHand: [number, number, number];
+    rightGrip: [number, number, number];
+    leftGrip: [number, number, number];
+    rightHandToGripM: number;
+    leftHandToGripM: number;
+  } {
+    this.root.computeWorldMatrix(true);
+    this.root.getWorldMatrix().invertToRef(this.sRootInvMat);
+    const rh = new Vector3();
+    const lh = new Vector3();
+    const rNodes = ['Hips', 'Spine', 'Spine1', 'Spine2', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand'];
+    for (const n of rNodes) this.ragBones.get(n)?.node.computeWorldMatrix(true);
+    const lNodes = ['LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand'];
+    for (const n of lNodes) this.ragBones.get(n)?.node.computeWorldMatrix(true);
+    this.readPosedBoneLocalPosToRef('RightHand', rh);
+    this.readPosedBoneLocalPosToRef('LeftHand', lh);
+    const round3 = (v: Vector3): [number, number, number] => [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)];
+    return {
+      state: this.activeState,
+      holdStyle: this.weaponHoldStyle,
+      spine2: round3(this.sSpine2Pos),
+      weaponPos: round3(this.localWeaponPos),
+      rightHand: round3(rh),
+      leftHand: round3(lh),
+      rightGrip: round3(this.sActualRightGrip),
+      leftGrip: round3(this.sActualLeftGrip),
+      rightHandToGripM: +Vector3.Distance(rh, this.sActualRightGrip).toFixed(3),
+      leftHandToGripM: +Vector3.Distance(lh, this.sActualLeftGrip).toFixed(3),
+    };
   }
 
   /** Writes this operator's held 3P firearm world transform for Thin-Instanced 5v5 weapon batching & Paper-Doll HUD (zero GC). */

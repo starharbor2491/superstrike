@@ -450,7 +450,7 @@ export class TacticalBotController {
       speedMps: this.speedMps,
       aimPitchRad: this.aimPitchRad,
       leanAmount: this.leanDir,
-      weaponHoldStyle: 'rifle',
+      weaponHoldStyle: this.team === 'defender' ? 'smg' : 'rifle',
     });
 
     this.syncTransform();
