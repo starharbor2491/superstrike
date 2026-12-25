@@ -274,8 +274,8 @@ export class TacticalOperatorRig {
   private readonly sIkDirFore = new Vector3();
   private readonly sIkUpperQ = new Quaternion();
   private readonly sIkForeQ = new Quaternion();
-  private readonly sPoleRight = new Vector3(0.55, -0.74, 0.38);
-  private readonly sPoleLeft = new Vector3(-0.58, -0.68, 0.44);
+  private readonly sPoleRight = new Vector3(0.88, -0.44, 0.18);
+  private readonly sPoleLeft = new Vector3(-0.78, -0.56, 0.24);
   private readonly sMuzzleLocal = new Vector3(0, 0.020, -0.505);
   private readonly sExtScale = new Vector3(1, 1, 1);
   private readonly sExtLocalMat = Matrix.Identity();
@@ -558,6 +558,40 @@ export class TacticalOperatorRig {
       pHandR.subtractToRef(pForeR, this.rightForeRestDir);
       this.rightForeLen = Math.max(0.10, this.rightForeRestDir.length());
       this.rightForeRestDir.scaleInPlace(1 / this.rightForeLen);
+    }
+
+    // Curl all 4 fingers + thumb into a closed tactical weapon grip (zero flat T-pose jazz-hands!)
+    const fingerCurlQ = Quaternion.FromEulerAngles(0.72, 0, 0);
+    const thumbCurlQ = Quaternion.FromEulerAngles(0.45, 0, 0.25);
+    const fingerSpecs = [
+      'Index1', 'Index2', 'Index3',
+      'Middle1', 'Middle2', 'Middle3',
+      'Ring1', 'Ring2', 'Ring3',
+      'Pinky1', 'Pinky2', 'Pinky3',
+    ];
+    for (const side of ['LeftHand', 'RightHand']) {
+      for (const f of fingerSpecs) {
+        const bone =
+          this.avatar.findBoneByTransformNode(`op_${this.id}__${side}${f}`) ??
+          this.avatar.findBoneByName(`${side}${f}`);
+        const tn = bone?.getTransformNode();
+        if (!tn) continue;
+        const baseQ = tn.rotationQuaternion
+          ? tn.rotationQuaternion.clone()
+          : Quaternion.FromEulerAngles(tn.rotation.x, tn.rotation.y, tn.rotation.z);
+        tn.rotationQuaternion = baseQ.multiply(fingerCurlQ).normalize();
+      }
+      for (const t of ['Thumb1', 'Thumb2']) {
+        const bone =
+          this.avatar.findBoneByTransformNode(`op_${this.id}__${side}${t}`) ??
+          this.avatar.findBoneByName(`${side}${t}`);
+        const tn = bone?.getTransformNode();
+        if (!tn) continue;
+        const baseQ = tn.rotationQuaternion
+          ? tn.rotationQuaternion.clone()
+          : Quaternion.FromEulerAngles(tn.rotation.x, tn.rotation.y, tn.rotation.z);
+        tn.rotationQuaternion = baseQ.multiply(thumbCurlQ).normalize();
+      }
     }
   }
 
@@ -1037,56 +1071,51 @@ export class TacticalOperatorRig {
       this.sMuzzleLocal.set(0, 0.026, -0.19);
     } else {
       // RIFLE / SMG / SHOTGUN / SNIPER / LMG: authentic two-handed shouldered CQB stance!
+      // Anchored forward & outboard of sSpine2Pos so BOTH M4-CQB and MP5-K clear the thick ballistic vest cleanly!
       this.localWeaponScale = TacticalOperatorRig.WEAPON_3P_RIFLE_SCALE;
-      // Sprint carries rifle angled across chest; Combat/ADS/Walk/Run shoulders rifle cleanly downrange (-Z)!
-      const wPitch = aimPitch + recoilPitch + this.wSprint * -0.16;
-      const wYaw = this.wSprint * 0.72; // +Y yaw angles barrel (-Z) to operator's LEFT (-X) across chest!
+      const wPitch = aimPitch + recoilPitch + this.wSprint * -0.15;
+      // Gentle +0.16 rad ready cant brings handguard naturally into LeftArm reach while keeping barrel aimed downrange
+      const wYaw = 0.16 * (1 - this.wAds * 0.45) + this.wSprint * 0.62;
       const wRoll = this.wSlide * -0.42 + this.wSprint * -0.18 + this.smoothLean * -0.22;
       quatFromEulerYXZToRef(wPitch, wYaw, wRoll, this.localWeaponQuat);
 
-      // Anchor rifle stock cleanly in front of right shoulder pocket so BOTH hands reach grip + handguard comfortably!
       const adsLiftY = this.wAds * 0.032;
-      const sprintShiftX = this.wSprint * -0.035 + sprintPumpX;
-      const sprintShiftY = this.wSprint * -0.065 + sprintPumpY;
+      const sprintShiftX = this.wSprint * -0.028 + sprintPumpX;
+      const sprintShiftY = this.wSprint * -0.055 + sprintPumpY;
       this.localWeaponPos.set(
-        this.sRightArmPos.x - 0.095 + sprintShiftX,
-        this.sRightArmPos.y - 0.095 + adsLiftY + sprintShiftY + walkBobY,
-        this.sRightArmPos.z - 0.235 + this.wSprint * 0.03 + recoilZ,
+        this.sSpine2Pos.x + 0.128 + sprintShiftX,
+        this.sSpine2Pos.y - 0.052 + adsLiftY + sprintShiftY + walkBobY,
+        this.sSpine2Pos.z - 0.258 + this.wSprint * 0.025 + recoilZ,
       );
 
-      // Compute exact operator-local RightHand (pistol grip) & LeftHand (handguard) targets from weapon sockets
-      this.sTmpV1.set(0.004 * this.localWeaponScale, -0.048 * this.localWeaponScale, 0.032 * this.localWeaponScale);
+      // RightHand is the WRIST joint (~6.5cm behind/below palm): offset cleanly behind pistol grip so gloved palm & curled
+      // fingers wrap squarely onto the pistol grip while keeping RightForeArm 100% outside the right side of the vest!
+      this.sTmpV1.set(0.022 * this.localWeaponScale, -0.068 * this.localWeaponScale, 0.062 * this.localWeaponScale);
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sRightGripTarget);
 
-      // Support hand grips handguard ~22.5cm forward of receiver center, level with receiver bore
-      this.sTmpV1.set(-0.004 * this.localWeaponScale, -0.030 * this.localWeaponScale, -0.215 * this.localWeaponScale);
+      // LeftHand wrist offset slightly left-below handguard so gloved left palm cradles cleanly underneath the forend!
+      this.sTmpV1.set(-0.044 * this.localWeaponScale, -0.048 * this.localWeaponScale, -0.140 * this.localWeaponScale);
       rotateVecByQuatToRef(this.sTmpV1, this.localWeaponQuat, this.sTmpV2);
       this.localWeaponPos.addToRef(this.sTmpV2, this.sLeftGripTarget);
 
-      // Guarantee LeftHand physically reaches the handguard with zero wrist detachment (pull weapon gently if needed)
-      const leftReachMax = (this.leftUpperLen + this.leftForeLen) * 0.96;
+      // If extreme pitch slightly stretches LeftArm, nudge only LeftHand target cleanly along the barrel toward magwell
+      // (NEVER yank localWeaponPos backward into the operator's chest plate!)
+      const leftReachMax = (this.leftUpperLen + this.leftForeLen) * 0.965;
       const ldx = this.sLeftGripTarget.x - this.sLeftArmPos.x;
       const ldy = this.sLeftGripTarget.y - this.sLeftArmPos.y;
       const ldz = this.sLeftGripTarget.z - this.sLeftArmPos.z;
       const lDist = Math.hypot(ldx, ldy, ldz);
       if (lDist > leftReachMax && lDist > 1e-4) {
-        const pull = lDist - leftReachMax;
-        const ux = ldx / lDist;
-        const uy = ldy / lDist;
-        const uz = ldz / lDist;
-        this.localWeaponPos.x -= ux * pull;
-        this.localWeaponPos.y -= uy * pull;
-        this.localWeaponPos.z -= uz * pull;
-        this.sRightGripTarget.x -= ux * pull;
-        this.sRightGripTarget.y -= uy * pull;
-        this.sRightGripTarget.z -= uz * pull;
-        this.sLeftGripTarget.x -= ux * pull;
-        this.sLeftGripTarget.y -= uy * pull;
-        this.sLeftGripTarget.z -= uz * pull;
+        const s = leftReachMax / lDist;
+        this.sLeftGripTarget.set(
+          this.sLeftArmPos.x + ldx * s,
+          this.sLeftArmPos.y + ldy * s,
+          this.sLeftArmPos.z + ldz * s,
+        );
       }
 
-      this.sMuzzleLocal.set(0, 0.020, -0.505);
+      this.sMuzzleLocal.set(0, 0.020, -0.465);
     }
 
     // Solve BOTH arms cleanly via exact analytic 2-bone IK!

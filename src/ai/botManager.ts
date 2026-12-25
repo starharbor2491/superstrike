@@ -2137,7 +2137,7 @@ export class TacticalBotManager {
         bot.setState('engage_combat');
         bot.isPlanting = false;
         bot.isDisarming = false;
-        bot.aimTowardWorldPoint(target.eyePos);
+        bot.aimTowardWorldPoint(target.eyePos, true);
         const toDx = target.footPos.x - bot.footPos.x;
         const toDz = target.footPos.z - bot.footPos.z;
         const horizDist = Math.max(0.25, Math.hypot(toDx, toDz));
@@ -2668,7 +2668,7 @@ export class TacticalBotManager {
       const botFwdZ = -Math.cos(bot.yawRad);
       const facingDot = (toTargetX * botFwdX + toTargetZ * botFwdZ) / horizDist;
       if (facingDot < 0.78) {
-        bot.aimTowardWorldPoint(aimTarget);
+        bot.aimTowardWorldPoint(aimTarget, true);
         return;
       }
     }

@@ -383,15 +383,25 @@ export class TacticalBotController {
     return false;
   }
 
-  public aimTowardWorldPoint(pt: Vector3): void {
+  public aimTowardWorldPoint(pt: Vector3, isTargetEyeOrChest = false): void {
     const dx = pt.x - this.footPos.x;
     const dz = pt.z - this.footPos.z;
     const horiz = Math.hypot(dx, dz);
     if (horiz > 1e-2) {
       this.targetYawRad = Math.atan2(-dx, -dz);
-      const dy = pt.y - this.eyePos.y;
-      const pitch = Math.atan2(dy, horiz);
-      this.aimPitchRad = Math.max(-0.58, Math.min(0.58, pitch));
+      if (isTargetEyeOrChest) {
+        const dy = pt.y - this.eyePos.y;
+        // Deadband minor standing-vs-crouch eye delta so flat-ground combat rifles aim crisply level!
+        const effDy = Math.abs(dy) < 0.35 ? 0 : dy;
+        const pitch = Math.atan2(effDy, horiz);
+        this.aimPitchRad = Math.max(-0.36, Math.min(0.44, pitch));
+      } else {
+        // Floor-level waypoint/lastKnownPos/killerFootPos: only tilt vertically for genuine multi-floor elevation deltas (>1.35m)
+        const floorDy = pt.y - this.footPos.y;
+        const effDy = Math.abs(floorDy) > 1.35 ? floorDy : 0;
+        const pitch = Math.atan2(effDy, horiz);
+        this.aimPitchRad = Math.max(-0.36, Math.min(0.44, pitch));
+      }
     }
   }
 
