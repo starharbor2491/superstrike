@@ -1383,10 +1383,13 @@ export function buildCargoYardMap(
     position: new Vector3(-25.02, 4.9, -13.02),
     lookTarget: new Vector3(-14.5, 1.2, 2.5),
   });
+  // Bolted flush onto NW gantry crane leg (`crane_leg_nw`, X -6.56..-5.96, Z -13.90..-13.30) via steel flange + arm
+  b.addDeco('cy_cam_gantry_plate', -6.04, 5.64, -13.56, -5.90, 5.96, -13.26, steelDark, false);
+  b.addDeco('cy_cam_gantry_arm', -6.02, 5.73, -13.44, -5.78, 5.87, -13.20, steelDark, false);
   b.addMapCctv({
     id: 'cy_cam_gantry',
     label: 'CAM 02 GANTRY BRIDGE',
-    position: new Vector3(-5.8, 5.8, -13.2),
+    position: new Vector3(-5.82, 5.8, -13.24),
     lookTarget: new Vector3(2.5, 2.0, 3.0),
   });
   // Bolted flush onto the upper Ochre container North face (`cy_box_ochre_se_top`, X 15.8..20.6, Y 2.65..5.30, Z 13.4..16.0)
