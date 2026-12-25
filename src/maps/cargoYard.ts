@@ -371,8 +371,8 @@ export function buildCargoYardMap(
   b.addSolid('wh_roof_s', -20.0, WH_H, 10.0, -16.0, WH_H + 0.32, 14.0, steelDark, 'reinforced_steel', false);
   // Safety-yellow warehouse roof fascia trim facing the Gantry Plaza
   b.addDeco('wh_roof_fascia_e', -10.06, WH_H + 0.06, -14.05, -9.96, WH_H + 0.30, 14.05, craneYellow);
-  for (const bz of [-8.0, -3.0, 2.0, 7.0]) {
-    b.addDeco(`wh_skylight_truss_${bz}`, -20.0, WH_H - 0.16, bz - 0.12, -16.0, WH_H + 0.08, bz + 0.12, steelDark);
+  for (const bz of [-8.8, -4.4, 0.0, 4.4, 8.8]) {
+    b.addDeco(`wh_skylight_truss_${bz}`, -20.04, WH_H - 0.18, bz - 0.21, -15.96, WH_H + 0.12, bz + 0.21, steelDark);
   }
 
   // East Roll-Up Facade (`x = -10.75..-10.20`): 3 wide 4.4m roll-up bay openings + 2 shatterable office windows!
@@ -1352,10 +1352,10 @@ export function buildCargoYardMap(
   // =========================================================================
   // 8. 14 CLUSTERED HARBOR FLOODLIGHTS & WAREHOUSE BAYS (ZERO DARK POCKETS!)
   // =========================================================================
-  // Customs Freight Warehouse interior high-bay lamps (batched into merged housing/lens buckets -> 0 extra DC!)
-  addFloodLight('cy_l_wh_n', -18.0, WH_H - 0.16, -8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, false, WH_H);
-  addFloodLight('cy_l_wh_c', -18.0, WH_H - 0.16, 0.0, true, [1.0, 0.92, 0.78], 4.4, 18.0, false, WH_H);
-  addFloodLight('cy_l_wh_s', -18.0, WH_H - 0.16, 8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, false, WH_H);
+  // Customs Freight Warehouse interior high-bay lamps bolted solidly into the underside of the z=-8.8/0/+8.8 skylight trusses!
+  addFloodLight('cy_l_wh_n', -18.0, WH_H - 0.26, -8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, false, WH_H);
+  addFloodLight('cy_l_wh_c', -18.0, WH_H - 0.26, 0.0, true, [1.0, 0.92, 0.78], 4.4, 18.0, false, WH_H);
+  addFloodLight('cy_l_wh_s', -18.0, WH_H - 0.26, 8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, false, WH_H);
   // Central Gantry Crane Plaza & Under-Bridge Soffit Fill Lights
   // (Open-sky fills omit physical ceiling boxes; only under-bridge soffit lamps bolt onto the gantry underside!)
   addFloodLight('cy_l_gantry_n', 0.0, 6.10, -8.5, true, [0.94, 0.98, 1.0], 3.8, 20.0, false, undefined, false);
@@ -1375,10 +1375,12 @@ export function buildCargoYardMap(
   // =========================================================================
   // 9. 4 CCTV CAMERAS, ACOUSTIC ROOMS, 16 CLEAR SPAWNS & 28 WAYPOINTS
   // =========================================================================
+  // Steel wall mounting brackets keep all 4 CCTVs solidly bolted to masonry, crane steel, container walls & perimeter steel!
+  b.addDeco('cy_cam_customs_brk', -25.28, 4.84, -13.28, -24.96, 4.98, -12.96, steelDark, false);
   b.addMapCctv({
     id: 'cy_cam_customs',
     label: 'CAM 01 CUSTOMS BAY',
-    position: new Vector3(-24.8, 4.9, -12.8),
+    position: new Vector3(-25.02, 4.9, -13.02),
     lookTarget: new Vector3(-14.5, 1.2, 2.5),
   });
   b.addMapCctv({
@@ -1387,16 +1389,22 @@ export function buildCargoYardMap(
     position: new Vector3(-5.8, 5.8, -13.2),
     lookTarget: new Vector3(2.5, 2.0, 3.0),
   });
+  // Bolted flush onto the upper Ochre container North face (`cy_box_ochre_se_top`, X 15.8..20.6, Y 2.65..5.30, Z 13.4..16.0)
+  b.addDeco('cy_cam_yard_plate', 15.90, 4.94, 13.34, 16.22, 5.24, 13.48, steelDark, false);
+  b.addDeco('cy_cam_yard_arm', 15.98, 5.02, 13.18, 16.14, 5.16, 13.42, steelDark, false);
   b.addMapCctv({
     id: 'cy_cam_yard',
     label: 'CAM 03 CONTAINER YARD',
-    position: new Vector3(15.6, 5.6, 13.0),
+    position: new Vector3(16.06, 5.10, 13.22),
     lookTarget: new Vector3(10.5, 1.2, -3.0),
   });
+  // Bolted flush onto the East corrugated steel perimeter wall (`x = 30.0`) with mounting flange & arm
+  b.addDeco('cy_cam_fuel_plate', 29.92, 5.24, -17.66, 30.06, 5.56, -17.34, steelDark, false);
+  b.addDeco('cy_cam_fuel_arm', 29.74, 5.33, -17.58, 30.02, 5.47, -17.42, steelDark, false);
   b.addMapCctv({
     id: 'cy_cam_fuel',
     label: 'CAM 04 FUEL BERTH',
-    position: new Vector3(29.3, 5.4, -17.5),
+    position: new Vector3(29.80, 5.4, -17.5),
     lookTarget: new Vector3(24.0, 1.2, 4.0),
   });
 
