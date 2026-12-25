@@ -477,6 +477,148 @@ export class TacticalAudio {
     }
   }
 
+  public playGunGameTierUp(isFinalTier: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    if (!isFinalTier) {
+      // Crisp ascending metallic harmonic triad (C5 -> E5 -> G5 + G6 sheen)
+      const notes = [523.25, 659.25, 783.99];
+      for (let i = 0; i < notes.length; i++) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        const t0 = now + i * 0.045;
+        osc.type = i === 2 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(notes[i], t0);
+        osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.015, t0 + 0.14);
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(i === 2 ? 0.16 : 0.12, t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.19);
+        osc.connect(g);
+        g.connect(this.sfxGain);
+        if (this.reverbNode && i === 2) {
+          const send = this.ctx.createGain();
+          send.gain.value = 0.22;
+          g.connect(send);
+          send.connect(this.reverbNode);
+        }
+        osc.start(t0);
+        osc.stop(t0 + 0.21);
+      }
+
+      const ping = this.ctx.createOscillator();
+      const pg = this.ctx.createGain();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(1567.98, now + 0.09);
+      ping.frequency.exponentialRampToValueAtTime(1588.0, now + 0.24);
+      pg.gain.setValueAtTime(0.07, now + 0.09);
+      pg.gain.exponentialRampToValueAtTime(0.0006, now + 0.26);
+      ping.connect(pg);
+      pg.connect(this.sfxGain);
+      ping.start(now + 0.09);
+      ping.stop(now + 0.28);
+      return;
+    }
+
+    // Final Melee Tier: dramatic gold ascending fanfare + sub impact + detuned shimmer tail
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(120, now);
+    sub.frequency.exponentialRampToValueAtTime(48, now + 0.34);
+    sg.gain.setValueAtTime(0.28, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    sub.connect(sg);
+    sg.connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.38);
+
+    const fanfare = [587.33, 880.0, 1174.66, 1760.0];
+    for (let i = 0; i < fanfare.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.06;
+      const isPeak = i === fanfare.length - 1;
+      osc.type = isPeak ? 'triangle' : 'sawtooth';
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(isPeak ? 5400 : 2800, t0);
+      osc.frequency.setValueAtTime(fanfare[i], t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(isPeak ? 0.18 : 0.11, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + (isPeak ? 0.44 : 0.22));
+      osc.connect(flt);
+      flt.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbNode) {
+        const send = this.ctx.createGain();
+        send.gain.value = isPeak ? 0.42 : 0.20;
+        g.connect(send);
+        send.connect(this.reverbNode);
+      }
+      osc.start(t0);
+      osc.stop(t0 + (isPeak ? 0.48 : 0.25));
+    }
+
+    const shimmerFreqs = [2349.32, 2358.5];
+    for (let i = 0; i < shimmerFreqs.length; i++) {
+      const shim = this.ctx.createOscillator();
+      const shg = this.ctx.createGain();
+      shim.type = 'sine';
+      shim.frequency.setValueAtTime(shimmerFreqs[i], now + 0.18);
+      shg.gain.setValueAtTime(0.001, now + 0.18);
+      shg.gain.linearRampToValueAtTime(0.065, now + 0.22);
+      shg.gain.exponentialRampToValueAtTime(0.0005, now + 0.62);
+      shim.connect(shg);
+      shg.connect(this.sfxGain);
+      shim.start(now + 0.18);
+      shim.stop(now + 0.65);
+    }
+  }
+
+  public playGunGameDemote(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Punchy descending warning drop (tritone + octave drop) for melee humiliation
+    const steps = [
+      { f0: 440, f1: 311.13, t: 0, dur: 0.14, gain: 0.17 },
+      { f0: 293.66, f1: 155.56, t: 0.11, dur: 0.22, gain: 0.20 },
+    ];
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      const osc = this.ctx.createOscillator();
+      const flt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      const t0 = now + st.t;
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(st.f0, t0);
+      osc.frequency.exponentialRampToValueAtTime(st.f1, t0 + st.dur);
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(1600, t0);
+      flt.frequency.exponentialRampToValueAtTime(380, t0 + st.dur);
+      g.gain.setValueAtTime(st.gain, t0);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + st.dur + 0.02);
+      osc.connect(flt);
+      flt.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + st.dur + 0.04);
+    }
+
+    const buzz = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    buzz.type = 'triangle';
+    buzz.frequency.setValueAtTime(132, now);
+    buzz.frequency.exponentialRampToValueAtTime(58, now + 0.30);
+    bg.gain.setValueAtTime(0.24, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    buzz.connect(bg);
+    bg.connect(this.sfxGain);
+    buzz.start(now);
+    buzz.stop(now + 0.34);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

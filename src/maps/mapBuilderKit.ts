@@ -8,7 +8,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
-import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Matrix, Quaternion, Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector';
 import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate';
 import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
@@ -115,8 +115,35 @@ export class CqbMapBuilder {
 
   private readonly visualBuckets = new Map<PBRMaterial | StandardMaterial, Mesh[]>();
   private readonly shadowBuckets = new Set<PBRMaterial | StandardMaterial>();
+  private readonly nonShadowVisuals = new WeakSet<Mesh>();
   private readonly rugMatCache = new Map<string, PBRMaterial>();
+  private sharedSoilMat: PBRMaterial | null = null;
   private readonly staticAoQuads: Mesh[] = [];
+  private readonly clutterAoEntries: Array<{
+    prop: DynamicClutterProp;
+    floorPos: Vector3;
+    yawRad: number;
+    aoW: number;
+    aoD: number;
+  }> = [];
+  private readonly queuedWallSigns: Array<{
+    name: string;
+    x: number;
+    y: number;
+    z: number;
+    yawRad: number;
+    title: string;
+    subtitle?: string;
+    accentHex: string;
+    width: number;
+    height: number;
+    bgHex: string;
+    textHex: string;
+    emissive: boolean;
+    roughness: number;
+    metallic: number;
+    grime: boolean;
+  }> = [];
   private readonly staticPropInstances = new Map<
     StaticSketchfabPropId,
     Array<{ centerPos: Vector3; yawRad: number; scale: number; scaleY?: number; scaleZ?: number }>
@@ -172,6 +199,29 @@ export class CqbMapBuilder {
     this.mapId = mapId;
     this.assetRegistry = assetRegistry;
     this.debris = new DestructionDebrisPool(scene);
+  }
+
+  /**
+   * Disables leaked sibling `_LOD1`/`_LOD2` sub-primitives left enabled on multi-primitive prop GLBs
+   * (such as `prop_monitor.glb` & `prop_cctv.glb`) without touching detached `addLODLevel` meshes (-16 to -32 DC/map!).
+   */
+  private pruneLeakedLodPrimitives(rootNode: TransformNode): void {
+    const kids = rootNode.getChildMeshes(false);
+    for (let i = 0; i < kids.length; i++) {
+      const m = kids[i];
+      if (!m.isEnabled()) continue;
+      const n = m.name;
+      const pn = m.parent?.name ?? '';
+      if (
+        n.includes('_LOD1') ||
+        n.includes('_LOD2') ||
+        pn.includes('_LOD1') ||
+        pn.includes('_LOD2')
+      ) {
+        m.isVisible = false;
+        m.setEnabled(false);
+      }
+    }
   }
 
   public registerMaterial(
@@ -251,6 +301,7 @@ export class CqbMapBuilder {
     mat: PBRMaterial | StandardMaterial,
     surfaceMaterial: SurfaceMaterialId = 'concrete',
     includeInNav = true,
+    castShadow?: boolean,
   ): void {
     const w = Math.abs(x1 - x0);
     const h = Math.abs(y1 - y0);
@@ -264,6 +315,11 @@ export class CqbMapBuilder {
     vis.position.set(cx, cy, cz);
     applyWorldBoxUvs(vis, cx, cy, cz, 2.2);
     vis.material = mat;
+    const isGroundFloorSlab = Math.max(y0, y1) <= 0.05;
+    const isEmissive = mat instanceof StandardMaterial && mat.disableLighting;
+    if (castShadow === false || (castShadow === undefined && (isGroundFloorSlab || isEmissive))) {
+      this.nonShadowVisuals.add(vis);
+    }
     let bucket = this.visualBuckets.get(mat);
     if (!bucket) {
       bucket = [];
@@ -280,6 +336,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     if (includeInNav) {
@@ -297,6 +355,7 @@ export class CqbMapBuilder {
     y1: number,
     z1: number,
     mat: PBRMaterial | StandardMaterial,
+    castShadow?: boolean,
   ): void {
     const w = Math.abs(x1 - x0);
     const h = Math.abs(y1 - y0);
@@ -309,6 +368,15 @@ export class CqbMapBuilder {
     vis.position.set(cx, cy, cz);
     applyWorldBoxUvs(vis, cx, cy, cz, 2.2);
     vis.material = mat;
+    const isFloorInlayOrCarpet = h <= 0.08 && Math.min(y0, y1) <= 0.06;
+    const isThinMicroTrim = Math.min(w, h, d) <= 0.09 && Math.max(w, h, d) <= 2.4;
+    const isEmissive = mat instanceof StandardMaterial && mat.disableLighting;
+    if (
+      castShadow === false ||
+      (castShadow === undefined && (isFloorInlayOrCarpet || isThinMicroTrim || isEmissive))
+    ) {
+      this.nonShadowVisuals.add(vis);
+    }
     let bucket = this.visualBuckets.get(mat);
     if (!bucket) {
       bucket = [];
@@ -318,14 +386,146 @@ export class CqbMapBuilder {
   }
 
   /** Pushes an arbitrary pre-positioned primitive mesh into a merged material bucket (0 extra draw calls!). */
-  public addBucketMesh(mesh: Mesh, mat: PBRMaterial | StandardMaterial): void {
+  public addBucketMesh(
+    mesh: Mesh,
+    mat: PBRMaterial | StandardMaterial,
+    castShadow?: boolean,
+  ): void {
     mesh.material = mat;
+    const isEmissive = mat instanceof StandardMaterial && mat.disableLighting;
+    if (castShadow === false || (castShadow === undefined && isEmissive)) {
+      this.nonShadowVisuals.add(mesh);
+    }
     let bucket = this.visualBuckets.get(mat);
     if (!bucket) {
       bucket = [];
       this.visualBuckets.set(mat, bucket);
     }
     bucket.push(mesh);
+  }
+
+  /**
+   * Adds a static cylinder/pipe/conduit/bollard/lantern primitive directly into its merged material bucket
+   * (ZERO extra draw calls!). Defaults `castShadow` to `false` so micro-conduits & bollards never bloat shadow passes.
+   */
+  public addCylinder(opts: {
+    name: string;
+    x: number;
+    y: number;
+    z: number;
+    height: number;
+    diameter?: number;
+    diameterTop?: number;
+    diameterBottom?: number;
+    tessellation?: number;
+    rotX?: number;
+    rotY?: number;
+    rotZ?: number;
+    mat: PBRMaterial | StandardMaterial;
+    castShadow?: boolean;
+    /** When true, treats `y` as bottom base elevation (grounding center at `y + height * 0.5`). */
+    grounded?: boolean;
+    /** Optional invisible static Havok BOX collider matching the cylinder bounds. */
+    collider?: boolean;
+    surfaceMaterial?: SurfaceMaterialId;
+    includeInNav?: boolean;
+  }): void {
+    const height = Math.abs(opts.height);
+    if (height < 1e-4) return;
+    const dTop = opts.diameterTop ?? opts.diameter ?? 0.2;
+    const dBot = opts.diameterBottom ?? opts.diameter ?? 0.2;
+    const maxDia = Math.max(dTop, dBot);
+    if (maxDia < 1e-4) return;
+    const cy = opts.grounded ? opts.y + height * 0.5 : opts.y;
+    const cyl = MeshBuilder.CreateCylinder(
+      `${this.mapId}_${opts.name}_cyl`,
+      {
+        height,
+        diameterTop: dTop,
+        diameterBottom: dBot,
+        tessellation: opts.tessellation ?? 10,
+      },
+      this.scene,
+    );
+    cyl.position.set(opts.x, cy, opts.z);
+    if (opts.rotX || opts.rotY || opts.rotZ) {
+      cyl.rotation.set(opts.rotX ?? 0, opts.rotY ?? 0, opts.rotZ ?? 0);
+    }
+    cyl.computeWorldMatrix(true);
+    this.addBucketMesh(cyl, opts.mat, opts.castShadow ?? false);
+
+    if (opts.collider) {
+      const col = MeshBuilder.CreateBox(
+        `${this.mapId}_${opts.name}_cyl_c`,
+        { width: maxDia, height, depth: maxDia },
+        this.scene,
+      );
+      col.position.set(opts.x, cy, opts.z);
+      if (opts.rotX || opts.rotY || opts.rotZ) {
+        col.rotation.set(opts.rotX ?? 0, opts.rotY ?? 0, opts.rotZ ?? 0);
+      }
+      col.isVisible = false;
+      col.isPickable = true;
+      col.checkCollisions = true;
+      col.metadata = {
+        isWorldCollider: true,
+        surfaceMaterial: opts.surfaceMaterial ?? 'thin_metal',
+      };
+      col.computeWorldMatrix(true);
+      const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
+      agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+      col.freezeWorldMatrix();
+      col.doNotSyncBoundingInfo = true;
+      this.aggregates.push(agg);
+      this.disposableMeshes.push(col);
+      if (opts.includeInNav) {
+        this.navSourceMeshes.push(col);
+      }
+    }
+  }
+
+  /**
+   * Queues an upright environmental wayfinding sign or architectural plaque for automatic
+   * single-atlas batching in `finalize()` (collapses 4–5 sign draw calls + textures into 1 draw call!).
+   */
+  public addWallSign(opts: {
+    name: string;
+    x: number;
+    y: number;
+    z: number;
+    yawRad: number;
+    title: string;
+    subtitle?: string;
+    accentHex: string;
+    width?: number;
+    height?: number;
+    bgHex?: string;
+    textHex?: string;
+    emissive?: boolean;
+    roughness?: number;
+    metallic?: number;
+    grime?: boolean;
+  }): void {
+    const cleanTitle = opts.title.replace(/\/\//g, ' ').trim();
+    const cleanSubtitle = opts.subtitle ? opts.subtitle.replace(/\/\//g, ' ').trim() : undefined;
+    this.queuedWallSigns.push({
+      name: opts.name,
+      x: opts.x,
+      y: opts.y,
+      z: opts.z,
+      yawRad: opts.yawRad,
+      title: cleanTitle,
+      subtitle: cleanSubtitle,
+      accentHex: opts.accentHex,
+      width: opts.width ?? 2.5,
+      height: opts.height ?? 0.78,
+      bgHex: opts.bgHex ?? '#12161c',
+      textHex: opts.textHex ?? '#eef3f9',
+      emissive: opts.emissive ?? true,
+      roughness: opts.roughness ?? 0.45,
+      metallic: opts.metallic ?? 0.25,
+      grime: opts.grime ?? Boolean(cleanSubtitle),
+    });
   }
 
   /**
@@ -388,6 +588,8 @@ export class CqbMapBuilder {
 
     const agg = new PhysicsAggregate(ramp, PhysicsShapeType.BOX, { mass: 0, friction: 0.9 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    ramp.freezeWorldMatrix();
+    ramp.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(ramp);
     this.navSourceMeshes.push(ramp);
@@ -740,6 +942,8 @@ export class CqbMapBuilder {
       navBox.isPickable = false;
       navBox.checkCollisions = false;
       navBox.computeWorldMatrix(true);
+      navBox.freezeWorldMatrix();
+      navBox.doNotSyncBoundingInfo = true;
       this.disposableMeshes.push(navBox);
       this.navSourceMeshes.push(navBox);
     }
@@ -947,7 +1151,7 @@ export class CqbMapBuilder {
     return pane;
   }
 
-  /** Spawns a surgically edited, 3-LOD dynamic Havok clutter prop grounded cleanly on `floorPos.y` with Contact AO. */
+  /** Spawns a surgically edited, 3-LOD dynamic Havok clutter prop grounded cleanly on `floorPos.y` with batched Thin-Instanced Contact AO. */
   public addClutter(id: string, kind: ClutterKind, floorPos: Vector3, yawRad = 0): DynamicClutterProp {
     const halfHeightMap: Record<ClutterKind, number> = {
       extinguisher: 0.31,
@@ -969,17 +1173,15 @@ export class CqbMapBuilder {
       yawRad,
       assetRegistry: this.assetRegistry,
     });
+    this.pruneLeakedLodPrimitives(prop.mesh);
     const [aoW, aoD] = aoSizeMap[kind];
-    const ao = createContactAoQuad(this.scene, `${this.mapId}_${id}_ao`, {
-      width: aoW,
-      depth: aoD,
-      x: floorPos.x,
-      y: floorPos.y + 0.008,
-      z: floorPos.z,
+    this.clutterAoEntries.push({
+      prop,
+      floorPos: floorPos.clone(),
+      yawRad,
+      aoW,
+      aoD,
     });
-    ao.rotation.y = yawRad;
-    prop.setContactAoMesh(ao);
-    this.disposableMeshes.push(ao);
     this.clutterProps.push(prop);
     return prop;
   }
@@ -1082,6 +1284,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.88 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1112,6 +1316,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1143,6 +1349,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.90 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1186,6 +1394,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1228,6 +1438,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.82 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1258,6 +1470,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1322,6 +1536,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1349,6 +1565,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.9 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1393,6 +1611,7 @@ export class CqbMapBuilder {
       pitchRad: 0.2,
       assetRegistry: this.assetRegistry,
     });
+    this.pruneLeakedLodPrimitives(prop.root);
     this.cctvProps.push(prop);
     // Offset live lens cleanly in front of the physical CCTV shroud so zero camera housing clips the feed!
     const lensDir = dir.lengthSquared() > 1e-4 ? dir.clone().normalize() : new Vector3(0, 0, -1);
@@ -1553,6 +1772,10 @@ export class CqbMapBuilder {
       merged.isPickable = pickable;
       merged.receiveShadows = true;
       merged.metadata = { isWorldCollider: pickable, surfaceMaterial: 'thin_metal' as SurfaceMaterialId };
+      merged.computeWorldMatrix(true);
+      merged.refreshBoundingInfo();
+      merged.freezeWorldMatrix();
+      merged.doNotSyncBoundingInfo = true;
       pairNodes.push(merged);
       this.disposableMeshes.push(merged);
     };
@@ -1569,6 +1792,10 @@ export class CqbMapBuilder {
         mergedAo.isPickable = false;
         mergedAo.checkCollisions = false;
         mergedAo.receiveShadows = false;
+        mergedAo.computeWorldMatrix(true);
+        mergedAo.refreshBoundingInfo();
+        mergedAo.freezeWorldMatrix();
+        mergedAo.doNotSyncBoundingInfo = true;
         pairNodes.push(mergedAo);
         this.disposableMeshes.push(mergedAo);
       }
@@ -1639,7 +1866,10 @@ export class CqbMapBuilder {
       mergedFace.material = frontMat;
       mergedFace.isPickable = false;
       mergedFace.receiveShadows = true;
+      mergedFace.computeWorldMatrix(true);
+      mergedFace.refreshBoundingInfo();
       mergedFace.freezeWorldMatrix();
+      mergedFace.doNotSyncBoundingInfo = true;
       this.disposableMeshes.push(mergedFace);
     }
 
@@ -1680,6 +1910,8 @@ export class CqbMapBuilder {
     col.computeWorldMatrix(true);
     const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
     agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+    col.freezeWorldMatrix();
+    col.doNotSyncBoundingInfo = true;
     this.aggregates.push(agg);
     this.disposableMeshes.push(col);
     this.navSourceMeshes.push(col);
@@ -1952,6 +2184,8 @@ export class CqbMapBuilder {
         col.computeWorldMatrix(true);
         const agg = new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.85 }, this.scene);
         agg.shape.filterMembershipMask = CollisionLayer.WORLD_STATIC;
+        col.freezeWorldMatrix();
+        col.doNotSyncBoundingInfo = true;
         this.aggregates.push(agg);
         this.disposableMeshes.push(col);
         this.navSourceMeshes.push(col);
@@ -2117,8 +2351,10 @@ export class CqbMapBuilder {
     this.addDeco(`${name}_plinth`, x0 - 0.06, floorY, z0 - 0.06, x1 + 0.06, floorY + 0.14, z1 + 0.06, stoneMat);
     this.addDeco(`${name}_box`, x0, floorY + 0.14, z0, x1, floorY + 0.74, z1, stoneMat);
     this.addDeco(`${name}_trim`, x0 - 0.05, floorY + 0.72, z0 - 0.05, x1 + 0.05, floorY + 0.80, z1 + 0.05, goldMat);
-    const soilMat = this.makeFlatMaterial(`${name}_soil_mat`, [0.16, 0.12, 0.09], 0.96, 0.0);
-    this.addDeco(`${name}_soil`, x0 + 0.08, floorY + 0.72, z0 + 0.08, x1 - 0.08, floorY + 0.79, z1 - 0.08, soilMat);
+    if (!this.sharedSoilMat) {
+      this.sharedSoilMat = this.makeFlatMaterial('planter_soil_shared', [0.16, 0.12, 0.09], 0.96, 0.0, false);
+    }
+    this.addDeco(`${name}_soil`, x0 + 0.08, floorY + 0.72, z0 + 0.08, x1 - 0.08, floorY + 0.79, z1 - 0.08, this.sharedSoilMat, false);
 
     // Populate with overlapping Thin-Instanced Blender-sculpted `prop_hedge_bush` shrubs!
     this.addOrganicHedgeRow(`${name}_bushes`, x0 + 0.12, floorY + 0.76, z0 + 0.12, x1 - 0.12, floorY + 1.38, z1 - 0.12, hedgeMat, false);
@@ -2163,9 +2399,12 @@ export class CqbMapBuilder {
       col.isPickable = true;
       col.checkCollisions = true;
       col.metadata = { isWorldCollider: true, surface: 'wood', isNavWalkable: false };
+      col.computeWorldMatrix(true);
       this.aggregates.push(
         new PhysicsAggregate(col, PhysicsShapeType.BOX, { mass: 0, friction: 0.7, restitution: 0.05 }, this.scene),
       );
+      col.freezeWorldMatrix();
+      col.doNotSyncBoundingInfo = true;
       this.disposableMeshes.push(col);
     }
 
@@ -2779,39 +3018,58 @@ export class CqbMapBuilder {
     const meta = MAP_CATALOG[this.mapId];
 
     // 1. Merge visual geometry buckets -> strictly 1 draw call per architectural material!
+    // Build lean shadow-only proxy from ONLY shadow-eligible primitives (excluding floors, floor inlays, carpets, ceilings, emissives & thin conduits!)
     let bucketIdx = 0;
-    const shadowSourceMeshes: Mesh[] = [];
+    const shadowChunks: Mesh[] = [];
     for (const [mat, list] of this.visualBuckets.entries()) {
       if (list.length === 0) continue;
+      for (let i = 0; i < list.length; i++) {
+        list[i].computeWorldMatrix(true);
+      }
+      if (this.shadowBuckets.has(mat)) {
+        const shadowList: Mesh[] = [];
+        for (let i = 0; i < list.length; i++) {
+          if (!this.nonShadowVisuals.has(list[i])) {
+            shadowList.push(list[i]);
+          }
+        }
+        if (shadowList.length === 1) {
+          const cloned = shadowList[0].clone(`${this.mapId}_sh_part_${bucketIdx}`, null, true, false);
+          if (cloned) shadowChunks.push(cloned);
+        } else if (shadowList.length > 1) {
+          const shChunk = Mesh.MergeMeshes(shadowList, false, true, undefined, false, false);
+          if (shChunk) shadowChunks.push(shChunk);
+        }
+      }
       const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
       if (merged) {
+        const isEmissive = mat instanceof StandardMaterial && mat.disableLighting;
         merged.name = `${this.mapId}_arch_batch_${bucketIdx++}`;
         merged.material = mat;
         merged.isPickable = false;
-        merged.receiveShadows = true;
+        merged.receiveShadows = !isEmissive;
+        merged.computeWorldMatrix(true);
+        merged.refreshBoundingInfo();
         merged.freezeWorldMatrix();
+        merged.doNotSyncBoundingInfo = true;
         this.disposableMeshes.push(merged);
-        if (this.shadowBuckets.has(mat)) {
-          shadowSourceMeshes.push(merged);
-        }
       }
     }
     this.visualBuckets.clear();
 
     // Collapse all static shadow-casting architecture into ONE shadow-only depth proxy (1 draw call for entire sun shadow pass!)
-    if (shadowSourceMeshes.length > 1) {
+    if (shadowChunks.length > 0) {
       const shadowProxyMat = new StandardMaterial(`${this.mapId}_shadow_proxy_mat`, this.scene);
       shadowProxyMat.disableLighting = true;
       this.disposableMats.push(shadowProxyMat);
-      const clones: Mesh[] = [];
-      for (let i = 0; i < shadowSourceMeshes.length; i++) {
-        const clone = shadowSourceMeshes[i].clone(`${this.mapId}_sh_cl_${i}`, null, true, false);
-        if (clone) {
-          clone.material = shadowProxyMat;
-          clones.push(clone);
-        }
+      for (let i = 0; i < shadowChunks.length; i++) {
+        shadowChunks[i].material = shadowProxyMat;
+        shadowChunks[i].computeWorldMatrix(true);
       }
-      const mergedShadow = Mesh.MergeMeshes(clones, true, true, undefined, false, false);
+      const mergedShadow =
+        shadowChunks.length > 1
+          ? Mesh.MergeMeshes(shadowChunks, true, true, undefined, false, false)
+          : shadowChunks[0];
       if (mergedShadow) {
         mergedShadow.name = `${this.mapId}_static_shadow_proxy`;
         mergedShadow.material = shadowProxyMat;
@@ -2819,14 +3077,13 @@ export class CqbMapBuilder {
         mergedShadow.checkCollisions = false;
         mergedShadow.receiveShadows = false;
         mergedShadow.metadata = { isShadowOnlyProxy: true };
+        mergedShadow.computeWorldMatrix(true);
+        mergedShadow.refreshBoundingInfo();
         mergedShadow.freezeWorldMatrix();
+        mergedShadow.doNotSyncBoundingInfo = true;
         this.disposableMeshes.push(mergedShadow);
         this.shadowCasters.push(mergedShadow);
-      } else {
-        this.shadowCasters.push(...shadowSourceMeshes);
       }
-    } else if (shadowSourceMeshes.length === 1) {
-      this.shadowCasters.push(shadowSourceMeshes[0]);
     }
 
     // 1b. Merge all static prop Contact AO quads into 1 draw call total across the entire 3-story map!
@@ -2842,11 +3099,84 @@ export class CqbMapBuilder {
         mergedAo.isPickable = false;
         mergedAo.checkCollisions = false;
         mergedAo.receiveShadows = false;
+        mergedAo.computeWorldMatrix(true);
+        mergedAo.refreshBoundingInfo();
         mergedAo.freezeWorldMatrix();
+        mergedAo.doNotSyncBoundingInfo = true;
         this.disposableMeshes.push(mergedAo);
       }
       this.staticAoQuads.length = 0;
     }
+
+    // 1b2. Batch all dynamic clutter Contact AO quads into ONE Thin-Instanced mesh (-11 draw calls per map!)
+    let clutterAoMaster: Mesh | null = null;
+    let clutterAoInitBuf: Float32Array | null = null;
+    let clutterAoLiveBuf: Float32Array | null = null;
+    let clutterAoVisible: Uint8Array | null = null;
+    const clutterAoSnapshot = this.clutterAoEntries.slice();
+    if (clutterAoSnapshot.length > 0) {
+      const n = clutterAoSnapshot.length;
+      clutterAoMaster = createContactAoQuad(this.scene, `${this.mapId}_clutter_ao_batch`, {
+        width: 1,
+        depth: 1,
+        x: 0,
+        y: 0,
+        z: 0,
+      });
+      clutterAoInitBuf = new Float32Array(n * 16);
+      clutterAoLiveBuf = new Float32Array(n * 16);
+      clutterAoVisible = new Uint8Array(n);
+      clutterAoVisible.fill(1);
+      const aoScale = new Vector3();
+      const aoQuat = new Quaternion();
+      const aoPos = new Vector3();
+      const aoMat = Matrix.Identity();
+      for (let i = 0; i < n; i++) {
+        const e = clutterAoSnapshot[i];
+        aoScale.set(e.aoW, 1, e.aoD);
+        Quaternion.FromEulerAnglesToRef(0, e.yawRad, 0, aoQuat);
+        aoPos.set(e.floorPos.x, e.floorPos.y + 0.008, e.floorPos.z);
+        Matrix.ComposeToRef(aoScale, aoQuat, aoPos, aoMat);
+        aoMat.copyToArray(clutterAoInitBuf, i * 16);
+      }
+      clutterAoLiveBuf.set(clutterAoInitBuf);
+      clutterAoMaster.thinInstanceSetBuffer('matrix', clutterAoLiveBuf, 16, false);
+      clutterAoMaster.thinInstanceRefreshBoundingInfo(true);
+      clutterAoMaster.computeWorldMatrix(true);
+      clutterAoMaster.freezeWorldMatrix();
+      clutterAoMaster.doNotSyncBoundingInfo = true;
+      this.disposableMeshes.push(clutterAoMaster);
+      this.clutterAoEntries.length = 0;
+    }
+
+    const syncClutterAo = (): void => {
+      if (!clutterAoMaster || !clutterAoInitBuf || !clutterAoLiveBuf || !clutterAoVisible) return;
+      let dirty = false;
+      for (let i = 0; i < clutterAoSnapshot.length; i++) {
+        const prop = clutterAoSnapshot[i].prop;
+        const shouldShow = !prop.isRuptured() && prop.getDisplacementFromStart() <= 0.08 ? 1 : 0;
+        if (shouldShow !== clutterAoVisible[i]) {
+          clutterAoVisible[i] = shouldShow;
+          const off = i * 16;
+          if (shouldShow === 1) {
+            for (let k = 0; k < 16; k++) clutterAoLiveBuf[off + k] = clutterAoInitBuf[off + k];
+          } else {
+            for (let k = 0; k < 16; k++) clutterAoLiveBuf[off + k] = 0;
+          }
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        clutterAoMaster.thinInstanceBufferUpdated('matrix');
+      }
+    };
+
+    const resetClutterAo = (): void => {
+      if (!clutterAoMaster || !clutterAoInitBuf || !clutterAoLiveBuf || !clutterAoVisible) return;
+      clutterAoLiveBuf.set(clutterAoInitBuf);
+      clutterAoVisible.fill(1);
+      clutterAoMaster.thinInstanceBufferUpdated('matrix');
+    };
 
     // 1c. Flush all static Sketchfab PBR props via Babylon.js Thin Instances (1 draw call per primitive for 30+ props!)
     if (this.assetRegistry && this.staticPropInstances.size > 0) {
@@ -2942,14 +3272,13 @@ export class CqbMapBuilder {
           cm.thinInstanceRefreshBoundingInfo(true);
           cm.computeWorldMatrix(true);
           cm.freezeWorldMatrix();
+          cm.doNotSyncBoundingInfo = true;
+          // Keep shadow-map pass lean: cast shadows only from tall outdoor hero props (AO grounds waist-high pallets/sandbags & indoor server racks!)
           if (
             (isTree && !isAlphaFoliage) ||
             (assetId === 'prop_swat_bearcat' && !cm.name.includes('Glass')) ||
             (assetId === 'prop_embassy_fountain' && cm.name.includes('Marble')) ||
-            assetId === 'prop_cargo_container' ||
-            assetId === 'prop_server_rack' ||
-            assetId === 'prop_sandbags' ||
-            assetId === 'prop_pallet_crates'
+            assetId === 'prop_cargo_container'
           ) {
             this.shadowCasters.push(cm);
           }
@@ -2996,7 +3325,10 @@ export class CqbMapBuilder {
             isWorldCollider: true,
             surfaceMaterial: 'concrete' as SurfaceMaterialId,
           };
+          mergedFrames.computeWorldMatrix(true);
+          mergedFrames.refreshBoundingInfo();
           mergedFrames.freezeWorldMatrix();
+          mergedFrames.doNotSyncBoundingInfo = true;
           this.disposableMeshes.push(mergedFrames);
         }
       }
@@ -3024,10 +3356,159 @@ export class CqbMapBuilder {
           mergedHatchFrames.receiveShadows = true;
           mergedHatchFrames.isPickable = false;
           mergedHatchFrames.checkCollisions = false;
+          mergedHatchFrames.computeWorldMatrix(true);
+          mergedHatchFrames.refreshBoundingInfo();
           mergedHatchFrames.freezeWorldMatrix();
+          mergedHatchFrames.doNotSyncBoundingInfo = true;
           this.disposableMeshes.push(mergedHatchFrames);
         }
       }
+    }
+
+    // 1f. Batch all queued environmental wall signs / plaques into 1 shared atlas draw call per material group (-3 to -4 DC/map!)
+    if (this.queuedWallSigns.length > 0) {
+      const signGroups = new Map<string, typeof this.queuedWallSigns>();
+      for (const s of this.queuedWallSigns) {
+        const key = `${s.emissive ? 'em' : 'lit'}_${s.roughness.toFixed(2)}_${s.metallic.toFixed(2)}`;
+        let grp = signGroups.get(key);
+        if (!grp) {
+          grp = [];
+          signGroups.set(key, grp);
+        }
+        grp.push(s);
+      }
+      let signGroupIdx = 0;
+      for (const grp of signGroups.values()) {
+        const count = grp.length;
+        const cellW = 512;
+        const cellH = 192;
+        const cols = count > 1 ? 2 : 1;
+        const rows = Math.ceil(count / cols);
+        const atlasW = cols * cellW;
+        const atlasH = rows * cellH;
+        const tex = new DynamicTexture(
+          `${this.mapId}_sign_atlas_tex_${signGroupIdx}`,
+          { width: atlasW, height: atlasH },
+          this.scene,
+          true,
+        );
+        const ctx = tex.getContext() as CanvasRenderingContext2D | null;
+        if (ctx) {
+          ctx.fillStyle = grp[0].bgHex;
+          ctx.fillRect(0, 0, atlasW, atlasH);
+          for (let i = 0; i < count; i++) {
+            const s = grp[i];
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            const ox = col * cellW;
+            const oy = row * cellH;
+            ctx.fillStyle = s.bgHex;
+            ctx.fillRect(ox, oy, cellW, cellH);
+
+            // Clean top & bottom horizontal accent rules (NEVER left-border stripe!)
+            const ruleH = s.subtitle ? 14 : 13;
+            ctx.fillStyle = s.accentHex;
+            ctx.fillRect(ox, oy, cellW, ruleH);
+            ctx.fillRect(ox, oy + cellH - ruleH, cellW, ruleH);
+
+            if (s.grime) {
+              for (let g = 0; g < 110; g++) {
+                const gx = ox + ((g * 73) % (cellW - 12)) + 6;
+                const gy = oy + ((g * 41) % (cellH - 32)) + 16;
+                ctx.fillStyle = g % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.16)';
+                ctx.fillRect(gx, gy, 10, 4);
+              }
+            }
+
+            const maxTextW = cellW - 48;
+            const fitFont = (text: string, weight: number, startPx: number, minPx: number, family: string): void => {
+              let px = startPx;
+              ctx.font = `${weight} ${px}px ${family}`;
+              while (px > minPx && ctx.measureText(text).width > maxTextW) {
+                px -= 2;
+                ctx.font = `${weight} ${px}px ${family}`;
+              }
+            };
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = s.textHex;
+            if (s.subtitle) {
+              fitFont(s.title, 900, 56, 26, '"Arial Narrow", "Roboto Condensed", Impact, sans-serif');
+              ctx.fillText(s.title, ox + cellW * 0.5, oy + 80, maxTextW);
+              ctx.fillStyle = s.accentHex;
+              fitFont(s.subtitle, 700, 26, 15, '"Arial Narrow", "Roboto Condensed", sans-serif');
+              ctx.fillText(s.subtitle, ox + cellW * 0.5, oy + 138, maxTextW);
+            } else {
+              fitFont(s.title, 900, 62, 28, '"Arial Narrow", "Roboto Condensed", Impact, sans-serif');
+              ctx.fillText(s.title, ox + cellW * 0.5, oy + cellH * 0.5 + 1, maxTextW);
+            }
+          }
+          tex.update(false);
+        }
+        this.disposableTextures.push(tex);
+
+        const sample = grp[0];
+        const signMat = new PBRMaterial(`${this.mapId}_sign_atlas_mat_${signGroupIdx}`, this.scene);
+        signMat.albedoTexture = tex;
+        signMat.roughness = sample.roughness;
+        signMat.metallic = sample.metallic;
+        signMat.usePhysicalLightFalloff = false;
+        if (sample.emissive) {
+          signMat.emissiveTexture = tex;
+          signMat.emissiveColor = new Color3(1.14, 1.14, 1.14);
+        }
+        this.disposableMats.push(signMat);
+
+        const panelMeshes: Mesh[] = [];
+        for (let i = 0; i < count; i++) {
+          const s = grp[i];
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          const ox = col * cellW;
+          const oy = row * cellH;
+          const u0 = (ox + 1.5) / atlasW;
+          const u1 = (ox + cellW - 1.5) / atlasW;
+          const v0 = (oy + 1.5) / atlasH;
+          const v1 = (oy + cellH - 1.5) / atlasH;
+          const vMid = (v0 + v1) * 0.5;
+          const edge = new Vector4(u0 + 0.01, vMid - 0.01, u0 + 0.025, vMid + 0.01);
+          const faceUV = [
+            new Vector4(u0, v0, u1, v1), // +Z upright left-to-right
+            new Vector4(u1, v1, u0, v0), // -Z upright left-to-right (undoes Babylon Face 1 flip)
+            edge,
+            edge,
+            edge,
+            edge,
+          ];
+          const panel = MeshBuilder.CreateBox(
+            `${this.mapId}_sign_${s.name}`,
+            { width: s.width, height: s.height, depth: 0.05, faceUV },
+            this.scene,
+          );
+          panel.position.set(s.x, s.y, s.z);
+          panel.rotation.y = s.yawRad;
+          panel.material = signMat;
+          panel.computeWorldMatrix(true);
+          panelMeshes.push(panel);
+        }
+        const mergedSigns =
+          panelMeshes.length > 1
+            ? Mesh.MergeMeshes(panelMeshes, true, true, undefined, false, false)
+            : panelMeshes[0];
+        if (mergedSigns) {
+          mergedSigns.name = `${this.mapId}_wall_signs_batch_${signGroupIdx++}`;
+          mergedSigns.material = signMat;
+          mergedSigns.isPickable = false;
+          mergedSigns.checkCollisions = false;
+          mergedSigns.receiveShadows = !sample.emissive;
+          mergedSigns.computeWorldMatrix(true);
+          mergedSigns.refreshBoundingInfo();
+          mergedSigns.freezeWorldMatrix();
+          mergedSigns.doNotSyncBoundingInfo = true;
+          this.disposableMeshes.push(mergedSigns);
+        }
+      }
+      this.queuedWallSigns.length = 0;
     }
 
     // 2. Planted Defuser Pelican briefcase visual (toggled on post_plant)
@@ -3246,6 +3727,7 @@ export class CqbMapBuilder {
             color: spec.color,
             assetRegistry: this.assetRegistry,
           });
+          this.pruneLeakedLodPrimitives(fixture.root);
           this.shootableLights.push(fixture);
         }
       },
@@ -3276,6 +3758,7 @@ export class CqbMapBuilder {
         for (const b of this.barricades) b.reset();
         for (const g of this.glassPanes) g.reset();
         for (const p of this.clutterProps) p.reset();
+        resetClutterAo();
         for (const l of this.shootableLights) l.reset();
         for (const c of this.cctvProps) c.reset();
         for (const s of this.activeBombSites) s.discovered = false;
@@ -3288,6 +3771,7 @@ export class CqbMapBuilder {
         for (let i = 0; i < this.concreteVolumes.length; i++) {
           this.concreteVolumes[i].flushPendingCollider();
         }
+        syncClutterAo();
         this.debris.update(dt, cameraPos);
         if (cameraPos) {
           for (let i = 0; i < this.shootableLights.length; i++) {

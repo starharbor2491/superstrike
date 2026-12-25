@@ -1,58 +1,13 @@
 import { Scene } from '@babylonjs/core/scene';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
-import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
-import {
-  createWallStencilSignFaceUV,
-  forgeMultiChannelPbrMaterial,
-} from '../engine/pbrMaterialForge';
+import { forgeMultiChannelPbrMaterial } from '../engine/pbrMaterialForge';
 import { CqbMapBuilder } from './mapBuilderKit';
 import type { SpawnPointSpec, TacticalMapWorld } from './mapTypes';
-
-/**
- * Clean single-line carved sandstone architectural sign plaque (ZERO subtitles, ZERO slashes).
- */
-function createCleanMiragePlaqueMaterial(
-  scene: Scene,
-  name: string,
-  title: string,
-  accentHex: string,
-): { material: PBRMaterial; texture: DynamicTexture } {
-  const tex = new DynamicTexture(`${name}_tex`, { width: 512, height: 144 }, scene, true);
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = '#231b14';
-  ctx.fillRect(0, 0, 512, 144);
-
-  ctx.fillStyle = accentHex;
-  ctx.fillRect(0, 0, 512, 12);
-  ctx.fillRect(0, 132, 512, 12);
-
-  const maxW = 460;
-  let px = 58;
-  ctx.font = `900 ${px}px "Arial Narrow", "Roboto Condensed", Impact, sans-serif`;
-  while (px > 28 && ctx.measureText(title).width > maxW) {
-    px -= 2;
-    ctx.font = `900 ${px}px "Arial Narrow", "Roboto Condensed", Impact, sans-serif`;
-  }
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f8efe0';
-  ctx.fillText(title, 256, 73, maxW);
-
-  tex.update(false);
-
-  const mat = new PBRMaterial(`${name}_mat`, scene);
-  mat.albedoTexture = tex;
-  mat.roughness = 0.62;
-  mat.metallic = 0.14;
-  mat.usePhysicalLightFalloff = false;
-  return { material: mat, texture: tex };
-}
 
 /**
  * MIRAGE (`sandstorm_souk`) — 56m x 48m Iconic Asymmetric Desert Kasbah & Grand Bazaar
@@ -191,6 +146,9 @@ export function buildSandstormSoukMap(
   lanternGlow.disableLighting = true;
   b.registerMaterial(lanternGlow);
 
+  // Bucket 12: Burnished Moroccan antique brass for hanging souk lanterns & fountain finials (1 shared merged bucket)
+  const antiqueBrass = b.makeFlatMaterial('antique_brass', [0.80, 0.62, 0.28], 0.34, 0.82, false);
+
   // Warm late-afternoon desert sky dome (Mediterranean cobalt zenith -> amber-gold horizon)
   b.addSkyBackdrop('#4670a8', '#dba672', '#ecc89c');
 
@@ -283,6 +241,104 @@ export function buildSandstormSoukMap(
     }
   };
 
+  // Ornate hanging Moroccan brass & glowing amber souk lantern visual assembly (0 extra DC via merged buckets!)
+  const addOrnateBrassLantern = (
+    id: string,
+    x: number,
+    lanternY: number,
+    z: number,
+    anchorY: number,
+  ): void => {
+    const chainBottom = lanternY + 0.30;
+    if (anchorY > chainBottom + 0.04) {
+      b.addCylinder({
+        name: `${id}_chain`,
+        x,
+        y: chainBottom,
+        z,
+        height: anchorY - chainBottom,
+        diameter: 0.032,
+        tessellation: 6,
+        mat: shutterSteel,
+        grounded: true,
+        castShadow: false,
+      });
+    }
+    // Fluted Moroccan brass cupola hood
+    b.addCylinder({
+      name: `${id}_cupola`,
+      x,
+      y: lanternY + 0.16,
+      z,
+      height: 0.14,
+      diameterTop: 0.06,
+      diameterBottom: 0.30,
+      tessellation: 8,
+      mat: antiqueBrass,
+      grounded: true,
+      castShadow: false,
+    });
+    // Glowing octagonal amber glass core
+    b.addCylinder({
+      name: `${id}_glass`,
+      x,
+      y: lanternY - 0.12,
+      z,
+      height: 0.28,
+      diameter: 0.19,
+      tessellation: 8,
+      mat: lanternGlow,
+      grounded: true,
+      castShadow: false,
+    });
+    // 4 filigree antique-brass cage ribs framing the amber glass
+    for (const [rx, rz, tag] of [
+      [-0.105, -0.105, 'nw'],
+      [0.105, -0.105, 'ne'],
+      [-0.105, 0.105, 'sw'],
+      [0.105, 0.105, 'se'],
+    ] as const) {
+      b.addDeco(
+        `${id}_rib_${tag}`,
+        x + rx - 0.014,
+        lanternY - 0.12,
+        z + rz - 0.014,
+        x + rx + 0.014,
+        lanternY + 0.16,
+        z + rz + 0.014,
+        antiqueBrass,
+        false,
+      );
+    }
+    // Lower brass collar + tapered pendant finial drop
+    b.addCylinder({
+      name: `${id}_collar`,
+      x,
+      y: lanternY - 0.18,
+      z,
+      height: 0.06,
+      diameterTop: 0.24,
+      diameterBottom: 0.14,
+      tessellation: 8,
+      mat: antiqueBrass,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `${id}_drop`,
+      x,
+      y: lanternY - 0.28,
+      z,
+      height: 0.10,
+      diameterTop: 0.09,
+      diameterBottom: 0.02,
+      tessellation: 8,
+      mat: antiqueBrass,
+      grounded: true,
+      castShadow: false,
+    });
+  };
+
   const addSoukLantern = (
     id: string,
     x: number,
@@ -293,12 +349,7 @@ export function buildSandstormSoukMap(
     intensity: number,
     range: number,
   ): void => {
-    if (anchorY > lanternY + 0.22) {
-      b.addDeco(`${id}_rod`, x - 0.025, lanternY + 0.20, z - 0.025, x + 0.025, anchorY, z + 0.025, shutterSteel);
-    }
-    b.addDeco(`${id}_cap`, x - 0.16, lanternY + 0.14, z - 0.16, x + 0.16, lanternY + 0.22, z + 0.16, shutterSteel);
-    b.addDeco(`${id}_base`, x - 0.15, lanternY - 0.18, z - 0.15, x + 0.15, lanternY - 0.11, z + 0.15, shutterSteel);
-    b.addDeco(`${id}_glass`, x - 0.11, lanternY - 0.11, z - 0.11, x + 0.11, lanternY + 0.14, z + 0.11, lanternGlow);
+    addOrnateBrassLantern(id, x, lanternY, z, anchorY);
     b.addRoomLight({
       id,
       position: new Vector3(x, lanternY - 0.15, z),
@@ -307,6 +358,33 @@ export function buildSandstormSoukMap(
       range,
       shootableFixture: false,
     });
+  };
+
+  // Mitered multi-tone Moroccan woven carpet runner (`0.016m` thin, ZERO coplanar overlap = ZERO Z-fighting!)
+  const addMoroccanCarpetRunner = (
+    id: string,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    outerMat: PBRMaterial,
+    innerMat: PBRMaterial,
+    borderW = 0.28,
+  ): void => {
+    const y0 = 0.004;
+    const y1 = 0.016;
+    const minSpan = Math.min(Math.abs(x1 - x0), Math.abs(z1 - z0));
+    const bw = Math.min(borderW, minSpan * 0.26);
+    const ix0 = x0 + bw;
+    const ix1 = x1 - bw;
+    const iz0 = z0 + bw;
+    const iz1 = z1 - bw;
+    // 4 non-overlapping outer border strips + flush inset center field
+    b.addDeco(`${id}_bn`, x0, y0, z0, x1, y1, iz0, outerMat, false);
+    b.addDeco(`${id}_bs`, x0, y0, iz1, x1, y1, z1, outerMat, false);
+    b.addDeco(`${id}_bw`, x0, y0, iz0, ix0, y1, iz1, outerMat, false);
+    b.addDeco(`${id}_be`, ix1, y0, iz0, x1, y1, iz1, outerMat, false);
+    b.addDeco(`${id}_mid`, ix0, y0, iz0, ix1, y1, iz1, innerMat, false);
   };
 
   const addCrenellatedParapetX = (
@@ -374,19 +452,23 @@ export function buildSandstormSoukMap(
     width = 2.6,
     height = 0.72,
   ): void => {
-    const sign = createCleanMiragePlaqueMaterial(scene, `ss_plaque_${name}`, title, accentHex);
-    b.registerMaterial(sign.material, [sign.texture], false);
-    const panel = MeshBuilder.CreateBox(
-      `ss_plaque_mesh_${name}`,
-      { width, height, depth: 0.05, faceUV: createWallStencilSignFaceUV() },
-      scene,
-    );
-    panel.position.set(x, y, z);
-    panel.rotation.y = yawRad;
-    panel.material = sign.material;
-    panel.isPickable = false;
-    panel.freezeWorldMatrix();
-    b.registerDisposableMesh(panel);
+    b.addWallSign({
+      name,
+      x,
+      y,
+      z,
+      yawRad,
+      title,
+      accentHex,
+      width,
+      height,
+      bgHex: '#231b14',
+      textHex: '#f8efe0',
+      emissive: false,
+      roughness: 0.62,
+      metallic: 0.14,
+      grime: false,
+    });
   };
 
   // =========================================================================
@@ -394,20 +476,101 @@ export function buildSandstormSoukMap(
   // =========================================================================
   b.addSolid('floor_sandstone_main', -28.5, -0.4, -24.5, 28.5, 0.0, 24.5, sandstoneFloor, 'concrete', true);
 
-  // Geometric Terracotta Plaza Border & Fountain Paving Frame
-  b.addDeco('plaza_trim_n', -8.8, 0.004, -8.5, 8.8, 0.011, -8.15, terracottaBrick);
-  b.addDeco('plaza_trim_s', -8.8, 0.004, 8.15, 8.8, 0.011, 8.5, terracottaBrick);
-  b.addDeco('plaza_trim_w', -8.8, 0.004, -8.15, -8.45, 0.011, 8.15, terracottaBrick);
-  b.addDeco('plaza_trim_e', 8.45, 0.004, -8.15, 8.8, 0.011, 8.15, terracottaBrick);
-  b.addDeco('fountain_curb_n', -4.3, 0.004, -4.3, 4.3, 0.010, -4.02, sandstoneMasonry);
-  b.addDeco('fountain_curb_s', -4.3, 0.004, 4.02, 4.3, 0.010, 4.3, sandstoneMasonry);
-  b.addDeco('fountain_curb_w', -4.3, 0.004, -4.02, -4.02, 0.010, 4.02, sandstoneMasonry);
-  b.addDeco('fountain_curb_e', 4.02, 0.004, -4.02, 4.3, 0.010, 4.02, sandstoneMasonry);
+  // Geometric Terracotta Plaza Border & Carved Sandstone Stepped Fountain Coping Rim + Corner Urn Finials
+  b.addDeco('plaza_trim_n', -8.8, 0.004, -8.5, 8.8, 0.016, -8.15, terracottaBrick, false);
+  b.addDeco('plaza_trim_s', -8.8, 0.004, 8.15, 8.8, 0.016, 8.5, terracottaBrick, false);
+  b.addDeco('plaza_trim_w', -8.8, 0.004, -8.15, -8.45, 0.016, 8.15, terracottaBrick, false);
+  b.addDeco('plaza_trim_e', 8.45, 0.004, -8.15, 8.8, 0.016, 8.15, terracottaBrick, false);
+
+  // Stepped sandstone basin coping rim (`Y = 0..0.085` walkable perimeter step + raised corner coping returns)
+  b.addDeco('fountain_curb_n', -4.42, 0.004, -4.42, 4.42, 0.085, -3.96, sandstoneMasonry, false);
+  b.addDeco('fountain_curb_s', -4.42, 0.004, 3.96, 4.42, 0.085, 4.42, sandstoneMasonry, false);
+  b.addDeco('fountain_curb_w', -4.42, 0.004, -3.96, -3.96, 0.085, 3.96, sandstoneMasonry, false);
+  b.addDeco('fountain_curb_e', 3.96, 0.004, -3.96, 4.42, 0.085, 3.96, sandstoneMasonry, false);
+  // Raised carved corner coping returns leaving 4.30m wide flat cardinal walk approaches on N/S/E/W
+  for (const [sx, sz, tag] of [
+    [-1, -1, 'nw'],
+    [1, -1, 'ne'],
+    [-1, 1, 'sw'],
+    [1, 1, 'se'],
+  ] as const) {
+    const xa = sx < 0 ? -4.34 : 2.15;
+    const xb = sx < 0 ? -2.15 : 4.34;
+    const za = sz < 0 ? -4.34 : 4.00;
+    const zb = sz < 0 ? -4.00 : 4.34;
+    b.addDeco(`fnt_cope_x_${tag}`, xa, 0.085, za, xb, 0.21, zb, sandstoneMasonry, false);
+    b.addDeco(`fnt_cope_xt_${tag}`, xa + 0.04, 0.21, za - 0.02, xb - 0.04, 0.25, zb + 0.02, terracottaBrick, false);
+
+    const zc = sz < 0 ? -4.00 : 2.15;
+    const zd = sz < 0 ? -2.15 : 4.00;
+    const xc = sx < 0 ? -4.34 : 4.00;
+    const xd = sx < 0 ? -4.00 : 4.34;
+    b.addDeco(`fnt_cope_z_${tag}`, xc, 0.085, zc, xd, 0.21, zd, sandstoneMasonry, false);
+    b.addDeco(`fnt_cope_zt_${tag}`, xc - 0.02, 0.21, zc + 0.04, xd + 0.02, 0.25, zd - 0.04, terracottaBrick, false);
+
+    // Carved sandstone corner finial pedestal + sculpted antique-brass Moroccan urn finial (`(+-4.22, +-4.22)`)
+    const px = sx * 4.22;
+    const pz = sz * 4.22;
+    b.addSolid(`fnt_ped_${tag}`, px - 0.30, 0.0, pz - 0.30, px + 0.30, 0.76, pz + 0.30, sandstoneMasonry, 'concrete', false, false);
+    b.addDeco(`fnt_ped_cap_${tag}`, px - 0.36, 0.76, pz - 0.36, px + 0.36, 0.84, pz + 0.36, terracottaBrick, false);
+    b.addCylinder({
+      name: `fnt_urn_base_${tag}`,
+      x: px,
+      y: 0.84,
+      z: pz,
+      height: 0.08,
+      diameterBottom: 0.32,
+      diameterTop: 0.20,
+      tessellation: 10,
+      mat: antiqueBrass,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `fnt_urn_belly_${tag}`,
+      x: px,
+      y: 0.92,
+      z: pz,
+      height: 0.16,
+      diameterBottom: 0.22,
+      diameterTop: 0.36,
+      tessellation: 10,
+      mat: antiqueBrass,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `fnt_urn_neck_${tag}`,
+      x: px,
+      y: 1.08,
+      z: pz,
+      height: 0.12,
+      diameterBottom: 0.36,
+      diameterTop: 0.12,
+      tessellation: 10,
+      mat: antiqueBrass,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `fnt_urn_spire_${tag}`,
+      x: px,
+      y: 1.20,
+      z: pz,
+      height: 0.18,
+      diameterBottom: 0.14,
+      diameterTop: 0.02,
+      tessellation: 10,
+      mat: antiqueBrass,
+      grounded: true,
+      castShadow: false,
+    });
+  }
 
   // South Convoy Road concrete street surface (`Z +14.2..+22.4`)
-  b.addDeco('convoy_street_slab', -24.5, 0.003, 14.2, 24.5, 0.009, 22.4, convoyConcrete);
-  b.addDeco('convoy_curb_n', -24.5, 0.005, 14.0, 24.5, 0.014, 14.22, sandstoneMasonry);
-  b.addDeco('convoy_curb_s', -24.5, 0.005, 22.38, 24.5, 0.014, 22.60, sandstoneMasonry);
+  b.addDeco('convoy_street_slab', -24.5, 0.003, 14.2, 24.5, 0.009, 22.4, convoyConcrete, false);
+  b.addDeco('convoy_curb_n', -24.5, 0.005, 14.0, 24.5, 0.016, 14.22, sandstoneMasonry, false);
+  b.addDeco('convoy_curb_s', -24.5, 0.005, 22.38, 24.5, 0.016, 22.60, sandstoneMasonry, false);
 
   // Outer 56m x 48m Indestructible Desert Fortress Perimeter Shell (`X = +-28`, `Z = +-24`)
   addDesertWall('perim_north', -28.6, 0, -24.6, 28.6, PERIM_H, -24.0, true);
@@ -443,13 +606,18 @@ export function buildSandstormSoukMap(
   b.addDeco('minaret_balcony', 27.6, 10.6, 0.1, 31.1, 11.2, 4.3, sandstoneMasonry);
   b.addDeco('minaret_upper', 28.2, 11.2, 0.8, 30.5, 14.2, 3.6, sandstoneMasonry);
   b.addDeco('minaret_band', 28.14, 13.4, 0.74, 30.56, 13.9, 3.66, terracottaBrick);
-  const minaretDome = MeshBuilder.CreateCylinder(
-    'ss_minaret_cupola',
-    { diameterTop: 0.25, diameterBottom: 2.3, height: 1.8, tessellation: 12 },
-    scene,
-  );
-  minaretDome.position.set(29.35, 15.1, 2.2);
-  b.addBucketMesh(minaretDome, terracottaBrick);
+  b.addCylinder({
+    name: 'ss_minaret_cupola',
+    x: 29.35,
+    y: 15.1,
+    z: 2.2,
+    height: 1.8,
+    diameterTop: 0.25,
+    diameterBottom: 2.3,
+    tessellation: 12,
+    mat: terracottaBrick,
+    castShadow: false,
+  });
 
   // =========================================================================
   // 4. CENTER SUNLIT FOUNTAIN PLAZA (`X -9.5..+9.5, Z -8.5..+8.5`)
@@ -471,7 +639,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 75,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -487,7 +655,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 75,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
@@ -522,10 +690,12 @@ export function buildSandstormSoukMap(
   for (const [id, px, pz] of palacePiers) {
     addSandstonePier(id, px, pz, 0, SOFFIT_Y, 0.34);
   }
-  // Terracotta 1F Palace Colonnade arch lintels & woven saffron palace carpet
+  // Terracotta 1F Palace Colonnade arch lintels & layered woven Moroccan carpet runners (0.016m thin, ZERO Z-fighting!)
   b.addDeco('pal_arch_e', -11.38, 2.74, -9.4, -11.02, SOFFIT_Y, 7.8, terracottaBrick);
   b.addDeco('pal_arch_w', -21.18, 2.74, -9.4, -20.82, SOFFIT_Y, 7.8, terracottaBrick);
-  b.addDeco('pal_carpet_1f', -19.2, 0.004, -6.2, -13.0, 0.010, 4.6, saffronCanopy);
+  addMoroccanCarpetRunner('pal_carpet_1f', -19.2, -6.2, -13.0, 4.6, saffronCanopy, indigoCanopy, 0.42);
+  addMoroccanCarpetRunner('pal_carpet_n', -19.2, -8.6, -13.0, -6.6, indigoCanopy, saffronCanopy, 0.28);
+  addMoroccanCarpetRunner('pal_carpet_s', -19.2, 5.0, -13.0, 7.0, indigoCanopy, saffronCanopy, 0.28);
   b.addVaultCover('pal_1f_bench', -16.5, 0, -1.8, -15.7, 0.92, 0.8, sandstoneMasonry, 'x', 'concrete');
 
   // 2F Sandstone Palace Terrace Slab (`PALACE_Y = 3.30m`)
@@ -570,7 +740,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 75,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'x',
   });
   b.addDestructibleMaterial({
@@ -586,7 +756,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 75,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'x',
   });
   // Center 2F Palace Sandbag Sniper Nest between the two destructible parapets
@@ -667,10 +837,13 @@ export function buildSandstormSoukMap(
     b.addSolid(`souk_post_${tag}`, px - 0.14, 0, pz - 0.14, px + 0.14, 4.20, pz + 0.14, cedarWood, 'wood_stud', true);
   }
 
-  // Woven Bazaar Floor Carpets under the Grand Souk Canopies
-  b.addDeco('souk_rug_w', -13.6, 0.004, -21.2, -9.2, 0.010, -16.8, indigoCanopy);
-  b.addDeco('souk_rug_c', -3.6, 0.004, -14.4, 3.6, 0.010, -11.0, saffronCanopy);
-  b.addDeco('souk_rug_e', 9.2, 0.004, -21.2, 13.6, 0.010, -16.8, indigoCanopy);
+  // Layered Woven Cobalt & Crimson-Saffron Bazaar Carpet Runners along Grand Souk Walkways (0.016m thin, ZERO Z-fighting!)
+  addMoroccanCarpetRunner('souk_rug_w', -13.6, -21.2, -9.2, -16.8, indigoCanopy, saffronCanopy, 0.34);
+  addMoroccanCarpetRunner('souk_rug_c', -3.4, -14.8, 3.4, -10.6, saffronCanopy, indigoCanopy, 0.36);
+  addMoroccanCarpetRunner('souk_rug_e', 9.2, -21.2, 13.6, -16.8, indigoCanopy, saffronCanopy, 0.34);
+  // Long Grand Souk East-West bazaar walkway carpet runners cleanly framing the merchant alley
+  addMoroccanCarpetRunner('souk_walk_w', -14.8, -16.5, -6.4, -15.1, indigoCanopy, saffronCanopy, 0.24);
+  addMoroccanCarpetRunner('souk_walk_e', 6.4, -16.5, 14.8, -15.1, indigoCanopy, saffronCanopy, 0.24);
 
   // 3 Destructible Wooden Merchant Stalls (`materialKind: 'wood'`)
   b.addDestructibleMaterial({
@@ -686,7 +859,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -702,7 +875,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.22,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'ss_wood_stall_e',
@@ -717,7 +890,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
@@ -858,7 +1031,8 @@ export function buildSandstormSoukMap(
     roomA: 'ss_mosque_house',
     roomB: 'ss_mosque_house',
   });
-  b.addDeco('east_house_rug', 12.6, 0.004, -7.8, 17.4, 0.010, -4.0, indigoCanopy);
+  addMoroccanCarpetRunner('east_house_rug_n', 12.6, -8.2, 17.4, -3.8, indigoCanopy, saffronCanopy, 0.34);
+  addMoroccanCarpetRunner('east_house_rug_s', 12.6, 0.4, 17.4, 4.4, saffronCanopy, indigoCanopy, 0.34);
 
   // Elevated 2F Sniper Connector Deck (`PALACE_Y = 3.30m`) + NE Upper Stair Landing
   b.addSolid('east_2f_deck', 10.8, SOFFIT_Y, -10.0, 19.2, PALACE_Y, 6.4, sandstoneFloor, 'concrete', true);
@@ -999,7 +1173,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.22,
     voxelHp: 155,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addSolid('shutter_w_hdr', -8.2, 2.45, 12.0, -5.4, 3.85, 12.65, plasterStucco, 'concrete', false);
 
@@ -1016,7 +1190,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.22,
     voxelHp: 155,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addSolid('shutter_e_hdr', 4.2, 2.45, 12.0, 7.0, 3.85, 12.65, plasterStucco, 'concrete', false);
 
@@ -1058,7 +1232,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 115,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -1074,7 +1248,7 @@ export function buildSandstormSoukMap(
     voxelSizeM: 0.20,
     voxelHp: 115,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
@@ -1102,6 +1276,199 @@ export function buildSandstormSoukMap(
     roomA: 'ss_convoy_road',
     roomB: 'ss_west_boulevard',
   });
+
+  // =========================================================================
+  // 8B. KASBAH & SOUK ARCHITECTURAL MICRO-DETAILS (0 EXTRA DRAW CALLS!)
+  // =========================================================================
+  // (A) Ornate hanging brass-and-amber Moroccan Souk lanterns suspended under North Souk & 2F Pergolas (0 extra PointLights!)
+  for (const [tag, lx, ly, lz, ay] of [
+    ['sw1', -13.4, 3.46, -16.8, 4.20],
+    ['sw2', -8.8, 3.46, -21.2, 4.20],
+    ['sc1', -3.4, 3.46, -19.2, 4.20],
+    ['sc2', 3.4, 3.46, -19.2, 4.20],
+    ['se1', 8.8, 3.46, -21.2, 4.20],
+    ['se2', 13.4, 3.46, -16.8, 4.20],
+    ['sa1', -3.2, 3.46, -12.6, 4.20],
+    ['sa2', 3.2, 3.46, -12.6, 4.20],
+    ['p2n', -18.6, 5.44, -6.2, 6.20],
+    ['p2s', -18.6, 5.44, 4.6, 6.20],
+    ['e2w', 12.8, 5.44, 3.4, 6.20],
+    ['e2e', 17.2, 5.44, 3.4, 6.20],
+  ] as const) {
+    addOrnateBrassLantern(`ss_orn_lant_${tag}`, lx, ly, lz, ay);
+  }
+
+  // (B) Traditional projecting cedar roof vigas (timber beam ends) along West Kasbah Palace & East Mosque Connector
+  // West Kasbah Palace East Facade (1F cornice at Y = 3.16 & 2F colonnade cornice at Y = 6.26)
+  for (let vz = -8.8; vz <= 7.5; vz += 1.35) {
+    const key = Math.round(vz * 10);
+    b.addCylinder({
+      name: `ss_viga_pal1_e_${key}`,
+      x: -10.60,
+      y: 3.16,
+      z: vz,
+      height: 0.44,
+      diameter: 0.16,
+      tessellation: 8,
+      rotZ: Math.PI * 0.5,
+      mat: cedarWood,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `ss_viga_pal2_e_${key}`,
+      x: -10.60,
+      y: 6.26,
+      z: vz,
+      height: 0.42,
+      diameter: 0.16,
+      tessellation: 8,
+      rotZ: Math.PI * 0.5,
+      mat: cedarWood,
+      castShadow: false,
+    });
+  }
+  // West Kasbah Palace North & South cornice vigas (clear of North/South staircases at X [-20.4..-17.4])
+  for (let vx = -16.6; vx <= -11.4; vx += 1.30) {
+    const key = Math.round(vx * 10);
+    b.addCylinder({
+      name: `ss_viga_pal_n_${key}`,
+      x: vx,
+      y: 3.16,
+      z: -10.22,
+      height: 0.42,
+      diameter: 0.16,
+      tessellation: 8,
+      rotX: Math.PI * 0.5,
+      mat: cedarWood,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `ss_viga_pal_s_${key}`,
+      x: vx,
+      y: 3.16,
+      z: 8.62,
+      height: 0.42,
+      diameter: 0.16,
+      tessellation: 8,
+      rotX: Math.PI * 0.5,
+      mat: cedarWood,
+      castShadow: false,
+    });
+  }
+  // East Mosque Connector West, East & North cornice vigas
+  for (let vz = -9.0; vz <= 5.6; vz += 1.40) {
+    const key = Math.round(vz * 10);
+    b.addCylinder({
+      name: `ss_viga_mosq_w_${key}`,
+      x: 10.60,
+      y: 3.16,
+      z: vz,
+      height: 0.44,
+      diameter: 0.16,
+      tessellation: 8,
+      rotZ: Math.PI * 0.5,
+      mat: cedarWood,
+      castShadow: false,
+    });
+    if (vz >= -6.2) {
+      b.addCylinder({
+        name: `ss_viga_mosq_e_${key}`,
+        x: 19.40,
+        y: 3.16,
+        z: vz,
+        height: 0.44,
+        diameter: 0.16,
+        tessellation: 8,
+        rotZ: Math.PI * 0.5,
+        mat: cedarWood,
+        castShadow: false,
+      });
+    }
+  }
+  for (let vx = 11.6; vx <= 18.4; vx += 1.35) {
+    const key = Math.round(vx * 10);
+    b.addCylinder({
+      name: `ss_viga_mosq_n_${key}`,
+      x: vx,
+      y: 3.16,
+      z: -10.22,
+      height: 0.42,
+      diameter: 0.16,
+      tessellation: 8,
+      rotX: Math.PI * 0.5,
+      mat: cedarWood,
+      castShadow: false,
+    });
+  }
+
+  // (C) Carved sandstone arch keystones & stepped Moroccan arch corbel haunches (`Y >= 2.48m` clear head height!)
+  const addKasbahArchDetailX = (
+    id: string,
+    xCenter: number,
+    z0: number,
+    z1: number,
+    yCrownBot: number,
+    yCrownTop: number,
+    halfThick: number,
+    includeKeystone = true,
+  ): void => {
+    const zMid = (z0 + z1) * 0.5;
+    const x0 = xCenter - halfThick - 0.04;
+    const x1 = xCenter + halfThick + 0.04;
+    // Stepped Moroccan corner corbel haunches springing cleanly from both arch jambs
+    b.addDeco(`${id}_ha_n1`, x0, yCrownBot - 0.24, z0, x1, yCrownBot + 0.02, z0 + 0.46, sandstoneMasonry, false);
+    b.addDeco(`${id}_ha_n2`, x0, yCrownBot - 0.46, z0, x1, yCrownBot - 0.24, z0 + 0.24, sandstoneMasonry, false);
+    b.addDeco(`${id}_ha_s1`, x0, yCrownBot - 0.24, z1 - 0.46, x1, yCrownBot + 0.02, z1, sandstoneMasonry, false);
+    b.addDeco(`${id}_ha_s2`, x0, yCrownBot - 0.46, z1 - 0.24, x1, yCrownBot - 0.24, z1, sandstoneMasonry, false);
+    if (includeKeystone) {
+      // Stepped carved sandstone keystone + terracotta crown trim
+      b.addDeco(`${id}_ks_lo`, x0 - 0.02, yCrownBot - 0.08, zMid - 0.24, x1 + 0.02, yCrownTop + 0.04, zMid + 0.24, sandstoneMasonry, false);
+      b.addDeco(`${id}_ks_hi`, x0 - 0.03, yCrownTop - 0.12, zMid - 0.34, x1 + 0.03, yCrownTop + 0.08, zMid + 0.34, sandstoneMasonry, false);
+    }
+  };
+  const addKasbahArchDetailZ = (
+    id: string,
+    zCenter: number,
+    x0: number,
+    x1: number,
+    yCrownBot: number,
+    yCrownTop: number,
+    halfThick: number,
+    includeKeystone = true,
+  ): void => {
+    const xMid = (x0 + x1) * 0.5;
+    const z0 = zCenter - halfThick - 0.04;
+    const z1 = zCenter + halfThick + 0.04;
+    b.addDeco(`${id}_ha_w1`, x0, yCrownBot - 0.24, z0, x0 + 0.48, yCrownBot + 0.02, z1, sandstoneMasonry, false);
+    b.addDeco(`${id}_ha_w2`, x0, yCrownBot - 0.46, z0, x0 + 0.26, yCrownBot - 0.24, z1, sandstoneMasonry, false);
+    b.addDeco(`${id}_ha_e1`, x1 - 0.48, yCrownBot - 0.24, z0, x1, yCrownBot + 0.02, z1, sandstoneMasonry, false);
+    b.addDeco(`${id}_ha_e2`, x1 - 0.26, yCrownBot - 0.46, z0, x1, yCrownBot - 0.24, z1, sandstoneMasonry, false);
+    if (includeKeystone) {
+      b.addDeco(`${id}_ks_lo`, xMid - 0.24, yCrownBot - 0.08, z0 - 0.02, xMid + 0.24, yCrownTop + 0.04, z1 + 0.02, sandstoneMasonry, false);
+      b.addDeco(`${id}_ks_hi`, xMid - 0.34, yCrownTop - 0.12, z0 - 0.03, xMid + 0.34, yCrownTop + 0.08, z1 + 0.03, sandstoneMasonry, false);
+    }
+  };
+
+  // West Kasbah Palace 1F East Colonnade arches (3 open bays) + 2F East Colonnade arches (skip center plaque overlap!)
+  addKasbahArchDetailX('ss_arch_pal1_n', -11.2, -9.26, -3.94, 2.74, 3.04, 0.20, true);
+  addKasbahArchDetailX('ss_arch_pal1_c', -11.2, -3.26, 2.06, 2.74, 3.04, 0.20, true);
+  addKasbahArchDetailX('ss_arch_pal1_s', -11.2, 2.74, 7.66, 2.74, 3.04, 0.20, true);
+  addKasbahArchDetailX('ss_arch_pal2_n', -11.1, -9.32, -2.98, 5.66, 6.42, 0.28, true);
+  addKasbahArchDetailX('ss_arch_pal2_c', -11.1, -2.42, 1.62, 5.66, 6.42, 0.28, false);
+  b.addDeco('ss_arch_pal2_c_crest', -11.46, 6.42, -0.82, -10.74, 6.74, 0.02, sandstoneMasonry, false);
+  addKasbahArchDetailX('ss_arch_pal2_s', -11.1, 2.18, 7.72, 5.66, 6.42, 0.28, true);
+
+  // East Mosque Connector 4 open 1F arches (West Plaza, East Courtyard, North Souk, South Convoy)
+  addKasbahArchDetailX('ss_arch_mosq_w', 11.0, -1.60, 1.80, 2.76, 3.04, 0.25, true);
+  addKasbahArchDetailX('ss_arch_mosq_e', 19.0, -6.80, -3.40, 2.76, 3.04, 0.25, true);
+  addKasbahArchDetailZ('ss_arch_mosq_n', -10.0, 12.60, 16.40, 2.76, 3.04, 0.25, true);
+  addKasbahArchDetailZ('ss_arch_mosq_s', 6.40, 11.60, 15.20, 2.76, 3.04, 0.25, true);
+
+  // Grand Souk North Gate & Convoy Road South Gate stepped arch haunches + upper crown crests (clear of plaques!)
+  addKasbahArchDetailZ('ss_arch_souk_gate', -10.25, -5.20, 5.20, 3.05, 4.10, 0.30, false);
+  b.addDeco('ss_arch_souk_crest', -0.46, 4.14, -10.66, 0.46, 4.52, -9.84, sandstoneMasonry, false);
+  addKasbahArchDetailZ('ss_arch_convoy_gate', 12.32, -3.40, 3.40, 3.15, 4.20, 0.32, false);
+  b.addDeco('ss_arch_convoy_crest', -0.46, 4.24, 11.90, 0.46, 4.62, 12.75, sandstoneMasonry, false);
 
   // =========================================================================
   // 9. 12 DYNAMIC HAVOK CLUTTER PROPS (CRATES, EXTINGUISHERS, MARKET CHAIRS)

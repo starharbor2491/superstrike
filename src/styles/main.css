@@ -35,7 +35,9 @@
   --fps-cyan-wash-b: rgba(14, 24, 34, 0.36);
   --fps-mode-ffa: #dc3842;
   --fps-mode-tdm: #4a6cf7;
+  --fps-mode-gungame: #d97706;
   --fps-mode-endless: #0891b2;
+  --fps-gold: #f5b83d;
   --fps-enemy: #ef4444;
   --fps-enemy-soft: #f87171;
   --fps-good: #4ade80;
@@ -208,6 +210,18 @@ body {
   }
   to {
     transform: scaleX(1);
+  }
+}
+
+@keyframes gg-final-pulse {
+  0%,
+  100% {
+    border-color: rgba(253, 224, 71, 0.86);
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.34);
+  }
+  50% {
+    border-color: rgba(255, 251, 235, 0.98);
+    box-shadow: 0 0 20px rgba(251, 191, 36, 0.62);
   }
 }
 
@@ -571,6 +585,13 @@ body {
   background: var(--fps-mode-tdm);
 }
 
+.mode-tag-pill.gun_game {
+  background: linear-gradient(112deg, #d97706 0%, #f59e0b 100%);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.36);
+  border: 1px solid rgba(253, 224, 71, 0.62);
+  color: #ffffff;
+}
+
 .mode-tag-pill.endless {
   background: var(--fps-mode-endless);
   box-shadow: 0 0 10px rgba(92, 242, 234, 0.34);
@@ -739,6 +760,101 @@ body {
   margin-top: 1px;
 }
 
+/* Gun Game Top-Center Ladder Pill & 16-Pip Bar */
+.hud-gungame-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  padding: 4px 13px 5px 13px;
+  background: linear-gradient(112deg, rgba(13, 19, 28, 0.86) 0%, rgba(22, 31, 44, 0.70) 100%);
+  border: 1px solid rgba(245, 184, 61, 0.46);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.56);
+}
+
+.hud-gungame-strip.final-tier {
+  background: linear-gradient(112deg, rgba(146, 64, 14, 0.62) 0%, rgba(30, 20, 12, 0.84) 100%);
+  animation: gg-final-pulse 1.35s ease-in-out infinite;
+}
+
+.hud-gg-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.hud-gg-tier-pill {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #fde68a;
+  text-shadow: var(--shadow-hud);
+}
+
+.hud-gungame-strip.final-tier .hud-gg-tier-pill {
+  color: #fef08a;
+}
+
+.hud-gg-sep {
+  color: rgba(218, 232, 248, 0.52);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.hud-gg-next {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #f4f8fc;
+  text-shadow: var(--shadow-hud);
+}
+
+.hud-gungame-strip.final-tier .hud-gg-next {
+  color: #fef9c3;
+}
+
+.hud-gg-pips {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 3px;
+  width: 224px;
+}
+
+.hud-gg-pip {
+  height: 4px;
+  background: rgba(218, 232, 248, 0.22);
+  transition: background 150ms ease, transform 150ms ease;
+}
+
+.hud-gg-pip.final-cap {
+  background: rgba(245, 184, 61, 0.36);
+}
+
+.hud-gg-pip.done {
+  background: linear-gradient(90deg, #d97706 0%, #f5b83d 100%);
+}
+
+.hud-gg-pip.current {
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
+  transform: scaleY(1.35);
+}
+
+.hud-gg-pip.final {
+  background: #fde047;
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.96);
+  transform: scaleY(1.5);
+}
+
 .hud-phase-toast {
   margin-top: 4px;
   font-family: var(--font-display);
@@ -757,6 +873,21 @@ body {
 
 .hud-phase-toast.visible {
   opacity: 1;
+}
+
+.hud-phase-toast.gg-up {
+  color: #fde68a;
+  text-shadow: 0 0 12px rgba(245, 158, 11, 0.52), 0 2px 10px rgba(0, 0, 0, 0.95);
+}
+
+.hud-phase-toast.gg-final {
+  color: #fef08a;
+  text-shadow: 0 0 16px rgba(251, 191, 36, 0.86), 0 2px 10px rgba(0, 0, 0, 0.95);
+}
+
+.hud-phase-toast.gg-down {
+  color: #fca5a5;
+  text-shadow: 0 0 14px rgba(239, 68, 68, 0.82), 0 2px 10px rgba(0, 0, 0, 0.95);
 }
 
 /* --- Top-Right: Floating Borderless Killfeed --- */
@@ -870,29 +1001,29 @@ body {
   pointer-events: none !important;
 }
 
-/* --- Bottom-Left: Borderless Health & Match Score Progress --- */
+/* --- Bottom-Left: Borderless Health & Match Score Progress (zero-blur marble contrast scrim) --- */
 .hud-bottom-left {
   position: absolute;
-  bottom: 24px;
-  left: 24px;
+  bottom: 18px;
+  left: 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-width: 286px;
-  padding: 8px 12px 6px 8px;
-  background: radial-gradient(ellipse 100% 100% at 15% 85%, rgba(7, 11, 18, 0.54) 0%, transparent 100%);
+  min-width: 294px;
+  padding: 18px 34px 10px 14px;
+  background: radial-gradient(ellipse at 22% 82%, rgba(6, 10, 18, 0.76) 0%, rgba(6, 10, 18, 0.46) 56%, transparent 84%);
 }
 
 .hud-score-bars {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: 286px;
+  width: 294px;
 }
 
 .hud-score-row {
   display: grid;
-  grid-template-columns: 96px 1fr 48px;
+  grid-template-columns: 96px 1fr 56px;
   align-items: center;
   gap: 8px;
 }
@@ -949,6 +1080,7 @@ body {
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   text-align: right;
+  white-space: nowrap;
   color: #ffffff;
   text-shadow: var(--shadow-hud);
 }
@@ -1194,12 +1326,17 @@ body {
   text-shadow: var(--shadow-hud);
   padding-bottom: 3px;
   border-bottom: 2px solid transparent;
-  transition: color 140ms ease, border-color 140ms ease;
+  transition: color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 }
 
 .hud-slot-pill.active {
   color: #ffffff;
   border-bottom-color: #ffffff;
+}
+
+.hud-slot-pill.locked {
+  opacity: 0.32;
+  text-decoration: line-through;
 }
 
 .hud-keycap {
@@ -1906,7 +2043,74 @@ body {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
+}
+
+.lobby-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 304px);
+  gap: 8px 12px;
+}
+
+.hex-plate-btn.lobby-mode-card {
+  width: 304px;
+  height: 58px;
+  padding: 0 16px 0 74px;
+}
+
+.hex-plate-btn.lobby-mode-card .hex-badge {
+  left: 10px;
+  width: 52px;
+  height: 60px;
+}
+
+.hex-plate-btn.lobby-mode-card .hex-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.hex-plate-btn.lobby-mode-card .hex-plate-title {
+  font-size: 15.5px;
+  letter-spacing: 0.06em;
+}
+
+.hex-plate-btn.lobby-mode-card .hex-plate-sub {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.hex-plate-btn.lobby-custom-card {
+  width: 304px;
+  height: 52px;
+  padding: 0 16px 0 72px;
+}
+
+.hex-plate-btn.lobby-custom-card .hex-badge {
+  left: 10px;
+  width: 48px;
+  height: 54px;
+}
+
+.hex-plate-btn.lobby-custom-card .hex-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.hex-plate-btn.lobby-custom-card .hex-plate-title {
+  font-size: 15px;
+  letter-spacing: 0.07em;
+}
+
+.hex-plate-btn[data-mode="gun_game"].selected .hex-plate-outline path {
+  stroke: #fde68a;
+}
+
+.hex-plate-btn[data-mode="gun_game"].selected .hex-inner-ring polygon {
+  stroke: #fde68a;
+}
+
+.hex-plate-btn[data-mode="gun_game"].selected .hex-icon {
+  color: #fef08a;
 }
 
 .lobby-bottom-row {
@@ -3593,9 +3797,23 @@ body {
 .vic-kpi-tile:nth-child(5) { animation-delay: 160ms; }
 .vic-kpi-tile:nth-child(6) { animation-delay: 200ms; }
 
+.sb-tier-cell {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
 .vic-kpi-tile.accent {
   background: linear-gradient(180deg, var(--fps-cyan-wash-a) 0%, var(--fps-cyan-wash-b) 100%);
   border-color: rgba(126, 248, 242, 0.80);
+}
+
+.vic-kpi-tile.gold {
+  background: linear-gradient(180deg, rgba(245, 184, 61, 0.24) 0%, rgba(28, 22, 14, 0.56) 100%);
+  border-color: rgba(253, 224, 71, 0.72);
 }
 
 .vic-kpi-hex {
@@ -3613,6 +3831,11 @@ body {
 .vic-kpi-hex.crimson {
   background: rgba(239, 68, 68, 0.24);
   color: #fecaca;
+}
+
+.vic-kpi-hex.gold {
+  background: rgba(245, 158, 11, 0.28);
+  color: #fef08a;
 }
 
 .vic-kpi-hex svg {
@@ -3640,6 +3863,10 @@ body {
 
 .vstat-num.crimson {
   color: var(--fps-enemy-soft);
+}
+
+.vstat-num.gold {
+  color: #fde68a;
 }
 
 .vstat-lbl {

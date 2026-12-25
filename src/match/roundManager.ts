@@ -8,8 +8,81 @@ import {
 } from '../operators/operatorRoster';
 import type { BombSiteZone } from '../intel/droneAndCameras';
 import type { KillcamMetadata } from './killcam';
+import {
+  WEAPONS,
+  isMeleeWeapon,
+  type WeaponClass,
+  type WeaponId,
+} from '../weapons/weaponData';
 
-export type GameMode = 'ffa' | 'tdm' | 'endless' | 'sandbox' | 'bomb_5v5' | 'training_grounds';
+export type GameMode =
+  | 'ffa'
+  | 'tdm'
+  | 'gun_game'
+  | 'endless'
+  | 'sandbox'
+  | 'bomb_5v5'
+  | 'training_grounds';
+
+export type MatchMode = GameMode;
+
+export const GUN_GAME_LADDER: ReadonlyArray<WeaponId> = [
+  'm4_cqb',
+  'ak_tac',
+  'scar_h',
+  'mp5_k',
+  'vector_45',
+  'mp7_sd',
+  'm249_saw',
+  'm870_breach',
+  'sasg_auto',
+  'hk417_dmr',
+  'awm_338',
+  'barrett_50',
+  'smg11_sec',
+  'super_shorty',
+  'deagle_50',
+  'knife_karambit',
+];
+
+export function getGunGameWeaponForTier(tier: number, preferredKnife?: WeaponId): WeaponId {
+  const maxIdx = GUN_GAME_LADDER.length - 1;
+  const clamped = Math.max(0, Math.min(maxIdx, Math.floor(tier)));
+  if (clamped === maxIdx) {
+    if (preferredKnife && isMeleeWeapon(preferredKnife)) {
+      return preferredKnife;
+    }
+    return 'knife_karambit';
+  }
+  return GUN_GAME_LADDER[clamped];
+}
+
+const MELEE_WEAPON_NAMES_UPPER: ReadonlySet<string> = new Set(
+  (Object.keys(WEAPONS) as WeaponId[])
+    .filter((id) => WEAPONS[id].weaponClass === 'melee')
+    .map((id) => WEAPONS[id].name.toUpperCase()),
+);
+
+export function isMeleeEliminationWeapon(
+  weaponName: string,
+  isMelee?: boolean,
+  weaponClass?: WeaponClass,
+): boolean {
+  if (isMelee === true || weaponClass === 'melee') return true;
+  const upper = weaponName.trim().toUpperCase();
+  if (!upper) return false;
+  if (MELEE_WEAPON_NAMES_UPPER.has(upper)) return true;
+  return (
+    upper.includes('MELEE') ||
+    upper.includes('KNIFE') ||
+    upper.includes('KARAMBIT') ||
+    upper.includes('BAYONET') ||
+    upper.includes('BALISONG') ||
+    upper.includes('TOMAHAWK') ||
+    upper.includes('HATCHET') ||
+    upper.includes('BLADE')
+  );
+}
 
 export type MatchPhase =
   | 'sandbox'
@@ -34,7 +107,10 @@ export interface RosterSlot {
   kills: number;
   deaths: number;
   assists: number;
+  gunGameTier: number;
 }
+
+export type MatchCompetitor = RosterSlot;
 
 export interface KillfeedEntry {
   id: string;
@@ -86,6 +162,7 @@ export interface MatchHudSnapshot {
   roundWinner: TeamSide | null;
   roundWinReason: string | null;
   matchWinner: TeamSide | null;
+  winnerLabel: string | null;
   defuser: DefuserState;
   roster: RosterSlot[];
   killfeed: KillfeedEntry[];
@@ -96,6 +173,10 @@ export interface MatchHudSnapshot {
   tdmTargetKills: number;
   ffaTargetKills: number;
   ffaWinnerCallsign: string | null;
+  gunGameTotalTiers: number;
+  localGunGameTier: number;
+  localGunGameWeaponId: WeaponId;
+  localGunGameNextWeaponId: WeaponId | null;
   endlessWave: number;
   endlessElapsedSec: number;
   endlessRunEnded: boolean;
@@ -110,6 +191,17 @@ export interface MatchHudSnapshot {
   waitingForHostReady: boolean;
 }
 
+export type RoundMatchSnapshot = MatchHudSnapshot;
+
+export interface GunGameTierChangeInfo {
+  competitorId: string;
+  isLocalPlayer: boolean;
+  newTier: number;
+  delta: number;
+  weaponId: WeaponId;
+  humiliated: boolean;
+}
+
 export interface RoundManagerCallbacks {
   onPhaseChanged?: (phase: MatchPhase, roundNumber: number, localTeam: TeamSide) => void;
   onDefuserTickAudio?: (pos: Vector3, urgency: number) => void;
@@ -120,12 +212,14 @@ export interface RoundManagerCallbacks {
   onRemoteSlotRespawned?: (slotId: string) => void;
   onClientRequestDefuserPlant?: (siteId: 'A' | 'B', pos: Vector3) => void;
   onClientRequestDefuserDisarm?: (pos: Vector3) => void;
+  onGunGameTierChange?: (info: GunGameTierChangeInfo) => void;
 }
 
 /**
- * Complete SUPERSTRIKE Match State Machine (`ffa`, `tdm`, `endless`, plus legacy compatibility):
+ * Complete SUPERSTRIKE Match State Machine (`ffa`, `tdm`, `gun_game`, `endless`, plus legacy compatibility):
  * - Free-For-All (10 combatants, first to 50 kills, 2.2s / instant Space respawn, +22 HP/s regen)
  * - Team Deathmatch (5v5, first to 85 kills, 2.2s / instant Space respawn, +22 HP/s regen)
+ * - Gun Game (10 combatants FFA, 16-tier weapon ladder, melee humiliation demotion, final melee finisher win)
  * - Endless Wave Survival (1 vs infinite respawning wave of 9 hostile NPCs, 200 HP, 2x regen +44 HP/s
  *   after 1.75s, 0.5x reload time, permadeath immediately ends the run to Post-Match Stats)
  */
@@ -135,6 +229,7 @@ export class TacticalRoundManager {
   public static readonly ACTION_PHASE_SEC = 180.0;
   public static readonly FFA_DURATION_SEC = 600.0;
   public static readonly TDM_DURATION_SEC = 600.0;
+  public static readonly GUN_GAME_DURATION_SEC = 600.0;
   public static readonly TRAINING_DURATION_SEC = 300.0;
   public static readonly TDM_RESPAWN_SEC = 2.2;
   public static readonly ENDLESS_HOSTILE_RESPAWN_SEC = 1.5;
@@ -160,6 +255,8 @@ export class TacticalRoundManager {
   private tdmTargetKills = 85;
   private ffaTargetKills = 50;
   private ffaWinnerCallsign: string | null = null;
+  private winnerLabel: string | null = null;
+  private localPreferredKnife: WeaponId = 'knife_karambit';
   private endlessWave = 1;
   private endlessElapsedSec = 0;
   private endlessRunEnded = false;
@@ -187,6 +284,7 @@ export class TacticalRoundManager {
 
   private readonly roster: RosterSlot[] = [];
   private readonly cumulativeStats = new Map<string, { kills: number; deaths: number; assists: number }>();
+  private readonly gunGameTiers = new Map<string, number>();
   private readonly slotRespawnTimers = new Map<string, number>();
   private readonly killfeed: KillfeedEntry[] = [];
   private readonly history: RoundHistoryRecord[] = [];
@@ -222,6 +320,12 @@ export class TacticalRoundManager {
   constructor(callbacks: RoundManagerCallbacks = {}) {
     this.callbacks = callbacks;
     this.buildRosterForRound();
+  }
+
+  public setLocalPreferredKnife(weaponId: WeaponId): void {
+    if (isMeleeWeapon(weaponId)) {
+      this.localPreferredKnife = weaponId;
+    }
   }
 
   public getLastKillMeta(): KillcamMetadata | null {
@@ -294,7 +398,7 @@ export class TacticalRoundManager {
       const modeMaxHp =
         this.mode === 'endless'
           ? TacticalRoundManager.ENDLESS_LOCAL_MAX_HP
-          : this.mode === 'ffa' || this.mode === 'tdm'
+          : this.mode === 'ffa' || this.mode === 'tdm' || this.mode === 'gun_game'
             ? 100
             : op.maxHp;
       local.maxHp = modeMaxHp;
@@ -303,7 +407,7 @@ export class TacticalRoundManager {
   }
 
   /**
-   * Launches Free-For-All (`ffa`), Team Deathmatch (`tdm`), or legacy modes cleanly.
+   * Launches Free-For-All (`ffa`), Team Deathmatch (`tdm`), Gun Game (`gun_game`), Endless, or legacy modes cleanly.
    */
   public startMatch(
     mode: GameMode,
@@ -314,6 +418,7 @@ export class TacticalRoundManager {
       sideSwapAfterRound?: number;
       tdmTargetKills?: number;
       ffaTargetKills?: number;
+      preferredKnife?: WeaponId;
       customTeamCounts?: { attackers: number; defenders: number } | null;
     },
   ): void {
@@ -324,6 +429,10 @@ export class TacticalRoundManager {
     this.tdmTargetKills = options?.tdmTargetKills ?? 85;
     this.ffaTargetKills = options?.ffaTargetKills ?? 50;
     this.ffaWinnerCallsign = null;
+    this.winnerLabel = null;
+    if (options?.preferredKnife && isMeleeWeapon(options.preferredKnife)) {
+      this.localPreferredKnife = options.preferredKnife;
+    }
     this.endlessWave = 1;
     this.endlessElapsedSec = 0;
     this.endlessRunEnded = false;
@@ -349,20 +458,23 @@ export class TacticalRoundManager {
     this.history.length = 0;
     this.killfeed.length = 0;
     this.cumulativeStats.clear();
+    this.gunGameTiers.clear();
     this.slotRespawnTimers.clear();
     this.localPlayerTeam =
-      mode === 'training_grounds' || mode === 'ffa' || mode === 'endless'
+      mode === 'training_grounds' || mode === 'ffa' || mode === 'gun_game' || mode === 'endless'
         ? 'attacker'
         : (options?.localTeam ?? 'attacker');
     this.localSlotId =
       options?.localSlotId ??
       (mode === 'ffa'
         ? 'ffa_0'
-        : mode === 'endless'
-          ? 'endless_0'
-          : this.localPlayerTeam === 'attacker'
-            ? 'atk_0'
-            : 'def_0');
+        : mode === 'gun_game'
+          ? 'gg_0'
+          : mode === 'endless'
+            ? 'endless_0'
+            : this.localPlayerTeam === 'attacker'
+              ? 'atk_0'
+              : 'def_0');
 
     // Ensure local operator matches side
     if (OPERATORS[this.localOperatorId].team !== this.localPlayerTeam) {
@@ -387,6 +499,15 @@ export class TacticalRoundManager {
         'action_phase',
         TacticalRoundManager.FFA_DURATION_SEC,
         `FREE-FOR-ALL · FIRST TO ${this.ffaTargetKills}`,
+      );
+      return;
+    }
+
+    if (mode === 'gun_game') {
+      this.transitionTo(
+        'action_phase',
+        TacticalRoundManager.GUN_GAME_DURATION_SEC,
+        'GUN GAME · 16 TIERS · MELEE FINISHER WINS',
       );
       return;
     }
@@ -426,6 +547,7 @@ export class TacticalRoundManager {
     if (this.mode !== 'endless' || this.phase === 'match_victory') return false;
     this.endlessRunEnded = true;
     this.matchWinner = 'defender';
+    this.winnerLabel = 'ENDLESS';
     this.transitionTo(
       'match_victory',
       0,
@@ -448,10 +570,10 @@ export class TacticalRoundManager {
     }
   }
 
-  /** Instant respawn (Spacebar) in FFA & TDM while eliminated (offline / Host authority). Never in Endless! */
+  /** Instant respawn (Spacebar) in FFA, Gun Game & TDM while eliminated (offline / Host authority). Never in Endless! */
   public requestInstantRespawn(): boolean {
     if (
-      (this.mode !== 'ffa' && this.mode !== 'tdm') ||
+      (this.mode !== 'ffa' && this.mode !== 'tdm' && this.mode !== 'gun_game') ||
       this.phase !== 'action_phase' ||
       this.networkClientAuthority
     ) {
@@ -597,6 +719,7 @@ export class TacticalRoundManager {
         kills: localSt.kills,
         deaths: localSt.deaths,
         assists: localSt.assists,
+        gunGameTier: 0,
       });
       void localOp;
 
@@ -621,22 +744,28 @@ export class TacticalRoundManager {
           kills: st.kills,
           deaths: st.deaths,
           assists: st.assists,
+          gunGameTier: 0,
         });
       }
       return;
     }
 
-    if (this.mode === 'ffa') {
+    if (this.mode === 'ffa' || this.mode === 'gun_game') {
       const ffaCount = 10;
-      const targetLocalSlotId = this.localSlotId ?? 'ffa_0';
+      const prefix = this.mode === 'gun_game' ? 'gg' : 'ffa';
+      const targetLocalSlotId = this.localSlotId ?? `${prefix}_0`;
       const allOps: OperatorId[] = [...ATTACKER_IDS, ...DEFENDER_IDS];
       const botOps = allOps.filter((id) => id !== this.localOperatorId);
       for (let i = 0; i < ffaCount; i++) {
-        const slotId = `ffa_${i}`;
+        const slotId = `${prefix}_${i}`;
         const isLocal = slotId === targetLocalSlotId;
         const opId = isLocal ? this.localOperatorId : botOps[(i - 1 + botOps.length) % botOps.length];
         const op = OPERATORS[opId];
         const st = this.getOrCreateStat(slotId);
+        const tier = this.mode === 'gun_game' ? (this.gunGameTiers.get(slotId) ?? 0) : 0;
+        if (this.mode === 'gun_game' && !this.gunGameTiers.has(slotId)) {
+          this.gunGameTiers.set(slotId, 0);
+        }
         this.roster.push({
           slotId,
           squadMemberName: isLocal ? 'YOU' : op.callsign,
@@ -650,6 +779,7 @@ export class TacticalRoundManager {
           kills: st.kills,
           deaths: st.deaths,
           assists: st.assists,
+          gunGameTier: tier,
         });
       }
       return;
@@ -684,6 +814,7 @@ export class TacticalRoundManager {
           kills: st.kills,
           deaths: st.deaths,
           assists: st.assists,
+          gunGameTier: 0,
         });
       }
 
@@ -705,6 +836,7 @@ export class TacticalRoundManager {
           kills: st.kills,
           deaths: st.deaths,
           assists: st.assists,
+          gunGameTier: 0,
         });
       }
       return;
@@ -747,6 +879,7 @@ export class TacticalRoundManager {
         kills: st.kills,
         deaths: st.deaths,
         assists: st.assists,
+        gunGameTier: 0,
       });
     });
 
@@ -770,6 +903,7 @@ export class TacticalRoundManager {
         kills: st.kills,
         deaths: st.deaths,
         assists: st.assists,
+        gunGameTier: 0,
       });
     });
   }
@@ -802,10 +936,15 @@ export class TacticalRoundManager {
     victimCallsign: string;
     victimTeam: TeamSide;
     weaponName: string;
-    headshot: boolean;
-    wallbang: boolean;
-    distanceM: number;
+    weaponClass?: WeaponClass;
+    isMelee?: boolean;
+    headshot?: boolean;
+    wallbang?: boolean;
+    distanceM?: number;
   }): void {
+    const isHeadshot = Boolean(params.headshot);
+    const isWallbang = Boolean(params.wallbang);
+    const distM = Number((params.distanceM ?? 10.0).toFixed(1));
     this.killfeed.unshift({
       id: `kf_${++this.killfeedSeq}`,
       killer: params.killerCallsign,
@@ -813,8 +952,8 @@ export class TacticalRoundManager {
       victim: params.victimCallsign,
       victimTeam: params.victimTeam,
       weaponName: params.weaponName,
-      headshot: params.headshot,
-      wallbang: params.wallbang,
+      headshot: isHeadshot,
+      wallbang: isWallbang,
       remainingSec: 6.5,
     });
     if (this.killfeed.length > 5) this.killfeed.pop();
@@ -823,6 +962,7 @@ export class TacticalRoundManager {
       if (
         slot.slotId.startsWith('th_def_') ||
         slot.slotId.startsWith('ffa_') ||
+        slot.slotId.startsWith('gg_') ||
         slot.slotId.startsWith('endless_')
       ) {
         return slot.slotId;
@@ -831,12 +971,13 @@ export class TacticalRoundManager {
       return this.getSquadKey(slot.team, idx);
     };
 
+    const isFreeForAll = this.mode === 'ffa' || this.mode === 'gun_game';
     const killerSlot =
       (params.killerSlotId ? this.roster.find((r) => r.slotId === params.killerSlotId) : undefined) ??
       this.roster.find(
         (r) =>
           (r.callsign === params.killerCallsign || r.squadMemberName === params.killerCallsign) &&
-          (this.mode === 'ffa' || r.team === params.killerTeam),
+          (isFreeForAll || r.team === params.killerTeam),
       ) ??
       this.roster.find((r) => r.team === params.killerTeam && r.alive);
 
@@ -848,7 +989,7 @@ export class TacticalRoundManager {
             (r) =>
               !r.isLocalPlayer &&
               r.callsign === params.victimCallsign &&
-              (this.mode === 'ffa' || r.team === params.victimTeam) &&
+              (isFreeForAll || r.team === params.victimTeam) &&
               r.alive,
           ) ?? this.roster.find((r) => !r.isLocalPlayer && r.team === params.victimTeam && r.alive);
 
@@ -884,7 +1025,7 @@ export class TacticalRoundManager {
         this.localMultiKill = 0;
         this.lastLocalKillerCallsign = params.killerCallsign;
         this.lastLocalKillerWeapon = params.weaponName;
-        this.lastLocalKillerDistM = Number(params.distanceM.toFixed(1));
+        this.lastLocalKillerDistM = distM;
       }
     }
 
@@ -893,9 +1034,9 @@ export class TacticalRoundManager {
       victimCallsign: params.victimCallsign,
       victimTargetId: params.victimTargetId,
       weaponName: params.weaponName,
-      hitZone: params.headshot ? 'head' : 'torso',
-      distanceM: Number(params.distanceM.toFixed(1)),
-      wallbang: params.wallbang,
+      hitZone: isHeadshot ? 'head' : 'torso',
+      distanceM: distM,
+      wallbang: isWallbang,
       roundReason: 'TEAM ELIMINATED',
     };
 
@@ -906,6 +1047,7 @@ export class TacticalRoundManager {
           this.localRespawnTimerSec = 0;
           this.endlessRunEnded = true;
           this.matchWinner = 'defender';
+          this.winnerLabel = 'ENDLESS';
           this.transitionTo(
             'match_victory',
             0,
@@ -928,6 +1070,95 @@ export class TacticalRoundManager {
         return;
       }
 
+      if (this.mode === 'gun_game') {
+        const finalTier = GUN_GAME_LADDER.length - 1;
+        const isMeleeKill = isMeleeEliminationWeapon(
+          params.weaponName,
+          params.isMelee,
+          params.weaponClass,
+        );
+
+        if (victimSlot?.isLocalPlayer) {
+          this.localRespawnTimerSec = TacticalRoundManager.TDM_RESPAWN_SEC;
+        } else if (victimSlot) {
+          victimSlot.alive = false;
+          victimSlot.hp = 0;
+          this.slotRespawnTimers.set(victimSlot.slotId, 3.0);
+        }
+
+        // 1) Melee Humiliation Demotion (-1 tier, clamped >= 0)
+        if (isMeleeKill && victimSlot && killerSlot && killerSlot !== victimSlot) {
+          const prevTier = victimSlot.gunGameTier;
+          const nextTier = Math.max(0, prevTier - 1);
+          if (nextTier !== prevTier) {
+            victimSlot.gunGameTier = nextTier;
+            this.gunGameTiers.set(victimSlot.slotId, nextTier);
+            const demotedWeapon = getGunGameWeaponForTier(
+              nextTier,
+              victimSlot.isLocalPlayer ? this.localPreferredKnife : undefined,
+            );
+            this.callbacks.onGunGameTierChange?.({
+              competitorId: victimSlot.slotId,
+              isLocalPlayer: victimSlot.isLocalPlayer,
+              newTier: nextTier,
+              delta: nextTier - prevTier,
+              weaponId: demotedWeapon,
+              humiliated: true,
+            });
+          }
+        }
+
+        // 2) Killer Progression (+1 tier on firearm/explosive kill) or Final Tier Win (Tier 15 melee kill!)
+        if (killerSlot && killerSlot !== victimSlot) {
+          if (killerSlot.gunGameTier >= finalTier) {
+            const winLabel = killerSlot.isLocalPlayer ? 'YOU' : killerSlot.callsign;
+            this.ffaWinnerCallsign = winLabel;
+            this.winnerLabel = winLabel;
+            this.matchWinner = killerSlot.isLocalPlayer ? 'attacker' : 'defender';
+            const local = this.getLocalSlot();
+            this.attackerScore = local?.gunGameTier ?? 0;
+            let topRivalTier = 0;
+            for (const r of this.roster) {
+              if (!r.isLocalPlayer && r.gunGameTier > topRivalTier) topRivalTier = r.gunGameTier;
+            }
+            this.defenderScore = topRivalTier;
+            this.transitionTo(
+              'match_victory',
+              0,
+              `${winLabel} WINS GUN GAME · FINAL TIER MELEE`,
+            );
+            return;
+          }
+
+          if (!isMeleeKill) {
+            const nextTier = Math.min(finalTier, killerSlot.gunGameTier + 1);
+            killerSlot.gunGameTier = nextTier;
+            this.gunGameTiers.set(killerSlot.slotId, nextTier);
+            const nextWeapon = getGunGameWeaponForTier(
+              nextTier,
+              killerSlot.isLocalPlayer ? this.localPreferredKnife : undefined,
+            );
+            this.callbacks.onGunGameTierChange?.({
+              competitorId: killerSlot.slotId,
+              isLocalPlayer: killerSlot.isLocalPlayer,
+              newTier: nextTier,
+              delta: 1,
+              weaponId: nextWeapon,
+              humiliated: false,
+            });
+          }
+        }
+
+        const local = this.getLocalSlot();
+        this.attackerScore = local?.gunGameTier ?? 0;
+        let topRivalTier = 0;
+        for (const r of this.roster) {
+          if (!r.isLocalPlayer && r.gunGameTier > topRivalTier) topRivalTier = r.gunGameTier;
+        }
+        this.defenderScore = topRivalTier;
+        return;
+      }
+
       if (this.mode === 'ffa') {
         const local = this.getLocalSlot();
         this.attackerScore = local?.kills ?? 0;
@@ -947,6 +1178,7 @@ export class TacticalRoundManager {
 
         if (killerSlot && killerSlot.kills >= this.ffaTargetKills) {
           this.ffaWinnerCallsign = killerSlot.isLocalPlayer ? 'YOU' : killerSlot.callsign;
+          this.winnerLabel = this.ffaWinnerCallsign;
           this.matchWinner = killerSlot.isLocalPlayer ? 'attacker' : 'defender';
           this.transitionTo(
             'match_victory',
@@ -970,6 +1202,7 @@ export class TacticalRoundManager {
         }
         if (this.attackerScore >= this.tdmTargetKills || this.defenderScore >= this.tdmTargetKills) {
           this.matchWinner = this.attackerScore >= this.tdmTargetKills ? 'attacker' : 'defender';
+          this.winnerLabel = this.matchWinner === 'attacker' ? 'BLUE SQUAD' : 'RED SQUAD';
           this.transitionTo(
             'match_victory',
             0,
@@ -986,12 +1219,14 @@ export class TacticalRoundManager {
           this.phaseBanner = `TRAINING GROUNDS · ${this.hostilesRemaining} HOSTILES REMAINING`;
           if (this.hostilesRemaining <= 0) {
             this.matchWinner = 'attacker';
+            this.winnerLabel = 'YOU';
             this.transitionTo('match_victory', 0, 'TRAINING GROUNDS COMPLETE · ALL HOSTILES ELIMINATED');
           }
         } else {
           const aliveAtkTh = this.roster.filter((r) => r.team === 'attacker' && r.alive).length;
           if (aliveAtkTh === 0) {
             this.matchWinner = 'defender';
+            this.winnerLabel = 'HOSTILES';
             this.transitionTo('match_victory', 0, 'TRAINING GROUNDS FAILED · OPERATOR ELIMINATED');
           }
         }
@@ -1016,6 +1251,8 @@ export class TacticalRoundManager {
       killerCallsign: string;
       killerTeam: TeamSide;
       weaponName: string;
+      weaponClass?: WeaponClass;
+      isMelee?: boolean;
       headshot?: boolean;
       wallbang?: boolean;
       distanceM?: number;
@@ -1047,7 +1284,10 @@ export class TacticalRoundManager {
       // On a P2P Client, Host is strictly authoritative for round conclusions & Killcam POV;
       // do NOT locally call recordElimination/concludeRound/onStartKillcam (which would replay victim POV!).
       if (this.networkClientAuthority) {
-        if ((this.mode === 'tdm' || this.mode === 'ffa') && this.localRespawnTimerSec <= 0) {
+        if (
+          (this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'gun_game') &&
+          this.localRespawnTimerSec <= 0
+        ) {
           this.localRespawnTimerSec = TacticalRoundManager.TDM_RESPAWN_SEC;
         }
         return { hp: 0, alive: false };
@@ -1062,6 +1302,8 @@ export class TacticalRoundManager {
           victimCallsign: slot.callsign,
           victimTeam: slot.team,
           weaponName: source?.weaponName ?? 'TACTICAL TRAP',
+          weaponClass: source?.weaponClass,
+          isMelee: source?.isMelee,
           headshot: Boolean(source?.headshot),
           wallbang: Boolean(source?.wallbang),
           distanceM: source?.distanceM ?? 1.0,
@@ -1080,7 +1322,7 @@ export class TacticalRoundManager {
   }
 
   /**
-   * Evaluates player proximity to Bomb Sites A/B, FFA/TDM/Endless regeneration & respawns, and timers.
+   * Evaluates player proximity to Bomb Sites A/B, FFA/TDM/Gun Game/Endless regeneration & respawns, and timers.
    */
   public update(dt: number, playerFootPos: Vector3, holdingInteractKey: boolean): void {
     // Decay killfeed entries
@@ -1089,7 +1331,7 @@ export class TacticalRoundManager {
       if (this.killfeed[i].remainingSec <= 0) this.killfeed.splice(i, 1);
     }
 
-    // Overheal decay above maxHp & out-of-combat HP regeneration (FFA/TDM: +22 HP/s; Endless: 2x regen +44 HP/s after 1.75s)
+    // Overheal decay above maxHp & out-of-combat HP regeneration (FFA/TDM/Gun Game: +22 HP/s; Endless: 2x regen +44 HP/s after 1.75s)
     const local = this.getLocalSlot();
     if (this.localDamageCooldownSec > 0) {
       this.localDamageCooldownSec = Math.max(0, this.localDamageCooldownSec - dt);
@@ -1098,7 +1340,10 @@ export class TacticalRoundManager {
       if (local.hp > local.maxHp) {
         local.hp = Math.max(local.maxHp, local.hp - dt * 0.65);
       } else if (
-        (this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'endless') &&
+        (this.mode === 'tdm' ||
+          this.mode === 'ffa' ||
+          this.mode === 'gun_game' ||
+          this.mode === 'endless') &&
         this.phase === 'action_phase' &&
         local.hp < local.maxHp &&
         this.localDamageCooldownSec <= 0
@@ -1111,9 +1356,12 @@ export class TacticalRoundManager {
       }
     }
 
-    // FFA, TDM & Endless respawn countdowns (Endless ONLY respawns hostile NPCs; NEVER respawns local player!)
+    // FFA, Gun Game, TDM & Endless respawn countdowns (Endless ONLY respawns hostile NPCs; NEVER respawns local player!)
     if (
-      (this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'endless') &&
+      (this.mode === 'tdm' ||
+        this.mode === 'ffa' ||
+        this.mode === 'gun_game' ||
+        this.mode === 'endless') &&
       this.phase === 'action_phase'
     ) {
       if (this.mode !== 'endless' && local && !local.alive) {
@@ -1184,14 +1432,34 @@ export class TacticalRoundManager {
     }
 
     if (this.phase === 'action_phase') {
-      if (this.mode === 'ffa' || this.mode === 'tdm' || this.mode === 'training_grounds') {
+      if (
+        this.mode === 'ffa' ||
+        this.mode === 'gun_game' ||
+        this.mode === 'tdm' ||
+        this.mode === 'training_grounds'
+      ) {
         this.defuser.isPlanting = false;
         this.defuser.plantProgressSec = 0;
         if (!this.networkClientAuthority && this.phaseTimer <= 0) {
-          if (this.mode === 'ffa') {
+          if (this.mode === 'gun_game') {
+            const sorted = [...this.roster].sort(
+              (a, b) => b.gunGameTier - a.gunGameTier || b.kills - a.kills || a.deaths - b.deaths,
+            );
+            const top = sorted[0];
+            const winLabel = top ? (top.isLocalPlayer ? 'YOU' : top.callsign) : 'YOU';
+            this.ffaWinnerCallsign = winLabel;
+            this.winnerLabel = winLabel;
+            this.matchWinner = top?.isLocalPlayer ? 'attacker' : 'defender';
+            this.transitionTo(
+              'match_victory',
+              0,
+              `TIME UP · ${winLabel} WINS GUN GAME · TIER ${(top?.gunGameTier ?? 0) + 1}/${GUN_GAME_LADDER.length}`,
+            );
+          } else if (this.mode === 'ffa') {
             const sorted = [...this.roster].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
             const top = sorted[0];
             this.ffaWinnerCallsign = top ? (top.isLocalPlayer ? 'YOU' : top.callsign) : 'YOU';
+            this.winnerLabel = this.ffaWinnerCallsign;
             this.matchWinner = top?.isLocalPlayer ? 'attacker' : 'defender';
             this.transitionTo(
               'match_victory',
@@ -1200,6 +1468,7 @@ export class TacticalRoundManager {
             );
           } else if (this.mode === 'tdm') {
             this.matchWinner = this.attackerScore >= this.defenderScore ? 'attacker' : 'defender';
+            this.winnerLabel = this.matchWinner === 'attacker' ? 'BLUE SQUAD' : 'RED SQUAD';
             this.transitionTo(
               'match_victory',
               0,
@@ -1207,6 +1476,7 @@ export class TacticalRoundManager {
             );
           } else {
             this.matchWinner = 'defender';
+            this.winnerLabel = 'HOSTILES';
             this.transitionTo('match_victory', 0, 'TRAINING GROUNDS TIME EXPIRED');
           }
         }
@@ -1484,6 +1754,7 @@ export class TacticalRoundManager {
       kills: number;
       deaths: number;
       assists: number;
+      gunGameTier?: number;
     }>;
     killfeed?: Array<{
       id?: string;
@@ -1563,6 +1834,7 @@ export class TacticalRoundManager {
             kills: netSlot.kills,
             deaths: netSlot.deaths,
             assists: netSlot.assists,
+            gunGameTier: netSlot.gunGameTier ?? 0,
           };
           this.roster.push(localSlot);
         }
@@ -1573,10 +1845,16 @@ export class TacticalRoundManager {
           localSlot.kills = netSlot.kills;
           localSlot.deaths = netSlot.deaths;
           localSlot.assists = netSlot.assists;
+          if (netSlot.gunGameTier !== undefined) {
+            localSlot.gunGameTier = netSlot.gunGameTier;
+          }
           if (!localSlot.isLocalPlayer && netSlot.callsign) {
             localSlot.callsign = netSlot.callsign;
           }
-          if ((this.mode === 'tdm' || this.mode === 'ffa') && localSlot.isLocalPlayer) {
+          if (
+            (this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'gun_game') &&
+            localSlot.isLocalPlayer
+          ) {
             if (wasAlive && !netSlot.alive && this.localRespawnTimerSec <= 0) {
               this.localRespawnTimerSec = TacticalRoundManager.TDM_RESPAWN_SEC;
             } else if (!wasAlive && netSlot.alive) {
@@ -1627,15 +1905,17 @@ export class TacticalRoundManager {
         nextBanner =
           this.mode === 'ffa'
             ? `FREE-FOR-ALL · FIRST TO ${this.ffaTargetKills}`
-            : this.mode === 'tdm'
-              ? `TEAM DEATHMATCH · FIRST TO ${this.tdmTargetKills}`
-              : this.mode === 'endless'
-                ? `ENDLESS WAVE ${String(this.endlessWave).padStart(2, '0')} · SURVIVE`
-                : this.mode === 'training_grounds'
-                  ? `TRAINING GROUNDS · ${this.hostilesRemaining} HOSTILES`
-                  : this.localPlayerTeam === 'attacker'
-                    ? 'ACTION PHASE · BREACH & PLANT'
-                    : 'ACTION PHASE · DEFEND SITES';
+            : this.mode === 'gun_game'
+              ? 'GUN GAME · 16 TIERS · MELEE FINISHER WINS'
+              : this.mode === 'tdm'
+                ? `TEAM DEATHMATCH · FIRST TO ${this.tdmTargetKills}`
+                : this.mode === 'endless'
+                  ? `ENDLESS WAVE ${String(this.endlessWave).padStart(2, '0')} · SURVIVE`
+                  : this.mode === 'training_grounds'
+                    ? `TRAINING GROUNDS · ${this.hostilesRemaining} HOSTILES`
+                    : this.localPlayerTeam === 'attacker'
+                      ? 'ACTION PHASE · BREACH & PLANT'
+                      : 'ACTION PHASE · DEFEND SITES';
       } else if (snap.phase === 'post_plant') {
         nextBanner = `DEFUSER PLANTED AT SITE ${snap.defuserSite ?? 'A'} · 45S TIMER`;
       } else if (snap.phase === 'round_end_killcam') {
@@ -1659,6 +1939,14 @@ export class TacticalRoundManager {
 
   public getSnapshot(playerFootPos?: Vector3): MatchHudSnapshot {
     const localAlive = this.isLocalPlayerAlive();
+    const localSlot = this.getLocalSlot();
+    const localTier = localSlot?.gunGameTier ?? 0;
+    const totalTiers = GUN_GAME_LADDER.length;
+    const localGunGameWeaponId = getGunGameWeaponForTier(localTier, this.localPreferredKnife);
+    const localGunGameNextWeaponId =
+      localTier < totalTiers - 1
+        ? getGunGameWeaponForTier(localTier + 1, this.localPreferredKnife)
+        : null;
     const opTeamMatches = OPERATORS[this.localOperatorId].team === this.localPlayerTeam;
     let canDisarmNow = false;
     if (
@@ -1690,6 +1978,7 @@ export class TacticalRoundManager {
       roundWinner: this.roundWinner,
       roundWinReason: this.roundWinReason,
       matchWinner: this.matchWinner,
+      winnerLabel: this.winnerLabel,
       defuser: { ...this.defuser },
       roster: this.roster.map((r) => ({ ...r })),
       killfeed: this.killfeed.map((k) => ({ ...k })),
@@ -1706,6 +1995,10 @@ export class TacticalRoundManager {
       tdmTargetKills: this.tdmTargetKills,
       ffaTargetKills: this.ffaTargetKills,
       ffaWinnerCallsign: this.ffaWinnerCallsign,
+      gunGameTotalTiers: totalTiers,
+      localGunGameTier: localTier,
+      localGunGameWeaponId,
+      localGunGameNextWeaponId,
       endlessWave: this.endlessWave,
       endlessElapsedSec: Number(this.endlessElapsedSec.toFixed(1)),
       endlessRunEnded: this.endlessRunEnded,

@@ -90,8 +90,11 @@ import {
 } from './intel/droneAndCameras';
 import { KillcamSystem, type KillcamPlaybackSnapshot } from './match/killcam';
 import {
+  GUN_GAME_LADDER,
   TacticalRoundManager,
+  getGunGameWeaponForTier,
   type GameMode,
+  type GunGameTierChangeInfo,
   type MatchHudSnapshot,
 } from './match/roundManager';
 import { MatchStatsTracker, type MatchStatsSnapshot } from './match/matchStats';
@@ -335,17 +338,37 @@ export interface SuperstrikeDebugHandle {
   disarmDefuserNow: () => boolean;
   concludeRoundNow: (winner: TeamSide, reason?: string) => void;
   recordEliminationNow: (params: {
+    killerSlotId?: string;
     killerCallsign: string;
     killerTeam: TeamSide;
+    victimSlotId?: string;
     victimCallsign: string;
     victimTeam: TeamSide;
     assistCallsign?: string;
     weaponName: string;
     headshot?: boolean;
     wallbang?: boolean;
+    isMelee?: boolean;
     distanceM?: number;
   }) => void;
   getMatchState: () => MatchHudSnapshot;
+  getGunGameState: () => {
+    active: boolean;
+    tier: number;
+    totalTiers: number;
+    weaponId: WeaponId;
+    nextWeaponId: WeaponId | null;
+    equippedWeaponId: WeaponId;
+    winnerLabel: string | null;
+    leaderboard: Array<{
+      slotId: string;
+      callsign: string;
+      tier: number;
+      kills: number;
+      deaths: number;
+      isLocalPlayer: boolean;
+    }>;
+  };
   getGadgetState: () => GadgetHudSnapshot;
   getDeployedGadgets: () => ReturnType<TacticalGadgetSystem['getDeployedSummary']>;
   getIntelState: () => IntelHudSnapshot;
@@ -1050,19 +1073,21 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       },
       getEnemyTargets: () => {
         const myTeam = OPERATORS[operatorSelection.operatorId].team;
-        const inMatch = Boolean(roundManager && roundManager.getMode() !== 'sandbox');
+        const modeNow = roundManager?.getMode() ?? 'sandbox';
+        const inMatch = modeNow !== 'sandbox';
+        const ffaStyle = modeNow === 'ffa' || modeNow === 'gun_game';
         if (inMatch) {
           const out: Array<{ id: string; team: TeamSide; position: Vector3; alive: boolean }> = [];
           if (botManager) {
             for (const b of botManager.getAllBots()) {
-              if (b.team !== myTeam) {
+              if (ffaStyle || b.team !== myTeam) {
                 out.push({ id: b.slotId, team: b.team, position: b.torsoWorldPos, alive: b.alive });
               }
             }
           }
           if (netSync) {
             for (const p of netSync.getRemotePeerBotTargets()) {
-              if (p.team !== myTeam) {
+              if (ffaStyle || p.team !== myTeam) {
                 out.push({ id: p.id, team: p.team, position: p.eyePos, alive: p.alive });
               }
             }
@@ -1385,7 +1410,90 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     ensureOpticAssetLoaded(loadout.optic);
   };
 
+  const buildGunGameLoadoutForTier = (tier: number): WeaponLoadout => {
+    const weaponId = getGunGameWeaponForTier(tier, operatorSelection.knifeLoadout.weaponId);
+    const spec = WEAPONS[weaponId];
+    if (isMeleeWeapon(weaponId)) {
+      return {
+        weaponId,
+        ...spec.defaultAttachments,
+        camo: operatorSelection.knifeLoadout.camo ?? operatorSelection.primaryLoadout.camo ?? 'matte_black',
+        reticleColor: operatorSelection.primaryLoadout.reticleColor ?? 'red',
+      };
+    }
+    const pref =
+      operatorSelection.primaryLoadout.weaponId === weaponId
+        ? operatorSelection.primaryLoadout
+        : operatorSelection.secondaryLoadout.weaponId === weaponId
+          ? operatorSelection.secondaryLoadout
+          : operatorSelection.primaryLoadout;
+    return {
+      weaponId,
+      optic: spec.allowedOptics.includes(pref.optic) ? pref.optic : spec.defaultAttachments.optic,
+      barrel: spec.allowedBarrels.includes(pref.barrel) ? pref.barrel : spec.defaultAttachments.barrel,
+      grip: spec.allowedGrips.includes(pref.grip) ? pref.grip : spec.defaultAttachments.grip,
+      camo: pref.camo ?? operatorSelection.primaryLoadout.camo ?? 'matte_black',
+      reticleColor: pref.reticleColor ?? operatorSelection.primaryLoadout.reticleColor ?? 'red',
+    };
+  };
+
+  const equipLocalGunGameTierWeapon = (
+    tier: number,
+    playSwapAnim = true,
+    preservedAmmo?: { ammoInMag: number; reserveAmmo: number },
+  ): WeaponLoadout => {
+    const loadout = buildGunGameLoadoutForTier(tier);
+    const isFinalMelee = isMeleeWeapon(loadout.weaponId);
+    operatorSelection.activeSlot = isFinalMelee ? 'melee' : 'primary';
+    gadgets.setShieldStowed(true);
+    weapon.setFireBlocked(false);
+    weapon.equipLoadout(loadout, preservedAmmo, playSwapAnim);
+    ensureLoadoutAssetsLoaded(loadout);
+    const nextTierId =
+      tier + 1 < GUN_GAME_LADDER.length
+        ? getGunGameWeaponForTier(tier + 1, operatorSelection.knifeLoadout.weaponId)
+        : null;
+    if (nextTierId) {
+      ensureWeaponAssetLoaded(nextTierId);
+    }
+    lightingRig.enforceClusteredMaterialCompatibility();
+    fg.refreshObjectLists();
+    return loadout;
+  };
+
   const switchWeaponSlot = (targetSlot: 'primary' | 'secondary' | 'melee'): void => {
+    // Gun Game weapon lock: [1]/[2] never override the active tier weapon; [3]/[V] melee still works for humiliation demotions!
+    if (roundManager?.getMode() === 'gun_game' && roundManager.getPhase() === 'action_phase') {
+      if (targetSlot === 'secondary') return;
+      const tier = roundManager.getSnapshot().localGunGameTier;
+      const isFinalMelee = tier >= GUN_GAME_LADDER.length - 1;
+      if (isFinalMelee) {
+        if (operatorSelection.activeSlot !== 'melee') {
+          equipLocalGunGameTierWeapon(tier, true);
+        }
+        return;
+      }
+      if (operatorSelection.activeSlot === targetSlot) return;
+      if (targetSlot === 'melee') {
+        slotAmmo.primary = weapon.getAmmoState();
+        operatorSelection.activeSlot = 'melee';
+        gadgets.setShieldStowed(true);
+        weapon.setFireBlocked(false);
+        weapon.equipLoadout(operatorSelection.knifeLoadout, undefined, true);
+        ensureWeaponAssetLoaded(operatorSelection.knifeLoadout.weaponId);
+        fg.refreshObjectLists();
+        return;
+      }
+      const tierLoadout = buildGunGameLoadoutForTier(tier);
+      const saved = slotAmmo.primary;
+      const preserved =
+        saved && saved.weaponId === tierLoadout.weaponId
+          ? { ammoInMag: saved.ammoInMag, reserveAmmo: saved.reserveAmmo }
+          : undefined;
+      equipLocalGunGameTierWeapon(tier, true, preserved);
+      return;
+    }
+
     // Re-pressing the already-active slot is a strict no-op (prevents reload-cancel / ammo-refill / recoil-reset exploits!)
     if (operatorSelection.activeSlot === targetSlot) return;
     if (operatorSelection.activeSlot === 'primary' || operatorSelection.activeSlot === 'secondary') {
@@ -1702,10 +1810,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         }
         range.setKillcamVictimVisual(null, false);
         applyCameraFeedMode('fps');
-        // FFA, TDM, Endless & Training Grounds skip Prep Phase -> ALWAYS spawn a fresh squad on entry to Action Phase!
+        // FFA, Gun Game, TDM, Endless & Training Grounds skip Prep Phase -> ALWAYS spawn a fresh squad on entry to Action Phase!
         if (
           botManager &&
           (activeModeNow === 'ffa' ||
+            activeModeNow === 'gun_game' ||
             activeModeNow === 'tdm' ||
             activeModeNow === 'endless' ||
             activeModeNow === 'training_grounds' ||
@@ -1715,8 +1824,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         } else {
           botManager?.setPhase('action_phase');
         }
+        if (activeModeNow === 'gun_game') {
+          roundManager.setLocalPreferredKnife(operatorSelection.knifeLoadout.weaponId);
+          equipLocalGunGameTierWeapon(roundManager.getSnapshot().localGunGameTier, false);
+        }
         const localSlotIdx = parseInt(roundManager.getLocalSlot()?.slotId.split('_')[1] ?? '0', 10) || 0;
-        if (activeModeNow === 'ffa' || activeModeNow === 'endless') {
+        if (activeModeNow === 'ffa' || activeModeNow === 'gun_game' || activeModeNow === 'endless') {
           const soloSpawn = range.attackerSpawns[0] ?? range.defenderSpawns[0];
           if (soloSpawn) fps.teleportFoot(soloSpawn.position, soloSpawn.yawRad, 0);
         } else if (localTeam === 'attacker') {
@@ -1750,6 +1863,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           botManager?.clearAllBots();
           refreshCombinedBlastTargets();
         }
+        if (phase === 'sandbox') {
+          operatorSelection.activeSlot = 'primary';
+          weapon.equipLoadout(operatorSelection.primaryLoadout);
+          hud?.syncOperatorSelection(operatorSelection);
+        }
         if (phase === 'match_victory' && document.pointerLockElement) {
           try {
             document.exitPointerLock();
@@ -1779,10 +1897,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
     },
     onRoundReset: (roundNum) => {
+      const modeNow = roundManager.getMode();
       if (roundNum <= 1) {
-        matchStats.reset(roundManager.getMode(), range.mapName);
+        matchStats.reset(modeNow, range.mapName);
       }
-      weapon.setReloadSpeedMult(roundManager.getMode() === 'endless' ? 0.5 : 1.0);
+      weapon.setReloadSpeedMult(modeNow === 'endless' ? 0.5 : 1.0);
       botManager?.clearAllBots();
       refreshCombinedBlastTargets();
       gunshotRadarBlips.length = 0;
@@ -1797,11 +1916,19 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       intel.resetForNewRound();
       gadgets.clearAllDeployed();
       gadgets.configureForOperator(operatorSelection.operatorId, operatorSelection.secondaryGadget);
-      gadgets.setShieldStowed(false);
-      weapon.equipLoadout(operatorSelection.primaryLoadout);
-      weapon.resetForNewRound();
-      weapon.setFireBlocked(gadgets.isShieldExtended());
-      hud?.syncLoadout(operatorSelection.primaryLoadout);
+      gadgets.setShieldStowed(modeNow === 'gun_game');
+      if (modeNow === 'gun_game') {
+        roundManager.setLocalPreferredKnife(operatorSelection.knifeLoadout.weaponId);
+        equipLocalGunGameTierWeapon(0, false);
+        ensureWeaponAssetLoaded(GUN_GAME_LADDER[1]);
+        ensureWeaponAssetLoaded(GUN_GAME_LADDER[2]);
+        ensureWeaponAssetLoaded(operatorSelection.knifeLoadout.weaponId);
+      } else {
+        weapon.equipLoadout(operatorSelection.primaryLoadout);
+        weapon.resetForNewRound();
+        weapon.setFireBlocked(gadgets.isShieldExtended());
+        hud?.syncLoadout(operatorSelection.primaryLoadout);
+      }
       hud?.syncOperatorSelection(operatorSelection);
       killcam.resetRecording();
       range.setKillcamVictimVisual(null, false);
@@ -1818,8 +1945,46 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         ? botManager.pickSafeLocalRespawn(localTeam)
         : { pos: range.spawnFootPos.clone(), yaw: range.spawnYawRad };
       fps.teleportFoot(sp.pos, sp.yaw, 0);
-      weapon.resetForNewRound();
+      if (roundManager.getMode() === 'gun_game') {
+        clearSlotAmmo();
+        equipLocalGunGameTierWeapon(roundManager.getSnapshot().localGunGameTier, false);
+      } else {
+        weapon.resetForNewRound();
+      }
       syncInputLock();
+    },
+    onGunGameTierChange: (info: GunGameTierChangeInfo) => {
+      if (info.isLocalPlayer) {
+        matchStats.recordGunGameTier(info.newTier);
+        const isFinalTier = info.newTier >= GUN_GAME_LADDER.length - 1;
+        if (roundManager.getPhase() === 'action_phase') {
+          clearSlotAmmo();
+          equipLocalGunGameTierWeapon(info.newTier, true);
+        }
+        const wepName = WEAPONS[info.weaponId]?.name ?? info.weaponId.toUpperCase();
+        if (info.humiliated || info.delta < 0) {
+          audio.playGunGameDemote();
+          hud?.showGunGameTierBanner(
+            `HUMILIATED · TIER ${String(info.newTier + 1).padStart(2, '0')} (${wepName})`,
+            'down',
+          );
+          hud?.pushScorePopup('-1 TIER', 'HUMILIATED', 'headshot');
+        } else if (info.delta > 0) {
+          audio.playGunGameTierUp(isFinalTier);
+          if (isFinalTier) {
+            hud?.showGunGameTierBanner(`FINAL TIER · ${wepName} — MELEE KILL TO WIN`, 'final');
+            hud?.pushScorePopup('FINAL TIER', 'MELEE FINISHER', 'streak');
+          } else {
+            hud?.showGunGameTierBanner(
+              `TIER ${String(info.newTier + 1).padStart(2, '0')} / ${GUN_GAME_LADDER.length} · ${wepName}`,
+              'up',
+            );
+            hud?.pushScorePopup(`TIER ${info.newTier + 1}`, wepName, 'streak');
+          }
+        }
+      } else {
+        botManager?.setBotGunGameTier(info.competitorId, info.newTier);
+      }
     },
     onRemoteSlotRespawned: (slotId) => {
       netSync?.respawnRemotePeerBySlotId(slotId);
@@ -1849,7 +2014,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   });
   roundManager.setBombSites(range.killhouse.bombSites);
 
-  // Milestone 6 — Full Tactical AI Bots (FFA 10-combatant, TDM 5v5, Endless Wave, Thin-Instanced Rifles, Recast Pathing)
+  // Milestone 6 — Full Tactical AI Bots (FFA/Gun Game 10-combatant, TDM 5v5, Endless Wave, Thin-Instanced Rifles, Recast Pathing)
   botManager = new TacticalBotManager(scene, range, navMesh, portalAudio, assets, {
     getLocalPlayerState: () => {
       const st = fps.getState();
@@ -1860,7 +2025,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         footPos: st.footPosition,
         eyePos: st.eyePosition,
         team: modeNow === 'sandbox' ? op.team : roundManager.getLocalTeam(),
-        callsign: modeNow === 'ffa' || modeNow === 'endless' ? 'YOU' : op.callsign,
+        callsign:
+          modeNow === 'ffa' || modeNow === 'gun_game' || modeNow === 'endless' ? 'YOU' : op.callsign,
         alive: roundManager.isLocalPlayerAlive(),
         slotId: localSlot?.slotId ?? 'local_0',
       };
@@ -1871,6 +2037,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const aim = fps.getAimRay();
       const wSnap = weapon.getHudSnapshot();
       if (
+        !ev.isMelee &&
         gadgets.isFrontalShotBlockedByShield(
           ev.fromPos,
           st.eyePosition,
@@ -1899,6 +2066,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         killerTeam: ev.killerTeam,
         weaponName: ev.weaponName,
         headshot: ev.headshot,
+        isMelee: ev.isMelee,
         distanceM: Vector3.Distance(st.eyePosition, ev.fromPos),
       });
       const dealtToLocal = Math.max(0, prevHp - dmgRes.hp);
@@ -1920,6 +2088,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         weaponName: ev.weaponName,
         headshot: ev.headshot,
         wallbang: ev.wallbang,
+        isMelee: ev.isMelee,
         distanceM: ev.distanceM,
       });
     },
@@ -1955,8 +2124,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     onGunshotRadarBlip: (x, z, team, slotId) => {
       const localSlotId = roundManager.getLocalSlot()?.slotId ?? 'local_0';
+      const modeNow = roundManager.getMode();
       const hostile =
-        roundManager.getMode() === 'ffa'
+        modeNow === 'ffa' || modeNow === 'gun_game'
           ? slotId !== localSlotId
           : team !== roundManager.getLocalTeam();
       pushGunshotRadarBlip(x, z, hostile);
@@ -2357,6 +2527,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const compositeHitHandler: TargetHitHandler = {
     onBulletHit: (mesh, zone, damage, distance, point, direction, wallbang = false, impulseStrength = 16) => {
       if (mesh.metadata?.isAiBot) {
+        const wSnap = weapon.getHudSnapshot();
+        const isMeleeStrike = wSnap.isMeleeing || wSnap.isMeleeWeapon;
+        const knifeName =
+          WEAPONS[operatorSelection.knifeLoadout.weaponId]?.name ?? 'KARAMBIT CARBON';
         const res = botManager.handlePlayerBulletHit({
           mesh,
           zone,
@@ -2364,7 +2538,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           rayDir: direction,
           distanceM: distance,
           wallbang,
-          weaponName: weapon.getHudSnapshot().weaponName,
+          weaponName: isMeleeStrike
+            ? wSnap.isMeleeWeapon
+              ? wSnap.weaponName
+              : knifeName
+            : wSnap.weaponName,
+          isMelee: isMeleeStrike,
         });
         return res ? { targetId: res.targetId, killed: res.killed } : null;
       }
@@ -2562,23 +2741,37 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           : isSecondaryWeapon(nextLoadout.weaponId)
             ? 'secondary'
             : 'primary');
+      const inLiveGunGame =
+        roundManager.getMode() === 'gun_game' && roundManager.getPhase() === 'action_phase';
       if (targetSlot === 'melee') {
         operatorSelection.knifeLoadout = { ...nextLoadout };
-        operatorSelection.activeSlot = 'melee';
-        gadgets.setShieldStowed(true);
-        weapon.setFireBlocked(false);
+        roundManager.setLocalPreferredKnife(nextLoadout.weaponId);
+        if (!inLiveGunGame) {
+          operatorSelection.activeSlot = 'melee';
+          gadgets.setShieldStowed(true);
+          weapon.setFireBlocked(false);
+        }
       } else if (targetSlot === 'secondary') {
         operatorSelection.secondaryLoadout = { ...nextLoadout };
-        operatorSelection.activeSlot = 'secondary';
-        gadgets.setShieldStowed(true);
-        weapon.setFireBlocked(false);
+        if (!inLiveGunGame) {
+          operatorSelection.activeSlot = 'secondary';
+          gadgets.setShieldStowed(true);
+          weapon.setFireBlocked(false);
+        }
       } else {
         operatorSelection.primaryLoadout = { ...nextLoadout };
-        operatorSelection.activeSlot = 'primary';
-        gadgets.setShieldStowed(false);
-        weapon.setFireBlocked(gadgets.isShieldExtended());
+        if (!inLiveGunGame) {
+          operatorSelection.activeSlot = 'primary';
+          gadgets.setShieldStowed(false);
+          weapon.setFireBlocked(gadgets.isShieldExtended());
+        }
       }
-      weapon.equipLoadout(nextLoadout);
+      if (inLiveGunGame) {
+        // Keep active Gun Game tier weapon locked while applying updated preferred knife/camo/reticle
+        equipLocalGunGameTierWeapon(roundManager.getSnapshot().localGunGameTier, false);
+      } else {
+        weapon.equipLoadout(nextLoadout);
+      }
       gunsmithShowcase.setLoadout(nextLoadout);
       hud.syncOperatorSelection(operatorSelection);
       ensureLoadoutAssetsLoaded(nextLoadout);
@@ -2656,7 +2849,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       if (operatorSelection.primaryLoadout.weaponId === operatorSelection.secondaryLoadout.weaponId) {
         operatorSelection.secondaryLoadout = { ...operatorSelection.primaryLoadout };
       }
-      if (operatorSelection.activeSlot === 'primary') {
+      if (
+        operatorSelection.activeSlot === 'primary' &&
+        roundManager.getMode() !== 'gun_game'
+      ) {
         weapon.equipLoadout(operatorSelection.primaryLoadout);
         gunsmithShowcase.setLoadout(operatorSelection.primaryLoadout);
         hud.syncLoadout(operatorSelection.primaryLoadout);
@@ -2675,7 +2871,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     onStartGameMode: (mode) => {
       const preservedTeam: TeamSide =
-        mode === 'training_grounds' || mode === 'ffa' || mode === 'endless'
+        mode === 'training_grounds' || mode === 'ffa' || mode === 'gun_game' || mode === 'endless'
           ? 'attacker'
           : roundManager.getMode() === 'sandbox'
             ? OPERATORS[operatorSelection.operatorId].team
@@ -2704,9 +2900,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           } else if (mode !== 'sandbox') {
             await ensureActiveNavMeshReady();
           }
-          const primaryWid = operatorSelection.primaryLoadout.weaponId;
-          const secondaryWid = operatorSelection.secondaryLoadout.weaponId;
-          for (const rel of [`weapons/${primaryWid}.glb`, `weapons/${secondaryWid}.glb`]) {
+          const requiredWeaponRels =
+            mode === 'gun_game'
+              ? [
+                  `weapons/${GUN_GAME_LADDER[0]}.glb`,
+                  `weapons/${GUN_GAME_LADDER[1]}.glb`,
+                  `weapons/${operatorSelection.knifeLoadout.weaponId}.glb`,
+                ]
+              : [
+                  `weapons/${operatorSelection.primaryLoadout.weaponId}.glb`,
+                  `weapons/${operatorSelection.secondaryLoadout.weaponId}.glb`,
+                ];
+          for (const rel of requiredWeaponRels) {
             if (!assets.hasContainer(rel)) {
               await assets.loadContainer(rel);
             }
@@ -2719,7 +2924,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
             roundManager.returnToSandbox();
           } else {
             const team: TeamSide =
-              mode === 'training_grounds' || mode === 'ffa' || mode === 'endless' ? 'attacker' : side;
+              mode === 'training_grounds' || mode === 'ffa' || mode === 'gun_game' || mode === 'endless'
+                ? 'attacker'
+                : side;
             roundManager.startMatch(mode, { localTeam: team });
           }
           fps.syncCameraNow();
@@ -3252,7 +3459,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       if (
         !e.repeat &&
         (e.code === kb.jump || e.code === 'Space') &&
-        (roundManager.getMode() === 'ffa' || roundManager.getMode() === 'tdm')
+        (roundManager.getMode() === 'ffa' ||
+          roundManager.getMode() === 'tdm' ||
+          roundManager.getMode() === 'gun_game')
       ) {
         e.preventDefault();
         if (roundManager.requestInstantRespawn()) {
@@ -3870,17 +4079,43 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       roundManager.concludeRound(winner, reason),
     recordEliminationNow: (params) =>
       roundManager.recordElimination({
+        killerSlotId: params.killerSlotId,
         killerCallsign: params.killerCallsign,
         killerTeam: params.killerTeam,
+        victimSlotId: params.victimSlotId,
         victimCallsign: params.victimCallsign,
         victimTeam: params.victimTeam,
         assistCallsign: params.assistCallsign,
         weaponName: params.weaponName,
         headshot: Boolean(params.headshot),
         wallbang: Boolean(params.wallbang),
+        isMelee: params.isMelee,
         distanceM: params.distanceM ?? 14.0,
       }),
     getMatchState: () => roundManager.getSnapshot(fps.getState().footPosition),
+    getGunGameState: () => {
+      const snap = roundManager.getSnapshot(fps.getState().footPosition);
+      const sorted = [...snap.roster].sort(
+        (a, b) => b.gunGameTier - a.gunGameTier || b.kills - a.kills || a.deaths - b.deaths,
+      );
+      return {
+        active: snap.mode === 'gun_game',
+        tier: snap.localGunGameTier,
+        totalTiers: snap.gunGameTotalTiers,
+        weaponId: snap.localGunGameWeaponId,
+        nextWeaponId: snap.localGunGameNextWeaponId,
+        equippedWeaponId: weapon.getLoadout().weaponId,
+        winnerLabel: snap.winnerLabel,
+        leaderboard: sorted.map((r) => ({
+          slotId: r.slotId,
+          callsign: r.callsign,
+          tier: r.gunGameTier,
+          kills: r.kills,
+          deaths: r.deaths,
+          isLocalPlayer: r.isLocalPlayer,
+        })),
+      };
+    },
     getGadgetState: () => gadgets.getHudSnapshot(),
     getDeployedGadgets: () => gadgets.getDeployedSummary(),
     getIntelState: () => intel.getHudSnapshot(),
@@ -4225,7 +4460,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     intel.update(dt, fps.camera);
     roundManager.update(dt, fpsSt.footPosition, holdingInteractKey);
     if (roundManager.getPhase() === 'action_phase') {
-      matchStats.tick(dt, roundManager.getSnapshot().endlessWave);
+      const mSnap = roundManager.getSnapshot();
+      matchStats.tick(dt, mSnap.endlessWave, mSnap.localGunGameTier);
     }
 
     roundManager.copyDefuserStateToRef(defuserStateScratch);
@@ -4555,7 +4791,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const transform = fps.camera.getTransformationMatrix();
       const camPos = fps.camera.position;
 
-      if (matchSnap.mode !== 'sandbox' && matchSnap.mode !== 'ffa' && liveFpsHudReady) {
+      if (
+        matchSnap.mode !== 'sandbox' &&
+        matchSnap.mode !== 'ffa' &&
+        matchSnap.mode !== 'gun_game' &&
+        liveFpsHudReady
+      ) {
         const localTeam = matchSnap.localPlayerTeam;
         const bots = botManager.getAllBots();
         for (let i = 0; i < bots.length; i++) {

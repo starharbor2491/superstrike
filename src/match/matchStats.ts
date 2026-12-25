@@ -30,6 +30,7 @@ export interface MatchStatsSnapshot {
   mapName: string;
   elapsedSec: number;
   waveReached: number;
+  gunGameTierReached: number;
   kills: number;
   deaths: number;
   kd: number;
@@ -64,6 +65,7 @@ export class MatchStatsTracker {
   private mapName = 'KILLBOX';
   private elapsedSec = 0;
   private waveReached = 1;
+  private gunGameTierReached = 1;
 
   private kills = 0;
   private deaths = 0;
@@ -96,6 +98,7 @@ export class MatchStatsTracker {
     this.mapName = mapName;
     this.elapsedSec = 0;
     this.waveReached = 1;
+    this.gunGameTierReached = 1;
 
     this.kills = 0;
     this.deaths = 0;
@@ -121,12 +124,22 @@ export class MatchStatsTracker {
     this.ensureBucket(0);
   }
 
-  public tick(dt: number, endlessWave?: number): void {
+  public recordGunGameTier(tierZeroBased: number): void {
+    const oneBased = Math.max(1, Math.min(16, Math.floor(tierZeroBased) + 1));
+    if (oneBased > this.gunGameTierReached) {
+      this.gunGameTierReached = oneBased;
+    }
+  }
+
+  public tick(dt: number, endlessWave?: number, gunGameTierZeroBased?: number): void {
     if (dt > 0 && Number.isFinite(dt)) {
       this.elapsedSec += dt;
     }
     if (endlessWave !== undefined && endlessWave > this.waveReached) {
       this.waveReached = endlessWave;
+    }
+    if (gunGameTierZeroBased !== undefined) {
+      this.recordGunGameTier(gunGameTierZeroBased);
     }
     const idx = Math.min(MAX_BUCKETS - 1, Math.floor(this.elapsedSec / BUCKET_SEC));
     this.ensureBucket(idx);
@@ -262,6 +275,7 @@ export class MatchStatsTracker {
       mapName: this.mapName,
       elapsedSec: Number(this.elapsedSec.toFixed(1)),
       waveReached: this.waveReached,
+      gunGameTierReached: this.gunGameTierReached,
       kills: this.kills,
       deaths: this.deaths,
       kd,

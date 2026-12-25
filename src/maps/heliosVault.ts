@@ -4,16 +4,12 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
-import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Constants } from '@babylonjs/core/Engines/constants';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
-import {
-  createWallStencilSignFaceUV,
-  forgeMultiChannelPbrMaterial,
-} from '../engine/pbrMaterialForge';
+import { forgeMultiChannelPbrMaterial } from '../engine/pbrMaterialForge';
 import { CqbMapBuilder } from './mapBuilderKit';
 import type { SpawnPointSpec, TacticalMapWorld } from './mapTypes';
 
@@ -213,49 +209,6 @@ function createVeinedMarblePbr(
   mat.usePhysicalLightFalloff = false;
 
   return { material: mat, textures: [albedoTex, normalTex, ormTex] };
-}
-
-/**
- * Clean single-line architectural wayfinding plaque (ZERO subtitles, ZERO slashes).
- */
-function createCleanVaultPlaqueMaterial(
-  scene: Scene,
-  name: string,
-  title: string,
-  accentHex: string,
-): { material: PBRMaterial; texture: DynamicTexture } {
-  const tex = new DynamicTexture(`${name}_tex`, { width: 512, height: 144 }, scene, true);
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = '#11161f';
-  ctx.fillRect(0, 0, 512, 144);
-
-  // Subtle metallic horizontal accent bands top & bottom
-  ctx.fillStyle = accentHex;
-  ctx.fillRect(0, 0, 512, 11);
-  ctx.fillRect(0, 133, 512, 11);
-
-  const maxW = 460;
-  let px = 58;
-  ctx.font = `900 ${px}px "Arial Narrow", "Roboto Condensed", Impact, sans-serif`;
-  while (px > 28 && ctx.measureText(title).width > maxW) {
-    px -= 2;
-    ctx.font = `900 ${px}px "Arial Narrow", "Roboto Condensed", Impact, sans-serif`;
-  }
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f3f6fb';
-  ctx.fillText(title, 256, 73, maxW);
-
-  tex.update(false);
-
-  const mat = new PBRMaterial(`${name}_mat`, scene);
-  mat.albedoTexture = tex;
-  mat.emissiveTexture = tex;
-  mat.emissiveColor = new Color3(1.12, 1.12, 1.12);
-  mat.roughness = 0.42;
-  mat.metallic = 0.28;
-  mat.usePhysicalLightFalloff = false;
-  return { material: mat, texture: tex };
 }
 
 /**
@@ -466,8 +419,8 @@ export function buildHeliosVaultMap(
   ): void => {
     const hw = alongX ? length * 0.5 : 0.16;
     const hd = alongX ? 0.16 : length * 0.5;
-    b.addDeco(`${id}_frame`, x - hw, y + 0.04, z - hd, x + hw, y + 0.16, z + hd, titaniumDark);
-    b.addDeco(`${id}_strip`, x - hw * 0.88, y - 0.01, z - hd * 0.68, x + hw * 0.88, y + 0.04, z + hd * 0.68, ledMat);
+    b.addDeco(`${id}_frame`, x - hw, y + 0.04, z - hd, x + hw, y + 0.16, z + hd, titaniumDark, false);
+    b.addDeco(`${id}_strip`, x - hw * 0.88, y - 0.01, z - hd * 0.68, x + hw * 0.88, y + 0.04, z + hd * 0.68, ledMat, false);
     b.addRoomLight({
       id,
       position: new Vector3(x, y - 0.24, z),
@@ -489,19 +442,23 @@ export function buildHeliosVaultMap(
     width = 2.6,
     height = 0.72,
   ): void => {
-    const sign = createCleanVaultPlaqueMaterial(scene, `hv_plaque_${name}`, title, accentHex);
-    b.registerMaterial(sign.material, [sign.texture], false);
-    const panel = MeshBuilder.CreateBox(
-      `hv_plaque_mesh_${name}`,
-      { width, height, depth: 0.05, faceUV: createWallStencilSignFaceUV() },
-      scene,
-    );
-    panel.position.set(x, y, z);
-    panel.rotation.y = yawRad;
-    panel.material = sign.material;
-    panel.isPickable = false;
-    panel.freezeWorldMatrix();
-    b.registerDisposableMesh(panel);
+    b.addWallSign({
+      name,
+      x,
+      y,
+      z,
+      yawRad,
+      title,
+      accentHex,
+      width,
+      height,
+      bgHex: '#11161f',
+      textHex: '#f3f6fb',
+      emissive: true,
+      roughness: 0.42,
+      metallic: 0.28,
+      grime: false,
+    });
   };
 
   // =========================================================================
@@ -509,16 +466,34 @@ export function buildHeliosVaultMap(
   // =========================================================================
   b.addSolid('floor_obsidian_main', -23.4, -0.4, -28.4, 23.4, 0.0, 28.4, floorObsidian, 'concrete', true);
 
-  // North Grand Banking Atrium marble & champagne-gold ceremonial floor runner (`Z -24..-8.5`)
-  b.addDeco('atrium_marble_runner', -3.6, 0.003, -23.8, 3.6, 0.009, -8.6, marbleWall);
-  b.addDeco('atrium_gold_rail_w', -3.82, 0.004, -23.8, -3.64, 0.011, -8.6, champagneGold);
-  b.addDeco('atrium_gold_rail_e', 3.64, 0.004, -23.8, 3.82, 0.011, -8.6, champagneGold);
+  // North Grand Banking Atrium marble & brushed gold/brass ceremonial floor inlays (0.016m relief, ZERO Z-fighting!)
+  b.addDeco('atrium_marble_runner', -3.6, 0.002, -23.8, 3.6, 0.008, -8.6, marbleWall, false);
+  b.addDeco('atrium_gold_rail_w', -3.86, 0.004, -23.8, -3.62, 0.016, -8.6, champagneGold, false);
+  b.addDeco('atrium_gold_rail_e', 3.62, 0.004, -23.8, 3.86, 0.016, -8.6, champagneGold, false);
+  // Inner recessed-step gold pinstripes & transverse ceremonial bay dividers across the marble aisle
+  b.addDeco('atrium_gold_inner_w', -3.26, 0.009, -23.6, -3.14, 0.024, -8.8, champagneGold, false);
+  b.addDeco('atrium_gold_inner_e', 3.14, 0.009, -23.6, 3.26, 0.024, -8.8, champagneGold, false);
+  for (const gz of [-23.6, -19.8, -16.0, -12.2, -8.8]) {
+    b.addDeco(`atrium_gold_bar_${gz}`, -3.14, 0.009, gz - 0.06, 3.14, 0.024, gz + 0.06, champagneGold, false);
+  }
+  // Lateral brushed-brass floor guides leading cleanly from Atrium aisle to West & East Grand Staircases
+  b.addDeco('atrium_stair_guide_w', -19.4, 0.004, -10.88, -3.88, 0.016, -10.72, champagneGold, false);
+  b.addDeco('atrium_stair_guide_e', 3.88, 0.004, -10.88, 19.4, 0.016, -10.72, champagneGold, false);
 
-  // Central Vault Rotunda octagonal-framed titanium & champagne-gold floor sanctuary
-  b.addDeco('rotunda_frame_n', -6.8, 0.003, -6.95, 6.8, 0.010, -6.55, champagneGold);
-  b.addDeco('rotunda_frame_s', -6.8, 0.003, 6.55, 6.8, 0.010, 6.95, champagneGold);
-  b.addDeco('rotunda_frame_w', -6.95, 0.003, -6.55, -6.55, 0.010, 6.55, champagneGold);
-  b.addDeco('rotunda_frame_e', 6.55, 0.003, -6.55, 6.95, 0.010, 6.55, champagneGold);
+  // Central Vault Rotunda brushed gold/brass dual-ring perimeter inlays & cardinal sanctuary strips (0.016m proud)
+  b.addDeco('rotunda_frame_n', -6.95, 0.004, -6.95, 6.95, 0.016, -6.58, champagneGold, false);
+  b.addDeco('rotunda_frame_s', -6.95, 0.004, 6.58, 6.95, 0.016, 6.95, champagneGold, false);
+  b.addDeco('rotunda_frame_w', -6.95, 0.004, -6.56, -6.58, 0.016, 6.56, champagneGold, false);
+  b.addDeco('rotunda_frame_e', 6.58, 0.004, -6.56, 6.95, 0.016, 6.56, champagneGold, false);
+  // Inner concentric Rotunda perimeter brass inlay ring (`+-5.86..+-6.02`) + 4 cardinal leads to Vault Core dais
+  b.addDeco('rotunda_inner_n', -6.02, 0.004, -6.02, 6.02, 0.016, -5.86, champagneGold, false);
+  b.addDeco('rotunda_inner_s', -6.02, 0.004, 5.86, 6.02, 0.016, 6.02, champagneGold, false);
+  b.addDeco('rotunda_inner_w', -6.02, 0.004, -5.84, -5.86, 0.016, 5.84, champagneGold, false);
+  b.addDeco('rotunda_inner_e', 5.86, 0.004, -5.84, 6.02, 0.016, 5.84, champagneGold, false);
+  b.addDeco('rotunda_lead_n', -0.10, 0.004, -5.84, 0.10, 0.016, -1.96, champagneGold, false);
+  b.addDeco('rotunda_lead_s', -0.10, 0.004, 1.96, 0.10, 0.016, 5.84, champagneGold, false);
+  b.addDeco('rotunda_lead_w', -5.84, 0.004, -0.10, -1.96, 0.016, 0.10, champagneGold, false);
+  b.addDeco('rotunda_lead_e', 1.96, 0.004, -0.10, 5.14, 0.016, 0.10, champagneGold, false);
   // Glowing gold/cobalt core pedestal dais under central bullion stack
   b.addDeco('vault_core_dais', -1.85, 0.003, -1.45, 1.85, 0.011, 1.45, titaniumDeck);
   b.addDeco('vault_core_halo_n', -1.92, 0.005, -1.52, 1.92, 0.014, -1.44, glowCobalt);
@@ -640,10 +615,10 @@ export function buildHeliosVaultMap(
     const spandrel = MeshBuilder.CreateBox(`hv_oculus_sp_${cx}_${cz}`, { width: 2.5, height: 0.42, depth: 0.52 }, scene);
     spandrel.position.set(cx, H_ATRIUM - 0.34, cz);
     spandrel.rotation.y = yaw;
-    b.addBucketMesh(spandrel, titaniumDark);
+    b.addBucketMesh(spandrel, titaniumDark, false);
   }
   for (const lz of [-2.8, 0.0, 2.8]) {
-    b.addDeco(`oculus_rib_${lz}`, -5.55, H_ATRIUM - 0.30, lz - 0.10, 5.55, H_ATRIUM - 0.05, lz + 0.10, titaniumDark);
+    b.addDeco(`oculus_rib_${lz}`, -5.55, H_ATRIUM - 0.30, lz - 0.10, 5.55, H_ATRIUM - 0.05, lz + 0.10, titaniumDark, false);
   }
 
   // =========================================================================
@@ -666,7 +641,8 @@ export function buildHeliosVaultMap(
   b.addDeco('mez_fas_c', -4.46, MEZ_Y - 0.26, -18.86, 4.46, MEZ_Y + 0.02, -18.74, champagneGold);
   b.addDeco('mez_led_c', -4.1, MEZ_Y - 0.28, -18.84, 4.1, MEZ_Y - 0.22, -18.76, glowChampagne);
 
-  // Grounded structural columns supporting the 2F Executive Mezzanine (`y = 0..3.18m`)
+  // Grounded structural colonnade columns supporting the 2F Mezzanine (`y = 0..3.18m`)
+  // Enriched with molded stepped marble plinths & upper brushed-brass capitals (>= 0.04m outset, ZERO Z-fighting!)
   for (const [cx, cz, tag] of [
     [-17.4, -22.4, 'mw'],
     [-4.4, -22.4, 'mcw'],
@@ -678,7 +654,14 @@ export function buildHeliosVaultMap(
     [17.6, -16.25, 'se'],
   ] as const) {
     b.addSolid(`mez_col_${tag}`, cx - 0.24, 0, cz - 0.24, cx + 0.24, MEZ_Y - 0.22, cz + 0.24, marbleWall, 'concrete', true);
-    b.addDeco(`mez_col_cap_${tag}`, cx - 0.28, MEZ_Y - 0.36, cz - 0.28, cx + 0.28, MEZ_Y - 0.22, cz + 0.28, champagneGold);
+    // Molded lower marble base plinth + dark titanium reveal + brushed-brass astragal ring
+    b.addDeco(`mez_col_plinth_${tag}`, cx - 0.34, 0.0, cz - 0.34, cx + 0.34, 0.20, cz + 0.34, marbleWall, false);
+    b.addDeco(`mez_col_neck_${tag}`, cx - 0.29, 0.20, cz - 0.29, cx + 0.29, 0.32, cz + 0.29, titaniumDark, false);
+    b.addDeco(`mez_col_ring_${tag}`, cx - 0.31, 0.32, cz - 0.31, cx + 0.31, 0.38, cz + 0.31, champagneGold, false);
+    // Upper molded capital: brass astragal collar + marble echinus flare + stepped brass abacus crown
+    b.addDeco(`mez_col_ast_${tag}`, cx - 0.28, MEZ_Y - 0.66, cz - 0.28, cx + 0.28, MEZ_Y - 0.58, cz + 0.28, champagneGold, false);
+    b.addDeco(`mez_col_ech_${tag}`, cx - 0.31, MEZ_Y - 0.58, cz - 0.31, cx + 0.31, MEZ_Y - 0.40, cz + 0.31, marbleWall, false);
+    b.addDeco(`mez_col_cap_${tag}`, cx - 0.35, MEZ_Y - 0.40, cz - 0.35, cx + 0.35, MEZ_Y - 0.22, cz + 0.35, champagneGold, false);
   }
 
   // Twin Wide Grand Staircases (`width = 3.0m`, `run = 6.6m`, `rise = 3.4m`, slope `0.515 <= 0.55`!)
@@ -768,7 +751,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 120,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -784,11 +767,11 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 120,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
-  // Destructible Fluted Marble Atrium Columns (`materialKind: 'marble'`, 2 hero columns + upper shafts to 8.4m!)
+  // Destructible Fluted Marble Atrium Columns (`materialKind: 'marble'`, 2 hero columns + molded plinths & brass skylight capitals!)
   for (const [cx, cz, tag] of [
     [-9.2, -13.0, 'nw'],
     [9.2, -13.0, 'ne'],
@@ -809,9 +792,18 @@ export function buildHeliosVaultMap(
       includeRebar: true,
       castShadow: true,
     });
-    b.addDeco(`atr_col_base_${tag}`, cx - 0.55, 0.0, cz - 0.55, cx + 0.55, 0.12, cz + 0.55, titaniumDark);
-    b.addDeco(`atr_col_cap_${tag}`, cx - 0.54, 3.94, cz - 0.54, cx + 0.54, 4.12, cz + 0.54, champagneGold);
-    b.addSolid(`atr_col_upper_${tag}`, cx - 0.42, 4.12, cz - 0.42, cx + 0.42, H_ATRIUM - 0.30, cz + 0.42, marbleWall, 'concrete', false);
+    // Stepped molded base plinth (titanium toe + carved marble dado + brushed brass torus collar)
+    b.addDeco(`atr_col_base_${tag}`, cx - 0.62, 0.0, cz - 0.62, cx + 0.62, 0.14, cz + 0.62, titaniumDark, false);
+    b.addDeco(`atr_col_dado_${tag}`, cx - 0.56, 0.14, cz - 0.56, cx + 0.56, 0.34, cz + 0.56, marbleWall, false);
+    b.addDeco(`atr_col_torus_${tag}`, cx - 0.54, 0.34, cz - 0.54, cx + 0.54, 0.42, cz + 0.54, champagneGold, false);
+    // Mid-height brushed brass gallery capital
+    b.addDeco(`atr_col_ast_${tag}`, cx - 0.54, 3.92, cz - 0.54, cx + 0.54, 4.00, cz + 0.54, champagneGold, false);
+    b.addDeco(`atr_col_cap_${tag}`, cx - 0.60, 4.00, cz - 0.60, cx + 0.60, 4.16, cz + 0.60, champagneGold, false);
+    b.addSolid(`atr_col_upper_${tag}`, cx - 0.42, 4.16, cz - 0.42, cx + 0.42, H_ATRIUM - 0.30, cz + 0.42, marbleWall, 'concrete', false);
+    // Upper double-height skylight crown capital
+    b.addDeco(`atr_col_hi_ast_${tag}`, cx - 0.48, H_ATRIUM - 0.76, cz - 0.48, cx + 0.48, H_ATRIUM - 0.64, cz + 0.48, champagneGold, false);
+    b.addDeco(`atr_col_hi_frz_${tag}`, cx - 0.52, H_ATRIUM - 0.64, cz - 0.52, cx + 0.52, H_ATRIUM - 0.46, cz + 0.52, marbleWall, false);
+    b.addDeco(`atr_col_hi_ab_${tag}`, cx - 0.58, H_ATRIUM - 0.46, cz - 0.58, cx + 0.58, H_ATRIUM - 0.30, cz + 0.58, champagneGold, false);
   }
 
   // Clean Grand Atrium Plaque mounted flush inside the solid North Atrium marble wall above 2F Mezzanine
@@ -957,9 +949,9 @@ export function buildHeliosVaultMap(
   addFramedWall('srv_w_seg_s', -19.65, 0, 6.6, -19.15, H_WING, 11.6, titaniumDark, glowCobalt);
 
   // Overhead Cobalt Datacenter Cable Trays
-  b.addDeco('srv_tray_w', -18.2, 4.05, -6.8, -17.6, 4.24, 13.6, titaniumDark);
-  b.addDeco('srv_tray_e', -12.8, 4.05, -6.8, -12.2, 4.24, 13.6, titaniumDark);
-  b.addDeco('srv_tray_led', -15.52, 4.32, -6.8, -15.28, 4.40, 13.6, glowCobalt);
+  b.addDeco('srv_tray_w', -18.2, 4.05, -6.8, -17.6, 4.24, 13.6, titaniumDark, false);
+  b.addDeco('srv_tray_e', -12.8, 4.05, -6.8, -12.2, 4.24, 13.6, titaniumDark, false);
+  b.addDeco('srv_tray_led', -15.52, 4.32, -6.8, -15.28, 4.40, 13.6, glowCobalt, false);
 
   // 2 Destructible Sheet-Metal Server Bulkheads (`materialKind: 'metal'`) breaking N-S server sightlines!
   b.addDestructibleMaterial({
@@ -975,7 +967,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 165,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'hv_metal_bulkhead_s',
@@ -990,7 +982,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 165,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
 
   // 10 Real Sketchfab Server Racks (`prop_server_rack`) in crisp dual cold-aisle rows
@@ -1051,7 +1043,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'hv_wood_div_gallery',
@@ -1066,7 +1058,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addSolid('exec_gal_wood_hdr', 19.1, 2.80, -3.0, 19.62, H_WING, 1.6, walnutWood, 'concrete', false);
 
@@ -1174,7 +1166,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 95,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'hv_brick_booth_n',
@@ -1189,7 +1181,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.22,
     voxelHp: 95,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addTacticalDeskOrTable('hv_booth_desk', 6.4, 0, 20.4, 8.6, 0.86, 21.3, titaniumDark, concreteGarage, 'z');
 
@@ -1207,7 +1199,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.20,
     voxelHp: 115,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -1223,7 +1215,7 @@ export function buildHeliosVaultMap(
     voxelSizeM: 0.20,
     voxelHp: 115,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
@@ -1231,6 +1223,176 @@ export function buildHeliosVaultMap(
   b.addSketchfabPalletCrates('hv_dock_pallet_w', -18.2, 0, 26.0, 0.08, 1.0, true);
   b.addSketchfabPalletCrates('hv_dock_pallet_c', 3.6, 0, 26.0, 0.0, 1.0, true);
   b.addSketchfabPalletCrates('hv_dock_pallet_e', 18.2, 0, 26.0, -0.10, 1.0, true);
+
+  // =========================================================================
+  // 8B. LUXURY BANK & DATACENTER MICRO-DETAILS (0 EXTRA DRAW CALLS!)
+  // =========================================================================
+  // (A) Sleek brushed-titanium security scanner bollards with glowing cyan status bands framing Vault Rotunda portals
+  const addSecurityScannerBollard = (id: string, bx: number, bz: number): void => {
+    b.addCylinder({
+      name: `${id}_base`,
+      x: bx,
+      y: 0,
+      z: bz,
+      height: 0.08,
+      diameter: 0.34,
+      tessellation: 12,
+      mat: titaniumDark,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `${id}_body`,
+      x: bx,
+      y: 0.08,
+      z: bz,
+      height: 0.86,
+      diameter: 0.24,
+      tessellation: 12,
+      mat: titaniumDeck,
+      grounded: true,
+      castShadow: false,
+      collider: true,
+      surfaceMaterial: 'reinforced_steel',
+      includeInNav: false,
+    });
+    b.addCylinder({
+      name: `${id}_gold`,
+      x: bx,
+      y: 0.94,
+      z: bz,
+      height: 0.05,
+      diameter: 0.26,
+      tessellation: 12,
+      mat: champagneGold,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `${id}_scan`,
+      x: bx,
+      y: 0.99,
+      z: bz,
+      height: 0.14,
+      diameter: 0.245,
+      tessellation: 12,
+      mat: glowCobalt,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `${id}_cap`,
+      x: bx,
+      y: 1.13,
+      z: bz,
+      height: 0.15,
+      diameterBottom: 0.25,
+      diameterTop: 0.18,
+      tessellation: 12,
+      mat: titaniumDark,
+      grounded: true,
+      castShadow: false,
+    });
+  };
+  // Framing North, South, East & West Vault Rotunda entry portals (hugging jambs -> leaves >= 4.0m–7.8m clear!)
+  for (const [tag, bx, bz] of [
+    ['n_w', -4.10, -8.50],
+    ['n_e', 4.10, -8.50],
+    ['s_w', -4.10, 8.50],
+    ['s_e', 4.10, 8.50],
+    ['e_n', 8.50, -3.90],
+    ['e_s', 8.50, 3.90],
+    ['w_n', -8.50, -3.72],
+    ['w_s', -8.50, 3.72],
+  ] as const) {
+    addSecurityScannerBollard(`hv_scan_${tag}`, bx, bz);
+  }
+
+  // (B) Overhead perforated server cable-tray bridges & waterfall risers above West Server Farm racks
+  for (const [idx, bz] of [
+    [1, -4.4],
+    [2, -3.1],
+    [3, 2.4],
+    [4, 8.8],
+    [5, 10.1],
+  ] as const) {
+    // Perforated brushed-titanium bridge bed + dark side rails + slim cobalt diagnostic underside strip
+    b.addDeco(`hv_ctb_bed_${idx}`, -17.6, 4.10, bz - 0.26, -12.8, 4.18, bz + 0.26, titaniumDeck, false);
+    b.addDeco(`hv_ctb_rn_${idx}`, -17.6, 4.08, bz - 0.30, -12.8, 4.26, bz - 0.24, titaniumDark, false);
+    b.addDeco(`hv_ctb_rs_${idx}`, -17.6, 4.08, bz + 0.24, -12.8, 4.26, bz + 0.30, titaniumDark, false);
+    b.addDeco(`hv_ctb_led_${idx}`, -17.4, 4.04, bz - 0.04, -13.0, 4.08, bz + 0.04, glowCobalt, false);
+    for (const hx of [-17.2, -13.2]) {
+      b.addCylinder({
+        name: `hv_ctb_hng_${idx}_${hx < -15 ? 'w' : 'e'}`,
+        x: hx,
+        y: 4.24,
+        z: bz,
+        height: H_WING - 4.24,
+        diameter: 0.05,
+        tessellation: 6,
+        mat: titaniumDark,
+        grounded: true,
+        castShadow: false,
+      });
+    }
+  }
+  // Vertical cable waterfall risers linking overhead trays directly into the tops of the server rack banks
+  for (const [tag, rx, rz] of [
+    ['w1', -17.9, -3.75],
+    ['w2', -17.9, 3.05],
+    ['w3', -17.9, 9.45],
+    ['e1', -12.8, -3.75],
+    ['e2', -12.8, 9.45],
+  ] as const) {
+    b.addCylinder({
+      name: `hv_rack_riser_${tag}`,
+      x: rx,
+      y: 2.15,
+      z: rz,
+      height: 1.92,
+      diameter: 0.14,
+      tessellation: 8,
+      mat: titaniumDark,
+      grounded: true,
+      castShadow: false,
+    });
+  }
+
+  // (C) Architectural brushed-titanium & champagne-gold wall sconces along East Executive Gallery & Suites
+  const addExecutiveSconceX = (id: string, wallX: number, cz: number, dirX: 1 | -1): void => {
+    const ba = dirX > 0 ? wallX : wallX - 0.06;
+    const bb = dirX > 0 ? wallX + 0.06 : wallX;
+    const ca = dirX > 0 ? bb : ba - 0.12;
+    const cb = dirX > 0 ? bb + 0.12 : ba;
+    b.addDeco(`${id}_plate`, ba, 2.08, cz - 0.10, bb, 2.84, cz + 0.10, titaniumDark, false);
+    b.addDeco(`${id}_bot`, ca, 2.12, cz - 0.08, cb, 2.19, cz + 0.08, champagneGold, false);
+    b.addDeco(`${id}_top`, ca, 2.73, cz - 0.08, cb, 2.80, cz + 0.08, champagneGold, false);
+    b.addCylinder({
+      name: `${id}_tube`,
+      x: wallX + dirX * 0.12,
+      y: 2.19,
+      z: cz,
+      height: 0.54,
+      diameter: 0.10,
+      tessellation: 10,
+      mat: glowChampagne,
+      grounded: true,
+      castShadow: false,
+    });
+  };
+  for (const [idx, sz] of [
+    [1, -6.4],
+    [2, -1.6],
+    [3, 1.6],
+    [4, 6.4],
+    [5, 9.6],
+    [6, 14.0],
+  ] as const) {
+    addExecutiveSconceX(`hv_sconce_eg_${idx}`, 22.98, sz, -1);
+  }
+  addExecutiveSconceX('hv_sconce_ve_n', 8.76, -4.50, 1);
+  addExecutiveSconceX('hv_sconce_ve_s', 8.76, 4.50, 1);
+  addExecutiveSconceX('hv_sconce_vip_e', 19.14, 10.40, -1);
 
   // =========================================================================
   // 9. 12 DYNAMIC HAVOK CLUTTER PROPS (MONITORS, CHAIRS, CRATES, EXTINGUISHERS)

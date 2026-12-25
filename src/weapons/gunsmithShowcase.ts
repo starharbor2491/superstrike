@@ -520,7 +520,8 @@ export class GunsmithShowcaseRig {
       pushCyl(`brass_rd_${k}`, 0.011, 0.052, 0.94 + k * 0.022, 0.026, 0.28, brassMat);
     }
 
-    // Merge each material bucket into a single ultra-fast GPU mesh!
+    // Merge each material bucket into a single ultra-fast GPU mesh with frozen static matrices (Mac M4/M5 optimization)!
+    this.stageRoot.computeWorldMatrix(true);
     let bucketIdx = 0;
     for (const [mat, list] of buckets.entries()) {
       const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
@@ -530,6 +531,10 @@ export class GunsmithShowcaseRig {
         merged.material = mat;
         merged.isPickable = false;
         merged.checkCollisions = false;
+        merged.computeWorldMatrix(true);
+        merged.refreshBoundingInfo();
+        merged.freezeWorldMatrix();
+        merged.doNotSyncBoundingInfo = true;
         this.stageMeshes.push(merged);
       }
     }
@@ -562,6 +567,7 @@ export class GunsmithShowcaseRig {
   /** Lazily instantiates real CC-BY Sketchfab workshop props once loaded in the asset registry. */
   private ensureArmoryPropsLoaded(): void {
     if (!this.assetRegistry) return;
+    this.stageRoot.computeWorldMatrix(true);
     const placements: Array<{
       key: string;
       rel: string;
@@ -590,13 +596,31 @@ export class GunsmithShowcaseRig {
       root.rotationQuaternion = null;
       root.rotation.set(0, p.rotY, 0);
       root.scaling.set(p.scale, p.scale, p.scale);
+      root.computeWorldMatrix(true);
       for (const m of root.getChildMeshes(false)) {
+        const pn = m.parent?.name ?? '';
+        const isNonLod0 =
+          m.name.includes('_COL') ||
+          m.name.includes('_LOD1') ||
+          m.name.includes('_LOD2') ||
+          pn.includes('_COL') ||
+          pn.includes('_LOD1') ||
+          pn.includes('_LOD2');
+        if (isNonLod0 || m.getTotalVertices() <= 0) {
+          m.isVisible = false;
+          m.setEnabled(false);
+          continue;
+        }
         m.isPickable = false;
         m.checkCollisions = false;
         if (m.material instanceof PBRMaterial) {
           m.material.usePhysicalLightFalloff = false;
           m.material.environmentIntensity = 0.65;
         }
+        m.computeWorldMatrix(true);
+        m.refreshBoundingInfo({});
+        m.freezeWorldMatrix();
+        m.doNotSyncBoundingInfo = true;
       }
     }
   }
@@ -653,7 +677,7 @@ export class GunsmithShowcaseRig {
         const kids = root.getChildMeshes(false);
         for (let k = 0; k < kids.length; k++) {
           const km = kids[k];
-          if (!km.isDisposed()) out.push(km);
+          if (!km.isDisposed() && km.isEnabled() && km.isVisible) out.push(km);
         }
       }
     }
@@ -669,7 +693,7 @@ export class GunsmithShowcaseRig {
         const kids = root.getChildMeshes(false);
         for (let k = 0; k < kids.length; k++) {
           const km = kids[k];
-          if (!km.isDisposed()) out.push(km);
+          if (!km.isDisposed() && km.isEnabled() && km.isVisible) out.push(km);
         }
       }
     }
@@ -895,11 +919,23 @@ export class GunsmithShowcaseRig {
     activeCamoMat.directIntensity = isMatteBlack ? 1.08 : 1.05;
     this.ownedMaterials.push(activeCamoMat);
 
-    const addPart = (mesh: AbstractMesh, parent: TransformNode, mat: Material): void => {
-      mesh.parent = parent;
+    // Batch procedural attachment primitives per (parent, material) to cut 4-8 draw calls on Gunsmith previews!
+    const partBuckets = new Map<TransformNode, Map<Material, Mesh[]>>();
+    const addPart = (mesh: Mesh, parent: TransformNode, mat: Material): void => {
       mesh.material = mat;
       mesh.isPickable = false;
-      this.proceduralMeshes.push(mesh);
+      mesh.computeWorldMatrix(true);
+      let matMap = partBuckets.get(parent);
+      if (!matMap) {
+        matMap = new Map<Material, Mesh[]>();
+        partBuckets.set(parent, matMap);
+      }
+      let arr = matMap.get(mat);
+      if (!arr) {
+        arr = [];
+        matMap.set(mat, arr);
+      }
+      arr.push(mesh);
     };
 
     if (inst && inst.rootNodes.length > 0) {
@@ -1128,6 +1164,30 @@ export class GunsmithShowcaseRig {
           const stopLip = MeshBuilder.CreateBox('gs_agrip_stop', { width: 0.022, height: 0.022, depth: 0.012 }, this.scene);
           stopLip.position.set(0, -0.008, -0.044);
           addPart(stopLip, gripSocket, attMat);
+        }
+      }
+    }
+
+    // Flush merged procedural attachment meshes per (parent, material)
+    let attBatchIdx = 0;
+    for (const [parent, matMap] of partBuckets.entries()) {
+      for (const [mat, list] of matMap.entries()) {
+        if (list.length === 1) {
+          const single = list[0];
+          single.parent = parent;
+          single.material = mat;
+          single.isPickable = false;
+          this.proceduralMeshes.push(single);
+        } else if (list.length > 1) {
+          for (let i = 0; i < list.length; i++) list[i].computeWorldMatrix(true);
+          const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
+          if (merged) {
+            merged.name = `gs_att_batch_${attBatchIdx++}`;
+            merged.parent = parent;
+            merged.material = mat;
+            merged.isPickable = false;
+            this.proceduralMeshes.push(merged);
+          }
         }
       }
     }

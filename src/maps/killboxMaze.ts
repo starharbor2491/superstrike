@@ -1,16 +1,11 @@
 import { Scene } from '@babylonjs/core/scene';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
-import {
-  createWallStencilSignFaceUV,
-  createWallStencilSignMaterial,
-  forgeMultiChannelPbrMaterial,
-} from '../engine/pbrMaterialForge';
+import { forgeMultiChannelPbrMaterial } from '../engine/pbrMaterialForge';
 import { CqbMapBuilder } from './mapBuilderKit';
 import type { SpawnPointSpec, TacticalMapWorld } from './mapTypes';
 
@@ -229,7 +224,7 @@ export function buildKillboxMazeMap(
     b.addDeco(`${name}_p4`, x1 - t, y0, z1 - t, x1 + 0.02, y1, z1 + 0.02, steelDark);
   };
 
-  // Helper: clean upright sector sign mounted proud of wall face (ZERO '//'!)
+  // Helper: clean upright sector sign batched into single CqbMapBuilder atlas (1 DC total, ZERO '//'!)
   const addSectorSign = (
     name: string,
     x: number,
@@ -242,22 +237,23 @@ export function buildKillboxMazeMap(
     width = 2.4,
     height = 0.80,
   ): void => {
-    const sign = createWallStencilSignMaterial(scene, `kb_sign_${name}`, title, subtitle, accentHex, true);
-    b.registerMaterial(sign.material, [sign.texture], false);
-    const panel = MeshBuilder.CreateBox(
-      `kb_sign_mesh_${name}`,
-      { width, height, depth: 0.05, faceUV: createWallStencilSignFaceUV() },
-      scene,
-    );
-    panel.position.set(x, y, z);
-    panel.rotation.y = yawRad;
-    panel.material = sign.material;
-    panel.isPickable = false;
-    panel.freezeWorldMatrix();
-    b.registerDisposableMesh(panel);
+    b.addWallSign({
+      name,
+      x,
+      y,
+      z,
+      yawRad,
+      title,
+      subtitle,
+      accentHex,
+      width,
+      height,
+      emissive: true,
+      grime: true,
+    });
   };
 
-  // Helper: practical ceiling light housing + glowing tube + clustered PointLight
+  // Helper: practical ceiling light housing + glowing tube + clustered PointLight (0 extra DC, lean shadow pass)
   const addIndustrialLight = (
     id: string,
     x: number,
@@ -271,8 +267,8 @@ export function buildKillboxMazeMap(
   ): void => {
     const hw = alongX ? 1.10 : 0.16;
     const hd = alongX ? 0.16 : 1.10;
-    b.addDeco(`${id}_hous`, x - hw, y + 0.05, z - hd, x + hw, y + 0.16, z + hd, steelDark);
-    b.addDeco(`${id}_tube`, x - hw * 0.88, y - 0.02, z - hd * 0.72, x + hw * 0.88, y + 0.05, z + hd * 0.72, glowMat);
+    b.addDeco(`${id}_hous`, x - hw, y + 0.05, z - hd, x + hw, y + 0.16, z + hd, steelDark, false);
+    b.addDeco(`${id}_tube`, x - hw * 0.88, y - 0.02, z - hd * 0.72, x + hw * 0.88, y + 0.05, z + hd * 0.72, glowMat, false);
     b.addRoomLight({
       id,
       position: new Vector3(x, y - 0.25, z),
@@ -417,7 +413,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.20,
     voxelHp: 95,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -433,7 +429,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.19,
     voxelHp: 40,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
@@ -487,11 +483,30 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.24,
     voxelHp: 105,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   // Solid North Boiler Room Electrical Bulkhead against North Perimeter (`z = -22.0..-18.0`, leaves 2.4m walk-through behind baffle_north_mid!)
   addFramedWall('kb_north_boiler_bulkhead', -1.8, 0, -21.95, 1.8, 3.4, -18.0, steelSheet, 'reinforced_steel');
   b.addDeco('kb_north_boiler_cap', -1.9, 3.4, -22.0, 1.9, 3.58, -17.92, hazardTrim);
+
+  // North Service Sightline Refinement (`Z ≈ -18.5` & staggered `-17.2`):
+  // Twin grounded waist-to-chest tactical cover clusters breaking the 45m straight-line spawn corridor
+  // while preserving >= 2.1m smooth flanking lanes on BOTH North and South sides and >= 3.0m clear of waypoints!
+  b.addVaultCover('kb_ns_cov_w_bar', -5.80, 0, -18.50, -4.55, 1.12, -17.85, wallConcrete, 'z', 'concrete');
+  b.addDeco('kb_ns_cov_w_curb', -5.84, 0, -18.54, -4.51, 0.09, -17.81, hazardTrim, false);
+  b.addDeco('kb_ns_cov_w_cap', -5.82, 1.12, -18.52, -4.53, 1.16, -17.83, steelDark, false);
+  b.addSolid('kb_ns_cov_w_cab', -4.55, 0, -18.55, -3.90, 1.42, -17.80, steelDark, 'reinforced_steel', true, false);
+  b.addDeco('kb_ns_cov_w_cab_fn', -4.50, 0.16, -18.575, -3.95, 1.28, -18.545, containerAmber, false);
+  b.addDeco('kb_ns_cov_w_cab_fs', -4.50, 0.16, -17.805, -3.95, 1.28, -17.775, containerAmber, false);
+  b.addDeco('kb_ns_cov_w_cab_top', -4.57, 1.42, -18.57, -3.88, 1.46, -17.78, steelCatwalk, false);
+
+  b.addSolid('kb_ns_cov_e_cab', 3.90, 0, -17.55, 4.55, 1.42, -16.80, steelDark, 'reinforced_steel', true, false);
+  b.addDeco('kb_ns_cov_e_cab_fn', 3.95, 0.16, -17.575, 4.50, 1.28, -17.545, containerNavy, false);
+  b.addDeco('kb_ns_cov_e_cab_fs', 3.95, 0.16, -16.805, 4.50, 1.28, -16.775, containerNavy, false);
+  b.addDeco('kb_ns_cov_e_cab_top', 3.88, 1.42, -17.57, 4.57, 1.46, -16.78, steelCatwalk, false);
+  b.addVaultCover('kb_ns_cov_e_bar', 4.55, 0, -17.50, 5.80, 1.12, -16.85, wallConcrete, 'z', 'concrete');
+  b.addDeco('kb_ns_cov_e_curb', 4.51, 0, -17.54, 5.84, 0.09, -16.81, hazardTrim, false);
+  b.addDeco('kb_ns_cov_e_cap', 4.53, 1.12, -17.52, 5.82, 1.16, -16.83, steelDark, false);
 
   // Twin Wide 3.0m Staircases climbing cleanly from 1F (`y=0`) to 2F Boiler Catwalks (`y=3.20m`)
   // West Concrete Stairwell (`run = 6.2m`, `width = 3.0m`, `height/run = 0.516`)
@@ -551,7 +566,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.20,
     voxelHp: 40,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -567,7 +582,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.20,
     voxelHp: 40,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   // Low center drop-down sill (`y = 3.20..3.38`) so shattering center glass opens a fast jump-down into Atrium!
@@ -664,7 +679,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.22,
     voxelHp: 88,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addSolid('sh_e_mid_hdr', -8.42, 3.0, -7.2, -7.88, SHOOT_H, 1.6, steelDark, 'reinforced_steel', false);
   b.addSoftWall({
@@ -712,7 +727,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.22,
     voxelHp: 88,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addSolid('sh_s_hdr_mid', -17.4, 3.0, 7.9, -14.2, SHOOT_H, 8.4, steelDark, 'reinforced_steel', false);
   addFramedWall('sh_s_pier_mid', -14.2, 0, 7.9, -11.4, SHOOT_H, 8.4, wallBrick);
@@ -748,7 +763,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.22,
     voxelHp: 85,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'kb_wood_shoot_n',
@@ -763,7 +778,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.19,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -779,7 +794,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.19,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
@@ -806,7 +821,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.20,
     voxelHp: 100,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -822,7 +837,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.22,
     voxelHp: 135,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'kb_bay_metal_e',
@@ -837,7 +852,7 @@ export function buildKillboxMazeMap(
     voxelSizeM: 0.22,
     voxelHp: 135,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
 
   // Loading Bay Decorative Roll-Up Shutter Doors recessed cleanly on East Wall (`x = 25.88`, zero Z-fighting!)
@@ -898,6 +913,233 @@ export function buildKillboxMazeMap(
 
   // Clean South Lane Sign mounted on South Wall facing North (ZERO '//'!)
   addSectorSign('south_lane', 0.0, 3.65, 21.92, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
+
+  // =========================================================================
+  // 7B. ARCHITECTURAL MICRO-DETAILS (0 EXTRA DRAW CALLS VIA MERGED BUCKETS!)
+  // =========================================================================
+  // (A) Overhead rectangular ventilation ducts + paired ceiling conduit pipes (North Service & East Loading Bay)
+  b.addDeco('kb_hvac_north_trunk', -25.4, 6.76, -20.55, 25.4, 7.36, -19.75, steelCatwalk, false);
+  for (const fx of [-20, -14, -8, -2, 4, 10, 16, 22]) {
+    b.addDeco(`kb_hvac_n_flg_${fx}`, fx - 0.08, 6.72, -20.60, fx + 0.08, 7.39, -19.70, steelDark, false);
+  }
+  for (const dx of [-10, 10]) {
+    b.addDeco(`kb_hvac_n_diff_${dx}`, dx - 0.55, 6.66, -20.42, dx + 0.55, 6.76, -19.88, steelDark, false);
+  }
+  for (const [tag, cz] of [
+    ['n1', -16.15],
+    ['n2', -15.90],
+  ] as const) {
+    b.addCylinder({
+      name: `kb_cond_${tag}`,
+      x: 0,
+      y: 7.22,
+      z: cz,
+      height: 50.8,
+      diameter: 0.08,
+      tessellation: 8,
+      rotZ: Math.PI * 0.5,
+      mat: steelDark,
+      castShadow: false,
+    });
+  }
+  for (const cx of [-20, -12, -4, 4, 12, 20]) {
+    b.addDeco(`kb_cond_n_clp_${cx}`, cx - 0.05, 7.16, -16.24, cx + 0.05, 7.38, -15.81, steelCatwalk, false);
+  }
+
+  // East Loading Bay HVAC duct (outside skylight X [14..21]) + paired West-Bay ceiling conduits
+  b.addDeco('kb_hvac_east_trunk', 24.45, 6.72, -7.4, 25.35, 7.36, 8.0, steelCatwalk, false);
+  for (const fz of [-5.5, -2.0, 1.5, 5.0]) {
+    b.addDeco(`kb_hvac_e_flg_${fz}`, 24.40, 6.68, fz - 0.08, 25.40, 7.39, fz + 0.08, steelDark, false);
+  }
+  for (const [tag, cx] of [
+    ['e1', 9.15],
+    ['e2', 9.40],
+  ] as const) {
+    b.addCylinder({
+      name: `kb_cond_${tag}`,
+      x: cx,
+      y: 7.22,
+      z: 0.3,
+      height: 15.6,
+      diameter: 0.08,
+      tessellation: 8,
+      rotX: Math.PI * 0.5,
+      mat: steelDark,
+      castShadow: false,
+    });
+  }
+  for (const cz of [-5.5, -1.5, 2.5, 6.5]) {
+    b.addDeco(`kb_cond_e_clp_${cz}`, 9.06, 7.16, cz - 0.05, 9.49, 7.38, cz + 0.05, steelCatwalk, false);
+  }
+
+  // (B) Yellow-black steel safety bollards (`r = 0.10m, h = 0.85m`, grounded, merged into existing buckets)
+  const addSafetyBollard = (id: string, bx: number, bz: number): void => {
+    b.addCylinder({
+      name: `${id}_base`,
+      x: bx,
+      y: 0,
+      z: bz,
+      height: 0.05,
+      diameter: 0.28,
+      tessellation: 10,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `${id}_post`,
+      x: bx,
+      y: 0.05,
+      z: bz,
+      height: 0.76,
+      diameter: 0.20,
+      tessellation: 10,
+      mat: hazardTrim,
+      grounded: true,
+      castShadow: false,
+      collider: true,
+      surfaceMaterial: 'reinforced_steel',
+      includeInNav: false,
+    });
+    b.addCylinder({
+      name: `${id}_cap`,
+      x: bx,
+      y: 0.81,
+      z: bz,
+      height: 0.04,
+      diameterBottom: 0.20,
+      diameterTop: 0.14,
+      tessellation: 10,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+    });
+  };
+  // Guarding both 2F staircase bases + Atrium center shipping container corners (clear of extinguishers/crates)
+  for (const [tag, bx, bz] of [
+    ['st_wn', -20.08, -14.12],
+    ['st_ws', -20.08, -10.88],
+    ['st_en', 20.08, -14.12],
+    ['st_es', 20.08, -10.88],
+    ['atr_nw', -2.22, -1.54],
+    ['atr_sw', -2.22, 1.54],
+    ['atr_ne', 2.22, -1.54],
+    ['atr_se', 2.22, 1.54],
+  ] as const) {
+    addSafetyBollard(`kb_bol_${tag}`, bx, bz);
+  }
+
+  // (C) Wall-mounted dark-steel electrical breaker boxes with vertical conduit drops on major pilasters
+  const addPilasterBreaker = (
+    id: string,
+    x: number,
+    z: number,
+    normalAxis: '+z' | '-z' | '+x' | '-x',
+    topY: number,
+  ): void => {
+    const y0 = 1.26;
+    const y1 = 1.98;
+    const depth = 0.20;
+    const halfW = 0.27;
+    if (normalAxis === '+z' || normalAxis === '-z') {
+      const dir = normalAxis === '+z' ? 1 : -1;
+      const za = dir > 0 ? z : z - depth;
+      const zb = dir > 0 ? z + depth : z;
+      const frontA = dir > 0 ? zb : za - 0.025;
+      const frontB = dir > 0 ? zb + 0.025 : za;
+      b.addDeco(`${id}_box`, x - halfW, y0, za, x + halfW, y1, zb, steelDark, false);
+      b.addDeco(`${id}_badge`, x - 0.16, y0 + 0.34, frontA, x + 0.16, y0 + 0.50, frontB, hazardTrim, false);
+      for (const ox of [-0.14, 0.14]) {
+        b.addCylinder({
+          name: `${id}_c_${ox > 0 ? 'r' : 'l'}`,
+          x: x + ox,
+          y: y1,
+          z: z + dir * 0.09,
+          height: Math.max(0.4, topY - y1),
+          diameter: 0.055,
+          tessellation: 8,
+          mat: steelCatwalk,
+          grounded: true,
+          castShadow: false,
+        });
+      }
+    } else {
+      const dir = normalAxis === '+x' ? 1 : -1;
+      const xa = dir > 0 ? x : x - depth;
+      const xb = dir > 0 ? x + depth : x;
+      const frontA = dir > 0 ? xb : xa - 0.025;
+      const frontB = dir > 0 ? xb + 0.025 : xa;
+      b.addDeco(`${id}_box`, xa, y0, z - halfW, xb, y1, z + halfW, steelDark, false);
+      b.addDeco(`${id}_badge`, frontA, y0 + 0.34, z - 0.16, frontB, y0 + 0.50, z + 0.16, hazardTrim, false);
+      for (const oz of [-0.14, 0.14]) {
+        b.addCylinder({
+          name: `${id}_c_${oz > 0 ? 's' : 'n'}`,
+          x: x + dir * 0.09,
+          y: y1,
+          z: z + oz,
+          height: Math.max(0.4, topY - y1),
+          diameter: 0.055,
+          tessellation: 8,
+          mat: steelCatwalk,
+          grounded: true,
+          castShadow: false,
+        });
+      }
+    }
+  };
+  addPilasterBreaker('kb_brk_nw', -10, -21.78, '+z', WALL_H - 0.04);
+  addPilasterBreaker('kb_brk_ne', 10, -21.78, '+z', WALL_H - 0.04);
+  addPilasterBreaker('kb_brk_sw', -10, 21.78, '-z', 4.65);
+  addPilasterBreaker('kb_brk_se', 10, 21.78, '-z', 4.65);
+  addPilasterBreaker('kb_brk_wn', -25.78, -8, '+x', SHOOT_H - 0.04);
+  addPilasterBreaker('kb_brk_ws', -25.78, 8, '+x', SHOOT_H - 0.04);
+  addPilasterBreaker('kb_brk_en', 25.78, -8, '-x', WALL_H - 0.04);
+  addPilasterBreaker('kb_brk_es', 25.78, 8, '-x', WALL_H - 0.04);
+
+  // (D) Wooden tactical shoothouse target frames, timber wall bracing & rafters inside West Breach Shoothouse
+  const addShoothouseTargetZ = (id: string, cx: number, wallZ: number, dirZ: 1 | -1): void => {
+    const za = dirZ > 0 ? wallZ + 0.02 : wallZ - 0.08;
+    const zb = dirZ > 0 ? wallZ + 0.08 : wallZ - 0.02;
+    const pa = dirZ > 0 ? zb : za - 0.025;
+    const pb = dirZ > 0 ? zb + 0.025 : za;
+    // Vertical timber target posts + crossbars
+    b.addDeco(`${id}_pl`, cx - 0.62, 0.40, za, cx - 0.52, 2.08, zb, woodTimber, false);
+    b.addDeco(`${id}_pr`, cx + 0.52, 0.40, za, cx + 0.62, 2.08, zb, woodTimber, false);
+    b.addDeco(`${id}_bt`, cx - 0.64, 0.68, za, cx + 0.64, 0.80, zb, woodTimber, false);
+    b.addDeco(`${id}_tp`, cx - 0.64, 1.96, za, cx + 0.64, 2.08, zb, woodTimber, false);
+    // Steel silhouette torso + head + hazard bullseye stripe
+    b.addDeco(`${id}_torso`, cx - 0.34, 0.92, pa, cx + 0.34, 1.66, pb, steelDark, false);
+    b.addDeco(`${id}_head`, cx - 0.14, 1.66, pa, cx + 0.14, 1.90, pb, steelDark, false);
+    b.addDeco(`${id}_zone`, cx - 0.22, 1.24, dirZ > 0 ? pb : pa - 0.02, cx + 0.22, 1.40, dirZ > 0 ? pb + 0.02 : pa, hazardTrim, false);
+  };
+  const addShoothouseTargetX = (id: string, wallX: number, cz: number, dirX: 1 | -1): void => {
+    const xa = dirX > 0 ? wallX + 0.02 : wallX - 0.08;
+    const xb = dirX > 0 ? wallX + 0.08 : wallX - 0.02;
+    const pa = dirX > 0 ? xb : xa - 0.025;
+    const pb = dirX > 0 ? xb + 0.025 : xa;
+    b.addDeco(`${id}_pl`, xa, 0.40, cz - 0.56, xb, 2.08, cz - 0.46, woodTimber, false);
+    b.addDeco(`${id}_pr`, xa, 0.40, cz + 0.46, xb, 2.08, cz + 0.56, woodTimber, false);
+    b.addDeco(`${id}_bt`, xa, 0.68, cz - 0.58, xb, 0.80, cz + 0.58, woodTimber, false);
+    b.addDeco(`${id}_tp`, xa, 1.96, cz - 0.58, xb, 2.08, cz + 0.58, woodTimber, false);
+    b.addDeco(`${id}_torso`, pa, 0.92, cz - 0.32, pb, 1.66, cz + 0.32, steelDark, false);
+    b.addDeco(`${id}_head`, pa, 1.66, cz - 0.13, pb, 1.90, cz + 0.13, steelDark, false);
+    b.addDeco(`${id}_zone`, dirX > 0 ? pb : pa - 0.02, 1.24, cz - 0.20, dirX > 0 ? pb + 0.02 : pa, 1.40, cz + 0.20, hazardTrim, false);
+  };
+  // Mounted exclusively on solid Shoothouse brick piers (100% clear of doors, soft walls & extinguisher)
+  addShoothouseTargetZ('kb_tgt_n', -12.85, -7.90, 1);
+  b.addDeco('kb_sh_brace_n', -14.22, 2.38, -7.88, -11.48, 2.54, -7.80, woodTimber, false);
+  addShoothouseTargetZ('kb_tgt_s', -12.80, 7.90, -1);
+  b.addDeco('kb_sh_brace_s', -14.12, 2.38, 7.80, -11.48, 2.54, 7.88, woodTimber, false);
+  addShoothouseTargetX('kb_tgt_e', -8.40, 2.98, -1);
+  b.addDeco('kb_sh_brace_e', -8.48, 2.38, 1.65, -8.40, 2.54, 4.30, woodTimber, false);
+  addShoothouseTargetX('kb_tgt_wn', -21.70, -2.50, 1);
+  b.addDeco('kb_sh_brace_wn', -21.70, 2.38, -4.30, -21.62, 2.54, -1.65, woodTimber, false);
+  addShoothouseTargetX('kb_tgt_ws', -21.70, 2.98, 1);
+  b.addDeco('kb_sh_brace_ws', -21.70, 2.38, 1.65, -21.62, 2.54, 4.30, woodTimber, false);
+  // Overhead timber ceiling rafters across West Breach Shoothouse (`Y = 4.40..4.58`)
+  for (const rz of [-5.6, -2.0, 2.0, 5.6]) {
+    b.addDeco(`kb_sh_rafter_${rz}`, -21.65, 4.40, rz - 0.11, -8.45, 4.58, rz + 0.11, woodTimber, false);
+  }
 
   // =========================================================================
   // 8. THIN-INSTANCED SKETCHFAB PROPS & DYNAMIC HAVOK CLUTTER

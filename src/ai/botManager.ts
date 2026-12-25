@@ -15,10 +15,16 @@ import { createContactAoQuad } from '../engine/contactShadow';
 import type { TacticalMapWorld, SpawnPointSpec } from '../maps/mapTypes';
 import type { TacticalNavMeshManager } from './navMeshManager';
 import type { PortalSpatialAudioEngine } from '../audio/portalAudio';
-import type { GameMode, MatchPhase, RosterSlot } from '../match/roundManager';
+import {
+  getGunGameWeaponForTier,
+  type GameMode,
+  type MatchPhase,
+  type RosterSlot,
+} from '../match/roundManager';
 import { DEFENDER_IDS, type OperatorId, type TeamSide } from '../operators/operatorRoster';
 import type { OperatorAnimState, TacticalOperatorRig } from '../operators/operatorRig';
 import { computeBallisticDamage, type HitZone } from '../weapons/ballisticsMath';
+import { WEAPONS, type WeaponSpec } from '../weapons/weaponData';
 import type { BlastableTarget } from '../destruction/explosives';
 import { HumanoidRagdoll } from '../destruction/ragdoll';
 import {
@@ -51,6 +57,7 @@ export interface BotManagerCallbacks {
     weaponName: string;
     fromPos: Vector3;
     headshot: boolean;
+    isMelee?: boolean;
   }) => void;
   onBotDamagedRemotePeer?: (params: {
     peerId: string;
@@ -76,6 +83,7 @@ export interface BotManagerCallbacks {
     wallbang: boolean;
     distanceM: number;
     wasRefrag: boolean;
+    isMelee?: boolean;
   }) => void;
   onBotCompletedPlant: (siteId: 'A' | 'B', pos: Vector3, carrierSlotId: string) => void;
   onBotCompletedDisarm: (disarmerSlotId: string) => void;
@@ -151,6 +159,9 @@ export class TacticalBotManager {
   private readonly bots: TacticalBotController[] = [];
   private readonly botBySlotId = new Map<string, TacticalBotController>();
   private readonly botByHitboxId = new Map<number, TacticalBotController>();
+  private readonly botWeaponOverrides = new Map<string, WeaponSpec>();
+  private readonly botGunGameTiers = new Map<string, number>();
+  private readonly botMeleeCooldowns = new Map<string, number>();
 
   public readonly attackerBlackboard = new TeamBlackboard('attacker');
   public readonly defenderBlackboard = new TeamBlackboard('defender');
@@ -159,9 +170,10 @@ export class TacticalBotManager {
   private readonly activeRagdolls: HumanoidRagdoll[] = [];
   private readonly botBlastTargets: BlastableTarget[] = [];
 
-  // Thin-Instanced 3P Firearms (1 master M4 + 1 master AK) & Contact AO batch (zero per-bot draw calls!)
+  // Thin-Instanced 3P Firearms (1 master M4 + 1 master MP5 + optional Karambit) & Contact AO batch (zero per-bot draw calls!)
   private atkWeaponBatch: ThinWeaponBatch | null = null;
   private defWeaponBatch: ThinWeaponBatch | null = null;
+  private knifeWeaponBatch: ThinWeaponBatch | null = null;
   private aoMasterMesh: Mesh | null = null;
   private aoBuffer = new Float32Array(MAX_BOTS * 16);
 
@@ -402,6 +414,9 @@ export class TacticalBotManager {
         this.defWeaponUsingFallback = Boolean(this.defWeaponBatch);
       }
     }
+    if (!this.knifeWeaponBatch) {
+      this.knifeWeaponBatch = this.buildWeaponBatch('weapons/knife_karambit.glb', 'knife');
+    }
   }
 
   private initThinInstanceBatches(): void {
@@ -496,6 +511,33 @@ export class TacticalBotManager {
     return this.botByHitboxId.get(mesh.uniqueId);
   }
 
+  private isFreeForAllMode(): boolean {
+    return this.activeMode === 'ffa' || this.activeMode === 'gun_game';
+  }
+
+  private getActiveWeaponSpec(bot: TacticalBotController): WeaponSpec {
+    return this.botWeaponOverrides.get(bot.slotId) ?? bot.weaponSpec;
+  }
+
+  public setBotGunGameTier(slotId: string, tier: number): void {
+    const weaponId = getGunGameWeaponForTier(tier);
+    const spec = WEAPONS[weaponId];
+    this.botGunGameTiers.set(slotId, tier);
+    this.botWeaponOverrides.set(slotId, spec);
+    this.botMeleeCooldowns.set(slotId, 0);
+    const bot = this.botBySlotId.get(slotId);
+    if (bot) {
+      bot.magAmmo = Math.max(1, spec.magSize);
+      bot.reloadTimerSec = 0;
+      bot.burstShotsLeft = 0;
+      bot.burstCooldownSec = 0;
+    }
+  }
+
+  public getBotActiveWeaponId(slotId: string): string | null {
+    return this.botWeaponOverrides.get(slotId)?.id ?? this.botBySlotId.get(slotId)?.weaponSpec.id ?? null;
+  }
+
   public clearAllBots(): void {
     for (const r of this.activeRagdolls) r.deactivate();
     this.activeRagdolls.length = 0;
@@ -503,6 +545,9 @@ export class TacticalBotManager {
     this.bots.length = 0;
     this.botBySlotId.clear();
     this.botByHitboxId.clear();
+    this.botWeaponOverrides.clear();
+    this.botGunGameTiers.clear();
+    this.botMeleeCooldowns.clear();
     this.botBlastTargets.length = 0;
     this.enabled = false;
     this.hideThinInstanceBatches();
@@ -515,6 +560,9 @@ export class TacticalBotManager {
     if (this.defWeaponBatch) {
       for (const m of this.defWeaponBatch.meshes) m.isVisible = false;
     }
+    if (this.knifeWeaponBatch) {
+      for (const m of this.knifeWeaponBatch.meshes) m.isVisible = false;
+    }
     if (this.aoMasterMesh) this.aoMasterMesh.isVisible = false;
     for (const t of this.tracerPool) {
       t.lifeSec = 0;
@@ -523,7 +571,7 @@ export class TacticalBotManager {
   }
 
   /**
-   * Spawns the complete AI squad for the active match mode (`bomb_5v5`, `tdm`, `training_grounds`)
+   * Spawns the complete AI squad for the active match mode (`ffa`, `gun_game`, `tdm`, `endless`, `bomb_5v5`, `training_grounds`)
    * excluding the local player and any human P2P remote slots.
    */
   public configureForMatchRound(
@@ -558,8 +606,8 @@ export class TacticalBotManager {
     const atkSpawns = this.mapWorld.attackerSpawns;
     const defSpawns = this.mapWorld.defenderSpawns;
 
-    if (mode === 'ffa') {
-      // Free-For-All: spawn up to 9 independent rival bots distributed across ALL map spawn points!
+    if (mode === 'ffa' || mode === 'gun_game') {
+      // Free-For-All & Gun Game: spawn up to 9 independent rival bots distributed across ALL map spawn points!
       const allSpawns = [...atkSpawns, ...defSpawns];
       const ffaSlots = roster.filter((s) => !humanSlotIds.has(s.slotId));
       ffaSlots.forEach((slot, idx) => {
@@ -578,6 +626,14 @@ export class TacticalBotManager {
           }
         }
         this.spawnSingleBot(slot.slotId, slot.team, slot.operatorId, 'roamer_1', pos, yaw);
+        if (mode === 'gun_game') {
+          const spawned = this.botBySlotId.get(slot.slotId);
+          if (spawned) {
+            spawned.maxHp = 100;
+            spawned.hp = 100;
+          }
+          this.setBotGunGameTier(slot.slotId, slot.gunGameTier ?? 0);
+        }
       });
       this.flushThinInstanceBatches();
       return;
@@ -707,8 +763,9 @@ export class TacticalBotManager {
   }
 
   private pickBestDynamicSpawn(team: TeamSide, excludeSlotId: string): { pos: Vector3; yaw: number } {
+    const isFfa = this.isFreeForAllMode();
     const allSpawns =
-      this.activeMode === 'ffa'
+      isFfa
         ? [...this.mapWorld.attackerSpawns, ...this.mapWorld.defenderSpawns]
         : team === 'attacker'
           ? [...this.mapWorld.attackerSpawns, ...this.mapWorld.defenderSpawns]
@@ -730,7 +787,7 @@ export class TacticalBotManager {
       if (local.alive && local.slotId !== excludeSlotId) {
         const d = Vector3.Distance(sp.position, local.footPos);
         if (d < minAnyDist) minAnyDist = d;
-        const hostile = this.activeMode === 'ffa' || local.team !== team;
+        const hostile = isFfa || local.team !== team;
         if (hostile && d < minHostileDist) minHostileDist = d;
       }
 
@@ -739,7 +796,7 @@ export class TacticalBotManager {
         if (!b.alive || b.slotId === excludeSlotId) continue;
         const d = Vector3.Distance(sp.position, b.footPos);
         if (d < minAnyDist) minAnyDist = d;
-        const hostile = this.activeMode === 'ffa' || b.team !== team;
+        const hostile = isFfa || b.team !== team;
         if (hostile && d < minHostileDist) minHostileDist = d;
       }
 
@@ -906,7 +963,7 @@ export class TacticalBotManager {
     kind: 'gunshot' | 'breach' | 'footstep' | 'defuser',
   ): void {
     if (!this.enabled || !this.authorityEnabled) return;
-    if (this.activeMode === 'ffa') {
+    if (this.isFreeForAllMode()) {
       const weight = kind === 'breach' ? 1.0 : 0.85;
       this.attackerBlackboard.postAudioAlert(origin, kind, weight);
       this.defenderBlackboard.postAudioAlert(origin, kind, weight);
@@ -921,7 +978,7 @@ export class TacticalBotManager {
     }
   }
 
-  /** Called by WeaponController when the local player shoots a bot hitbox. */
+  /** Called by WeaponController when the local player shoots or melees a bot hitbox. */
   public handlePlayerBulletHit(params: {
     mesh: AbstractMesh;
     zone: HitZone;
@@ -930,6 +987,7 @@ export class TacticalBotManager {
     distanceM: number;
     wallbang: boolean;
     weaponName: string;
+    isMelee?: boolean;
   }): {
     hit: boolean;
     killed: boolean;
@@ -941,8 +999,8 @@ export class TacticalBotManager {
     const bot = this.botByHitboxId.get(params.mesh.uniqueId);
     if (!bot || !bot.alive) return null;
     const local = this.callbacks.getLocalPlayerState();
-    // Friendly-fire guard in team modes only (in FFA every other combatant is hostile!):
-    if (this.activeMode !== 'sandbox' && this.activeMode !== 'ffa' && bot.team === local.team) {
+    // Friendly-fire guard in team modes only (in FFA & Gun Game every other combatant is hostile!):
+    if (this.activeMode !== 'sandbox' && !this.isFreeForAllMode() && bot.team === local.team) {
       this.callbacks.onFriendlyFireBlocked?.(bot.callsign);
       return null;
     }
@@ -972,6 +1030,7 @@ export class TacticalBotManager {
       local.team,
       params.weaponName,
       local.footPos,
+      Boolean(params.isMelee),
     );
     return {
       hit: true,
@@ -1025,7 +1084,7 @@ export class TacticalBotManager {
     let affected = 0;
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
-      if (!bot.alive || (this.activeMode !== 'ffa' && bot.team === attackerTeam)) continue;
+      if (!bot.alive || (!this.isFreeForAllMode() && bot.team === attackerTeam)) continue;
       const dx = bot.eyePos.x - origin.x;
       const dy = bot.eyePos.y - origin.y;
       const dz = bot.eyePos.z - origin.z;
@@ -1081,7 +1140,7 @@ export class TacticalBotManager {
       !bot ||
       !bot.alive ||
       bot.slotId === params.killerSlotId ||
-      (this.activeMode !== 'ffa' && bot.team === params.killerTeam)
+      (!this.isFreeForAllMode() && bot.team === params.killerTeam)
     ) {
       return null;
     }
@@ -1142,6 +1201,7 @@ export class TacticalBotManager {
     killerTeam: TeamSide,
     weaponName: string,
     killerPos: Vector3,
+    isMelee = false,
   ): { hp: number; killed: boolean } {
     if (!bot.alive) return { hp: 0, killed: false };
 
@@ -1189,8 +1249,10 @@ export class TacticalBotManager {
         this.attackerBlackboard.setDefuserCarrier(nextCarrier?.slotId ?? null);
       }
 
-      // Start snappy respawn timer in FFA, TDM (2.2s), and Endless (1.5s nonstop wave!)
-      if (this.activeMode === 'tdm' || this.activeMode === 'ffa') {
+      // Start snappy respawn timer in FFA/TDM (2.2s), Gun Game (3.0s), and Endless (1.5s nonstop wave!)
+      if (this.activeMode === 'gun_game') {
+        bot.respawnTimerSec = 3.0;
+      } else if (this.activeMode === 'tdm' || this.activeMode === 'ffa') {
         bot.respawnTimerSec = 2.2;
       } else if (this.activeMode === 'endless') {
         bot.respawnTimerSec = 1.5;
@@ -1208,6 +1270,7 @@ export class TacticalBotManager {
         wallbang,
         distanceM,
         wasRefrag,
+        isMelee,
       });
     }
     return res;
@@ -1343,9 +1406,12 @@ export class TacticalBotManager {
       return;
     }
 
-    // Handle FFA, TDM & Endless automatic bot respawns (farthest-from-enemy smart spawn selection)
+    // Handle FFA, TDM, Gun Game & Endless automatic bot respawns (farthest-from-enemy smart spawn selection)
     if (
-      (this.activeMode === 'tdm' || this.activeMode === 'ffa' || this.activeMode === 'endless') &&
+      (this.activeMode === 'tdm' ||
+        this.activeMode === 'ffa' ||
+        this.activeMode === 'gun_game' ||
+        this.activeMode === 'endless') &&
       this.activePhase === 'action_phase'
     ) {
       for (let i = 0; i < this.bots.length; i++) {
@@ -1355,6 +1421,8 @@ export class TacticalBotManager {
           if (b.respawnTimerSec <= 0) {
             const sp = this.pickBestDynamicSpawn(b.team, b.slotId);
             b.respawnAt(sp.pos, sp.yaw);
+            b.magAmmo = Math.max(1, this.getActiveWeaponSpec(b).magSize);
+            this.botMeleeCooldowns.set(b.slotId, 0);
             this.respawnsExecutedTotal += 1;
           }
         }
@@ -1387,6 +1455,10 @@ export class TacticalBotManager {
       bot.stateHoldSec += dt;
       bot.repathCooldownSec = Math.max(0, bot.repathCooldownSec - dt);
       bot.strafePhase += dt * 2.1;
+      const meleeCd = this.botMeleeCooldowns.get(bot.slotId) ?? 0;
+      if (meleeCd > 0) {
+        this.botMeleeCooldowns.set(bot.slotId, Math.max(0, meleeCd - dt));
+      }
       if (bot.blindTimerSec > 0) {
         bot.blindTimerSec = Math.max(0, bot.blindTimerSec - dt);
         bot.visibleTargetId = null;
@@ -1402,7 +1474,9 @@ export class TacticalBotManager {
 
       if (bot.reloadTimerSec > 0) {
         bot.reloadTimerSec = Math.max(0, bot.reloadTimerSec - dt);
-        if (bot.reloadTimerSec <= 0) bot.magAmmo = bot.weaponSpec.magSize;
+        if (bot.reloadTimerSec <= 0) {
+          bot.magAmmo = Math.max(1, this.getActiveWeaponSpec(bot).magSize);
+        }
       }
 
       // Track named compass room / floor (zero-GC reused scratch tuple)
@@ -1588,14 +1662,15 @@ export class TacticalBotManager {
     const bb = bot.team === 'attacker' ? this.attackerBlackboard : this.defenderBlackboard;
     const fwdX = -Math.sin(bot.yawRad);
     const fwdZ = -Math.cos(bot.yawRad);
-    const maxDistSq = this.activeMode === 'ffa' ? 36 * 36 : 32 * 32;
+    const ffaMode = this.isFreeForAllMode();
+    const maxDistSq = ffaMode ? 36 * 36 : 32 * 32;
 
     let bestTarget: BotCombatTarget | null = null;
     let bestScore = -1;
 
     for (let i = 0; i < this.allTargetsScratch.length; i++) {
       const t = this.allTargetsScratch[i];
-      const isFriendly = this.activeMode === 'ffa' ? t.id === bot.slotId : t.team === bot.team;
+      const isFriendly = ffaMode ? t.id === bot.slotId : t.team === bot.team;
       if (!t.alive || isFriendly) continue;
 
       const dx = t.eyePos.x - bot.eyePos.x;
@@ -1640,7 +1715,7 @@ export class TacticalBotManager {
         // Human-fair acquisition delay: slower realistic reaction vs local player (0.42s - 0.66s) — ZERO aimbot snap!
         bot.reactionTimerSec = bestTarget.isLocalPlayer
           ? 0.42 + Math.random() * 0.24
-          : (this.activeMode === 'ffa' ? 0.24 : 0.28) + Math.random() * 0.18;
+          : (ffaMode ? 0.24 : 0.28) + Math.random() * 0.18;
       }
       bb.reportEnemySighting(bestTarget.id, bestTarget.footPos, 'visual');
     } else {
@@ -2157,6 +2232,8 @@ export class TacticalBotManager {
     defuserState: { planted: boolean; plantedPosition: [number, number, number] | null },
   ): number {
     const bb = bot.team === 'attacker' ? this.attackerBlackboard : this.defenderBlackboard;
+    const activeSpec = this.getActiveWeaponSpec(bot);
+    const isMeleeBot = activeSpec.weaponClass === 'melee';
 
     // 1. TOP REACTIVE PRIORITY: Direct Visual Combat Engagement (except mid-critical disarm when safe)
     if (bot.visibleTargetId) {
@@ -2167,8 +2244,52 @@ export class TacticalBotManager {
         bot.isDisarming = false;
         bot.aimTowardWorldPoint(target.eyePos, true);
         const toDx = target.footPos.x - bot.footPos.x;
+        const toDy = target.footPos.y - bot.footPos.y;
         const toDz = target.footPos.z - bot.footPos.z;
         const horizDist = Math.max(0.25, Math.hypot(toDx, toDz));
+
+        if (isMeleeBot) {
+          // Final-tier Gun Game melee bots sprint aggressively to close the gap and land their knife kill!
+          bot.crouch = false;
+          bot.leanDir = 0;
+          if (horizDist > 2.25) {
+            repathBudget = this.navigateWithBreachSupport(
+              bot,
+              target.footPos,
+              dt,
+              sepX,
+              sepZ,
+              repathBudget,
+              true,
+              'engage_combat',
+            );
+          } else if (horizDist > 1.15) {
+            const fwdX = toDx / horizDist;
+            const fwdZ = toDz / horizDist;
+            const rushCap = bot.getWalkSpeed() * 1.18;
+            let mvX = fwdX * rushCap + sepX * 0.25;
+            let mvZ = fwdZ * rushCap + sepZ * 0.25;
+            const mvMag = Math.hypot(mvX, mvZ);
+            if (mvMag > rushCap) {
+              mvX = (mvX / mvMag) * rushCap;
+              mvZ = (mvZ / mvMag) * rushCap;
+            }
+            bot.footPos.x += mvX * dt;
+            bot.footPos.z += mvZ * dt;
+            bot.speedMps = Math.min(rushCap, mvMag);
+            bot.syncTransform();
+          } else {
+            bot.speedMps = 0;
+          }
+
+          bot.reactionTimerSec = Math.max(0, bot.reactionTimerSec - dt * 1.45);
+          const meleeReach = (activeSpec.meleeRangeM ?? 2.6) + 0.35;
+          if (bot.reactionTimerSec <= 0 && horizDist <= meleeReach && Math.abs(toDy) <= 1.65) {
+            this.stepBotMeleeAttack(bot, target, activeSpec, Math.hypot(toDx, toDy, toDz));
+          }
+          return repathBudget;
+        }
+
         bot.crouch = horizDist > 12.5 && bot.reloadTimerSec <= 0;
         bot.leanDir = Math.sin(bot.strafePhase) > 0.35 ? 1 : Math.sin(bot.strafePhase) < -0.35 ? -1 : 0;
 
@@ -2179,7 +2300,15 @@ export class TacticalBotManager {
         const rightZ = fwdX;
         const strafeDir = Math.sin(bot.strafePhase * 0.92);
         const strafeSpeed = bot.crouch ? 1.05 : 1.78;
-        const radialBias = bot.reloadTimerSec > 0 ? -0.95 : horizDist > 16.5 ? 0.85 : horizDist < 3.5 ? -0.65 : 0;
+        const preferredPushDist = activeSpec.weaponClass === 'shotgun' ? 8.0 : 16.5;
+        const radialBias =
+          bot.reloadTimerSec > 0
+            ? -0.95
+            : horizDist > preferredPushDist
+              ? 0.85
+              : horizDist < 3.5
+                ? -0.65
+                : 0;
         let mvX = rightX * strafeDir * strafeSpeed + fwdX * radialBias + sepX * 0.45;
         let mvZ = rightZ * strafeDir * strafeSpeed + fwdZ * radialBias + sepZ * 0.45;
         const mvMag = Math.hypot(mvX, mvZ);
@@ -2209,13 +2338,31 @@ export class TacticalBotManager {
 
     bot.leanDir = 0;
 
-    // 2. FREE-FOR-ALL, TEAM DEATHMATCH & ENDLESS WAVE MODE: Aggressive multi-floor hunting & continuous maze-loop cycling!
-    if (this.activeMode === 'tdm' || this.activeMode === 'ffa' || this.activeMode === 'endless') {
+    // 2. FREE-FOR-ALL, GUN GAME, TEAM DEATHMATCH & ENDLESS WAVE MODE: Aggressive multi-floor hunting & continuous maze-loop cycling!
+    if (
+      this.activeMode === 'tdm' ||
+      this.activeMode === 'ffa' ||
+      this.activeMode === 'gun_game' ||
+      this.activeMode === 'endless'
+    ) {
       bot.crouch = false;
       const intel = bb.getNearestEnemyIntel(bot.footPos, 7.5);
       const validIntel = intel && intel.targetId !== bot.slotId ? intel : null;
       const alert = bb.getLatestAudioAlert(5.0);
       let huntGoal: Vector3 | null = validIntel?.lastKnownPos ?? alert?.origin ?? null;
+      if (!huntGoal && isMeleeBot) {
+        // Melee-tier Gun Game bots actively hunt the nearest alive opponent
+        let nearestDistSq = Infinity;
+        for (let i = 0; i < this.allTargetsScratch.length; i++) {
+          const t = this.allTargetsScratch[i];
+          if (!t.alive || t.id === bot.slotId) continue;
+          const dSq = Vector3.DistanceSquared(bot.footPos, t.footPos);
+          if (dSq < nearestDistSq) {
+            nearestDistSq = dSq;
+            huntGoal = t.footPos;
+          }
+        }
+      }
       if (!huntGoal && this.activeMode === 'endless') {
         const local = this.callbacks.getLocalPlayerState();
         // Two-thirds of wave bots converge toward the player; one-third flank through loop waypoints
@@ -2675,16 +2822,21 @@ export class TacticalBotManager {
     target: BotCombatTarget,
     dt: number,
   ): void {
+    const activeSpec = this.getActiveWeaponSpec(bot);
+    if (activeSpec.weaponClass === 'melee') return;
     if (bot.reloadTimerSec > 0) return;
     if (bot.magAmmo <= 0) {
-      bot.reloadTimerSec = bot.weaponSpec.dryReloadTime;
+      bot.reloadTimerSec = activeSpec.dryReloadTime;
       return;
     }
 
     if (bot.burstShotsLeft <= 0) {
       bot.burstCooldownSec -= dt;
       if (bot.burstCooldownSec <= 0) {
-        bot.burstShotsLeft = 3 + Math.floor(Math.random() * 3);
+        bot.burstShotsLeft =
+          activeSpec.fireMode === 'semi'
+            ? 1 + Math.floor(Math.random() * 2)
+            : 3 + Math.floor(Math.random() * 3);
         bot.burstGapSec = 0;
       }
       return;
@@ -2747,8 +2899,8 @@ export class TacticalBotManager {
     bot.rig?.triggerShotRecoil(0.78);
     this.spawnMuzzleFlash(muzzleOrigin, aimTarget);
 
-    const rps = bot.weaponSpec.rpm / 60;
-    bot.burstGapSec = 1 / Math.max(4, rps);
+    const rps = Math.max(0.8, activeSpec.rpm / 60);
+    bot.burstGapSec = activeSpec.fireMode === 'semi' ? Math.max(0.22, 1 / rps) : 1 / Math.max(4, rps);
     bot.burstShotsLeft -= 1;
     bot.magAmmo -= 1;
     if (bot.burstShotsLeft <= 0) {
@@ -2759,7 +2911,7 @@ export class TacticalBotManager {
     this.botShotsFired += 1;
 
     // Emit real portal-propagated weapon gunfire audio, radar blip & alert nearby AI!
-    this.portalAudio.emitSpatialGunshot(muzzleOrigin, bot.weaponSpec, false);
+    this.portalAudio.emitSpatialGunshot(muzzleOrigin, activeSpec, false);
     this.notifySoundEvent(bot.team, muzzleOrigin, 'gunshot');
     this.callbacks.onGunshotRadarBlip?.(muzzleOrigin.x, muzzleOrigin.z, bot.team, bot.slotId);
 
@@ -2803,10 +2955,14 @@ export class TacticalBotManager {
     const zone: HitZone = rZone < hsRate ? 'head' : rZone < 0.74 ? 'torso' : 'limb';
     // Keep bot-vs-player gunfights fair & fun (paired with 70% player incoming damage reduction in RoundManager)
     const botLoadout = {
-      weaponId: bot.weaponSpec.id,
-      ...bot.weaponSpec.defaultAttachments,
+      weaponId: activeSpec.id,
+      ...activeSpec.defaultAttachments,
     };
-    const rawDamage = computeBallisticDamage(bot.weaponSpec, dist, zone, botLoadout, 1.0);
+    const baseDamage = computeBallisticDamage(activeSpec, dist, zone, botLoadout, 1.0);
+    const rawDamage =
+      activeSpec.pellets > 1
+        ? baseDamage * Math.min(3.2, activeSpec.pellets * 0.42)
+        : baseDamage;
     const appliedDamage = target.isLocalPlayer && zone === 'head' ? Math.min(rawDamage, 50) : rawDamage;
 
     const rayDir = new Vector3(dirX, dirY, dirZ);
@@ -2816,7 +2972,7 @@ export class TacticalBotManager {
         killerSlotId: bot.slotId,
         killerCallsign: bot.callsign,
         killerTeam: bot.team,
-        weaponName: bot.weaponSpec.name,
+        weaponName: activeSpec.name,
         fromPos: muzzleOrigin.clone(),
         headshot: zone === 'head',
       });
@@ -2833,7 +2989,7 @@ export class TacticalBotManager {
           bot.slotId,
           bot.callsign,
           bot.team,
-          bot.weaponSpec.name,
+          activeSpec.name,
           bot.footPos,
         );
         if (res.killed) {
@@ -2849,7 +3005,7 @@ export class TacticalBotManager {
           killerSlotId: bot.slotId,
           killerCallsign: bot.callsign,
           killerTeam: bot.team,
-          weaponName: bot.weaponSpec.name,
+          weaponName: activeSpec.name,
           hitPoint: clippedEnd.clone(),
           impulseDir: rayDir,
           distanceM: dist,
@@ -2857,6 +3013,61 @@ export class TacticalBotManager {
         if (peerRes?.killed) {
           bot.kills += 1;
         }
+      }
+    }
+  }
+
+  /** Executes a close-quarters melee slash for Gun Game final-tier bots. */
+  private stepBotMeleeAttack(
+    bot: TacticalBotController,
+    target: BotCombatTarget,
+    spec: WeaponSpec,
+    dist: number,
+  ): void {
+    const cd = this.botMeleeCooldowns.get(bot.slotId) ?? 0;
+    if (cd > 0) return;
+
+    this.botMeleeCooldowns.set(bot.slotId, 0.58);
+    bot.rig?.triggerShotRecoil(1.15);
+    this.notifySoundEvent(bot.team, bot.footPos, 'footstep');
+
+    const delta = target.eyePos.subtract(bot.eyePos);
+    const len = Math.max(0.1, delta.length());
+    const rayDir = delta.scale(1 / len);
+
+    if (target.isLocalPlayer) {
+      // Fair two-slash melee damage vs local player (accounting for RoundManager incoming scaling)
+      this.callbacks.onBotDamagedLocalPlayer({
+        damage: Math.max(85, spec.damageNear),
+        killerSlotId: bot.slotId,
+        killerCallsign: bot.callsign,
+        killerTeam: bot.team,
+        weaponName: spec.name,
+        fromPos: bot.eyePos.clone(),
+        headshot: false,
+        isMelee: true,
+      });
+      return;
+    }
+
+    const victimBot = this.botBySlotId.get(target.id);
+    if (victimBot && victimBot.alive) {
+      const res = this.damageBot(
+        victimBot,
+        Math.max(105, spec.damageNear),
+        'torso',
+        rayDir,
+        false,
+        dist,
+        bot.slotId,
+        bot.callsign,
+        bot.team,
+        spec.name,
+        bot.footPos,
+        true,
+      );
+      if (res.killed) {
+        bot.kills += 1;
       }
     }
   }
@@ -2991,17 +3202,31 @@ export class TacticalBotManager {
     }
     let atkCount = 0;
     let defCount = 0;
+    let knifeCount = 0;
     let aoCount = 0;
 
-    const pushBot = (team: TeamSide, hasWep: boolean, wepMat: Matrix, footPos: Vector3) => {
+    const pushBot = (
+      visualKind: 'rifle' | 'compact' | 'knife',
+      hasWep: boolean,
+      wepMat: Matrix,
+      footPos: Vector3,
+    ) => {
       if (hasWep) {
-        if (team === 'attacker' && this.atkWeaponBatch && atkCount < MAX_BOTS) {
+        if (visualKind === 'knife') {
+          if (this.knifeWeaponBatch && knifeCount < MAX_BOTS) {
+            for (let m = 0; m < this.knifeWeaponBatch.meshes.length; m++) {
+              this.knifeWeaponBatch.localMats[m].multiplyToRef(wepMat, this.scratchFinalMat);
+              this.scratchFinalMat.copyToArray(this.knifeWeaponBatch.buffers[m], knifeCount * 16);
+            }
+            knifeCount += 1;
+          }
+        } else if (visualKind === 'rifle' && this.atkWeaponBatch && atkCount < MAX_BOTS) {
           for (let m = 0; m < this.atkWeaponBatch.meshes.length; m++) {
             this.atkWeaponBatch.localMats[m].multiplyToRef(wepMat, this.scratchFinalMat);
             this.scratchFinalMat.copyToArray(this.atkWeaponBatch.buffers[m], atkCount * 16);
           }
           atkCount += 1;
-        } else if (team === 'defender' && this.defWeaponBatch && defCount < MAX_BOTS) {
+        } else if (visualKind === 'compact' && this.defWeaponBatch && defCount < MAX_BOTS) {
           for (let m = 0; m < this.defWeaponBatch.meshes.length; m++) {
             this.defWeaponBatch.localMats[m].multiplyToRef(wepMat, this.scratchFinalMat);
             this.scratchFinalMat.copyToArray(this.defWeaponBatch.buffers[m], defCount * 16);
@@ -3021,13 +3246,24 @@ export class TacticalBotManager {
       const b = this.bots[i];
       if (!b.alive || !b.rig || !b.rig.isVisible()) continue;
       const hasWep = b.rig.computeWeaponWorldMatrixToRef(this.scratchMat);
-      pushBot(b.team, hasWep, this.scratchMat, b.footPos);
+      let visualKind: 'rifle' | 'compact' | 'knife' = b.team === 'attacker' ? 'rifle' : 'compact';
+      if (this.activeMode === 'gun_game') {
+        const wc = this.getActiveWeaponSpec(b).weaponClass;
+        if (wc === 'melee') {
+          visualKind = 'knife';
+        } else if (wc === 'smg' || wc === 'sidearm' || wc === 'machine_pistol' || wc === 'shotgun') {
+          visualKind = 'compact';
+        } else {
+          visualKind = 'rifle';
+        }
+      }
+      pushBot(visualKind, hasWep, this.scratchMat, b.footPos);
     }
 
     if (extraWeaponTransforms) {
       for (let i = 0; i < extraWeaponTransforms.length; i++) {
         const ex = extraWeaponTransforms[i];
-        pushBot(ex.team, true, ex.worldMat, ex.footPos);
+        pushBot(ex.team === 'attacker' ? 'rifle' : 'compact', true, ex.worldMat, ex.footPos);
       }
     }
 
@@ -3050,6 +3286,19 @@ export class TacticalBotManager {
         if (defCount > 0) {
           mesh.isVisible = true;
           mesh.thinInstanceCount = defCount;
+          mesh.thinInstanceBufferUpdated('matrix');
+        } else {
+          mesh.thinInstanceCount = 0;
+          mesh.isVisible = false;
+        }
+      }
+    }
+    if (this.knifeWeaponBatch) {
+      for (let m = 0; m < this.knifeWeaponBatch.meshes.length; m++) {
+        const mesh = this.knifeWeaponBatch.meshes[m];
+        if (knifeCount > 0) {
+          mesh.isVisible = true;
+          mesh.thinInstanceCount = knifeCount;
           mesh.thinInstanceBufferUpdated('matrix');
         } else {
           mesh.thinInstanceCount = 0;
@@ -3148,6 +3397,9 @@ export class TacticalBotManager {
     }
     if (this.defWeaponBatch) {
       for (const m of this.defWeaponBatch.meshes) if (!m.isDisposed()) m.dispose();
+    }
+    if (this.knifeWeaponBatch) {
+      for (const m of this.knifeWeaponBatch.meshes) if (!m.isDisposed()) m.dispose();
     }
     if (this.aoMasterMesh && !this.aoMasterMesh.isDisposed()) this.aoMasterMesh.dispose();
     for (const t of this.tracerPool) if (!t.mesh.isDisposed()) t.mesh.dispose();

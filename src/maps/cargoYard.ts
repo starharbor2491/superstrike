@@ -1,16 +1,11 @@
 import { Scene } from '@babylonjs/core/scene';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
-import {
-  createWallStencilSignFaceUV,
-  createWallStencilSignMaterial,
-  forgeMultiChannelPbrMaterial,
-} from '../engine/pbrMaterialForge';
+import { forgeMultiChannelPbrMaterial } from '../engine/pbrMaterialForge';
 import { CqbMapBuilder } from './mapBuilderKit';
 import type { SpawnPointSpec, TacticalMapWorld } from './mapTypes';
 
@@ -181,7 +176,7 @@ export function buildCargoYardMap(
   // Bright coastal daylight maritime sky dome
   b.addSkyBackdrop('#216db5', '#82bce0', '#cfe2ef');
 
-  // Helper: clean upright maritime sector sign mounted proud of wall/container face (ZERO '//'!)
+  // Helper: clean upright maritime sector sign batched into single CqbMapBuilder atlas (1 DC total, ZERO '//'!)
   const addBerthSign = (
     name: string,
     x: number,
@@ -194,22 +189,23 @@ export function buildCargoYardMap(
     width = 2.65,
     height = 0.84,
   ): void => {
-    const sign = createWallStencilSignMaterial(scene, `cy_sign_${name}`, title, subtitle, accentHex, true);
-    b.registerMaterial(sign.material, [sign.texture], false);
-    const panel = MeshBuilder.CreateBox(
-      `cy_sign_mesh_${name}`,
-      { width, height, depth: 0.05, faceUV: createWallStencilSignFaceUV() },
-      scene,
-    );
-    panel.position.set(x, y, z);
-    panel.rotation.y = yawRad;
-    panel.material = sign.material;
-    panel.isPickable = false;
-    panel.freezeWorldMatrix();
-    b.registerDisposableMesh(panel);
+    b.addWallSign({
+      name,
+      x,
+      y,
+      z,
+      yawRad,
+      title,
+      subtitle,
+      accentHex,
+      width,
+      height,
+      emissive: true,
+      grime: true,
+    });
   };
 
-  // Helper: dockyard floodlight fixture + glowing lens + clustered PointLight
+  // Helper: dockyard floodlight fixture + glowing lens + clustered PointLight (0 extra DC, lean shadow pass)
   const addFloodLight = (
     id: string,
     x: number,
@@ -224,8 +220,8 @@ export function buildCargoYardMap(
   ): void => {
     const hw = alongX ? 0.65 : 0.18;
     const hd = alongX ? 0.18 : 0.65;
-    b.addDeco(`${id}_hous`, x - hw, y + 0.04, z - hd, x + hw, y + 0.16, z + hd, steelDark);
-    b.addDeco(`${id}_lens`, x - hw * 0.84, y - 0.03, z - hd * 0.72, x + hw * 0.84, y + 0.04, z + hd * 0.72, lampGlow);
+    b.addDeco(`${id}_hous`, x - hw, y + 0.04, z - hd, x + hw, y + 0.16, z + hd, steelDark, false);
+    b.addDeco(`${id}_lens`, x - hw * 0.84, y - 0.03, z - hd * 0.72, x + hw * 0.84, y + 0.04, z + hd * 0.72, lampGlow, false);
     b.addRoomLight({
       id,
       position: new Vector3(x, y - 0.25, z),
@@ -487,7 +483,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.22,
     voxelHp: 88,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'cy_wh_brick_s',
@@ -502,7 +498,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.22,
     voxelHp: 88,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDestructibleMaterial({
     id: 'cy_wh_col_n',
@@ -518,7 +514,7 @@ export function buildCargoYardMap(
     voxelHp: 110,
     solidTopAnchorFromY: 4.8,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDeco('cy_wh_col_n_curb', -18.46, 0, -10.26, -17.44, 0.09, -9.24, hazardTrim);
 
@@ -536,7 +532,7 @@ export function buildCargoYardMap(
     voxelHp: 110,
     solidTopAnchorFromY: 4.8,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDeco('cy_wh_col_s_curb', -18.46, 0, 9.24, -17.44, 0.09, 10.26, hazardTrim);
 
@@ -553,7 +549,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.19,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'x',
   });
   b.addDestructibleMaterial({
@@ -569,7 +565,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.19,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'x',
   });
 
@@ -751,7 +747,7 @@ export function buildCargoYardMap(
     voxelHp: 110,
     solidTopAnchorFromY: 2.6,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDeco('cy_piling_n_curb', -2.26, 0, -6.46, -1.24, 0.09, -5.44, hazardTrim);
 
@@ -769,7 +765,7 @@ export function buildCargoYardMap(
     voxelHp: 110,
     solidTopAnchorFromY: 2.6,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
   });
   b.addDeco('cy_piling_s_curb', 1.24, 0, 5.44, 2.26, 0.09, 6.46, hazardTrim);
 
@@ -786,7 +782,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.20,
     voxelHp: 100,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'x',
   });
 
@@ -862,7 +858,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.19,
     voxelHp: 38,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -878,7 +874,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.19,
     voxelHp: 40,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
 
@@ -947,7 +943,7 @@ export function buildCargoYardMap(
     voxelSizeM: 0.20,
     voxelHp: 105,
     includeRebar: true,
-    castShadow: true,
+    castShadow: false,
     vaultAxis: 'z',
   });
   b.addDestructibleMaterial({
@@ -976,6 +972,327 @@ export function buildCargoYardMap(
 
   // Clean Fuel Berth Sign mounted on East Seawall facing West (ZERO '//'!)
   addBerthSign('fuel_berth', 29.92, 4.55, 4.2, -Math.PI * 0.5, 'FUEL BERTH', 'HAZMAT DOCK', '#ef4444');
+
+  // =========================================================================
+  // 6B. MARITIME ARCHITECTURAL MICRO-DETAILS (0 EXTRA DRAW CALLS!)
+  // =========================================================================
+  // (A) Cast-iron harbor T-head mooring bollards & yellow-black safety curbing lining South & West waterfront aprons
+  // Curbs sit 0.02m clear of perimeter pilaster faces (Z = 20.78 / X = -29.78) and clear of crane rails & spawns
+  b.addDeco('cy_curb_s_w', -29.40, 0, 20.46, 11.24, 0.14, 20.76, hazardTrim, false);
+  b.addDeco('cy_curb_s_e', 13.96, 0, 20.46, 29.40, 0.14, 20.76, hazardTrim, false);
+  b.addDeco('cy_curb_w', -29.76, 0, -19.20, -29.46, 0.14, 19.20, hazardTrim, false);
+
+  const addMooringBollard = (id: string, bx: number, bz: number): void => {
+    // Grounded cast-iron anchor plate + hazard safety collar + flared T-head cleat post
+    b.addCylinder({
+      name: `${id}_plinth`,
+      x: bx,
+      y: 0,
+      z: bz,
+      height: 0.08,
+      diameter: 0.44,
+      tessellation: 10,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `${id}_ring`,
+      x: bx,
+      y: 0.08,
+      z: bz,
+      height: 0.12,
+      diameter: 0.34,
+      tessellation: 10,
+      mat: hazardTrim,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `${id}_shaft`,
+      x: bx,
+      y: 0.20,
+      z: bz,
+      height: 0.34,
+      diameterBottom: 0.28,
+      diameterTop: 0.24,
+      tessellation: 10,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+      collider: true,
+      surfaceMaterial: 'reinforced_steel',
+      includeInNav: false,
+    });
+    b.addCylinder({
+      name: `${id}_head`,
+      x: bx,
+      y: 0.54,
+      z: bz,
+      height: 0.12,
+      diameterBottom: 0.26,
+      diameterTop: 0.40,
+      tessellation: 10,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+    });
+  };
+  for (const bx of [-20.0, -12.0, -4.0, 4.0, 9.8, 17.8, 22.8]) {
+    addMooringBollard(`cy_moor_s_${bx}`, bx, 20.36);
+  }
+  for (const bz of [-12.0, -4.0, 4.0, 12.0]) {
+    addMooringBollard(`cy_moor_w_${bz}`, -29.34, bz);
+  }
+
+  // (B) Overhead gantry crane trolley rails, hoist beam machinery & under-bridge girders / hanging cable guides
+  b.addDeco('cy_crane_rail_w', -6.34, 9.15, -19.65, -6.18, 9.28, 19.65, steelCatwalk, false);
+  b.addDeco('cy_crane_rail_e', 6.18, 9.15, -19.65, 6.34, 9.28, 19.65, steelCatwalk, false);
+  for (const bz of [-19.45, 19.45]) {
+    b.addDeco(`cy_rail_stop_w_${bz}`, -6.48, 9.15, bz - 0.18, -6.04, 9.52, bz + 0.18, hazardTrim, false);
+    b.addDeco(`cy_rail_stop_e_${bz}`, 6.04, 9.15, bz - 0.18, 6.48, 9.52, bz + 0.18, hazardTrim, false);
+  }
+  // Cylindrical hoist winch drums + spreader hydraulic twist-locks + crane leg vertical power conduits
+  for (const [tag, dz] of [
+    ['n', -0.78],
+    ['s', 0.78],
+  ] as const) {
+    b.addCylinder({
+      name: `cy_hoist_drum_${tag}`,
+      x: 0,
+      y: 7.72,
+      z: dz,
+      height: 2.8,
+      diameter: 0.42,
+      tessellation: 10,
+      rotZ: Math.PI * 0.5,
+      mat: steelCatwalk,
+      castShadow: false,
+    });
+  }
+  for (const [cx, cz, tag] of [
+    [-1.18, -2.35, 'nw'],
+    [1.18, -2.35, 'ne'],
+    [-1.18, 2.35, 'sw'],
+    [1.18, 2.35, 'se'],
+  ] as const) {
+    b.addDeco(`cy_twistlock_${tag}`, cx - 0.14, 7.02, cz - 0.14, cx + 0.14, 7.16, cz + 0.14, steelDark, false);
+  }
+  for (const [gx, gz, tag] of [
+    [-5.88, -13.6, 'nw'],
+    [5.88, -13.6, 'ne'],
+    [-5.88, 13.6, 'sw'],
+    [5.88, 13.6, 'se'],
+  ] as const) {
+    b.addCylinder({
+      name: `cy_leg_cond_${tag}`,
+      x: gx,
+      y: 0.28,
+      z: gz,
+      height: 8.05,
+      diameter: 0.10,
+      tessellation: 8,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+    });
+  }
+  // Underslung structural steel box girders, cross-diaphragms & hanging cable festoon guides beneath 2F Gantry Bridge
+  b.addDeco('cy_bridge_ibeam_w', -1.52, 2.88, -13.5, -1.32, 3.18, 13.5, steelDark, false);
+  b.addDeco('cy_bridge_ibeam_e', 1.32, 2.88, -13.5, 1.52, 3.18, 13.5, steelDark, false);
+  for (const bz of [-11.2, -8.0, -4.8, -1.6, 1.6, 4.8, 8.0, 11.2]) {
+    b.addDeco(`cy_bridge_rib_${bz}`, -1.32, 2.94, bz - 0.09, 1.32, 3.18, bz + 0.09, steelDark, false);
+  }
+  for (const [tag, cx] of [
+    ['w', -1.70],
+    ['e', 1.70],
+  ] as const) {
+    b.addCylinder({
+      name: `cy_bridge_cable_${tag}`,
+      x: cx,
+      y: 2.98,
+      z: 0,
+      height: 26.8,
+      diameter: 0.08,
+      tessellation: 8,
+      rotX: Math.PI * 0.5,
+      mat: steelCatwalk,
+      castShadow: false,
+    });
+    for (const hz of [-10.0, -6.0, -2.0, 2.0, 6.0, 10.0]) {
+      b.addDeco(`cy_cable_guide_${tag}_${hz}`, cx - 0.06, 2.92, hz - 0.04, cx + 0.06, 3.18, hz + 0.04, craneYellow, false);
+    }
+  }
+
+  // (C) Industrial pipe manifold racks & pressure-gauge stanchions along East Fuel Tank Farm (`X = 27.2..29.3`)
+  for (const [tag, px, mat] of [
+    ['p1', 28.05, steelCatwalk],
+    ['p2', 28.45, craneYellow],
+    ['p3', 28.85, steelCatwalk],
+  ] as const) {
+    b.addCylinder({
+      name: `cy_fuel_pipe_${tag}`,
+      x: px,
+      y: 3.38,
+      z: -6.1,
+      height: 14.2,
+      diameter: 0.16,
+      tessellation: 8,
+      rotX: Math.PI * 0.5,
+      mat,
+      castShadow: false,
+    });
+    for (const rz of [-12.6, -8.8, -3.4, 0.4]) {
+      b.addCylinder({
+        name: `cy_fuel_riser_${tag}_${rz}`,
+        x: px,
+        y: 2.85,
+        z: rz,
+        height: 0.55,
+        diameter: 0.13,
+        tessellation: 8,
+        mat: steelDark,
+        grounded: true,
+        castShadow: false,
+      });
+    }
+  }
+  // H-frame support stanchions & waist-high pressure-gauge manifold tucked between fuel_tank_n & fuel_tank_s
+  for (const sz of [-6.85, -5.25]) {
+    b.addDeco(`cy_fuel_st_w_${sz}`, 27.98, 0, sz - 0.07, 28.12, 3.48, sz + 0.07, steelDark, false);
+    b.addDeco(`cy_fuel_st_e_${sz}`, 29.08, 0, sz - 0.07, 29.22, 3.48, sz + 0.07, steelDark, false);
+    b.addDeco(`cy_fuel_st_top_${sz}`, 27.94, 3.22, sz - 0.08, 29.26, 3.32, sz + 0.08, steelDark, false);
+    b.addDeco(`cy_fuel_st_mid_${sz}`, 27.94, 1.18, sz - 0.06, 29.26, 1.28, sz + 0.06, steelDark, false);
+  }
+  b.addCylinder({
+    name: 'cy_fuel_manif_hdr',
+    x: 28.05,
+    y: 1.26,
+    z: -6.05,
+    height: 1.85,
+    diameter: 0.18,
+    tessellation: 8,
+    rotX: Math.PI * 0.5,
+    mat: craneYellow,
+    castShadow: false,
+  });
+  for (const [idx, gz] of [
+    [1, -6.50],
+    [2, -6.05],
+    [3, -5.60],
+  ] as const) {
+    b.addCylinder({
+      name: `cy_fuel_gstem_${idx}`,
+      x: 28.05,
+      y: 1.34,
+      z: gz,
+      height: 0.24,
+      diameter: 0.045,
+      tessellation: 8,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `cy_fuel_gdial_${idx}`,
+      x: 28.05,
+      y: 1.66,
+      z: gz,
+      height: 0.09,
+      diameter: 0.22,
+      tessellation: 10,
+      rotZ: Math.PI * 0.5,
+      mat: steelCatwalk,
+      castShadow: false,
+    });
+  }
+  // 4 corner impact guard bollards protecting West corners of fuel storage tanks
+  for (const [tag, bz] of [
+    ['nn', -13.65],
+    ['ns', -7.75],
+    ['sn', -4.45],
+    ['ss', 1.45],
+  ] as const) {
+    b.addCylinder({
+      name: `cy_fuel_bol_${tag}_b`,
+      x: 27.20,
+      y: 0,
+      z: bz,
+      height: 0.06,
+      diameter: 0.28,
+      tessellation: 10,
+      mat: steelDark,
+      grounded: true,
+      castShadow: false,
+    });
+    b.addCylinder({
+      name: `cy_fuel_bol_${tag}_p`,
+      x: 27.20,
+      y: 0.06,
+      z: bz,
+      height: 0.84,
+      diameter: 0.20,
+      tessellation: 10,
+      mat: hazardTrim,
+      grounded: true,
+      castShadow: false,
+      collider: true,
+      surfaceMaterial: 'reinforced_steel',
+      includeInNav: false,
+    });
+  }
+
+  // (D) Customs Warehouse loading-bay steel bumper guards & overhead galvanized ventilation runs
+  for (const [tag, zb] of [
+    ['e1', -11.92],
+    ['e2', -7.28],
+    ['e3', -2.32],
+    ['e4', 2.32],
+    ['e5', 7.28],
+    ['e6', 11.92],
+  ] as const) {
+    b.addDeco(`cy_wh_bmp_${tag}_s`, -10.20, 0, zb - 0.11, -10.04, 1.18, zb + 0.11, steelDark, false);
+    b.addDeco(`cy_wh_bmp_${tag}_h`, -10.04, 0.14, zb - 0.09, -10.00, 1.06, zb + 0.09, hazardTrim, false);
+  }
+  for (const [tag, z0, z1, hz0, hz1] of [
+    ['n', -13.98, -13.80, -14.02, -13.98],
+    ['s', 13.80, 13.98, 13.98, 14.02],
+  ] as const) {
+    for (const [side, xb] of [
+      ['w', -20.52],
+      ['e', -15.68],
+    ] as const) {
+      b.addDeco(`cy_wh_dbmp_${tag}_${side}_s`, xb - 0.11, 0, z0, xb + 0.11, 1.18, z1, steelDark, false);
+      b.addDeco(`cy_wh_dbmp_${tag}_${side}_h`, xb - 0.09, 0.14, hz0, xb + 0.09, 1.06, hz1, hazardTrim, false);
+    }
+  }
+  // Twin interior warehouse HVAC ducts (outside skylight slot X [-20..-16]) + flanking skylight conduits
+  for (const [tag, x0, x1] of [
+    ['w', -23.60, -22.80],
+    ['e', -13.20, -12.40],
+  ] as const) {
+    b.addDeco(`cy_wh_hvac_${tag}`, x0, 5.20, -13.0, x1, 5.76, 13.0, steelCatwalk, false);
+    for (const fz of [-9.5, -4.5, 0.5, 5.5, 10.0]) {
+      b.addDeco(`cy_wh_hvac_${tag}_f_${fz}`, x0 - 0.05, 5.16, fz - 0.07, x1 + 0.05, 5.79, fz + 0.07, steelDark, false);
+    }
+  }
+  for (const [tag, cx] of [
+    ['w', -20.22],
+    ['e', -15.78],
+  ] as const) {
+    b.addCylinder({
+      name: `cy_wh_cond_${tag}`,
+      x: cx,
+      y: 5.62,
+      z: 0,
+      height: 25.8,
+      diameter: 0.08,
+      tessellation: 8,
+      rotX: Math.PI * 0.5,
+      mat: steelDark,
+      castShadow: false,
+    });
+  }
 
   // =========================================================================
   // 7. THIN-INSTANCED SKETCHFAB DOCK PROPS & 12 DYNAMIC HAVOK CLUTTER PROPS
@@ -1031,10 +1348,10 @@ export function buildCargoYardMap(
   // =========================================================================
   // 8. 14 CLUSTERED HARBOR FLOODLIGHTS & WAREHOUSE BAYS (ZERO DARK POCKETS!)
   // =========================================================================
-  // Customs Freight Warehouse interior high-bay lamps (shootable fixtures!)
-  addFloodLight('cy_l_wh_n', -18.0, WH_H - 0.16, -8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, true, WH_H);
-  addFloodLight('cy_l_wh_c', -18.0, WH_H - 0.16, 0.0, true, [1.0, 0.92, 0.78], 4.4, 18.0, true, WH_H);
-  addFloodLight('cy_l_wh_s', -18.0, WH_H - 0.16, 8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, true, WH_H);
+  // Customs Freight Warehouse interior high-bay lamps (batched into merged housing/lens buckets -> 0 extra DC!)
+  addFloodLight('cy_l_wh_n', -18.0, WH_H - 0.16, -8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, false, WH_H);
+  addFloodLight('cy_l_wh_c', -18.0, WH_H - 0.16, 0.0, true, [1.0, 0.92, 0.78], 4.4, 18.0, false, WH_H);
+  addFloodLight('cy_l_wh_s', -18.0, WH_H - 0.16, 8.8, true, [0.94, 0.97, 1.0], 4.4, 18.0, false, WH_H);
   // Central Gantry Crane Plaza & Under-Bridge Soffit Fill Lights
   addFloodLight('cy_l_gantry_n', 0.0, 6.10, -8.5, true, [0.94, 0.98, 1.0], 3.8, 20.0);
   addFloodLight('cy_l_gantry_s', 0.0, 6.10, 8.5, true, [1.0, 0.92, 0.78], 3.8, 20.0);

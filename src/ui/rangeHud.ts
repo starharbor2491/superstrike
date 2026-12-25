@@ -42,7 +42,11 @@ import type {
 import type { GadgetHudSnapshot } from '../gadgets/gadgetSystem';
 import type { IntelHudSnapshot } from '../intel/droneAndCameras';
 import type { KillcamPlaybackSnapshot } from '../match/killcam';
-import type { GameMode, MatchHudSnapshot } from '../match/roundManager';
+import {
+  getGunGameWeaponForTier,
+  type GameMode,
+  type MatchHudSnapshot,
+} from '../match/roundManager';
 import type { MatchStatsSnapshot } from '../match/matchStats';
 import { MAP_CATALOG, TACTICAL_MAP_IDS, type MapId } from '../maps/mapTypes';
 import type {
@@ -648,6 +652,7 @@ function toShowcaseFocusSlot(slot: GunsmithSlotCategory): GunsmithFocusSlot {
 type HexIconKind =
   | 'crosshair'
   | 'squad'
+  | 'gun_game'
   | 'endless'
   | 'custom'
   | 'gunsmith'
@@ -694,6 +699,12 @@ function renderHexIconSvg(icon: HexIconKind): string {
         <path d="M4 10.5L12 3.5l8 7"/>
         <path d="M8.5 19.5L12 16.5l3.5 3"/>
       </svg>`;
+    case 'gun_game':
+      return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+        <path d="M4 18.5h5v-4h5v-4h6"/>
+        <path d="M16.5 6.5L20 10.5l-3.5 4"/>
+        <path d="M4 6.5l5.5 0M4 10.5l3 0"/>
+      </svg>`;
     case 'endless':
       return `<svg class="hex-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M18.2 8.4a3.8 3.8 0 0 1 0 7.2c-2.6 0-4.4-2.6-6.2-3.6-1.8-1-3.6-3.6-6.2-3.6a3.8 3.8 0 0 0 0 7.2c2.6 0 4.4-2.6 6.2-3.6 1.8-1 3.6-3.6 6.2-3.6z"/>
@@ -731,7 +742,7 @@ function renderHexIconSvg(icon: HexIconKind): string {
   }
 }
 
-type ModeBadgeTone = 'ffa' | 'tdm' | 'endless' | 'custom';
+type ModeBadgeTone = 'ffa' | 'tdm' | 'gun_game' | 'endless' | 'custom';
 
 function renderModeBadgePill(label: string, tone: ModeBadgeTone): string {
   return `<span class="mode-tag-pill ${tone}">${escapeHtml(label)}</span>`;
@@ -912,7 +923,7 @@ export class RangeHud {
   private shellTab: ShellTabId = 'play';
   private gunsmithOpenedMidMatch = false;
   private activeGunsmithSlot: GunsmithSlotCategory = 'weapon';
-  private selectedMode: 'ffa' | 'tdm' | 'endless' = 'ffa';
+  private selectedMode: 'ffa' | 'tdm' | 'gun_game' | 'endless' = 'ffa';
   private selectedSide: TeamSide = 'attacker';
   private currentMapId: MapId = 'killbox_maze';
   private loadingLobbyMapId: MapId | null = null;
@@ -940,6 +951,11 @@ export class RangeHud {
   private compassTapeEl!: HTMLElement;
   private compassHeadingEl!: HTMLElement;
   private matchClockEl!: HTMLElement;
+  private ggStripEl!: HTMLElement;
+  private ggTierPillEl!: HTMLElement;
+  private ggNextEl!: HTMLElement;
+  private ggPipsEl!: HTMLElement;
+  private ggPipEls: HTMLElement[] = [];
   private phaseToastEl!: HTMLElement;
   private killfeedEl!: HTMLElement;
   private perfStripEl!: HTMLElement;
@@ -998,6 +1014,7 @@ export class RangeHud {
   private hitmarkerTimer = 0;
   private phaseToastTimer = 0;
   private lastPhaseBannerText = '';
+  private lastGunGameStripHash = '';
   private lastKillfeedHash = '';
   private lastScoreHash = '';
   private lastStanceHash = '';
@@ -1130,6 +1147,14 @@ export class RangeHud {
           <div class="hud-compass-caret"></div>
           <div class="hud-compass-heading" id="hud-compass-heading">N 000°</div>
           <div class="hud-match-clock" id="hud-match-clock">10:00</div>
+          <div class="hud-gungame-strip" id="hud-gungame-strip" style="display:none;">
+            <div class="hud-gg-meta-row">
+              <span class="hud-gg-tier-pill" id="hud-gg-tier-pill">TIER 01 / 16</span>
+              <span class="hud-gg-sep" aria-hidden="true">·</span>
+              <span class="hud-gg-next" id="hud-gg-next">NEXT: AK-12 TAC</span>
+            </div>
+            <div class="hud-gg-pips" id="hud-gg-pips" aria-hidden="true"></div>
+          </div>
           <div class="hud-phase-toast" id="hud-phase-toast"></div>
         </div>
 
@@ -1224,6 +1249,17 @@ export class RangeHud {
     this.compassTapeEl = this.hudRoot.querySelector('#hud-compass-tape')!;
     this.compassHeadingEl = this.hudRoot.querySelector('#hud-compass-heading')!;
     this.matchClockEl = this.hudRoot.querySelector('#hud-match-clock')!;
+    this.ggStripEl = this.hudRoot.querySelector('#hud-gungame-strip')!;
+    this.ggTierPillEl = this.hudRoot.querySelector('#hud-gg-tier-pill')!;
+    this.ggNextEl = this.hudRoot.querySelector('#hud-gg-next')!;
+    this.ggPipsEl = this.hudRoot.querySelector('#hud-gg-pips')!;
+    this.ggPipEls = [];
+    for (let i = 0; i < 16; i++) {
+      const pip = document.createElement('span');
+      pip.className = i === 15 ? 'hud-gg-pip final-cap' : 'hud-gg-pip';
+      this.ggPipsEl.appendChild(pip);
+      this.ggPipEls.push(pip);
+    }
     this.phaseToastEl = this.hudRoot.querySelector('#hud-phase-toast')!;
     this.killfeedEl = this.hudRoot.querySelector('#hud-killfeed')!;
     this.perfStripEl = this.hudRoot.querySelector('#hud-perf-strip')!;
@@ -1539,9 +1575,21 @@ export class RangeHud {
     }
     const mapPres = getLobbyMapPresentation(this.currentMapId);
     const modeTone: ModeBadgeTone =
-      this.selectedMode === 'endless' ? 'endless' : this.selectedMode === 'tdm' ? 'tdm' : 'ffa';
+      this.selectedMode === 'gun_game'
+        ? 'gun_game'
+        : this.selectedMode === 'endless'
+          ? 'endless'
+          : this.selectedMode === 'tdm'
+            ? 'tdm'
+            : 'ffa';
     const modeShort =
-      this.selectedMode === 'endless' ? 'ENDLESS' : this.selectedMode === 'tdm' ? 'TDM 5V5' : 'FFA SOLO';
+      this.selectedMode === 'gun_game'
+        ? 'GUN GAME'
+        : this.selectedMode === 'endless'
+          ? 'ENDLESS'
+          : this.selectedMode === 'tdm'
+            ? 'TDM 5V5'
+            : 'FFA SOLO';
     rightEl.innerHTML = `
       <div class="fps-status-tab">
         ${renderModeBadgePill(modeShort, modeTone)}
@@ -1569,7 +1617,7 @@ export class RangeHud {
   }
 
   /* =========================================================================
-   * PLAY LOBBY (FFA · TDM · ENDLESS · CUSTOM LOBBY)
+   * PLAY LOBBY (FFA · TDM · GUN GAME · ENDLESS · CUSTOM LOBBY)
    * ========================================================================= */
 
   private syncTopbarMapName(mapId: MapId): void {
@@ -1590,11 +1638,13 @@ export class RangeHud {
     const mapMeta = MAP_CATALOG[this.currentMapId] ?? MAP_CATALOG.killbox_maze;
     const mapPres = getLobbyMapPresentation(this.currentMapId);
     const modeDeploySub =
-      this.selectedMode === 'endless'
-        ? 'ENDLESS SURVIVAL'
-        : this.selectedMode === 'tdm'
-          ? `TDM · ${this.selectedSide === 'attacker' ? 'BLUE' : 'RED'} SQUAD`
-          : 'FREE-FOR-ALL';
+      this.selectedMode === 'gun_game'
+        ? 'GUN GAME · 16 TIERS'
+        : this.selectedMode === 'endless'
+          ? 'ENDLESS SURVIVAL'
+          : this.selectedMode === 'tdm'
+            ? `TDM · ${this.selectedSide === 'attacker' ? 'BLUE' : 'RED'} SQUAD`
+            : 'FREE-FOR-ALL';
     this.syncTopbarMapName(this.currentMapId);
 
     const mapTilesHtml = TACTICAL_MAP_IDS.map((mid) => {
@@ -1626,40 +1676,57 @@ export class RangeHud {
           </div>
 
           <div class="lobby-mode-stack" role="radiogroup" aria-label="Game Mode">
-            ${renderHexPlateCard({
-              attrs: 'data-mode="ffa"',
-              icon: 'crosshair',
-              title: 'FREE-FOR-ALL',
-              badgeText: 'SOLO',
-              badgeTone: 'ffa',
-              subtitle: 'FIRST TO 50',
-              active: this.selectedMode === 'ffa',
-            })}
-            ${renderHexPlateCard({
-              attrs: 'data-mode="tdm"',
-              icon: 'squad',
-              title: 'TEAM DEATHMATCH',
-              badgeText: '5V5',
-              badgeTone: 'tdm',
-              subtitle: 'FIRST TO 85',
-              active: this.selectedMode === 'tdm',
-            })}
-            ${renderHexPlateCard({
-              attrs: 'data-mode="endless"',
-              icon: 'endless',
-              title: 'ENDLESS',
-              badgeText: 'SURVIVAL',
-              badgeTone: 'endless',
-              subtitle: 'WAVES · 200 HP',
-              active: this.selectedMode === 'endless',
-            })}
+            <div class="lobby-mode-grid">
+              ${renderHexPlateCard({
+                attrs: 'data-mode="ffa"',
+                extraClass: 'lobby-mode-card',
+                icon: 'crosshair',
+                title: 'FREE-FOR-ALL',
+                badgeText: 'SOLO',
+                badgeTone: 'ffa',
+                subtitle: 'FIRST TO 50',
+                active: this.selectedMode === 'ffa',
+              })}
+              ${renderHexPlateCard({
+                attrs: 'data-mode="tdm"',
+                extraClass: 'lobby-mode-card',
+                icon: 'squad',
+                title: 'TEAM DEATHMATCH',
+                badgeText: '5V5',
+                badgeTone: 'tdm',
+                subtitle: 'FIRST TO 85',
+                active: this.selectedMode === 'tdm',
+              })}
+              ${renderHexPlateCard({
+                attrs: 'data-mode="gun_game"',
+                extraClass: 'lobby-mode-card',
+                icon: 'gun_game',
+                title: 'GUN GAME',
+                badgeText: '16 TIERS',
+                badgeTone: 'gun_game',
+                subtitle: 'WEAPON LADDER',
+                active: this.selectedMode === 'gun_game',
+              })}
+              ${renderHexPlateCard({
+                attrs: 'data-mode="endless"',
+                extraClass: 'lobby-mode-card',
+                icon: 'endless',
+                title: 'ENDLESS',
+                badgeText: 'SURVIVAL',
+                badgeTone: 'endless',
+                subtitle: 'WAVES · 200 HP',
+                active: this.selectedMode === 'endless',
+              })}
+            </div>
             ${renderHexPlateCard({
               attrs: 'data-open-custom="1"',
+              extraClass: 'lobby-custom-card',
               icon: 'custom',
               title: 'CUSTOM LOBBY',
               badgeText: 'P2P',
               badgeTone: 'custom',
               subtitle: 'ROOM CODE',
+              compact: true,
             })}
           </div>
         </div>
@@ -1732,7 +1799,13 @@ export class RangeHud {
       btn.addEventListener('click', () => {
         const rawMode = btn.dataset.mode;
         this.selectedMode =
-          rawMode === 'tdm' ? 'tdm' : rawMode === 'endless' ? 'endless' : 'ffa';
+          rawMode === 'tdm'
+            ? 'tdm'
+            : rawMode === 'gun_game'
+              ? 'gun_game'
+              : rawMode === 'endless'
+                ? 'endless'
+                : 'ffa';
         this.playUiSound('click');
         this.renderPlayLobby();
         this.triggerPop(this.shellContentEl.querySelector(`[data-mode="${this.selectedMode}"]`));
@@ -3259,9 +3332,16 @@ export class RangeHud {
     }
   }
 
-  // =========================================================================
-  // PER-FRAME HUD UPDATE (ZERO-THRASH DIFFING)
-  // =========================================================================
+  public showGunGameTierBanner(text: string, variant: 'up' | 'final' | 'down' = 'up'): void {
+    this.phaseToastEl.classList.remove('gg-up', 'gg-final', 'gg-down');
+    this.phaseToastEl.textContent = text;
+    this.phaseToastEl.classList.add('visible', `gg-${variant}`);
+    this.phaseToastTimer = variant === 'final' ? 3.4 : 2.35;
+  }
+
+  /* =========================================================================
+   * PER-FRAME HUD UPDATE (ZERO-THRASH DIFFING)
+   * ========================================================================= */
 
   public update(
     dt: number,
@@ -3315,7 +3395,7 @@ export class RangeHud {
     const px = 170 - (offsetDeg / 15) * COMPASS_TICK_PX - COMPASS_TICK_PX * 0.5;
     this.compassTapeEl.style.transform = `translate3d(${px.toFixed(1)}px, 0, 0)`;
 
-    /* 3. Sector callout & match clock */
+    /* 3. Sector callout, match clock & Gun Game ladder strip */
     if (m4) {
       this.sectorFloorEl.textContent = m4.calloutFloor;
       this.sectorNameEl.textContent = m4.calloutName;
@@ -3327,18 +3407,23 @@ export class RangeHud {
           : match.mode === 'endless'
             ? formatClock(match.endlessElapsedSec)
             : formatClock(match.phaseTimeRemainingSec);
+      this.updateGunGameStrip(match);
       const banner = match.phaseBanner ?? '';
       if (banner && banner !== this.lastPhaseBannerText) {
         this.lastPhaseBannerText = banner;
+        this.phaseToastEl.classList.remove('gg-up', 'gg-final', 'gg-down');
         this.phaseToastEl.textContent = banner;
         this.phaseToastEl.classList.add('visible');
         this.phaseToastTimer = 3.2;
       }
+    } else if (this.lastGunGameStripHash !== 'hidden') {
+      this.lastGunGameStripHash = 'hidden';
+      this.ggStripEl.style.display = 'none';
     }
     if (this.phaseToastTimer > 0) {
       this.phaseToastTimer -= dt;
       if (this.phaseToastTimer <= 0) {
-        this.phaseToastEl.classList.remove('visible');
+        this.phaseToastEl.classList.remove('visible', 'gg-up', 'gg-final', 'gg-down');
       }
     }
 
@@ -3400,7 +3485,7 @@ export class RangeHud {
       this.stanceTagEl.classList.toggle('sprinting', fps.isSprinting || fps.isSliding);
     }
 
-    /* 5. Match Score Progress Bars (FFA / TDM / ENDLESS) */
+    /* 5. Match Score Progress Bars (FFA / TDM / GUN GAME / ENDLESS) */
     if (match) {
       this.updateMatchScoreBars(match);
     }
@@ -3431,10 +3516,12 @@ export class RangeHud {
       this.weaponMetaTagEl.textContent = `${weapon.opticName.toUpperCase()}${zoomTag}${barrelTag}`;
     }
 
+    const isGunGame = match?.mode === 'gun_game';
     const activeSlot = m4?.operatorSelection.activeSlot ?? (weapon.isMeleeWeapon ? 'melee' : 'primary');
-    this.slot1El.classList.toggle('active', activeSlot === 'primary');
-    this.slot2El.classList.toggle('active', activeSlot === 'secondary');
-    this.slot3El.classList.toggle('active', activeSlot === 'melee');
+    this.slot1El.classList.toggle('active', isGunGame ? !weapon.isMeleeWeapon : activeSlot === 'primary');
+    this.slot2El.classList.toggle('active', !isGunGame && activeSlot === 'secondary');
+    this.slot2El.classList.toggle('locked', isGunGame);
+    this.slot3El.classList.toggle('active', isGunGame ? weapon.isMeleeWeapon : activeSlot === 'melee');
     const fragsLeft = explosives?.fragCount ?? m4?.gadgets.secondaryCharges ?? 2;
     const fragKey = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.frag));
     this.slotFragEl.innerHTML = `<span class="hud-keycap">${fragKey}</span>FRAG ×${fragsLeft}`;
@@ -3467,7 +3554,10 @@ export class RangeHud {
 
     /* 9. Death / Instant Respawn Lower-Third Card */
     const isDeadInMatch = Boolean(
-      match && (match.mode === 'ffa' || match.mode === 'tdm') && localSlot && !localSlot.alive,
+      match &&
+        (match.mode === 'ffa' || match.mode === 'tdm' || match.mode === 'gun_game') &&
+        localSlot &&
+        !localSlot.alive,
     );
     this.deathCardEl.classList.toggle('visible', isDeadInMatch);
     if (isDeadInMatch && match) {
@@ -3506,11 +3596,74 @@ export class RangeHud {
     }
   }
 
+  private updateGunGameStrip(match: MatchHudSnapshot): void {
+    if (match.mode !== 'gun_game') {
+      if (this.lastGunGameStripHash !== 'hidden') {
+        this.lastGunGameStripHash = 'hidden';
+        this.ggStripEl.style.display = 'none';
+        this.ggStripEl.classList.remove('final-tier');
+      }
+      return;
+    }
+
+    const total = Math.max(1, match.gunGameTotalTiers || 16);
+    const tierIdx = Math.max(0, Math.min(total - 1, match.localGunGameTier ?? 0));
+    const isFinal = tierIdx >= total - 1;
+    const nextId = match.localGunGameNextWeaponId;
+    const hash = `${tierIdx}:${total}:${nextId ?? 'FINAL'}`;
+    if (hash === this.lastGunGameStripHash) return;
+    this.lastGunGameStripHash = hash;
+
+    this.ggStripEl.style.display = 'flex';
+    this.ggStripEl.classList.toggle('final-tier', isFinal);
+    if (isFinal) {
+      this.ggTierPillEl.textContent = 'FINAL TIER';
+      this.ggNextEl.textContent = 'MELEE KILL TO WIN';
+    } else {
+      this.ggTierPillEl.textContent = `TIER ${String(tierIdx + 1).padStart(2, '0')} / ${total}`;
+      const nextLabel = nextId ? shortWeaponLabel(nextId) : 'KNIFE';
+      this.ggNextEl.textContent = `NEXT: ${nextLabel}`;
+    }
+
+    for (let i = 0; i < this.ggPipEls.length; i++) {
+      const pip = this.ggPipEls[i];
+      pip.classList.toggle('done', i < tierIdx);
+      pip.classList.toggle('current', i === tierIdx);
+      pip.classList.toggle('final', i === tierIdx && isFinal);
+    }
+  }
+
   private updateMatchScoreBars(match: MatchHudSnapshot): void {
     let html = '';
     let hash = '';
 
-    if (match.mode === 'endless') {
+    if (match.mode === 'gun_game') {
+      const total = Math.max(1, match.gunGameTotalTiers || 16);
+      const sorted = [...match.roster].sort(
+        (a, b) => b.gunGameTier - a.gunGameTier || b.kills - a.kills || a.deaths - b.deaths,
+      );
+      const localRank = Math.max(1, sorted.findIndex((r) => r.isLocalPlayer) + 1);
+      const localSlot = sorted.find((r) => r.isLocalPlayer);
+      const localTierDisp = Math.min(total, Math.max(1, (localSlot?.gunGameTier ?? 0) + 1));
+      const leader = sorted.find((r) => !r.isLocalPlayer) ?? sorted[0];
+      const leaderTierDisp = Math.min(total, Math.max(1, (leader?.gunGameTier ?? 0) + 1));
+      const leaderName = leader?.callsign ?? 'LEADER';
+      hash = `gg:${localRank}:${localTierDisp}:${leaderName}:${leaderTierDisp}:${total}`;
+      if (hash === this.lastScoreHash) return;
+      this.lastScoreHash = hash;
+      html = `
+        <div class="hud-score-row">
+          <span class="hud-score-tag gold">#${localRank} YOU</span>
+          <div class="hud-score-track"><div class="hud-score-fill gold" style="width:${Math.min(100, (localTierDisp / total) * 100).toFixed(1)}%"></div></div>
+          <span class="hud-score-val">T${String(localTierDisp).padStart(2, '0')}/${total}</span>
+        </div>
+        <div class="hud-score-row">
+          <span class="hud-score-tag enemy">${escapeHtml(leaderName)}</span>
+          <div class="hud-score-track"><div class="hud-score-fill enemy" style="width:${Math.min(100, (leaderTierDisp / total) * 100).toFixed(1)}%"></div></div>
+          <span class="hud-score-val">T${String(leaderTierDisp).padStart(2, '0')}/${total}</span>
+        </div>
+      `;
+    } else if (match.mode === 'endless') {
       const local = match.roster.find((r) => r.isLocalPlayer);
       const wave = Math.max(1, match.endlessWave);
       const kills = local?.kills ?? match.attackerScore;
@@ -3593,7 +3746,7 @@ export class RangeHud {
 
     const classFor = (name: string, team: TeamSide): string => {
       if (name === 'YOU' || name === localName) return 'self';
-      if (match.mode === 'ffa') return 'enemy';
+      if (match.mode === 'ffa' || match.mode === 'gun_game') return 'enemy';
       return team === match.localPlayerTeam ? 'ally' : 'enemy';
     };
 
@@ -3863,13 +4016,52 @@ export class RangeHud {
    * ========================================================================= */
 
   private renderScoreboard(match: MatchHudSnapshot): void {
-    const hash = `${match.mode}:${match.endlessWave}:${Math.floor(match.endlessElapsedSec)}:${match.attackerScore}:${match.defenderScore}:${match.roster.map((r) => `${r.slotId}:${r.kills}:${r.deaths}:${r.alive}`).join(',')}`;
+    const hash = `${match.mode}:${match.endlessWave}:${Math.floor(match.endlessElapsedSec)}:${match.attackerScore}:${match.defenderScore}:${match.roster.map((r) => `${r.slotId}:${r.gunGameTier}:${r.kills}:${r.deaths}:${r.alive}`).join(',')}`;
     if (hash === this.lastScoreboardHash) return;
     this.lastScoreboardHash = hash;
 
     const kd = (k: number, d: number): string => (d === 0 ? k.toFixed(2) : (k / d).toFixed(2));
 
-    if (match.mode === 'endless') {
+    if (match.mode === 'gun_game') {
+      const total = Math.max(1, match.gunGameTotalTiers || 16);
+      const sorted = [...match.roster].sort(
+        (a, b) => b.gunGameTier - a.gunGameTier || b.kills - a.kills || a.deaths - b.deaths,
+      );
+      this.scoreboardInnerEl.innerHTML = `
+        <div class="sb-header">
+          <div class="sb-title-group">
+            ${renderModeBadgePill('16 TIERS', 'gun_game')}
+            <div class="sb-title">GUN GAME</div>
+          </div>
+          <div class="sb-subtitle">16-WEAPON LADDER · ${formatClock(match.phaseTimeRemainingSec)}</div>
+        </div>
+        <table class="sb-table">
+          <thead>
+            <tr><th>#</th><th>COMBATANT</th><th>TIER</th><th class="num">KILLS</th><th class="num">DEATHS</th><th class="num">K/D</th></tr>
+          </thead>
+          <tbody>
+            ${sorted
+              .map((r, idx) => {
+                const tierNum = Math.min(total, Math.max(1, r.gunGameTier + 1));
+                const wepId = getGunGameWeaponForTier(
+                  r.gunGameTier,
+                  r.isLocalPlayer ? this.knifeLoadout.weaponId : undefined,
+                );
+                return `
+              <tr class="${r.isLocalPlayer ? 'is-local' : ''} ${!r.alive ? 'is-dead' : ''}">
+                <td>#${idx + 1}</td>
+                <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
+                <td class="sb-tier-cell">T${String(tierNum).padStart(2, '0')}/${total} · ${escapeHtml(shortWeaponLabel(wepId))}</td>
+                <td class="num">${r.kills}</td>
+                <td class="num">${r.deaths}</td>
+                <td class="num">${kd(r.kills, r.deaths)}</td>
+              </tr>`;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      `;
+    } else if (match.mode === 'endless') {
       const local = match.roster.find((r) => r.isLocalPlayer);
       const hostiles = match.roster.filter((r) => !r.isLocalPlayer);
       const wave = Math.max(1, match.endlessWave);
@@ -4013,11 +4205,16 @@ export class RangeHud {
         : Math.max(1, 600 - match.phaseTimeRemainingSec);
     const kd = deaths > 0 ? Number((kills / deaths).toFixed(2)) : kills;
     const mins = Math.max(1 / 60, elapsedSec / 60);
+    const gunGameTierReached = Math.min(
+      Math.max(1, match.gunGameTotalTiers || 16),
+      Math.max(1, (match.localGunGameTier ?? local?.gunGameTier ?? 0) + 1),
+    );
     return {
       mode: match.mode,
       mapName: MAP_CATALOG[this.currentMapId]?.name ?? 'KILLBOX',
       elapsedSec,
       waveReached: Math.max(1, match.endlessWave),
+      gunGameTierReached,
       kills,
       deaths,
       kd,
@@ -4270,14 +4467,17 @@ export class RangeHud {
     const hash = [
       match.mode,
       match.matchWinner,
+      match.winnerLabel,
       match.ffaWinnerCallsign,
       match.attackerScore,
       match.defenderScore,
       match.endlessWave,
+      match.localGunGameTier,
       Math.floor(match.endlessElapsedSec),
       matchStats?.kills ?? -1,
       matchStats?.shotsFired ?? -1,
       matchStats?.damageDealt ?? -1,
+      matchStats?.gunGameTierReached ?? -1,
     ].join(':');
     if (hash === this.lastVictoryHash && this.victoryEl.classList.contains('open')) return;
     this.lastVictoryHash = hash;
@@ -4285,30 +4485,63 @@ export class RangeHud {
     const stats = matchStats ?? this.buildFallbackMatchStats(match);
     const local = match.roster.find((r) => r.isLocalPlayer);
     const isEndless = match.mode === 'endless';
+    const isGunGame = match.mode === 'gun_game';
+    const ggWinner = match.winnerLabel ?? match.ffaWinnerCallsign;
+    const ggTotalTiers = Math.max(1, match.gunGameTotalTiers || 16);
+    const ggTierReached = Math.min(ggTotalTiers, Math.max(1, stats.gunGameTierReached || (match.localGunGameTier + 1)));
     const localWon = isEndless
       ? Boolean(local?.alive)
-      : match.mode === 'ffa'
-        ? match.ffaWinnerCallsign === 'YOU'
-        : match.matchWinner === match.localPlayerTeam;
+      : isGunGame
+        ? ggWinner === 'YOU'
+        : match.mode === 'ffa'
+          ? match.ffaWinnerCallsign === 'YOU'
+          : match.matchWinner === match.localPlayerTeam;
 
     const headline = isEndless ? 'RUN ENDED' : localWon ? 'VICTORY' : 'DEFEAT';
     const headlineClass = isEndless ? (local?.alive ? '' : 'defeat') : localWon ? '' : 'defeat';
-    const modeTone: ModeBadgeTone = isEndless ? 'endless' : match.mode === 'tdm' ? 'tdm' : 'ffa';
-    const modePillLabel = isEndless ? 'ENDLESS' : match.mode === 'tdm' ? 'TEAM DEATHMATCH' : 'FREE-FOR-ALL';
-    const kicker = isEndless
-      ? `WAVE ${String(stats.waveReached).padStart(2, '0')} · ${stats.kills} ELIMINATIONS`
-      : match.mode === 'ffa'
-        ? `WINNER: ${match.ffaWinnerCallsign ?? 'YOU'}`
-        : `FINAL SCORE · ${match.attackerScore} - ${match.defenderScore}`;
+    const modeTone: ModeBadgeTone = isGunGame
+      ? 'gun_game'
+      : isEndless
+        ? 'endless'
+        : match.mode === 'tdm'
+          ? 'tdm'
+          : 'ffa';
+    const modePillLabel = isGunGame
+      ? 'GUN GAME'
+      : isEndless
+        ? 'ENDLESS'
+        : match.mode === 'tdm'
+          ? 'TEAM DEATHMATCH'
+          : 'FREE-FOR-ALL';
+    const kicker = isGunGame
+      ? `WINNER: ${ggWinner ?? 'YOU'} · TIER ${String(ggTierReached).padStart(2, '0')} / ${ggTotalTiers}`
+      : isEndless
+        ? `WAVE ${String(stats.waveReached).padStart(2, '0')} · ${stats.kills} ELIMINATIONS`
+        : match.mode === 'ffa'
+          ? `WINNER: ${match.ffaWinnerCallsign ?? 'YOU'}`
+          : `FINAL SCORE · ${match.attackerScore} - ${match.defenderScore}`;
 
     const ringC = 2 * Math.PI * 26;
-    const ringFillPct = isEndless
-      ? Math.min(1, Math.max(0.22, (stats.kills % 10 || (stats.kills > 0 ? 10 : 3)) / 10))
-      : Math.min(1, Math.max(0.28, stats.elapsedSec / 600));
+    const ringFillPct = isGunGame
+      ? Math.min(1, Math.max(0.15, ggTierReached / ggTotalTiers))
+      : isEndless
+        ? Math.min(1, Math.max(0.22, (stats.kills % 10 || (stats.kills > 0 ? 10 : 3)) / 10))
+        : Math.min(1, Math.max(0.28, stats.elapsedSec / 600));
     const ringDash = `${(ringFillPct * ringC).toFixed(1)} ${ringC.toFixed(1)}`;
+    const ringStroke = isGunGame ? '#f5b83d' : '#8bfcf6';
 
-    const sixthTileVal = isEndless ? `W${String(stats.waveReached).padStart(2, '0')}` : String(stats.damageDealt);
-    const sixthTileLbl = isEndless ? 'WAVE REACHED' : 'DAMAGE DEALT';
+    const sixthTileVal = isGunGame
+      ? `T${ggTierReached}`
+      : isEndless
+        ? `W${String(stats.waveReached).padStart(2, '0')}`
+        : String(stats.damageDealt);
+    const sixthTileLbl = isGunGame ? 'TIER REACHED' : isEndless ? 'WAVE REACHED' : 'DAMAGE DEALT';
+    const sixthTileIcon: HexIconKind = isGunGame ? 'gun_game' : 'endrun';
+    const ringBottomLbl = isGunGame
+      ? `T${ggTierReached}`
+      : isEndless
+        ? `W${String(stats.waveReached).padStart(2, '0')}`
+        : 'TIME';
 
     this.victoryInnerEl.innerHTML = `
       <div class="vic-header">
@@ -4327,11 +4560,11 @@ export class RangeHud {
           <div class="vic-ring-badge" aria-label="Match Duration ${formatClock(stats.elapsedSec)}">
             <svg class="vic-ring-svg" viewBox="0 0 60 60" aria-hidden="true">
               <circle cx="30" cy="30" r="26" fill="none" stroke="rgba(218,232,248,0.18)" stroke-width="2.2"/>
-              <circle cx="30" cy="30" r="26" fill="none" stroke="#8bfcf6" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="${ringDash}" transform="rotate(-90 30 30)" class="vic-ring-arc"/>
+              <circle cx="30" cy="30" r="26" fill="none" stroke="${ringStroke}" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="${ringDash}" transform="rotate(-90 30 30)" class="vic-ring-arc"/>
             </svg>
             <div class="vic-ring-copy">
               <span class="vic-ring-time">${formatClock(stats.elapsedSec)}</span>
-              <span class="vic-ring-lbl">${isEndless ? `W${String(stats.waveReached).padStart(2, '0')}` : 'TIME'}</span>
+              <span class="vic-ring-lbl">${ringBottomLbl}</span>
             </div>
           </div>
         </div>
@@ -4373,10 +4606,10 @@ export class RangeHud {
             <div class="vstat-lbl">BEST STREAK</div>
           </div>
         </div>
-        <div class="vic-kpi-tile">
-          <span class="vic-kpi-hex" aria-hidden="true">${renderHexIconSvg('endrun')}</span>
+        <div class="vic-kpi-tile ${isGunGame ? 'gold' : ''}">
+          <span class="vic-kpi-hex ${isGunGame ? 'gold' : ''}" aria-hidden="true">${renderHexIconSvg(sixthTileIcon)}</span>
           <div class="vic-kpi-copy">
-            <div class="vstat-num">${escapeHtml(sixthTileVal)}</div>
+            <div class="vstat-num ${isGunGame ? 'gold' : ''}">${escapeHtml(sixthTileVal)}</div>
             <div class="vstat-lbl">${sixthTileLbl}</div>
           </div>
         </div>
@@ -4420,7 +4653,13 @@ export class RangeHud {
     this.bindHoverSound(this.victoryInnerEl, 'button');
 
     const replayMode: GameMode =
-      match.mode === 'endless' ? 'endless' : match.mode === 'tdm' ? 'tdm' : 'ffa';
+      match.mode === 'gun_game'
+        ? 'gun_game'
+        : match.mode === 'endless'
+          ? 'endless'
+          : match.mode === 'tdm'
+            ? 'tdm'
+            : 'ffa';
 
     this.victoryInnerEl.querySelector('#vic-replay')?.addEventListener('click', (e) => {
       this.triggerPop(e.currentTarget as Element);
