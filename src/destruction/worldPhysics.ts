@@ -792,8 +792,8 @@ export class ShootableLightFixture {
     const dy = Math.abs(p.y - cameraPos.y);
     const dz = p.z - cameraPos.z;
     const horizSq = dx * dx + dz * dz;
-    // Skip rendering ceiling lamps separated by multiple solid floor slabs or far off-floor (keeps double-height Atrium visible!)
-    const occludedOffFloor = dy > 4.6 || (dy > 3.2 && horizSq > 13.5 * 13.5);
+    // Keep double-height / high-bay ceiling fixtures (up to 8.4m) brightly lit & visible from 1F
+    const occludedOffFloor = dy > 8.2 || (dy > 6.8 && horizSq > 18.0 * 18.0);
     const vis = !occludedOffFloor;
     this.bulbMesh.isVisible = vis;
     if (this.propVisual) {
@@ -940,7 +940,7 @@ export class ShootableCctvProp {
     const dy = Math.abs(p.y - cameraPos.y);
     const dz = p.z - cameraPos.z;
     const horizSq = dx * dx + dz * dz;
-    const occludedOffFloor = dy > 4.6 || (dy > 3.2 && horizSq > 13.5 * 13.5);
+    const occludedOffFloor = dy > 8.2 || (dy > 6.8 && horizSq > 18.0 * 18.0);
     const vis = !occludedOffFloor;
     if (this.propVisual) {
       for (const m of this.propVisual.meshes) {

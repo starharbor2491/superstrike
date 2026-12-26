@@ -917,8 +917,8 @@ export function buildKillboxMazeMap(
     castShadow: true,
   });
 
-  // Clean South Lane Sign mounted on South Wall facing North (centered in pilaster bay [-10..0]!)
-  addSectorSign('south_lane', -5.0, 3.65, 21.74, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
+  // Clean South Lane Sign mounted flush on South Wall (z = 22.00) facing North (centered in pilaster bay [-10..0]!)
+  addSectorSign('south_lane', -5.0, 3.65, 21.96, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
 
   // =========================================================================
   // 7B. ARCHITECTURAL MICRO-DETAILS (0 EXTRA DRAW CALLS VIA MERGED BUCKETS!)
@@ -1276,10 +1276,13 @@ export function buildKillboxMazeMap(
     position: new Vector3(-21.35, 4.10, -7.55),
     lookTarget: new Vector3(-13.5, 1.2, 2.5),
   });
+  // Bolted flush onto East Loading Hangar perimeter wall (`perim_east`, x = 26.0)
+  b.addDeco('kb_cam_loading_plate', 25.92, 5.64, -7.36, 26.06, 5.96, -7.04, steelDark, false);
+  b.addDeco('kb_cam_loading_arm', 25.78, 5.73, -7.27, 26.02, 5.87, -7.13, steelDark, false);
   b.addMapCctv({
     id: 'kb_cam_loading',
     label: 'CAM 03 LOADING BAY',
-    position: new Vector3(25.35, 5.80, -7.20),
+    position: new Vector3(25.84, 5.80, -7.20),
     lookTarget: new Vector3(16.0, 1.2, 1.0),
   });
   b.addMapCctv({

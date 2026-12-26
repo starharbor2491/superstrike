@@ -1566,16 +1566,22 @@ export function buildSandstormSoukMap(
     position: new Vector3(14.8, 4.0, -23.2),
     lookTarget: new Vector3(-6.0, 1.2, -17.5),
   });
+  // Bolted flush onto East perimeter sandstone wall (`perim_east`, x = 28.0)
+  b.addDeco('ss_cam_east_plate', 27.92, 5.04, -10.96, 28.06, 5.36, -10.64, shutterSteel, false);
+  b.addDeco('ss_cam_east_arm', 27.76, 5.13, -10.87, 28.02, 5.27, -10.73, shutterSteel, false);
   b.addMapCctv({
     id: 'ss_cam_east',
     label: 'CAM 03 EAST COURTYARD',
-    position: new Vector3(27.2, 5.2, -10.8),
+    position: new Vector3(27.82, 5.2, -10.8),
     lookTarget: new Vector3(21.5, 1.4, 6.0),
   });
+  // Bolted flush onto South perimeter sandstone wall (`perim_south`, z = 24.0)
+  b.addDeco('ss_cam_convoy_plate', -22.16, 5.04, 23.92, -21.84, 5.36, 24.06, shutterSteel, false);
+  b.addDeco('ss_cam_convoy_arm', -22.07, 5.13, 23.76, -21.93, 5.27, 24.02, shutterSteel, false);
   b.addMapCctv({
     id: 'ss_cam_convoy',
     label: 'CAM 04 CONVOY ROAD',
-    position: new Vector3(-22.0, 5.2, 23.2),
+    position: new Vector3(-22.0, 5.2, 23.82),
     lookTarget: new Vector3(2.0, 1.3, 18.0),
   });
 

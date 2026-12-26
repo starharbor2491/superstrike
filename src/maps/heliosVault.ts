@@ -1476,16 +1476,22 @@ export function buildHeliosVaultMap(
   // =========================================================================
   // 11. 4 LIVE MAP CCTV CAMERAS
   // =========================================================================
+  // Bolted flush onto West Atrium architectural pilaster (`perim_rib_w_-22.0`, x=-23.02..-22.86, z=-22.2..-21.8)
+  b.addDeco('hv_cam_atrium_plate', -23.02, 6.04, -22.16, -22.80, 6.36, -21.84, titaniumDark, false);
+  b.addDeco('hv_cam_atrium_arm', -22.90, 6.13, -22.07, -22.64, 6.27, -21.93, titaniumDark, false);
   b.addMapCctv({
     id: 'hv_cam_atrium',
     label: 'CAM 01 GRAND ATRIUM',
-    position: new Vector3(-16.8, 6.2, -21.8),
+    position: new Vector3(-22.70, 6.2, -22.0),
     lookTarget: new Vector3(0.0, 1.4, -10.0),
   });
+  // Bolted flush onto Vault Rotunda East marble clerestory wall (`clere_vault_e`, x=8.85..9.2, y=5.6..8.4)
+  b.addDeco('hv_cam_vault_plate', 8.77, 6.19, 6.64, 8.92, 6.51, 6.96, titaniumDark, false);
+  b.addDeco('hv_cam_vault_arm', 8.61, 6.28, 6.73, 8.87, 6.42, 6.87, titaniumDark, false);
   b.addMapCctv({
     id: 'hv_cam_vault',
     label: 'CAM 02 VAULT ROTUNDA',
-    position: new Vector3(6.8, 5.8, 6.8),
+    position: new Vector3(8.67, 6.35, 6.8),
     lookTarget: new Vector3(-6.0, 1.4, -1.6),
   });
   b.addMapCctv({
