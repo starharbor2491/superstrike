@@ -3791,7 +3791,7 @@ export class CqbMapBuilder {
         for (const s of this.activeBombSites) s.discovered = false;
         syncAcousticPortals(acousticGraph);
       },
-      update: (dt: number, cameraPos?: Vector3) => {
+      update: (dt: number, cameraPos?: Vector3, hideForLobbyVista = false) => {
         for (let i = 0; i < this.softWalls.length; i++) {
           this.softWalls[i].flushPendingCollider();
         }
@@ -3802,10 +3802,10 @@ export class CqbMapBuilder {
         this.debris.update(dt, cameraPos);
         if (cameraPos) {
           for (let i = 0; i < this.shootableLights.length; i++) {
-            this.shootableLights[i].updateCameraLod(cameraPos);
+            this.shootableLights[i].updateCameraLod(cameraPos, hideForLobbyVista);
           }
           for (let i = 0; i < this.cctvProps.length; i++) {
-            this.cctvProps[i].updateCameraLod(cameraPos);
+            this.cctvProps[i].updateCameraLod(cameraPos, hideForLobbyVista);
           }
         }
       },
@@ -3947,8 +3947,8 @@ export class CqbMapBuilder {
       },
       bindShootableLights: (rig) => killhouse.bindShootableLights(rig),
       resetForNewRound,
-      update: (dt, cameraPos) => {
-        killhouse.update(dt, cameraPos);
+      update: (dt, cameraPos, hideForLobbyVista = false) => {
+        killhouse.update(dt, cameraPos, hideForLobbyVista);
         syncAcousticPortals(acousticGraph);
         for (let i = ragdolls.length - 1; i >= 0; i--) {
           ragdolls[i].update(dt);

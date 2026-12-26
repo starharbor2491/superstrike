@@ -951,9 +951,9 @@ export function buildFiringRange(
   syncDummyAoThinInstances();
   flushThinInstances();
 
-  const update = (dt: number, cameraPos?: Vector3) => {
+  const update = (dt: number, cameraPos?: Vector3, hideForLobbyVista = false) => {
     rangeTimeSec += dt;
-    killhouse.update(dt, cameraPos);
+    killhouse.update(dt, cameraPos, hideForLobbyVista);
     killhouse.syncAcousticPortals(acousticGraph);
     for (let i = ragdolls.length - 1; i >= 0; i--) {
       ragdolls[i].update(dt);

@@ -56,7 +56,7 @@ export interface KillhouseWing {
   /** Restores all soft walls, barricades, floors, hatches, glass, clutter, lights, CCTVs, and debris for a new round. */
   resetForNewRound: () => void;
   onVaultZonesChanged?: () => void;
-  update: (dt: number, cameraPos?: Vector3) => void;
+  update: (dt: number, cameraPos?: Vector3, hideForLobbyVista?: boolean) => void;
   dispose: () => void;
 }
 

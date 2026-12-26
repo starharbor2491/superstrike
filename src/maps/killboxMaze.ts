@@ -1264,16 +1264,22 @@ export function buildKillboxMazeMap(
   // =========================================================================
   // 10. 4 CCTV CAMERAS, ACOUSTIC ROOMS, 16 CLEAR SPAWNS & 28 WAYPOINTS
   // =========================================================================
+  // Bolted flush onto Control Tower West corner steel pier (`ctrl_fac_p1`, x=-7.6..-6.8, z=-8.12..-7.76)
+  b.addDeco('kb_cam_atrium_plate', -7.31, 5.29, -7.82, -6.99, 5.61, -7.68, steelDark, false);
+  b.addDeco('kb_cam_atrium_arm', -7.22, 5.38, -7.78, -7.08, 5.52, -7.54, steelDark, false);
   b.addMapCctv({
     id: 'kb_cam_atrium',
     label: 'CAM 01 ATRIUM OVERLOOK',
-    position: new Vector3(-6.95, 5.45, -7.45),
+    position: new Vector3(-7.15, 5.45, -7.60),
     lookTarget: new Vector3(1.5, 1.2, 2.0),
   });
+  // Bolted flush onto Breach Wing North brick pier (`sh_n_pier_w`, x=-22.2..-20.8, z=-8.4..-7.9)
+  b.addDeco('kb_cam_shoothouse_plate', -21.51, 3.94, -7.96, -21.19, 4.26, -7.82, steelDark, false);
+  b.addDeco('kb_cam_shoothouse_arm', -21.42, 4.03, -7.92, -21.28, 4.17, -7.68, steelDark, false);
   b.addMapCctv({
     id: 'kb_cam_shoothouse',
     label: 'CAM 02 BREACH WING',
-    position: new Vector3(-21.35, 4.10, -7.55),
+    position: new Vector3(-21.35, 4.10, -7.74),
     lookTarget: new Vector3(-13.5, 1.2, 2.5),
   });
   // Bolted flush onto East Loading Hangar perimeter wall (`perim_east`, x = 26.0)
@@ -1285,10 +1291,13 @@ export function buildKillboxMazeMap(
     position: new Vector3(25.84, 5.80, -7.20),
     lookTarget: new Vector3(16.0, 1.2, 1.0),
   });
+  // Bolted flush onto South concrete perimeter wall (`perim_south`, z = 22.0)
+  b.addDeco('kb_cam_south_plate', 13.94, 4.04, 21.92, 14.26, 4.36, 22.06, steelDark, false);
+  b.addDeco('kb_cam_south_arm', 14.03, 4.13, 21.78, 14.17, 4.27, 22.02, steelDark, false);
   b.addMapCctv({
     id: 'kb_cam_south',
     label: 'CAM 04 SOUTH LANE',
-    position: new Vector3(14.10, 4.20, 21.45),
+    position: new Vector3(14.10, 4.20, 21.84),
     lookTarget: new Vector3(-3.0, 1.2, 13.5),
   });
 

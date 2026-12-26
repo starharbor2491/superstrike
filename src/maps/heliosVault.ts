@@ -1494,16 +1494,22 @@ export function buildHeliosVaultMap(
     position: new Vector3(8.67, 6.35, 6.8),
     lookTarget: new Vector3(-6.0, 1.4, -1.6),
   });
+  // Bolted flush onto Server Core South bulkhead wall (`hv_vent_dock_w`, x=-19.4..-16.2, z=15.75..16.25)
+  b.addDeco('hv_cam_servers_plate', -18.56, 4.44, 15.67, -18.24, 4.76, 15.81, titaniumDark, false);
+  b.addDeco('hv_cam_servers_arm', -18.47, 4.53, 15.53, -18.33, 4.67, 15.77, titaniumDark, false);
   b.addMapCctv({
     id: 'hv_cam_servers',
     label: 'CAM 03 SERVER CORE',
-    position: new Vector3(-18.6, 4.6, 14.8),
+    position: new Vector3(-18.4, 4.6, 15.59),
     lookTarget: new Vector3(-14.6, 1.2, -2.0),
   });
+  // Bolted flush onto Armored Dock East perimeter wall (`perim_east_dock`, x = 23.0)
+  b.addDeco('hv_cam_dock_plate', 22.92, 4.44, 26.44, 23.06, 4.76, 26.76, titaniumDark, false);
+  b.addDeco('hv_cam_dock_arm', 22.78, 4.53, 26.53, 23.02, 4.67, 26.67, titaniumDark, false);
   b.addMapCctv({
     id: 'hv_cam_dock',
     label: 'CAM 04 ARMORED DOCK',
-    position: new Vector3(21.6, 4.6, 26.8),
+    position: new Vector3(22.84, 4.6, 26.6),
     lookTarget: new Vector3(-3.0, 1.3, 21.6),
   });
 

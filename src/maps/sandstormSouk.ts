@@ -1554,16 +1554,22 @@ export function buildSandstormSoukMap(
   // =========================================================================
   // 11. 4 LIVE MAP CCTV CAMERAS
   // =========================================================================
+  // Bolted flush onto Kasbah 2F East terracotta colonnade beam (`pal2_colonnade_beam`, x=-11.38..-10.82, y=5.66..6.42)
+  b.addDeco('ss_cam_plaza_plate', -10.88, 5.79, -9.36, -10.74, 6.11, -9.04, shutterSteel, false);
+  b.addDeco('ss_cam_plaza_arm', -10.84, 5.88, -9.27, -10.62, 6.02, -9.13, shutterSteel, false);
   b.addMapCctv({
     id: 'ss_cam_plaza',
     label: 'CAM 01 FOUNTAIN PLAZA',
-    position: new Vector3(-10.6, 5.6, -9.2),
+    position: new Vector3(-10.68, 5.95, -9.2),
     lookTarget: new Vector3(2.0, 1.3, 2.0),
   });
+  // Bolted flush onto North perimeter sandstone wall (`perim_north`, z = -24.0)
+  b.addDeco('ss_cam_souk_plate', 14.64, 3.84, -24.06, 14.96, 4.16, -23.92, shutterSteel, false);
+  b.addDeco('ss_cam_souk_arm', 14.73, 3.93, -24.02, 14.87, 4.07, -23.78, shutterSteel, false);
   b.addMapCctv({
     id: 'ss_cam_souk',
     label: 'CAM 02 GRAND SOUK',
-    position: new Vector3(14.8, 4.0, -23.2),
+    position: new Vector3(14.8, 4.0, -23.84),
     lookTarget: new Vector3(-6.0, 1.2, -17.5),
   });
   // Bolted flush onto East perimeter sandstone wall (`perim_east`, x = 28.0)

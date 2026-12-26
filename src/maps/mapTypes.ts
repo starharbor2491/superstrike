@@ -293,7 +293,7 @@ export interface TacticalMapWorld {
   setKillcamVictimVisual: (targetId: string | null, showAlivePose: boolean) => void;
   bindShootableLights: (lightingRig: TacticalLightingRig) => void;
   resetForNewRound: () => void;
-  update: (dt: number, cameraPos?: Vector3) => void;
+  update: (dt: number, cameraPos?: Vector3, hideForLobbyVista?: boolean) => void;
   flushThinInstances?: () => void;
   dispose: () => void;
 }

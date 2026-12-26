@@ -786,25 +786,19 @@ export class ShootableLightFixture {
     return true;
   }
 
-  public updateCameraLod(cameraPos: Vector3): void {
+  public updateCameraLod(cameraPos: Vector3, hideForLobbyVista = false): void {
     const p = this.root.position;
     const dx = p.x - cameraPos.x;
     const dy = Math.abs(p.y - cameraPos.y);
     const dz = p.z - cameraPos.z;
     const horizSq = dx * dx + dz * dz;
-    // Keep double-height / high-bay ceiling fixtures (up to 8.4m) brightly lit & visible from 1F
-    const occludedOffFloor = dy > 8.2 || (dy > 6.8 && horizSq > 18.0 * 18.0);
+    // Keep double-height / high-bay ceiling fixtures (up to 8.4m) brightly lit & visible during gameplay;
+    // skip extra shootable overlay bulbs in Play Lobby Hero Vistas (merged architectural bars remain lit at 0 DC).
+    const occludedOffFloor = hideForLobbyVista || dy > 8.2 || (dy > 6.8 && horizSq > 18.0 * 18.0);
     const vis = !occludedOffFloor;
     this.bulbMesh.isVisible = vis;
     if (this.propVisual) {
-      if (this.propVisual.lod0Mesh) {
-        this.propVisual.lod0Mesh.isVisible = vis && this.intact;
-      }
-      for (const m of this.propVisual.meshes) {
-        if (m !== this.propVisual.lod0Mesh) {
-          m.isVisible = vis;
-        }
-      }
+      this.propVisual.root.setEnabled(vis);
     }
     if (!this.flushMount) {
       const showHalo = vis && this.intact && horizSq + dy * dy <= 13.5 * 13.5;
@@ -822,6 +816,7 @@ export class ShootableLightFixture {
     }
     this.propVisual?.setFractured(false);
     if (this.propVisual) {
+      this.propVisual.root.setEnabled(true);
       for (const m of this.propVisual.meshes) m.isVisible = true;
     }
     this.bulbMat.emissiveColor.copyFrom(this.initialBulbEmissive);
@@ -934,17 +929,19 @@ export class ShootableCctvProp {
     return true;
   }
 
-  public updateCameraLod(cameraPos: Vector3): void {
+  public updateCameraLod(cameraPos: Vector3, hideForLobbyVista = false): void {
     const p = this.root.position;
     const dx = p.x - cameraPos.x;
     const dy = Math.abs(p.y - cameraPos.y);
     const dz = p.z - cameraPos.z;
     const horizSq = dx * dx + dz * dz;
-    const occludedOffFloor = dy > 8.2 || (dy > 6.8 && horizSq > 18.0 * 18.0);
+    const occludedOffFloor =
+      hideForLobbyVista || dy > 8.2 || (dy > 6.8 && horizSq > 18.0 * 18.0);
     const vis = !occludedOffFloor;
     if (this.propVisual) {
-      for (const m of this.propVisual.meshes) {
-        m.isVisible = vis;
+      // Toggle root enabled so native Babylon LOD1/LOD2 levels on lod0Mesh never draw while hidden in Lobby Vista
+      if (this.propVisual.root.isEnabled(false) !== vis) {
+        this.propVisual.root.setEnabled(vis);
       }
     }
     const showLed = vis && this.intact && horizSq + dy * dy <= 14.0 * 14.0;
@@ -958,6 +955,7 @@ export class ShootableCctvProp {
     this.ledMesh.setEnabled(true);
     this.propVisual?.setFractured(false);
     if (this.propVisual) {
+      this.propVisual.root.setEnabled(true);
       for (const m of this.propVisual.meshes) m.isVisible = true;
     }
   }

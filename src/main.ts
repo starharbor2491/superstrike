@@ -3281,6 +3281,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     viewmodel.setVisible(skipMenuBoot);
 
     // Pass 3: Paint clean initial Lobby Hero Vista (or live FPS view if skipMenuBoot)
+    range.update(0, fps.camera.position, !skipMenuBoot);
     fg.setShadowTaskDisabled(!skipMenuBoot);
     fg.refreshObjectLists();
     scene.render();
@@ -4068,6 +4069,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
           menuDriftSec = 0;
           applyLobbyHeroCamera(range.mapId, 0);
+          range.update(0, fps.camera.position, true);
         }
 
         let navMeshReady = navMesh.isReady();
@@ -4098,8 +4100,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         }
         if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
           applyLobbyHeroCamera(range.mapId, menuDriftSec);
+          range.update(0, fps.camera.position, true);
         } else {
           fps.syncCameraNow();
+          range.update(0, fps.camera.position, false);
         }
         resetSimClockPending = true;
         telemetry.resetSimStats();
@@ -5304,7 +5308,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
     }
     const stepCamPos = intel.getMode() === 'fps' ? fps.camera.position : intel.intelCamera.position;
-    range.update(dt, stepCamPos);
+    range.update(dt, stepCamPos, hud.isMainMenuOpen());
 
     const fpsSt = fps.getState();
     fps.getAimRayToRef(scratchAimOrigin, scratchAimDir);
@@ -5567,9 +5571,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       menuCameraActive = true;
       menuDriftSec += dtSec;
       applyLobbyHeroCamera(range.mapId, menuDriftSec);
+      range.update(0, fps.camera.position, true);
     } else if (menuCameraActive) {
       menuCameraActive = false;
       fps.syncCameraNow();
+      range.update(0, fps.camera.position, false);
     }
 
     // Drive HDR ACES post-process damage vignette smoothly from local operator HP
