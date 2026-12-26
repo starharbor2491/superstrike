@@ -365,8 +365,8 @@ describe('Gun Game — 16-Tier Weapon Ladder & Progression Rules', () => {
     expect(html).not.toMatch(/border-left\s*:/i);
     expect(html).not.toMatch(/border-top\s*:/i);
 
-    // Confirm bottom-left marble contrast radial scrim and Gun Game UI elements exist
-    expect(css).toMatch(/\.hud-bottom-left[\s\S]*?radial-gradient\(ellipse at 22% 82%/);
+    // Confirm bottom-left HUD stays transparent over the WebGL 3D corner avatar and Gun Game UI elements exist
+    expect(css).toMatch(/\.hud-bottom-left[\s\S]*?background:\s*transparent/);
     expect(css).toContain('.mode-tag-pill.gun_game');
     expect(css).toContain('.hud-gungame-strip');
     expect(hud).toContain('data-mode="gun_game"');

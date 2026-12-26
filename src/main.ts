@@ -861,13 +861,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const mapWorldCache = new Map<MapId, CachedMapWorldEntry>();
 
   const buildMapFast = (mapId: MapId, sitePairIndex: number): TacticalMapWorld => {
-    const prevBlock = scene.blockMaterialDirtyMechanism;
-    scene.blockMaterialDirtyMechanism = true;
-    try {
-      return buildMapById(scene, mapId, assets, sitePairIndex);
-    } finally {
-      scene.blockMaterialDirtyMechanism = prevBlock;
-    }
+    return buildMapById(scene, mapId, assets, sitePairIndex);
   };
 
   const markActiveMapDirty = (mapId: MapId): void => {
@@ -1433,6 +1427,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
 
   lightingRig.enforceClusteredMaterialCompatibility();
 
+  let activeBootPrewarmGsMeshes: AbstractMesh[] = [];
   // Multi-pass Babylon.js 9 FrameGraph: Sun PCF Shadows -> World -> Depth-Cleared Viewmodel -> 3D Corner Avatar HUD
   fg = await createTacticalFrameGraph({
     scene,
@@ -1443,7 +1438,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     getShadowCasters: () => (gunsmithShowcase.isActive() ? [] : lightingRig.shadowCasters),
     getWorldMeshes: () =>
       gunsmithShowcase.isActive()
-        ? gunsmithShowcase.getStageAndPreviewMeshes()
+        ? activeBootPrewarmGsMeshes.length > 0
+          ? [...gunsmithShowcase.getStageAndPreviewMeshes(), ...activeBootPrewarmGsMeshes]
+          : gunsmithShowcase.getStageAndPreviewMeshes()
         : scene.meshes.filter(
             (m) =>
               !parkedMapMeshes.has(m) &&
@@ -2126,49 +2123,43 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         phase === 'match_victory' ||
         phase === 'sandbox'
       ) {
-        const prevBlockDirty = scene.blockMaterialDirtyMechanism;
-        scene.blockMaterialDirtyMechanism = true;
-        try {
-          botManager?.setPhase(phase);
-          if (phase === 'sandbox' || phase === 'operator_select' || phase === 'match_victory') {
-            botManager?.clearAllBots();
-            refreshCombinedBlastTargets();
+        botManager?.setPhase(phase);
+        if (phase === 'sandbox' || phase === 'operator_select' || phase === 'match_victory') {
+          botManager?.clearAllBots();
+          refreshCombinedBlastTargets();
+        }
+        if (phase === 'sandbox') {
+          const curLoadout = weapon.getLoadout();
+          const prim = operatorSelection.primaryLoadout;
+          const samePrimary =
+            operatorSelection.activeSlot === 'primary' &&
+            curLoadout.weaponId === prim.weaponId &&
+            curLoadout.optic === prim.optic &&
+            curLoadout.barrel === prim.barrel &&
+            curLoadout.grip === prim.grip &&
+            curLoadout.camo === prim.camo &&
+            curLoadout.reticleColor === prim.reticleColor;
+          operatorSelection.activeSlot = 'primary';
+          if (!samePrimary) {
+            weapon.equipLoadout(prim, undefined, false, hud?.isMainMenuOpen() ?? false);
           }
-          if (phase === 'sandbox') {
-            const curLoadout = weapon.getLoadout();
-            const prim = operatorSelection.primaryLoadout;
-            const samePrimary =
-              operatorSelection.activeSlot === 'primary' &&
-              curLoadout.weaponId === prim.weaponId &&
-              curLoadout.optic === prim.optic &&
-              curLoadout.barrel === prim.barrel &&
-              curLoadout.grip === prim.grip &&
-              curLoadout.camo === prim.camo &&
-              curLoadout.reticleColor === prim.reticleColor;
-            operatorSelection.activeSlot = 'primary';
-            if (!samePrimary) {
-              weapon.equipLoadout(prim, undefined, false, hud?.isMainMenuOpen() ?? false);
+          hud?.syncOperatorSelection(operatorSelection);
+        }
+        if (phase === 'match_victory') {
+          hud?.setPauseMenuOpen(false);
+          if (document.pointerLockElement) {
+            try {
+              document.exitPointerLock();
+            } catch {
+              // Headless browser safe
             }
-            hud?.syncOperatorSelection(operatorSelection);
           }
-          if (phase === 'match_victory') {
-            hud?.setPauseMenuOpen(false);
-            if (document.pointerLockElement) {
-              try {
-                document.exitPointerLock();
-              } catch {
-                // Headless browser safe
-              }
-            }
-            hud?.showVictoryOverlayNow(
-              roundManager.getSnapshot(fps.getState().footPosition),
-              matchStats.getSnapshot(),
-            );
-            staticModalSettleFrames = 1;
-            wakeMenuRenderNow(true);
-          }
-        } finally {
-          scene.blockMaterialDirtyMechanism = prevBlockDirty;
+          hud?.showVictoryOverlayNow(
+            roundManager.getSnapshot(fps.getState().footPosition),
+            matchStats.getSnapshot(),
+          );
+          staticModalSettleFrames = 1;
+          wakeMenuRenderNow(true);
         }
         if (phase === 'side_swap' && netSync?.session.isConnected() && netSync.session.getIsHost()) {
           // Atomically flip every P2P peer's team, slotId, uniform & combat alignment across the mesh!
@@ -2219,10 +2210,21 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         ensureWeaponAssetLoaded(GUN_GAME_LADDER[2]);
         ensureWeaponAssetLoaded(operatorSelection.knifeLoadout.weaponId);
       } else {
-        weapon.equipLoadout(operatorSelection.primaryLoadout);
+        const curLoadout = weapon.getLoadout();
+        const prim = operatorSelection.primaryLoadout;
+        const samePrimary =
+          curLoadout.weaponId === prim.weaponId &&
+          curLoadout.optic === prim.optic &&
+          curLoadout.barrel === prim.barrel &&
+          curLoadout.grip === prim.grip &&
+          curLoadout.camo === prim.camo &&
+          curLoadout.reticleColor === prim.reticleColor;
+        if (!samePrimary) {
+          weapon.equipLoadout(prim);
+        }
         weapon.resetForNewRound();
         weapon.setFireBlocked(gadgets.isShieldExtended());
-        hud?.syncLoadout(operatorSelection.primaryLoadout);
+        hud?.syncLoadout(prim);
       }
       hud?.syncOperatorSelection(operatorSelection);
       killcam.resetRecording();
@@ -2367,11 +2369,35 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const dealtToLocal = Math.max(0, prevHp - dmgRes.hp);
       if (dealtToLocal > 0) matchStats.recordDamageTaken(dealtToLocal);
       if (!dmgRes.alive) matchStats.recordDeath();
+      if (roundManager.getPhase() === 'match_victory') {
+        hud.showVictoryOverlayNow(
+          roundManager.getSnapshot(fps.getState().footPosition),
+          matchStats.getSnapshot(),
+        );
+      }
       triggerDamageFeedback(ev.fromPos);
       syncInputLock();
     },
     onBotDamagedRemotePeer: (ev) => netSync.applyHostBotDamageToRemotePeer(ev),
     onBotEliminatedTarget: (ev) => {
+      const localSlotId = roundManager.getLocalSlot()?.slotId;
+      if (localSlotId && ev.killerSlotId === localSlotId && ev.weaponName === 'EXPLOSIVE') {
+        const expName = lastExplosiveWeaponName || 'FRAG GRENADE';
+        matchStats.recordHit({
+          weaponId: 'm4_cqb',
+          weaponName: expName,
+          damage: 100,
+          zone: 'torso',
+        });
+        matchStats.recordKill({
+          weaponId: 'm4_cqb',
+          weaponName: expName,
+          headshot: false,
+          wallbang: false,
+          isMelee: false,
+          distanceM: ev.distanceM,
+        });
+      }
       roundManager.recordElimination({
         killerSlotId: ev.killerSlotId,
         killerCallsign: ev.killerCallsign,
@@ -2908,11 +2934,149 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   lightingRig.enforceClusteredMaterialCompatibility();
 
   // Exact real FrameGraph shader warmup (ZERO approximate forceCompilationAsync mismatches!):
-  // Pass 1: Gunsmith workshop + M4/optic preview under GUNSMITH_LAYER_MASK
-  // Pass 2: Killbox world + sun shadows + clustered lights + pooled attacker/defender bots + thin weapons + viewmodel + 3D corner avatar HUD
+  // Pass 1: Gunsmith workshop + M4/optic preview + weapon GLB AO/no-AO/no-UV permutations under GUNSMITH_LAYER_MASK
+  // Pass 2: Killbox world + sun shadows + clustered lights + pooled attacker/defender bots + thin weapons + viewmodel + 3D corner avatar HUD + cold-map/viewmodel/bot-weapon permutations
   // Pass 3: Clean 1st Play Lobby Hero Vista frame already painted on canvas before splash hides!
   try {
+    const prewarmPermMeshes: AbstractMesh[] = [];
+    const prewarmPermMats: PBRMaterial[] = [];
+    const prewarmPermTex: RawTexture[] = [];
+    const makePermTex = (rgba: number[], gammaSpace: boolean, hasAlpha: boolean): RawTexture => {
+      const t = RawTexture.CreateRGBATexture(
+        new Uint8Array(rgba),
+        1,
+        1,
+        scene,
+        false,
+        false,
+        Texture.NEAREST_SAMPLINGMODE,
+        Constants.TEXTURETYPE_UNSIGNED_BYTE,
+      );
+      t.gammaSpace = gammaSpace;
+      t.hasAlpha = hasAlpha;
+      prewarmPermTex.push(t);
+      return t;
+    };
+    const permAlbedoGammaOpaque = makePermTex([200, 200, 200, 255], true, false);
+    const permAlbedoLinearOpaque = makePermTex([200, 200, 200, 255], false, false);
+    const permAlbedoLinearAlpha = makePermTex([200, 200, 200, 255], false, true);
+    const permNormal = makePermTex([128, 128, 255, 255], false, false);
+    const permOrm = makePermTex([255, 200, 0, 255], false, false);
+    const idMatBuf = new Float32Array(16);
+    Matrix.Identity().copyToArray(idMatBuf, 0);
+    const addPermProxy = (
+      tag: string,
+      opts: {
+        albedoTex?: RawTexture;
+        bump?: boolean;
+        forgedOrm?: boolean;
+        gltfOrm?: boolean;
+        ambientGrayscale?: boolean;
+        twoSided?: boolean;
+        alphaTest?: boolean;
+        thin?: boolean;
+        instanced?: boolean;
+        receiveShadows?: boolean;
+        stripUv?: boolean;
+        layerMask?: number;
+      },
+    ): AbstractMesh[] => {
+      const created: AbstractMesh[] = [];
+      const q = MeshBuilder.CreatePlane(`__boot_perm_${tag}`, { size: 0.01 }, scene);
+      if (opts.stripUv) {
+        q.removeVerticesData('uv');
+      }
+      if (opts.layerMask !== undefined) {
+        q.layerMask = opts.layerMask;
+      }
+      q.position.set(0, -18, 0);
+      q.isPickable = false;
+      q.checkCollisions = false;
+      q.receiveShadows = opts.receiveShadows ?? true;
+      q.alwaysSelectAsActiveMesh = true;
+      const pm = new PBRMaterial(`__boot_perm_mat_${tag}`, scene);
+      pm.usePhysicalLightFalloff = false;
+      pm.enableSpecularAntiAliasing = false;
+      pm.maxSimultaneousLights = 4;
+      pm.roughness = opts.forgedOrm || opts.gltfOrm ? 1.0 : 0.8;
+      pm.metallic = opts.forgedOrm || opts.gltfOrm ? 1.0 : 0.0;
+      if (opts.albedoTex) pm.albedoTexture = opts.albedoTex;
+      if (opts.bump) pm.bumpTexture = permNormal;
+      if (opts.forgedOrm) {
+        pm.metallicTexture = permOrm;
+        pm.useRoughnessFromMetallicTextureAlpha = false;
+        pm.useRoughnessFromMetallicTextureGreen = true;
+        pm.useMetallnessFromMetallicTextureBlue = true;
+        pm.useAmbientOcclusionFromMetallicTextureRed = true;
+        pm.ambientTexture = permOrm;
+        pm.ambientTextureStrength = 0.7;
+      } else if (opts.gltfOrm) {
+        pm.metallicTexture = permOrm;
+        pm.useRoughnessFromMetallicTextureAlpha = false;
+        pm.useRoughnessFromMetallicTextureGreen = true;
+        pm.useMetallnessFromMetallicTextureBlue = true;
+        pm.useAmbientOcclusionFromMetallicTextureRed = false;
+        pm.forceIrradianceInFragment = true;
+      }
+      if (opts.ambientGrayscale) {
+        pm.ambientTexture = permOrm;
+        pm.useAmbientInGrayScale = true;
+        pm.ambientTextureStrength = 1.0;
+      }
+      if (opts.twoSided) {
+        pm.backFaceCulling = false;
+        pm.twoSidedLighting = true;
+      }
+      if (opts.alphaTest) {
+        pm.useAlphaFromAlbedoTexture = true;
+        pm.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+        pm.alphaCutOff = 0.42;
+      }
+      q.material = pm;
+      if (opts.thin) {
+        q.thinInstanceSetBuffer('matrix', idMatBuf.slice(), 16, true);
+      }
+      prewarmPermMeshes.push(q);
+      created.push(q);
+      if (opts.instanced) {
+        const inst = q.createInstance(`__boot_perm_${tag}_inst`);
+        if (opts.layerMask !== undefined) inst.layerMask = opts.layerMask;
+        inst.position.set(0, -18, 0);
+        inst.isPickable = false;
+        inst.checkCollisions = false;
+        inst.alwaysSelectAsActiveMesh = true;
+        q.isVisible = false;
+        prewarmPermMeshes.push(inst);
+        created.push(inst);
+      }
+      prewarmPermMats.push(pm);
+      return created;
+    };
+
     // Pass 1: Gunsmith real FrameGraph frame (force all stage + prop + preview meshes active so rear/side meshes never stall on 1st open!)
+    const gsPermMeshes: AbstractMesh[] = [
+      ...addPermProxy('gs_gltf_ao', {
+        albedoTex: permAlbedoLinearOpaque,
+        bump: true,
+        gltfOrm: true,
+        ambientGrayscale: true,
+        receiveShadows: false,
+        layerMask: GUNSMITH_LAYER_MASK,
+      }),
+      ...addPermProxy('gs_gltf_noao', {
+        albedoTex: permAlbedoLinearOpaque,
+        bump: true,
+        gltfOrm: true,
+        receiveShadows: false,
+        layerMask: GUNSMITH_LAYER_MASK,
+      }),
+      ...addPermProxy('gs_gltf_nouv', {
+        stripUv: true,
+        receiveShadows: false,
+        layerMask: GUNSMITH_LAYER_MASK,
+      }),
+    ];
+    activeBootPrewarmGsMeshes = gsPermMeshes;
     gunsmithShowcase.setActive(true);
     gunsmithShowcase.focusSlot('overview', true);
     gunsmithShowcase.update(0);
@@ -2929,8 +3093,15 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     hudAvatarPaperDoll.setVisible(false);
     fg.refreshObjectLists();
     scene.render();
+    activeBootPrewarmGsMeshes = [];
     for (let i = 0; i < gsMeshes.length; i++) {
       if (!gsMeshes[i].isDisposed()) gsMeshes[i].alwaysSelectAsActiveMesh = savedGsAlways[i];
+    }
+    for (let i = 0; i < gsPermMeshes.length; i++) {
+      const m = gsPermMeshes[i];
+      m.alwaysSelectAsActiveMesh = false;
+      m.isVisible = false;
+      m.setEnabled(false);
     }
     gunsmithShowcase.setActive(false);
 
@@ -3009,88 +3180,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       m.alwaysSelectAsActiveMesh = true;
     }
 
-    // Prewarm the remaining cold-map PBR permutations (Helios untextured/no-UV/albedo-only/forged-UV1 & Mirage thin-instanced
-    // two-sided/alpha-test glTF foliage) during Boot Pass 2 so cold map switches across Cargo, Helios, and Mirage trigger ZERO shader links!
-    const prewarmPermMeshes: Mesh[] = [];
-    const prewarmPermMats: PBRMaterial[] = [];
-    const prewarmPermTex: RawTexture[] = [];
-    const makePermTex = (rgba: number[], gammaSpace: boolean, hasAlpha: boolean): RawTexture => {
-      const t = RawTexture.CreateRGBATexture(
-        new Uint8Array(rgba),
-        1,
-        1,
-        scene,
-        false,
-        false,
-        Texture.NEAREST_SAMPLINGMODE,
-        Constants.TEXTURETYPE_UNSIGNED_BYTE,
-      );
-      t.gammaSpace = gammaSpace;
-      t.hasAlpha = hasAlpha;
-      prewarmPermTex.push(t);
-      return t;
-    };
-    const permAlbedoGammaOpaque = makePermTex([200, 200, 200, 255], true, false);
-    const permAlbedoLinearOpaque = makePermTex([200, 200, 200, 255], false, false);
-    const permAlbedoLinearAlpha = makePermTex([200, 200, 200, 255], false, true);
-    const permNormal = makePermTex([128, 128, 255, 255], false, false);
-    const permOrm = makePermTex([255, 200, 0, 255], false, false);
-    const idMatBuf = new Float32Array(16);
-    Matrix.Identity().copyToArray(idMatBuf, 0);
-    const addPermProxy = (
-      tag: string,
-      opts: {
-        albedoTex?: RawTexture;
-        bump?: boolean;
-        forgedOrm?: boolean;
-        twoSided?: boolean;
-        alphaTest?: boolean;
-        thin?: boolean;
-        stripUv?: boolean;
-      },
-    ): void => {
-      const q = MeshBuilder.CreatePlane(`__boot_perm_${tag}`, { size: 0.01 }, scene);
-      if (opts.stripUv) {
-        q.removeVerticesData('uv');
-      }
-      q.position.set(0, -18, 0);
-      q.isPickable = false;
-      q.checkCollisions = false;
-      q.receiveShadows = true;
-      q.alwaysSelectAsActiveMesh = true;
-      const pm = new PBRMaterial(`__boot_perm_mat_${tag}`, scene);
-      pm.usePhysicalLightFalloff = false;
-      pm.enableSpecularAntiAliasing = false;
-      pm.maxSimultaneousLights = 4;
-      pm.roughness = opts.forgedOrm ? 1.0 : 0.8;
-      pm.metallic = opts.forgedOrm ? 1.0 : 0.0;
-      if (opts.albedoTex) pm.albedoTexture = opts.albedoTex;
-      if (opts.bump) pm.bumpTexture = permNormal;
-      if (opts.forgedOrm) {
-        pm.metallicTexture = permOrm;
-        pm.useRoughnessFromMetallicTextureAlpha = false;
-        pm.useRoughnessFromMetallicTextureGreen = true;
-        pm.useMetallnessFromMetallicTextureBlue = true;
-        pm.useAmbientOcclusionFromMetallicTextureRed = true;
-        pm.ambientTexture = permOrm;
-        pm.ambientTextureStrength = 0.7;
-      }
-      if (opts.twoSided) {
-        pm.backFaceCulling = false;
-        pm.twoSidedLighting = true;
-      }
-      if (opts.alphaTest) {
-        pm.useAlphaFromAlbedoTexture = true;
-        pm.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-        pm.alphaCutOff = 0.42;
-      }
-      q.material = pm;
-      if (opts.thin) {
-        q.thinInstanceSetBuffer('matrix', idMatBuf.slice(), 16, true);
-      }
-      prewarmPermMeshes.push(q);
-      prewarmPermMats.push(pm);
-    };
+    // Prewarm the remaining cold-map, 1P viewmodel, and 3P bot-weapon PBR permutations during Boot Pass 2
+    // so cold map switches, Gunsmith weapon/finish switches, and Deploy trigger ZERO shader links!
     addPermProxy('untex', {});
     addPermProxy('untex_nouv', { stripUv: true });
     addPermProxy('albedo_gamma', { albedoTex: permAlbedoGammaOpaque });
@@ -3103,6 +3194,51 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       alphaTest: true,
       thin: true,
     });
+    addPermProxy('inst_noshadow', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      receiveShadows: false,
+      instanced: true,
+    });
+    addPermProxy('thin_noshadow', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      receiveShadows: false,
+      thin: true,
+    });
+    addPermProxy('vm_gltf_ao', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      ambientGrayscale: true,
+      receiveShadows: false,
+    });
+    addPermProxy('thin_gltf_ao', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      ambientGrayscale: true,
+      receiveShadows: true,
+      thin: true,
+    });
+    addPermProxy('thin_gltf_ao_noshadow', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      ambientGrayscale: true,
+      receiveShadows: false,
+      thin: true,
+    });
+    addPermProxy('inst_gltf_ao_noshadow', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      ambientGrayscale: true,
+      receiveShadows: false,
+      instanced: true,
+    });
 
     applyLobbyHeroCamera(range.mapId, 0);
     fg.setWorldCamera(fps.camera);
@@ -3111,8 +3247,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     fg.refreshObjectLists();
     scene.render();
 
-    // Keep the 6 tiny prewarm materials alive (disabled, 0 DC, 0 CPU) so Babylon 9's ref-counted effect cache
-    // NEVER evicts their compiled WebGLPrograms before cold map switches to Helios Vault or Mirage Souk!
+    // Keep the tiny prewarm materials alive (disabled, 0 DC, 0 CPU) so Babylon 9's ref-counted effect cache
+    // NEVER evicts their compiled WebGLPrograms before cold map switches, Gunsmith weapon switches, or Deploy!
     for (let i = 0; i < prewarmPermMeshes.length; i++) {
       const m = prewarmPermMeshes[i];
       m.alwaysSelectAsActiveMesh = false;
@@ -3659,10 +3795,12 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       hud.flashHit(report);
       const activeWepId = report.weaponId ?? weapon.getLoadout().weaponId;
       const activeSpec = WEAPONS[activeWepId];
+      // Cap single-hit damage at 100 effective HP so 40x headshot lethality never inflates Damage Dealt to 1680+
+      const effectiveDamage = Math.min(100, Math.max(0, report.damage));
       matchStats.recordHit({
         weaponId: activeWepId,
         weaponName: activeSpec.name,
-        damage: report.damage,
+        damage: effectiveDamage,
         zone: report.zone,
       });
       if (report.killed) {
@@ -3674,6 +3812,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           isMelee: Boolean(report.melee || isMeleeWeapon(activeWepId)),
           distanceM: report.distance,
         });
+      }
+      // Refresh post-match Victory stat screen immediately when this lethal hit triggered match_victory
+      // (botManager.damageBot -> roundManager.recordElimination fires before weapon.onHitReport!)
+      if (roundManager.getPhase() === 'match_victory' && !hud.isMainMenuOpen() && !hud.isGunsmithOpen()) {
+        hud.showVictoryOverlayNow(
+          roundManager.getSnapshot(fps.getState().footPosition),
+          matchStats.getSnapshot(),
+        );
       }
     }
     if (report.killed && !isAiBotTarget && !isRemotePeerTarget) {
@@ -4927,12 +5073,22 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     getViewmodelVisible: () => viewmodel.isVisible(),
     damageLocalPlayerForTest: (damage, killerCallsign = 'VOLT', bypassReduction = true) => {
       const killerTeam: TeamSide = roundManager.getLocalTeam() === 'attacker' ? 'defender' : 'attacker';
+      const prevHp = roundManager.getLocalSlot()?.hp ?? 100;
       const res = roundManager.applyDamageToLocalPlayer(damage, {
         killerCallsign,
         killerTeam,
         weaponName: killerTeam === 'attacker' ? 'M4-CQB' : 'MP7A2',
         bypassDamageReduction: bypassReduction,
       });
+      const dealt = Math.max(0, prevHp - (roundManager.getLocalSlot()?.hp ?? 0));
+      if (dealt > 0) matchStats.recordDamageTaken(dealt);
+      if (!res.alive) matchStats.recordDeath();
+      if (roundManager.getPhase() === 'match_victory') {
+        hud.showVictoryOverlayNow(
+          roundManager.getSnapshot(fps.getState().footPosition),
+          matchStats.getSnapshot(),
+        );
+      }
       syncInputLock();
       return !res.alive;
     },
@@ -5285,7 +5441,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     if (isStaticModal !== lastStaticModalActive) {
       lastStaticModalActive = isStaticModal;
       if (isStaticModal) {
-        staticModalSettleFrames = !hasRenderedOnce || lastRenderedMenuMapId !== range.mapId ? 1 : 0;
+        const needsBaseFrame = !hasRenderedOnce || lastRenderedMenuMapId !== range.mapId ? 1 : 0;
+        staticModalSettleFrames = Math.max(staticModalSettleFrames, needsBaseFrame);
       } else {
         staticModalSettleFrames = 0;
       }

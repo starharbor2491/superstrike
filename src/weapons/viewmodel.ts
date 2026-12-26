@@ -390,17 +390,25 @@ export class FirstPersonViewmodel {
           const mLow = mat.name.toLowerCase();
           const isWalnutOrPolymer = mLow.includes('walnut') || mLow.includes('polymer') || mLow.includes('wood');
           const isChromeOrGlass = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
+          if (mat.twoSidedLighting) {
+            mat.twoSidedLighting = false;
+          }
           const hasOrmMap = Boolean(mat.metallicTexture);
+          const hasUv = m.isVerticesDataPresent('uv');
           if (customCamoActive && !isChromeOrGlass) {
             // Apply live Gunsmith Camo finish onto cloned weapon receiver/handguard/furniture
-            // while preserving #define REFLECTIVITY via shared 1x1 neutral ORM (0 runtime shader compiles!)
-            mat.albedoTexture = this.camoTex;
-            mat.albedoColor = new Color3(1, 1, 1);
-            mat.metallicTexture = neutralOrmTex;
-            mat.useRoughnessFromMetallicTextureAlpha = false;
-            mat.useRoughnessFromMetallicTextureGreen = true;
-            mat.useMetallnessFromMetallicTextureBlue = true;
-            mat.useAmbientOcclusionFromMetallicTextureRed = true;
+            // while keeping glTF PBR shader defines 100% invariant (0 runtime shader compiles on Deploy!)
+            if (hasUv) {
+              mat.albedoTexture = this.camoTex;
+              mat.albedoColor = new Color3(1, 1, 1);
+              mat.metallicTexture = neutralOrmTex;
+              mat.useRoughnessFromMetallicTextureAlpha = false;
+              mat.useRoughnessFromMetallicTextureGreen = true;
+              mat.useMetallnessFromMetallicTextureBlue = true;
+              mat.useAmbientOcclusionFromMetallicTextureRed = false;
+            } else {
+              mat.albedoColor = new Color3(camoSpec.baseRgb[0], camoSpec.baseRgb[1], camoSpec.baseRgb[2]);
+            }
             mat.roughness = camoSpec.roughness;
             mat.metallic = camoSpec.metallic;
             mat.environmentIntensity = camoSpec.metallic > 0.7 ? 0.88 : 0.78;
@@ -1828,13 +1836,14 @@ export class FirstPersonViewmodel {
 
   private createWeaponCamoTexture(camo: WeaponCamoSpec): DynamicTexture {
     const tex = new DynamicTexture(`vm_camo_${camo.id}`, { width: 256, height: 256 }, this.scene, true);
+    tex.gammaSpace = false;
     const ctx = tex.getContext() as CanvasRenderingContext2D;
-    const toCss = (rgb: [number, number, number]): string =>
-      `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
-    ctx.fillStyle = toCss(camo.baseRgb);
+    const toLinearCss = (rgb: [number, number, number]): string =>
+      `rgb(${Math.round(Math.pow(rgb[0], 2.2) * 255)}, ${Math.round(Math.pow(rgb[1], 2.2) * 255)}, ${Math.round(Math.pow(rgb[2], 2.2) * 255)})`;
+    ctx.fillStyle = toLinearCss(camo.baseRgb);
     ctx.fillRect(0, 0, 256, 256);
 
-    const acc = toCss(camo.accentRgb);
+    const acc = toLinearCss(camo.accentRgb);
     if (camo.pattern === 'digital') {
       for (let i = 0; i < 180; i++) {
         const x = ((i * 53) % 32) * 8;

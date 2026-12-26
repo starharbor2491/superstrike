@@ -2066,10 +2066,10 @@ export class RangeHud {
     }
     const rid: ReticleColorId = active.reticleColor ?? 'red';
     const map: Record<ReticleColorId, string> = {
-      red: 'CRIMSON',
+      red: 'CRIMSON RED',
       green: 'TRITIUM GREEN',
-      cyan: 'CYAN',
-      amber: 'AMBER',
+      cyan: 'ICE CYAN',
+      amber: 'SOLAR AMBER',
     };
     return map[rid] ?? RETICLE_COLORS[rid].name;
   }
@@ -2305,7 +2305,7 @@ export class RangeHud {
     if (!this.isGunsmithOpen() || this.gsCalloutPins.size === 0) return;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
-    const minX = 448;
+    const minX = 476;
     const maxX = Math.max(minX + 120, vw - 110);
     const minY = 112;
     const maxY = Math.max(minY + 120, vh - 238);
@@ -2524,7 +2524,7 @@ export class RangeHud {
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${cid}">
             ${GS_CARD_FRAME_SVG}
-            <div class="gs-swatch-bar" style="background:linear-gradient(120deg, ${c.swatchHex} 0%, ${accCss} 100%);"></div>
+            <div class="gs-swatch-bar" style="background:${c.swatchHex};"><span class="gs-swatch-accent" style="background:${accCss};"></span></div>
             <span class="gs-opt-name">${escapeHtml(c.name)}</span>
             <span class="gs-opt-desc">${c.pattern.toUpperCase()} FINISH</span>
           </button>`;
@@ -3319,6 +3319,8 @@ export class RangeHud {
       const arc = this.damageArcs.pop();
       arc?.el.remove();
     }
+    this.hitmarkerTimer = 0;
+    this.hitmarkerEl?.classList.remove('active', 'headshot', 'kill');
   }
 
   public setMainMenuOpen(open: boolean): void {
@@ -3582,7 +3584,7 @@ export class RangeHud {
     const showLiveHud = !this.shellOpen && match?.phase !== 'match_victory';
     this.hudLayerEl.style.display = showLiveHud ? 'block' : 'none';
 
-    if (match?.phase === 'match_victory') {
+    if (match?.phase === 'match_victory' && !this.shellOpen) {
       this.renderVictoryOverlay(match, m4?.matchStats);
     } else if (this.victoryEl.classList.contains('open')) {
       this.victoryEl.classList.remove('open');
@@ -4707,8 +4709,10 @@ export class RangeHud {
       match.localGunGameTier,
       Math.floor(match.endlessElapsedSec),
       matchStats?.kills ?? -1,
+      matchStats?.deaths ?? -1,
       matchStats?.shotsFired ?? -1,
       matchStats?.damageDealt ?? -1,
+      matchStats?.damageTaken ?? -1,
       matchStats?.gunGameTierReached ?? -1,
     ].join(':');
     if (hash === this.lastVictoryHash && this.victoryEl.classList.contains('open')) return;
@@ -4903,6 +4907,7 @@ export class RangeHud {
       this.triggerPop(e.currentTarget as Element);
       this.playUiSound('click');
       this.victoryEl.classList.remove('open');
+      this.callbacks.onReturnToSandbox?.();
       this.openGunsmith(false);
     });
     this.victoryInnerEl.querySelector('#vic-lobby')?.addEventListener('click', (e) => {

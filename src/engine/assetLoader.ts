@@ -243,7 +243,9 @@ export class TacticalAssetRegistry {
 
   private normalizeContainerMaterials(container: AssetContainer, relativePath: string): void {
     const isWorldAsset =
-      !relativePath.startsWith('weapons/') && !relativePath.startsWith('viewmodel/');
+      !relativePath.startsWith('weapons/') &&
+      !relativePath.startsWith('optics/') &&
+      !relativePath.startsWith('viewmodel/');
     if (isWorldAsset) {
       for (const m of container.meshes) {
         if (m instanceof Mesh && m.getTotalVertices() > 0) {
@@ -258,6 +260,9 @@ export class TacticalAssetRegistry {
       if (mat instanceof PBRMaterial) {
         mat.usePhysicalLightFalloff = false;
         mat.enableSpecularAntiAliasing = false;
+        if (!isWorldAsset && mat.twoSidedLighting) {
+          mat.twoSidedLighting = false;
+        }
         if (mat.subSurface.isRefractionEnabled) {
           mat.subSurface.isRefractionEnabled = false;
         }

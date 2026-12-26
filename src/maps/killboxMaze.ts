@@ -917,8 +917,8 @@ export function buildKillboxMazeMap(
     castShadow: true,
   });
 
-  // Clean South Lane Sign mounted on South Wall facing North (ZERO '//'!)
-  addSectorSign('south_lane', -2.4, 3.65, 21.74, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
+  // Clean South Lane Sign mounted on South Wall facing North (centered in pilaster bay [-10..0]!)
+  addSectorSign('south_lane', -5.0, 3.65, 21.74, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
 
   // =========================================================================
   // 7B. ARCHITECTURAL MICRO-DETAILS (0 EXTRA DRAW CALLS VIA MERGED BUCKETS!)

@@ -49,6 +49,7 @@ interface GunsmithCamoMaterialTarget {
   origUseMetalBlue: boolean;
   origUseAoRed: boolean;
   isMelee: boolean;
+  hasUv: boolean;
 }
 
 interface GunsmithPreviewEntry {
@@ -1135,6 +1136,10 @@ export class GunsmithShowcaseRig {
           if (m.material.anisotropy.isEnabled) m.material.anisotropy.isEnabled = false;
           const mLow = m.material.name.toLowerCase();
           const skipCamo = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
+          if (m.material.twoSidedLighting) {
+            m.material.twoSidedLighting = false;
+          }
+          const hasUv = m.isVerticesDataPresent('uv');
           if (!skipCamo) {
             if (!seenCamoMats.has(m.material)) {
               seenCamoMats.add(m.material);
@@ -1150,26 +1155,31 @@ export class GunsmithShowcaseRig {
                 origUseMetalBlue: m.material.useMetallnessFromMetallicTextureBlue,
                 origUseAoRed: m.material.useAmbientOcclusionFromMetallicTextureRed,
                 isMelee,
+                hasUv,
               });
             }
             if (isMatteBlack) {
               // FACTORY SPEC: preserve each edited GLB's real 1024px Sketchfab / 3-zone Blender PBR textures!
               m.material.environmentIntensity = isMelee ? 0.95 : 0.84;
               m.material.directIntensity = isMelee ? 1.12 : 1.04;
-              if (!m.material.albedoTexture) {
+              if (!m.material.albedoTexture && hasUv) {
                 m.material.albedoTexture = camoTex;
                 m.material.albedoColor = new Color3(1, 1, 1);
                 m.material.roughness = 0.52;
                 m.material.metallic = 0.56;
               }
             } else {
-              m.material.albedoTexture = camoTex;
-              m.material.albedoColor = new Color3(1, 1, 1);
-              m.material.metallicTexture = neutralOrmTex;
-              m.material.useRoughnessFromMetallicTextureAlpha = false;
-              m.material.useRoughnessFromMetallicTextureGreen = true;
-              m.material.useMetallnessFromMetallicTextureBlue = true;
-              m.material.useAmbientOcclusionFromMetallicTextureRed = true;
+              if (hasUv) {
+                m.material.albedoTexture = camoTex;
+                m.material.albedoColor = new Color3(1, 1, 1);
+                m.material.metallicTexture = neutralOrmTex;
+                m.material.useRoughnessFromMetallicTextureAlpha = false;
+                m.material.useRoughnessFromMetallicTextureGreen = true;
+                m.material.useMetallnessFromMetallicTextureBlue = true;
+                m.material.useAmbientOcclusionFromMetallicTextureRed = false;
+              } else {
+                m.material.albedoColor = new Color3(camo.baseRgb[0], camo.baseRgb[1], camo.baseRgb[2]);
+              }
               m.material.roughness = camo.roughness;
               m.material.metallic = camo.metallic;
               m.material.environmentIntensity = camo.metallic > 0.7 ? 0.92 : 0.88;
@@ -1442,8 +1452,8 @@ export class GunsmithShowcaseRig {
       const t = entry.camoTargets[i];
       const mat = t.mat;
       if (isMatteBlack) {
-        mat.albedoTexture = t.origAlbedoTex ?? camoTex;
-        mat.albedoColor = t.origAlbedoTex ? t.origAlbedoColor.clone() : new Color3(1, 1, 1);
+        mat.albedoTexture = t.origAlbedoTex ?? (t.hasUv ? camoTex : null);
+        mat.albedoColor = t.origAlbedoTex || !t.hasUv ? t.origAlbedoColor.clone() : new Color3(1, 1, 1);
         mat.metallicTexture = t.origMetallicTex;
         mat.useRoughnessFromMetallicTextureAlpha = t.origUseRoughAlpha;
         mat.useRoughnessFromMetallicTextureGreen = t.origUseRoughGreen;
@@ -1454,13 +1464,17 @@ export class GunsmithShowcaseRig {
         mat.environmentIntensity = t.isMelee ? 0.95 : 0.84;
         mat.directIntensity = t.isMelee ? 1.12 : 1.04;
       } else {
-        mat.albedoTexture = camoTex;
-        mat.albedoColor = new Color3(1, 1, 1);
-        mat.metallicTexture = neutralOrmTex;
-        mat.useRoughnessFromMetallicTextureAlpha = false;
-        mat.useRoughnessFromMetallicTextureGreen = true;
-        mat.useMetallnessFromMetallicTextureBlue = true;
-        mat.useAmbientOcclusionFromMetallicTextureRed = true;
+        if (t.hasUv) {
+          mat.albedoTexture = camoTex;
+          mat.albedoColor = new Color3(1, 1, 1);
+          mat.metallicTexture = neutralOrmTex;
+          mat.useRoughnessFromMetallicTextureAlpha = false;
+          mat.useRoughnessFromMetallicTextureGreen = true;
+          mat.useMetallnessFromMetallicTextureBlue = true;
+          mat.useAmbientOcclusionFromMetallicTextureRed = false;
+        } else {
+          mat.albedoColor = new Color3(camo.baseRgb[0], camo.baseRgb[1], camo.baseRgb[2]);
+        }
         mat.roughness = camo.roughness;
         mat.metallic = camo.metallic;
         mat.environmentIntensity = camo.metallic > 0.7 ? 0.92 : 0.88;
@@ -1480,14 +1494,15 @@ export class GunsmithShowcaseRig {
     const cached = this.camoTexCache.get(camo.id);
     if (cached) return cached;
     const tex = new DynamicTexture(`gs_camo_${camo.id}`, { width: 128, height: 128 }, this.scene, true);
+    tex.gammaSpace = false;
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.save();
     ctx.scale(0.5, 0.5);
-    const toCss = (rgb: [number, number, number]): string =>
-      `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
-    ctx.fillStyle = toCss(camo.baseRgb);
+    const toLinearCss = (rgb: [number, number, number]): string =>
+      `rgb(${Math.round(Math.pow(rgb[0], 2.2) * 255)}, ${Math.round(Math.pow(rgb[1], 2.2) * 255)}, ${Math.round(Math.pow(rgb[2], 2.2) * 255)})`;
+    ctx.fillStyle = toLinearCss(camo.baseRgb);
     ctx.fillRect(0, 0, 256, 256);
-    const acc = toCss(camo.accentRgb);
+    const acc = toLinearCss(camo.accentRgb);
     if (camo.pattern === 'solid') {
       // Subtle machined Cerakote anodized grain for Spec-Ops Black & Desert FDE
       for (let y = 0; y < 256; y += 3) {
