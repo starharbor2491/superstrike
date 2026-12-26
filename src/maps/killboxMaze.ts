@@ -264,18 +264,24 @@ export function buildKillboxMazeMap(
     lightColor: [number, number, number],
     intensity: number,
     range: number,
+    shootable = false,
   ): void => {
     const hw = alongX ? 1.10 : 0.16;
     const hd = alongX ? 0.16 : 1.10;
     b.addDeco(`${id}_hous`, x - hw, y + 0.05, z - hd, x + hw, y + 0.16, z + hd, steelDark, false);
-    b.addDeco(`${id}_tube`, x - hw * 0.88, y - 0.02, z - hd * 0.72, x + hw * 0.88, y + 0.05, z + hd * 0.72, glowMat, false);
+    if (!shootable) {
+      b.addDeco(`${id}_tube`, x - hw * 0.88, y - 0.02, z - hd * 0.72, x + hw * 0.88, y + 0.05, z + hd * 0.72, glowMat, false);
+    }
     b.addRoomLight({
       id,
       position: new Vector3(x, y - 0.25, z),
       color: lightColor,
       intensity,
       range,
-      shootableFixture: false,
+      shootableFixture: shootable,
+      ceilingY: y + 0.14,
+      flushMount: true,
+      alongX,
     });
   };
 
@@ -912,7 +918,7 @@ export function buildKillboxMazeMap(
   });
 
   // Clean South Lane Sign mounted on South Wall facing North (ZERO '//'!)
-  addSectorSign('south_lane', 0.0, 3.65, 21.74, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
+  addSectorSign('south_lane', -2.4, 3.65, 21.74, Math.PI, 'SOUTH LANE', 'JUNKYARD FLANK', '#14b8a6', 2.6, 0.82);
 
   // =========================================================================
   // 7B. ARCHITECTURAL MICRO-DETAILS (0 EXTRA DRAW CALLS VIA MERGED BUCKETS!)
@@ -1214,15 +1220,15 @@ export function buildKillboxMazeMap(
   addIndustrialLight('kb_l_north_w', -14.0, WALL_H - 0.22, -18.2, true, glowWhite, [0.80, 0.90, 1.0], 4.2, 19.0);
   addIndustrialLight('kb_l_north_c', 0.0, WALL_H - 0.22, -18.2, true, glowCyan, [0.58, 0.88, 1.0], 4.2, 18.0);
   addIndustrialLight('kb_l_north_e', 14.0, WALL_H - 0.22, -18.2, true, glowAmber, [1.0, 0.78, 0.48], 4.2, 19.0);
-  addIndustrialLight('kb_l_under_ctrl', 0.0, CAT_Y - 0.34, -10.8, true, glowWhite, [0.84, 0.92, 1.0], 3.8, 15.0);
+  addIndustrialLight('kb_l_under_ctrl', 0.0, CAT_Y - 0.34, -10.8, true, glowWhite, [0.84, 0.92, 1.0], 3.8, 15.0, true);
 
   // West Breach Shoothouse (warm CQB tungsten + crisp overhead bars)
-  addIndustrialLight('kb_l_shoot_nw', -15.0, SHOOT_H - 0.18, -4.4, true, glowAmber, [1.0, 0.68, 0.34], 4.8, 17.5);
+  addIndustrialLight('kb_l_shoot_nw', -15.0, SHOOT_H - 0.18, -4.4, true, glowAmber, [1.0, 0.68, 0.34], 4.8, 17.5, true);
   addIndustrialLight('kb_l_shoot_sw', -15.0, SHOOT_H - 0.18, 4.4, true, glowAmber, [1.0, 0.64, 0.30], 4.8, 17.5);
   addIndustrialLight('kb_l_west_alley', -24.0, SHOOT_H - 0.18, 0.0, false, glowCyan, [0.44, 0.86, 1.0], 4.2, 18.5);
 
   // East Loading Bay (dramatic high-bay warm sodium + daylight skylight fill)
-  addIndustrialLight('kb_l_bay_w', 11.4, WALL_H - 0.22, 0.0, false, glowWhite, [0.92, 0.95, 1.0], 4.4, 19.0);
+  addIndustrialLight('kb_l_bay_w', 11.4, WALL_H - 0.22, 0.0, false, glowWhite, [0.92, 0.95, 1.0], 4.4, 19.0, true);
   addIndustrialLight('kb_l_bay_e', 23.4, WALL_H - 0.22, 0.0, false, glowAmber, [1.0, 0.72, 0.34], 4.6, 19.5);
 
   // South Flanking Tunnels & Open Junkyard

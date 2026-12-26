@@ -348,15 +348,21 @@ export function buildSandstormSoukMap(
     lightColor: [number, number, number],
     intensity: number,
     range: number,
+    shootable = false,
   ): void => {
-    addOrnateBrassLantern(id, x, lanternY, z, anchorY);
+    if (!shootable) {
+      addOrnateBrassLantern(id, x, lanternY, z, anchorY);
+    }
     b.addRoomLight({
       id,
-      position: new Vector3(x, lanternY - 0.15, z),
+      position: new Vector3(x, shootable ? anchorY - 0.24 : lanternY - 0.15, z),
       color: lightColor,
       intensity,
       range,
-      shootableFixture: false,
+      shootableFixture: shootable,
+      ceilingY: anchorY,
+      flushMount: true,
+      alongX: true,
     });
   };
 
@@ -1489,15 +1495,15 @@ export function buildSandstormSoukMap(
   // =========================================================================
   // 10. 14 WARM GOLDEN-HOUR LANTERN & SUN-BOUNCE LIGHTS (ZERO DARK ROOMS!)
   // =========================================================================
-  // Shaded 1F West Kasbah Palace Colonnade lanterns (anchored to `SOFFIT_Y`)
-  addSoukLantern('ss_l_palace_n', -16.1, 2.58, -6.2, SOFFIT_Y, [1.0, 0.76, 0.36], 4.6, 18.0);
-  addSoukLantern('ss_l_palace_s', -16.1, 2.58, 4.8, SOFFIT_Y, [1.0, 0.76, 0.36], 4.6, 18.0);
+  // Shaded 1F West Kasbah Palace Colonnade shootable soffit fixtures (anchored to `SOFFIT_Y`)
+  addSoukLantern('ss_l_palace_n', -16.1, 2.58, -6.2, SOFFIT_Y, [1.0, 0.76, 0.36], 4.6, 18.0, true);
+  addSoukLantern('ss_l_palace_s', -16.1, 2.58, 4.8, SOFFIT_Y, [1.0, 0.76, 0.36], 4.6, 18.0, true);
   // Shaded North Grand Souk hanging brass lanterns (anchored to 4.2m pergola rafters)
   addSoukLantern('ss_l_souk_w', -11.4, 3.42, -19.0, 4.20, [1.0, 0.74, 0.34], 4.8, 19.0);
   addSoukLantern('ss_l_souk_c', 0.0, 3.42, -13.2, 4.20, [1.0, 0.78, 0.40], 4.8, 19.5);
   addSoukLantern('ss_l_souk_e', 11.4, 3.42, -19.0, 4.20, [1.0, 0.74, 0.34], 4.8, 19.0);
-  // Shaded 1F East Mosque Connector House lanterns (anchored to `SOFFIT_Y`)
-  addSoukLantern('ss_l_house_n', 15.0, 2.58, -5.8, SOFFIT_Y, [1.0, 0.76, 0.38], 4.6, 17.5);
+  // Shaded 1F East Mosque Connector House fixtures (north fixture shootable, anchored to `SOFFIT_Y`)
+  addSoukLantern('ss_l_house_n', 15.0, 2.58, -5.8, SOFFIT_Y, [1.0, 0.76, 0.38], 4.6, 17.5, true);
   addSoukLantern('ss_l_house_s', 15.0, 2.58, 2.2, SOFFIT_Y, [1.0, 0.76, 0.38], 4.6, 17.5);
   // 2F Kasbah Terrace & East Sniper Deck shaded pergola lanterns
   addSoukLantern('ss_l_palace_2f', -18.4, 5.42, -0.8, 6.20, [1.0, 0.82, 0.46], 4.0, 17.5);

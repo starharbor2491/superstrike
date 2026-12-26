@@ -245,7 +245,7 @@ const LOBBY_MAP_META: Record<string, LobbyMapPresentation> = {
   helios_vault: {
     id: 'helios_vault',
     shortName: 'HELIOS',
-    tag: 'DATACENTER',
+    tag: 'VAULT',
     sizeLabel: '46×56M',
     kicker: '46×56M · SECURITY VAULT',
     desc: 'EXECUTIVE VAULT COMPLEX',
@@ -1010,6 +1010,7 @@ export class RangeHud {
   private topNavMidMatchMode: boolean | null = null;
   private lastTopbarRightSig = '';
   private hoverPreviewTimer: number | null = null;
+  private suppressHoverUntilMs = 0;
   private hoverPreviewDispatched = false;
   private scoreboardEl!: HTMLElement;
   private scoreboardInnerEl!: HTMLElement;
@@ -1111,9 +1112,17 @@ export class RangeHud {
 
   private triggerPop(el: Element | null): void {
     if (!(el instanceof HTMLElement)) return;
-    el.classList.remove('ui-pop');
-    void el.offsetWidth;
+    if (el.classList.contains('ui-pop')) {
+      el.classList.remove('ui-pop');
+      requestAnimationFrame(() => {
+        if (!el.isConnected) return;
+        el.classList.add('ui-pop');
+        el.addEventListener('animationend', () => el.classList.remove('ui-pop'), { once: true });
+      });
+      return;
+    }
     el.classList.add('ui-pop');
+    el.addEventListener('animationend', () => el.classList.remove('ui-pop'), { once: true });
   }
 
   private bindHoverSound(root: ParentNode, selector: string): void {
@@ -1881,7 +1890,9 @@ export class RangeHud {
         this.currentMapId = nextMapId;
         this.dirtyTabs.lobby = true;
         this.syncTopbarMapName(nextMapId);
-        this.renderPlayLobby();
+        if (!this.patchPlayLobbyMapInPlace(nextMapId)) {
+          this.renderPlayLobby();
+        }
         this.triggerPop(pane.querySelector(`#lobby-map-strip [data-map-id="${nextMapId}"]`));
         if (changed) {
           if (this.callbacks.onSelectLobbyMap) {
@@ -1928,6 +1939,41 @@ export class RangeHud {
       this.playUiSound('confirm');
       this.callbacks.onMainMenuPlay?.(this.selectedMode, this.currentMapId, this.selectedSide);
     });
+  }
+
+  /**
+   * Patches active/loading map state and hero copy in the Play Lobby DOM without
+   * tearing down innerHTML or detaching listeners/nodes on warm or cold map switches.
+   */
+  private patchPlayLobbyMapInPlace(mapId: MapId): boolean {
+    const pane = this.paneElByTab.play;
+    const strip = pane.querySelector('#lobby-map-strip');
+    const tagEl = pane.querySelector('#lobby-map-tag');
+    const titleEl = pane.querySelector('#lobby-map-title');
+    const descEl = pane.querySelector('#lobby-map-desc');
+    if (!strip || !tagEl || !titleEl || !descEl) return false;
+
+    const mapMeta = MAP_CATALOG[mapId] ?? MAP_CATALOG.killbox_maze;
+    const mapPres = getLobbyMapPresentation(mapId);
+    tagEl.textContent = mapPres.kicker;
+    titleEl.textContent = mapMeta.name;
+    descEl.textContent = mapPres.desc;
+
+    strip.querySelectorAll<HTMLButtonElement>('[data-map-id]').forEach((tile) => {
+      const mid = tile.dataset.mapId as MapId | undefined;
+      if (!mid) return;
+      const pres = getLobbyMapPresentation(mid);
+      const isSelected = this.currentMapId === mid;
+      const isLoading = this.loadingLobbyMapId === mid;
+      tile.classList.toggle('selected', isSelected);
+      tile.classList.toggle('is-loading', isLoading);
+      tile.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      const tagSpan = tile.querySelector('.lobby-map-tile-tag');
+      if (tagSpan) {
+        tagSpan.textContent = isLoading ? 'LOADING...' : pres.tag;
+      }
+    });
+    return true;
   }
 
   /* =========================================================================
@@ -2021,7 +2067,7 @@ export class RangeHud {
     const rid: ReticleColorId = active.reticleColor ?? 'red';
     const map: Record<ReticleColorId, string> = {
       red: 'CRIMSON',
-      green: 'EMERALD',
+      green: 'TRITIUM GREEN',
       cyan: 'CYAN',
       amber: 'AMBER',
     };
@@ -2218,10 +2264,14 @@ export class RangeHud {
 
     const trayEl = pane.querySelector<HTMLElement>('#gs-option-tray');
     pane.querySelector('#gs-tray-prev')?.addEventListener('click', () => {
+      this.suppressHoverUntilMs = performance.now() + 340;
+      this.clearHoverPreview(true);
       this.playUiSound('click');
       trayEl?.scrollBy({ left: -340, behavior: 'smooth' });
     });
     pane.querySelector('#gs-tray-next')?.addEventListener('click', () => {
+      this.suppressHoverUntilMs = performance.now() + 340;
+      this.clearHoverPreview(true);
       this.playUiSound('click');
       trayEl?.scrollBy({ left: 340, behavior: 'smooth' });
     });
@@ -2438,7 +2488,7 @@ export class RangeHud {
             ${GS_CARD_FRAME_SVG}
             <span class="gs-opt-kicker">${zoomTag}</span>
             <span class="gs-opt-name">${escapeHtml(o.name)}</span>
-            <span class="gs-opt-desc">${o.reticleStyle.replace(/_/g, ' ').toUpperCase()} RETICLE</span>
+            <span class="gs-opt-desc">${o.reticleStyle.replace('cross_1_5', 'cross 1.5').replace(/_/g, ' ').toUpperCase()} RETICLE</span>
           </button>`;
       }).join('');
     } else if (slot === 'barrel') {
@@ -2522,6 +2572,7 @@ export class RangeHud {
     tray.querySelectorAll<HTMLButtonElement>('[data-val]').forEach((btn) => {
       const val = btn.dataset.val!;
       btn.addEventListener('mouseenter', () => {
+        if (performance.now() < this.suppressHoverUntilMs) return;
         this.playUiSound('hover');
         const cand = buildCandidate(val);
         this.previewLoadout = cand;
@@ -2551,6 +2602,7 @@ export class RangeHud {
         }
       });
       btn.addEventListener('click', () => {
+        this.suppressHoverUntilMs = performance.now() + 320;
         const next = buildCandidate(val);
         this.loadout = next;
         const targetSlot: GunsmithWeaponSlot = isMeleeWeapon(next.weaponId)
@@ -2570,8 +2622,20 @@ export class RangeHud {
         this.dirtyTabs.play = true;
         this.callbacks.onSelectLoadout({ ...next }, targetSlot);
         this.playUiSound('equip');
-        this.renderGunsmithView();
-        this.triggerPop(pane.querySelector(`#gs-option-tray [data-val="${val}"]`));
+        if (slot === 'weapon' || slot === 'knife') {
+          this.renderGunsmithView();
+          this.triggerPop(pane.querySelector(`#gs-option-tray [data-val="${val}"]`));
+        } else {
+          tray.querySelectorAll<HTMLButtonElement>('.gs-option-card').forEach((c) => {
+            c.classList.toggle('equipped', c.dataset.val === val);
+          });
+          const slotValEl = pane.querySelector(`[data-gs-slot="${slot}"] .gs-slot-val`);
+          if (slotValEl) {
+            slotValEl.textContent = this.compactSlotValue(slot, next);
+          }
+          this.renderGunsmithStatsPanel();
+          this.triggerPop(btn);
+        }
       });
     });
   }
@@ -3218,24 +3282,35 @@ export class RangeHud {
     if (this.loadingLobbyMapId === mapId) {
       this.loadingLobbyMapId = null;
     }
-    this.dirtyTabs.play = true;
     this.dirtyTabs.lobby = true;
     this.syncTopbarMapName(mapId);
     if (this.shellOpen) {
       if (this.shellTab === 'play') {
-        this.renderPlayLobby();
-      } else if (this.shellTab === 'lobby') {
-        this.renderCustomLobbyView();
+        if (!this.patchPlayLobbyMapInPlace(mapId)) {
+          this.dirtyTabs.play = true;
+          this.renderPlayLobby();
+        }
+      } else {
+        this.dirtyTabs.play = true;
+        if (this.shellTab === 'lobby') {
+          this.renderCustomLobbyView();
+        }
       }
+    } else {
+      this.dirtyTabs.play = true;
     }
   }
 
   public setLobbyMapLoading(mapId: MapId | null): void {
     if (this.loadingLobbyMapId === mapId) return;
     this.loadingLobbyMapId = mapId;
-    this.dirtyTabs.play = true;
     if (this.shellOpen && this.shellTab === 'play') {
-      this.renderPlayLobby();
+      if (!this.patchPlayLobbyMapInPlace(this.currentMapId)) {
+        this.dirtyTabs.play = true;
+        this.renderPlayLobby();
+      }
+    } else {
+      this.dirtyTabs.play = true;
     }
   }
 
@@ -3313,6 +3388,14 @@ export class RangeHud {
     this.callbacks.onDrawerToggle(false);
   }
 
+  public syncMatchSnapshot(snap: MatchHudSnapshot): void {
+    this.latestMatchSnap = snap;
+    if (this.pauseEndEndlessEl) {
+      const showEndEndless = Boolean(snap.mode === 'endless' && snap.phase === 'action_phase');
+      this.pauseEndEndlessEl.style.display = showEndEndless ? 'flex' : 'none';
+    }
+  }
+
   public setPauseMenuOpen(open: boolean): void {
     this.pauseMenuOpen = open;
     const showEndEndless = Boolean(
@@ -3375,6 +3458,10 @@ export class RangeHud {
       this.victoryEl.classList.contains('open') ||
       this.loadingEl.classList.contains('open')
     );
+  }
+
+  public isVictoryOverlayOpen(): boolean {
+    return this.victoryEl.classList.contains('open');
   }
 
   public isScoreboardOpen(): boolean {
@@ -4598,6 +4685,14 @@ export class RangeHud {
           .join('')}
       </div>
     `;
+  }
+
+  public showVictoryOverlayNow(match: MatchHudSnapshot, matchStats?: MatchStatsSnapshot): void {
+    this.latestMatchSnap = match;
+    this.hudLayerEl.style.display = 'none';
+    this.pauseMenuOpen = false;
+    this.pauseEl.classList.remove('open');
+    this.renderVictoryOverlay(match, matchStats);
   }
 
   private renderVictoryOverlay(match: MatchHudSnapshot, matchStats?: MatchStatsSnapshot): void {

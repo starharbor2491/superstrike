@@ -727,12 +727,12 @@ export class TacticalBotManager {
           }
         }
         this.spawnSingleBot(slot.slotId, slot.team, slot.operatorId, 'roamer_1', pos, yaw);
+        const spawned = this.botBySlotId.get(slot.slotId);
+        if (spawned) {
+          spawned.maxHp = 100;
+          spawned.hp = 100;
+        }
         if (mode === 'gun_game') {
-          const spawned = this.botBySlotId.get(slot.slotId);
-          if (spawned) {
-            spawned.maxHp = 100;
-            spawned.hp = 100;
-          }
           this.setBotGunGameTier(slot.slotId, slot.gunGameTier ?? 0);
         }
       });
@@ -758,6 +758,11 @@ export class TacticalBotManager {
           }
         }
         this.spawnSingleBot(slot.slotId, 'defender', slot.operatorId, 'roamer_1', pos, yaw);
+        const spawned = this.botBySlotId.get(slot.slotId);
+        if (spawned) {
+          spawned.maxHp = 100;
+          spawned.hp = 100;
+        }
       });
       this.flushThinInstanceBatches();
       return;
@@ -808,6 +813,13 @@ export class TacticalBotManager {
         sp.pos,
         sp.yaw,
       );
+      if (mode === 'tdm') {
+        const spawned = this.botBySlotId.get(slot.slotId);
+        if (spawned) {
+          spawned.maxHp = 100;
+          spawned.hp = 100;
+        }
+      }
     });
 
     defSlots.forEach((slot, idx) => {
@@ -825,6 +837,13 @@ export class TacticalBotManager {
         sp.pos,
         sp.yaw,
       );
+      if (mode === 'tdm') {
+        const spawned = this.botBySlotId.get(slot.slotId);
+        if (spawned) {
+          spawned.maxHp = 100;
+          spawned.hp = 100;
+        }
+      }
     });
 
     // Pair Attacker Lead + Refrag buddies on the Team Blackboard

@@ -416,18 +416,24 @@ export function buildHeliosVaultMap(
     intensity: number,
     range: number,
     length = 2.6,
+    shootable = false,
   ): void => {
     const hw = alongX ? length * 0.5 : 0.16;
     const hd = alongX ? 0.16 : length * 0.5;
     b.addDeco(`${id}_frame`, x - hw, y + 0.04, z - hd, x + hw, y + 0.16, z + hd, titaniumDark, false);
-    b.addDeco(`${id}_strip`, x - hw * 0.88, y - 0.01, z - hd * 0.68, x + hw * 0.88, y + 0.04, z + hd * 0.68, ledMat, false);
+    if (!shootable) {
+      b.addDeco(`${id}_strip`, x - hw * 0.88, y - 0.01, z - hd * 0.68, x + hw * 0.88, y + 0.04, z + hd * 0.68, ledMat, false);
+    }
     b.addRoomLight({
       id,
       position: new Vector3(x, y - 0.24, z),
       color,
       intensity,
       range,
-      shootableFixture: false,
+      shootableFixture: shootable,
+      ceilingY: y + 0.14,
+      flushMount: true,
+      alongX,
     });
   };
 
@@ -1453,17 +1459,17 @@ export function buildHeliosVaultMap(
   addArchitecturalLight('hv_l_south_apron', 0.0, H_WING - 0.18, 12.2, true, glowChampagne, [0.96, 0.92, 0.84], 4.2, 18.5, 3.0);
 
   // West Cold-Aisle Server Farm (3 crisp cobalt datacenter luminaires)
-  addArchitecturalLight('hv_l_srv_n', -15.4, H_WING - 0.18, -3.2, false, glowCobalt, [0.24, 0.82, 1.0], 5.4, 21.0, 3.4);
+  addArchitecturalLight('hv_l_srv_n', -15.4, H_WING - 0.18, -3.2, false, glowCobalt, [0.24, 0.82, 1.0], 5.4, 21.0, 3.4, true);
   addArchitecturalLight('hv_l_srv_s', -15.4, H_WING - 0.18, 9.6, false, glowCobalt, [0.24, 0.82, 1.0], 5.4, 21.0, 3.4);
   addArchitecturalLight('hv_l_west_corr', -21.2, H_WING - 0.18, 4.0, false, glowCobalt, [0.58, 0.88, 1.0], 4.4, 20.0, 3.2);
 
   // East Executive Suites & Boardroom (3 warm champagne VIP luminaires)
   addArchitecturalLight('hv_l_boardroom', 14.2, H_WING - 0.18, -2.8, true, glowChampagne, [1.0, 0.88, 0.66], 5.0, 20.0, 3.2);
-  addArchitecturalLight('hv_l_vip_lounge', 14.2, H_WING - 0.18, 10.2, true, glowChampagne, [1.0, 0.86, 0.62], 5.0, 20.0, 3.2);
+  addArchitecturalLight('hv_l_vip_lounge', 14.2, H_WING - 0.18, 10.2, true, glowChampagne, [1.0, 0.86, 0.62], 5.0, 20.0, 3.2, true);
   addArchitecturalLight('hv_l_east_gal', 21.2, H_WING - 0.18, 4.0, false, glowChampagne, [1.0, 0.90, 0.72], 4.4, 20.0, 3.2);
 
   // South Armored Loading Dock (3 industrial garage bays)
-  addArchitecturalLight('hv_l_dock_w', -14.2, H_WING - 0.18, 22.0, true, glowCobalt, [0.84, 0.92, 1.0], 4.6, 22.0, 3.6);
+  addArchitecturalLight('hv_l_dock_w', -14.2, H_WING - 0.18, 22.0, true, glowCobalt, [0.84, 0.92, 1.0], 4.6, 22.0, 3.6, true);
   addArchitecturalLight('hv_l_dock_c', -1.0, H_WING - 0.18, 22.0, true, glowChampagne, [1.0, 0.94, 0.82], 5.0, 23.0, 3.6);
   addArchitecturalLight('hv_l_dock_e', 14.2, H_WING - 0.18, 22.0, true, glowChampagne, [0.96, 0.92, 0.84], 4.6, 22.0, 3.6);
 

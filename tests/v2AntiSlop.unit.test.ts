@@ -336,7 +336,7 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(hudSrc).toContain('onSelectLobbyMap');
     expect(hudSrc).toContain('INDUSTRIAL');
     expect(hudSrc).toContain('DOCKYARD');
-    expect(hudSrc).toContain('DATACENTER');
+    expect(hudSrc).toContain('VAULT');
     expect(hudSrc).toContain('DESERT');
 
     // 3. Per-map rotating tactical radar blueprints for all 4 maps

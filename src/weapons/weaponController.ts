@@ -384,10 +384,13 @@ export class WeaponController {
     };
   }
 
+  private viewmodelRebuildPending = false;
+
   public equipLoadout(
     loadout: WeaponLoadout,
     preservedAmmo?: { ammoInMag: number; reserveAmmo: number },
     isSlotSwap = false,
+    deferViewmodelRebuild = false,
   ): void {
     const spec = WEAPONS[loadout.weaponId];
     const safeOptic = spec.allowedOptics.includes(loadout.optic)
@@ -439,11 +442,25 @@ export class WeaponController {
     }
     this.hipSpreadRad = spec.hipSpreadBaseRad;
     this.fps.setExternalSpeedMultiplier(spec.moveSpeedMult ?? 1.0);
-    this.viewmodel.rebuildWeapon(sanitized);
+    if (deferViewmodelRebuild) {
+      this.viewmodelRebuildPending = true;
+    } else {
+      this.viewmodelRebuildPending = false;
+      this.viewmodel.rebuildWeapon(sanitized);
+    }
+  }
+
+  /** Flushes any deferred 1P viewmodel rebuild queued while browsing Gunsmith. */
+  public flushDeferredViewmodelRebuild(): boolean {
+    if (!this.viewmodelRebuildPending) return false;
+    this.viewmodelRebuildPending = false;
+    this.viewmodel.rebuildWeapon(this.loadout);
+    return true;
   }
 
   /** Rebuilds the viewmodel mesh for the current loadout without resetting ammo, recoil, or reload state. */
   public refreshViewmodelMesh(): void {
+    this.viewmodelRebuildPending = false;
     this.viewmodel.rebuildWeapon(this.loadout);
   }
 

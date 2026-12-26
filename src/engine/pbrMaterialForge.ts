@@ -38,9 +38,39 @@ function tagSharedCachedResource(res: { metadata?: unknown }): void {
 interface SceneForgedGpuCache {
   materials: Map<string, ForgedPbrBundle>;
   textures: Map<string, [RawTexture, RawTexture, RawTexture]>;
+  neutralOrmTex?: RawTexture;
 }
 
 const sceneForgedGpuCache = new WeakMap<Scene, SceneForgedGpuCache>();
+
+/**
+ * Returns a cached 1x1 linear RGBA(255,255,255,255) ORM texture so custom camo materials
+ * keep #define REFLECTIVITY invariant (0 runtime shader recompiles when switching finishes!).
+ */
+export function getNeutralOrmTexture(scene: Scene): RawTexture {
+  const cache = getSceneForgedGpuCache(scene);
+  if (cache.neutralOrmTex) {
+    return cache.neutralOrmTex;
+  }
+  const tex = RawTexture.CreateRGBATexture(
+    new Uint8Array([255, 255, 255, 255]),
+    1,
+    1,
+    scene,
+    false,
+    false,
+    Texture.NEAREST_SAMPLINGMODE,
+    Constants.TEXTURETYPE_UNSIGNED_BYTE,
+  );
+  tex.name = 'shared_neutral_orm_1x1';
+  tex.gammaSpace = false;
+  tagSharedCachedResource(tex);
+  tex.onDisposeObservable.addOnce(() => {
+    if (cache.neutralOrmTex === tex) cache.neutralOrmTex = undefined;
+  });
+  cache.neutralOrmTex = tex;
+  return tex;
+}
 
 function getSceneForgedGpuCache(scene: Scene): SceneForgedGpuCache {
   let cache = sceneForgedGpuCache.get(scene);

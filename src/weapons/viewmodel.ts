@@ -21,6 +21,7 @@ import {
   type OpticSpec,
 } from './weaponData';
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
+import { getNeutralOrmTexture } from '../engine/pbrMaterialForge';
 
 export interface ViewmodelAnimInput {
   dt: number;
@@ -120,6 +121,7 @@ export class FirstPersonViewmodel {
   private meleeBladePivot: TransformNode | null = null;
   private gunmetalTex: DynamicTexture | null = null;
   private camoTex: DynamicTexture | null = null;
+  private readonly camoTexCache = new Map<string, DynamicTexture>();
   private sleeveTex: DynamicTexture | null = null;
 
   // Socket rest poses captured from each Blender-edited GLB so animations work on any weapon geometry
@@ -339,13 +341,19 @@ export class FirstPersonViewmodel {
     let rightGripSocketPos: Vector3 | null = null;
     let leftGripSocketPos: Vector3 | null = null;
 
-    this.camoTex?.dispose();
-    this.camoTex = null;
     const camoSpec = WEAPON_CAMOS[loadout.camo ?? 'matte_black'] ?? WEAPON_CAMOS.matte_black;
     const customCamoActive = camoSpec.id !== 'matte_black';
     if (customCamoActive) {
-      this.camoTex = this.createWeaponCamoTexture(camoSpec);
+      let cachedCamo = this.camoTexCache.get(camoSpec.id);
+      if (!cachedCamo) {
+        cachedCamo = this.createWeaponCamoTexture(camoSpec);
+        this.camoTexCache.set(camoSpec.id, cachedCamo);
+      }
+      this.camoTex = cachedCamo;
+    } else {
+      this.camoTex = null;
     }
+    const neutralOrmTex = getNeutralOrmTexture(this.scene);
 
     const melee1pScale =
       isMelee && (spec.meleeKind === 'bayonet' || spec.meleeKind === 'hatchet') ? 0.76 : 1.0;
@@ -384,10 +392,15 @@ export class FirstPersonViewmodel {
           const isChromeOrGlass = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
           const hasOrmMap = Boolean(mat.metallicTexture);
           if (customCamoActive && !isChromeOrGlass) {
-            // Apply live Gunsmith Camo finish onto cloned weapon receiver/handguard/furniture!
+            // Apply live Gunsmith Camo finish onto cloned weapon receiver/handguard/furniture
+            // while preserving #define REFLECTIVITY via shared 1x1 neutral ORM (0 runtime shader compiles!)
             mat.albedoTexture = this.camoTex;
             mat.albedoColor = new Color3(1, 1, 1);
-            mat.metallicTexture = null;
+            mat.metallicTexture = neutralOrmTex;
+            mat.useRoughnessFromMetallicTextureAlpha = false;
+            mat.useRoughnessFromMetallicTextureGreen = true;
+            mat.useMetallnessFromMetallicTextureBlue = true;
+            mat.useAmbientOcclusionFromMetallicTextureRed = true;
             mat.roughness = camoSpec.roughness;
             mat.metallic = camoSpec.metallic;
             mat.environmentIntensity = camoSpec.metallic > 0.7 ? 0.88 : 0.78;
@@ -2629,7 +2642,10 @@ export class FirstPersonViewmodel {
     this.viewmodelMeshes.length = 0;
     this.gunmetalTex?.dispose();
     this.gunmetalTex = null;
-    this.camoTex?.dispose();
+    for (const tex of this.camoTexCache.values()) {
+      tex.dispose();
+    }
+    this.camoTexCache.clear();
     this.camoTex = null;
     this.sleeveTex?.dispose();
     this.sleeveTex = null;

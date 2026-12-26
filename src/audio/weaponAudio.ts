@@ -15,6 +15,18 @@ export class TacticalAudio {
   private masterVol = 0.8;
   private sfxVol = 0.85;
   private unlocked = false;
+  private combatBuffersScheduled = false;
+
+  private ensureCombatBuffers(): void {
+    if (!this.ctx || !this.sfxGain) return;
+    if (!this.noiseBuffer) {
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+    }
+    if (!this.reverbNode) {
+      this.reverbNode = this.createIndoorReverb(this.ctx);
+      this.reverbNode.connect(this.sfxGain);
+    }
+  }
 
   public unlock(): void {
     if (this.unlocked && this.ctx && this.ctx.state === 'running') return;
@@ -29,14 +41,21 @@ export class TacticalAudio {
         this.sfxGain.gain.value = this.sfxVol * this.sfxVol;
         this.sfxGain.connect(this.masterGain);
         this.masterGain.connect(this.ctx.destination);
-        this.noiseBuffer = this.createNoiseBuffer(this.ctx);
-        this.reverbNode = this.createIndoorReverb(this.ctx);
-        this.reverbNode.connect(this.sfxGain);
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
       this.unlocked = true;
+      if (!this.combatBuffersScheduled && (!this.noiseBuffer || !this.reverbNode)) {
+        this.combatBuffersScheduled = true;
+        window.setTimeout(() => {
+          try {
+            this.ensureCombatBuffers();
+          } catch {
+            // Ignore optional headless audio buffer errors
+          }
+        }, 120);
+      }
     } catch {
       // Headless browsers without audio output gracefully stay muted
     }
@@ -79,7 +98,9 @@ export class TacticalAudio {
   }
 
   public playGunshot(weapon: WeaponSpec, suppressed: boolean): void {
-    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    if (!this.noiseBuffer || !this.reverbNode) this.ensureCombatBuffers();
+    if (!this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const pitchJitter = 0.94 + Math.random() * 0.12;
     const { baseFreqHz, crackGain, tailMs } = weapon.audioProfile;

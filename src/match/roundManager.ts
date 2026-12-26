@@ -1110,7 +1110,7 @@ export class TacticalRoundManager {
 
         // 2) Killer Progression (+1 tier on firearm/explosive kill) or Final Tier Win (Tier 15 melee kill!)
         if (killerSlot && killerSlot !== victimSlot) {
-          if (killerSlot.gunGameTier >= finalTier) {
+          if (killerSlot.gunGameTier >= finalTier && isMeleeKill) {
             const winLabel = killerSlot.isLocalPlayer ? 'YOU' : killerSlot.callsign;
             this.ffaWinnerCallsign = winLabel;
             this.winnerLabel = winLabel;

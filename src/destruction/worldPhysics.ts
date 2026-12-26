@@ -589,6 +589,29 @@ export class DynamicClutterProp {
  * Mounts Blender-edited Sketchfab `prop_ceiling_light.glb` + fractured variant alongside an HDR
  * emissive bulb & halo; shooting shatters the fixture, swaps to its fractured mesh, and dynamically darkens the room.
  */
+const SHARED_LIGHT_HALO_TEX = new WeakMap<Scene, DynamicTexture>();
+
+function getSharedLightHaloTexture(scene: Scene): DynamicTexture {
+  const existing = SHARED_LIGHT_HALO_TEX.get(scene);
+  if (existing) return existing;
+  const tex = new DynamicTexture('shared_light_halo_tex', { width: 64, height: 64 }, scene, true);
+  tex.hasAlpha = true;
+  const hctx = tex.getContext() as CanvasRenderingContext2D;
+  hctx.clearRect(0, 0, 64, 64);
+  const grad = hctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+  grad.addColorStop(0.0, 'rgba(255, 250, 232, 0.78)');
+  grad.addColorStop(0.38, 'rgba(255, 240, 200, 0.34)');
+  grad.addColorStop(1.0, 'rgba(255, 235, 190, 0.0)');
+  hctx.fillStyle = grad;
+  hctx.fillRect(0, 0, 64, 64);
+  tex.update(true);
+  tex.onDisposeObservable.addOnce(() => {
+    if (SHARED_LIGHT_HALO_TEX.get(scene) === tex) SHARED_LIGHT_HALO_TEX.delete(scene);
+  });
+  SHARED_LIGHT_HALO_TEX.set(scene, tex);
+  return tex;
+}
+
 export class ShootableLightFixture {
   public readonly id: string;
   public readonly lightId: string;
@@ -604,6 +627,7 @@ export class ShootableLightFixture {
   private readonly debris: DestructionDebrisPool;
   private readonly propVisual: PropLodVisualHandle | null = null;
   private readonly initialBulbEmissive: Color3;
+  private readonly flushMount: boolean;
   private intact = true;
 
   constructor(
@@ -616,12 +640,15 @@ export class ShootableLightFixture {
       position: Vector3;
       color?: Color3;
       assetRegistry?: TacticalAssetRegistry;
+      flushMount?: boolean;
+      alongX?: boolean;
     },
   ) {
     this.id = opts.id;
     this.lightId = opts.lightId;
     this.lightingRig = lightingRig;
     this.debris = debris;
+    this.flushMount = Boolean(opts.flushMount);
 
     this.root = new TransformNode(`shootable_light_${this.id}`, scene);
     this.root.position.copyFrom(opts.position);
@@ -640,17 +667,7 @@ export class ShootableLightFixture {
     this.bulbMat.diffuseColor = Color3.Black();
     this.bulbMat.disableLighting = true;
 
-    this.haloTex = new DynamicTexture(`light_halo_tex_${this.id}`, { width: 128, height: 128 }, scene, true);
-    this.haloTex.hasAlpha = true;
-    const hctx = this.haloTex.getContext() as CanvasRenderingContext2D;
-    hctx.clearRect(0, 0, 128, 128);
-    const grad = hctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    grad.addColorStop(0.0, 'rgba(255, 250, 232, 0.78)');
-    grad.addColorStop(0.38, 'rgba(255, 240, 200, 0.34)');
-    grad.addColorStop(1.0, 'rgba(255, 235, 190, 0.0)');
-    hctx.fillStyle = grad;
-    hctx.fillRect(0, 0, 128, 128);
-    this.haloTex.update(true);
+    this.haloTex = getSharedLightHaloTexture(scene);
 
     this.haloMat = new StandardMaterial(`light_halo_mat_${this.id}`, scene);
     this.haloMat.emissiveTexture = this.haloTex;
@@ -661,13 +678,16 @@ export class ShootableLightFixture {
     this.haloMat.backFaceCulling = false;
     this.haloMat.disableDepthWrite = true;
 
+    const alongX = opts.alongX ?? true;
+    const hW = this.flushMount ? (alongX ? 1.56 : 0.28) : 0.78;
+    const hD = this.flushMount ? (alongX ? 0.28 : 1.56) : 0.36;
     this.housingMesh = MeshBuilder.CreateBox(
       `light_housing_mesh_${this.id}`,
-      { width: 0.78, height: 0.08, depth: 0.36 },
+      { width: hW, height: 0.08, depth: hD },
       scene,
     );
     this.housingMesh.parent = this.root;
-    this.housingMesh.position.set(0, 0.06, 0);
+    this.housingMesh.position.set(0, this.flushMount ? 0.02 : 0.06, 0);
     this.housingMesh.material = this.housingMat;
     this.housingMesh.isPickable = true;
     this.housingMesh.metadata = {
@@ -676,7 +696,7 @@ export class ShootableLightFixture {
       shootableLight: this,
     };
 
-    if (opts.assetRegistry?.hasContainer('props/prop_ceiling_light.glb')) {
+    if (!this.flushMount && opts.assetRegistry?.hasContainer('props/prop_ceiling_light.glb')) {
       this.propVisual = mountEditedPropVisual(scene, opts.assetRegistry, {
         assetId: 'prop_ceiling_light',
         instanceName: `light_glb_${this.id}`,
@@ -690,13 +710,27 @@ export class ShootableLightFixture {
       this.housingMesh.isVisible = false;
     }
 
-    this.bulbMesh = MeshBuilder.CreateSphere(
-      `light_bulb_mesh_${this.id}`,
-      { diameter: 0.14, segments: 10 },
-      scene,
-    );
-    this.bulbMesh.parent = this.root;
-    this.bulbMesh.position.set(0, -0.22, 0);
+    if (this.flushMount) {
+      // Architectural ceiling housing is already merged at 0 DC; keep housingMesh as generous pickable hitbox!
+      this.housingMesh.isVisible = false;
+      const bW = alongX ? 1.38 : 0.20;
+      const bD = alongX ? 0.20 : 1.38;
+      this.bulbMesh = MeshBuilder.CreateBox(
+        `light_bulb_mesh_${this.id}`,
+        { width: bW, height: 0.08, depth: bD },
+        scene,
+      );
+      this.bulbMesh.parent = this.root;
+      this.bulbMesh.position.set(0, -0.04, 0);
+    } else {
+      this.bulbMesh = MeshBuilder.CreateSphere(
+        `light_bulb_mesh_${this.id}`,
+        { diameter: 0.14, segments: 10 },
+        scene,
+      );
+      this.bulbMesh.parent = this.root;
+      this.bulbMesh.position.set(0, -0.22, 0);
+    }
     this.bulbMesh.material = this.bulbMat;
     this.bulbMesh.isPickable = true;
     this.bulbMesh.metadata = {
@@ -705,15 +739,19 @@ export class ShootableLightFixture {
       shootableLight: this,
     };
 
-    // Keep halo strictly smaller than ceiling clearance (0.44m -> top Y=2.79m < 2.89m ceiling!) so zero straight cutoff line appears!
-    this.haloMesh = MeshBuilder.CreatePlane(`light_halo_mesh_${this.id}`, { size: 0.44 }, scene);
+    // Keep halo strictly smaller than ceiling clearance so zero straight cutoff line appears!
+    this.haloMesh = MeshBuilder.CreatePlane(`light_halo_mesh_${this.id}`, { size: this.flushMount ? 0.36 : 0.44 }, scene);
     this.haloMesh.parent = this.root;
-    this.haloMesh.position.set(0, -0.22, 0);
+    this.haloMesh.position.set(0, this.flushMount ? -0.10 : -0.22, 0);
     this.haloMesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
     this.haloMesh.material = this.haloMat;
     this.haloMesh.isPickable = false;
     this.haloMesh.checkCollisions = false;
     this.haloMesh.metadata = { isWorldCollider: false };
+    if (this.flushMount) {
+      // Flush ceiling bars already emit HDR bloom via bulbMat; keep halo disabled on flush mounts for lean DC!
+      this.haloMesh.setEnabled(false);
+    }
   }
 
   public getAllMeshes(): AbstractMesh[] {
@@ -740,9 +778,8 @@ export class ShootableLightFixture {
     this.lightingRig.disableLightById(this.lightId);
     this.haloMesh.setEnabled(false);
     this.propVisual?.setFractured(true);
-    this.bulbMat.emissiveColor = new Color3(0.015, 0.018, 0.022);
-    this.bulbMat.diffuseColor = new Color3(0.07, 0.08, 0.10);
-    this.bulbMat.disableLighting = false;
+    this.bulbMat.emissiveColor = new Color3(0.02, 0.024, 0.03);
+    this.bulbMat.diffuseColor = Color3.Black();
     const p = hitPoint ?? this.root.position;
     this.debris.spawnBurst('glass', p, Vector3.Down(), 18, 4.4, 0.02);
     this.debris.spawnBurst('spark', p, Vector3.Down(), 12, 5.2, 0.02);
@@ -769,16 +806,20 @@ export class ShootableLightFixture {
         }
       }
     }
-    const showHalo = vis && this.intact && horizSq + dy * dy <= 13.5 * 13.5;
-    if (this.haloMesh.isEnabled() !== showHalo) {
-      this.haloMesh.setEnabled(showHalo);
+    if (!this.flushMount) {
+      const showHalo = vis && this.intact && horizSq + dy * dy <= 13.5 * 13.5;
+      if (this.haloMesh.isEnabled() !== showHalo) {
+        this.haloMesh.setEnabled(showHalo);
+      }
     }
   }
 
   public reset(): void {
     this.intact = true;
     this.bulbMesh.isVisible = true;
-    this.haloMesh.setEnabled(true);
+    if (!this.flushMount) {
+      this.haloMesh.setEnabled(true);
+    }
     this.propVisual?.setFractured(false);
     if (this.propVisual) {
       for (const m of this.propVisual.meshes) m.isVisible = true;
@@ -794,7 +835,6 @@ export class ShootableLightFixture {
     this.housingMesh.dispose();
     this.bulbMesh.dispose();
     this.haloMat.dispose();
-    this.haloTex.dispose();
     this.housingMat.dispose();
     this.bulbMat.dispose();
     this.root.dispose();

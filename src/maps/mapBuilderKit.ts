@@ -183,6 +183,8 @@ export class CqbMapBuilder {
     lightId: string;
     position: Vector3;
     color: Color3;
+    flushMount?: boolean;
+    alongX?: boolean;
   }> = [];
   private readonly acousticRooms: RoomVolume[] = [];
   private readonly acousticPortals: AcousticPortal[] = [];
@@ -1635,6 +1637,8 @@ export class CqbMapBuilder {
     range: number;
     shootableFixture?: boolean;
     ceilingY?: number;
+    flushMount?: boolean;
+    alongX?: boolean;
   }): void {
     const color = new Color3(opts.color[0], opts.color[1], opts.color[2]);
     this.lightSpecs.push({
@@ -1656,6 +1660,8 @@ export class CqbMapBuilder {
         lightId: opts.id,
         position: fixturePos,
         color,
+        flushMount: opts.flushMount,
+        alongX: opts.alongX,
       });
     }
   }
@@ -3745,6 +3751,8 @@ export class CqbMapBuilder {
             position: spec.position,
             color: spec.color,
             assetRegistry: this.assetRegistry,
+            flushMount: spec.flushMount,
+            alongX: spec.alongX,
           });
           this.pruneLeakedLodPrimitives(fixture.root);
           this.shootableLights.push(fixture);

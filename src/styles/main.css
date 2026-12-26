@@ -103,8 +103,8 @@ body {
 
 @keyframes ui-panel-in {
   from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0);
+    opacity: 0.88;
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
@@ -1135,7 +1135,7 @@ body {
   width: 88px;
   height: 122px;
   pointer-events: none;
-  background: radial-gradient(ellipse 76% 74% at 50% 56%, rgba(8, 13, 22, 0.50) 0%, rgba(8, 13, 22, 0.20) 60%, transparent 100%);
+  background: radial-gradient(ellipse 68% 22% at 50% 94%, rgba(8, 13, 22, 0.28) 0%, transparent 100%);
 }
 
 .hud-stance-tag {
@@ -1978,6 +1978,10 @@ body {
   z-index: 2;
 }
 
+#fps-shell-content > div {
+  animation: ui-panel-in 170ms var(--ease-ui);
+}
+
 /* --- PLAY LOBBY VIEW --- */
 .lobby-body {
   flex: 1;
@@ -1987,7 +1991,6 @@ body {
   padding: 20px 34px 26px 34px;
   gap: 14px;
   background: linear-gradient(90deg, rgba(8, 13, 21, 0.78) 0%, rgba(8, 13, 21, 0.36) 38%, transparent 66%);
-  animation: ui-panel-in 210ms var(--ease-ui);
 }
 
 .lobby-main-stage {
@@ -2380,7 +2383,6 @@ body {
   justify-content: space-between;
   padding: 14px 34px 20px 34px;
   pointer-events: none;
-  animation: ui-panel-in 190ms var(--ease-ui);
 }
 
 .gs-callout-layer {
@@ -2447,7 +2449,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 318px;
+  width: 352px;
 }
 
 /* Primary [1] / Secondary [2] / Melee [3] Loadout Slot Switcher */
@@ -2590,13 +2592,17 @@ body {
 .gs-weapon-name {
   position: relative;
   z-index: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-display);
-  font-size: 26px;
+  font-size: clamp(14.5px, 1.15vw, 17px);
   font-style: italic;
   font-weight: 800;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  line-height: 1.02;
+  line-height: 1.08;
+  white-space: nowrap;
   color: #ffffff;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
 }
@@ -2831,12 +2837,10 @@ body {
   align-items: stretch;
   gap: 9px;
   overflow-x: auto;
-  padding: 2px 36px 4px 0;
+  padding: 2px 4px 4px 0;
   scroll-behavior: smooth;
   scrollbar-width: thin;
   scrollbar-color: rgba(94, 242, 234, 0.5) rgba(255, 255, 255, 0.06);
-  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 42px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 42px), transparent 100%);
 }
 
 /* Stepped-Notch Chamfered Weapon & Attachment Option Cards */
