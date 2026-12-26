@@ -1231,10 +1231,17 @@ export function buildKillboxMazeMap(
   addIndustrialLight('kb_l_bay_w', 11.4, WALL_H - 0.22, 0.0, false, glowWhite, [0.92, 0.95, 1.0], 4.4, 19.0, true);
   addIndustrialLight('kb_l_bay_e', 23.4, WALL_H - 0.22, 0.0, false, glowAmber, [1.0, 0.72, 0.34], 4.6, 19.5);
 
-  // South Flanking Tunnels & Open Junkyard
+  // South Flanking Tunnels (covered ceilings) & Open-Sky Junkyard Courtyard fill
   addIndustrialLight('kb_l_sw_tun', -19.0, 4.02, 18.8, true, glowAmber, [1.0, 0.66, 0.30], 4.4, 16.5);
   addIndustrialLight('kb_l_se_tun', 19.0, 4.02, 18.8, true, glowCyan, [0.40, 0.90, 0.86], 4.4, 16.5);
-  addIndustrialLight('kb_l_south_ctr', 0.0, 5.8, 15.2, true, glowWhite, [0.96, 0.90, 0.80], 3.6, 20.0);
+  b.addRoomLight({
+    id: 'kb_l_south_ctr',
+    position: new Vector3(0.0, 5.8, 15.2),
+    color: [0.96, 0.90, 0.80],
+    intensity: 3.6,
+    range: 20.0,
+    shootableFixture: false,
+  });
 
   // Central Skylight Atrium bounce fills illuminating `atrium_center_box` & Control Tower glass
   b.addRoomLight({
