@@ -15,6 +15,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
+import { GUNSMITH_LAYER_MASK } from '../engine/lighting';
 import {
   BARRELS,
   OPTICS,
@@ -33,6 +34,21 @@ export interface GunsmithProjectedNode {
   screenX: number;
   screenY: number;
 }
+
+interface GunsmithPreviewEntry {
+  key: string;
+  weaponId: WeaponId;
+  rootNode: TransformNode;
+  meshes: AbstractMesh[];
+  insts: InstantiatedEntries[];
+  proceduralMeshes: AbstractMesh[];
+  ownedMaterials: Material[];
+  opticSocket: TransformNode | null;
+  muzzleSocket: TransformNode | null;
+  gripSocket: TransformNode | null;
+}
+
+const MAX_PREVIEW_CACHE_ENTRIES = 16;
 
 const NATIVE_FOREGRIP_WEAPONS: ReadonlySet<WeaponId> = new Set([
   'vector_45',
@@ -65,11 +81,15 @@ export class GunsmithShowcaseRig {
   private readonly stagePropInsts: InstantiatedEntries[] = [];
   private readonly placedStagePropKeys = new Set<string>();
   private readonly stageLights: Array<{ light: PointLight; activeIntensity: number }> = [];
-  private readonly proceduralMeshes: AbstractMesh[] = [];
+  private readonly previewCache = new Map<string, GunsmithPreviewEntry>();
   private readonly ownedNodes: TransformNode[] = [];
-  private readonly ownedMaterials: Material[] = [];
-  private readonly activeInsts: InstantiatedEntries[] = [];
-  private camoTex: DynamicTexture | null = null;
+  private activePreviewKey: string | null = null;
+  private previewEntrySeq = 0;
+  private readonly camoTexCache = new Map<string, DynamicTexture>();
+  private readonly camoMatCache = new Map<string, PBRMaterial>();
+  private attMat!: PBRMaterial;
+  private polymerMat!: PBRMaterial;
+  private boreDarkMat!: PBRMaterial;
   private active = false;
 
   // Live 3D socket refs for projecting COD-style floating attachment callout pins!
@@ -112,6 +132,7 @@ export class GunsmithShowcaseRig {
     this.camera.minZ = 0.04;
     this.camera.maxZ = 40;
     this.camera.fov = (40 * Math.PI) / 180;
+    this.camera.layerMask = GUNSMITH_LAYER_MASK;
 
     this.buildArmoryBenchStage();
     this.ensureArmoryPropsLoaded();
@@ -122,8 +143,10 @@ export class GunsmithShowcaseRig {
   }
 
   private createArmoryPegboardTexture(): DynamicTexture {
-    const tex = new DynamicTexture('gs_pegboard_tex', { width: 1024, height: 512 }, this.scene, true);
+    const tex = new DynamicTexture('gs_pegboard_tex', { width: 512, height: 256 }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.save();
+    ctx.scale(0.5, 0.5);
     ctx.fillStyle = '#151b23';
     ctx.fillRect(0, 0, 1024, 512);
 
@@ -169,6 +192,7 @@ export class GunsmithShowcaseRig {
     ctx.font = '600 15px sans-serif';
     ctx.fillText('TACTICAL ORDNANCE BENCH', 236, 32);
     ctx.fillText('UNIT 04', 918, 32);
+    ctx.restore();
 
     tex.update(false);
     this.stageTextures.push(tex);
@@ -176,8 +200,10 @@ export class GunsmithShowcaseRig {
   }
 
   private createArmoryWoodBenchTexture(): DynamicTexture {
-    const tex = new DynamicTexture('gs_bench_wood_tex', { width: 512, height: 256 }, this.scene, true);
+    const tex = new DynamicTexture('gs_bench_wood_tex', { width: 256, height: 128 }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.save();
+    ctx.scale(0.5, 0.5);
     ctx.fillStyle = '#473322';
     ctx.fillRect(0, 0, 512, 256);
 
@@ -196,14 +222,17 @@ export class GunsmithShowcaseRig {
         ctx.fillRect((g * 97 + r * 43) % 440, gy, 72, 1);
       }
     }
+    ctx.restore();
     tex.update(false);
     this.stageTextures.push(tex);
     return tex;
   }
 
   private createCleaningMatTexture(): DynamicTexture {
-    const tex = new DynamicTexture('gs_cleaning_mat_tex', { width: 1024, height: 384 }, this.scene, true);
+    const tex = new DynamicTexture('gs_cleaning_mat_tex', { width: 512, height: 192 }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.save();
+    ctx.scale(0.5, 0.5);
     ctx.fillStyle = '#11161d';
     ctx.fillRect(0, 0, 1024, 384);
 
@@ -247,6 +276,7 @@ export class GunsmithShowcaseRig {
     ctx.fillText('SUPERSTRIKE ARMORY', 404, 64);
     ctx.font = '600 13px sans-serif';
     ctx.fillText('METRIC BENCH MAT 1500MM', 776, 326);
+    ctx.restore();
 
     tex.update(false);
     this.stageTextures.push(tex);
@@ -254,8 +284,10 @@ export class GunsmithShowcaseRig {
   }
 
   private createWorkshopFloorTexture(): DynamicTexture {
-    const tex = new DynamicTexture('gs_floor_tex', { width: 512, height: 512 }, this.scene, true);
+    const tex = new DynamicTexture('gs_floor_tex', { width: 256, height: 256 }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.save();
+    ctx.scale(0.5, 0.5);
     ctx.fillStyle = '#181e26';
     ctx.fillRect(0, 0, 512, 512);
 
@@ -283,6 +315,7 @@ export class GunsmithShowcaseRig {
     ctx.strokeStyle = 'rgba(226, 178, 62, 0.38)';
     ctx.lineWidth = 5;
     ctx.strokeRect(56, 56, 400, 400);
+    ctx.restore();
 
     tex.update(false);
     this.stageTextures.push(tex);
@@ -520,6 +553,12 @@ export class GunsmithShowcaseRig {
       pushCyl(`brass_rd_${k}`, 0.011, 0.052, 0.94 + k * 0.022, 0.026, 0.28, brassMat);
     }
 
+    // Shared procedural attachment hardware PBR materials (allocated once, never rebuilt per preview!)
+    this.attMat = makePbr('att_mat', new Color3(0.068, 0.076, 0.090), 0.34, 0.78, 0.85);
+    this.polymerMat = makePbr('poly_mat', new Color3(0.044, 0.048, 0.056), 0.72, 0.14, 0.42);
+    this.polymerMat.specularIntensity = 0.34;
+    this.boreDarkMat = makePbr('bore_dark', new Color3(0.015, 0.017, 0.020), 0.92, 0.08, 0.15);
+
     // Merge each material bucket into a single ultra-fast GPU mesh with frozen static matrices (Mac M4/M5 optimization)!
     this.stageRoot.computeWorldMatrix(true);
     let bucketIdx = 0;
@@ -529,6 +568,7 @@ export class GunsmithShowcaseRig {
         merged.name = `gs_armory_chunk_${bucketIdx++}`;
         merged.parent = this.stageRoot;
         merged.material = mat;
+        merged.layerMask = GUNSMITH_LAYER_MASK;
         merged.isPickable = false;
         merged.checkCollisions = false;
         merged.computeWorldMatrix(true);
@@ -539,7 +579,9 @@ export class GunsmithShowcaseRig {
       }
     }
 
-    // Focused 4-point Armory Studio Lighting (strictly disabled outside Gunsmith!)
+    // Focused 4-point Armory Studio Lighting: permanently enabled & strictly isolated via GUNSMITH_LAYER_MASK!
+    // Positioned directly in world space around stageOrigin (NOT parented to stageRoot) so toggling stageRoot
+    // visibility never disables lights or triggers world/stage shader recompilations!
     const addStudioLight = (
       id: string,
       x: number,
@@ -549,13 +591,17 @@ export class GunsmithShowcaseRig {
       intensity: number,
       range = 9.5,
     ): void => {
-      const light = new PointLight(`gs_light_${id}`, new Vector3(x, y, z), this.scene);
-      light.parent = this.stageRoot;
+      const light = new PointLight(
+        `gs_light_${id}`,
+        new Vector3(this.stageOrigin.x + x, this.stageOrigin.y + y, this.stageOrigin.z + z),
+        this.scene,
+      );
+      light.includeOnlyWithLayerMask = GUNSMITH_LAYER_MASK;
       light.diffuse = color;
       light.specular = color;
       light.range = range;
-      light.intensity = 0;
-      light.setEnabled(false);
+      light.intensity = intensity;
+      light.setEnabled(true);
       this.stageLights.push({ light, activeIntensity: intensity });
     };
     addStudioLight('key', 0.85, 1.38, 1.35, new Color3(0.97, 0.99, 1.0), 2.25, 10.5);
@@ -598,6 +644,7 @@ export class GunsmithShowcaseRig {
       root.scaling.set(p.scale, p.scale, p.scale);
       root.computeWorldMatrix(true);
       for (const m of root.getChildMeshes(false)) {
+        m.layerMask = GUNSMITH_LAYER_MASK;
         const pn = m.parent?.name ?? '';
         const isNonLod0 =
           m.name.includes('_COL') ||
@@ -615,6 +662,8 @@ export class GunsmithShowcaseRig {
         m.checkCollisions = false;
         if (m.material instanceof PBRMaterial) {
           m.material.usePhysicalLightFalloff = false;
+          if (m.material.sheen.isEnabled) m.material.sheen.isEnabled = false;
+          if (m.material.anisotropy.isEnabled) m.material.anisotropy.isEnabled = false;
           m.material.environmentIntensity = 0.65;
         }
         m.computeWorldMatrix(true);
@@ -631,10 +680,6 @@ export class GunsmithShowcaseRig {
       this.ensureArmoryPropsLoaded();
     }
     this.stageRoot.setEnabled(active);
-    for (const entry of this.stageLights) {
-      entry.light.setEnabled(active);
-      entry.light.intensity = active ? entry.activeIntensity : 0;
-    }
     if (active) {
       this.targetYaw = 0.24;
       this.targetPitch = 0.11;
@@ -662,7 +707,7 @@ export class GunsmithShowcaseRig {
     );
   }
 
-  /** Returns ONLY Gunsmith Armory stage + preview weapon meshes so the main arena can be 100% culled while Gunsmith is open! */
+  /** Returns ONLY Gunsmith Armory stage + active preview weapon meshes so the main arena can be 100% culled while Gunsmith is open! */
   public getStageAndPreviewMeshes(): AbstractMesh[] {
     const out: AbstractMesh[] = [];
     for (let i = 0; i < this.stageMeshes.length; i++) {
@@ -677,37 +722,71 @@ export class GunsmithShowcaseRig {
         const kids = root.getChildMeshes(false);
         for (let k = 0; k < kids.length; k++) {
           const km = kids[k];
-          if (!km.isDisposed() && km.isEnabled() && km.isVisible) out.push(km);
+          if (!km.isDisposed() && km.isEnabled(false) && km.isVisible) out.push(km);
         }
       }
     }
-    for (let i = 0; i < this.proceduralMeshes.length; i++) {
-      const m = this.proceduralMeshes[i];
-      if (!m.isDisposed()) out.push(m);
-    }
-    for (let i = 0; i < this.activeInsts.length; i++) {
-      const inst = this.activeInsts[i];
-      for (let r = 0; r < inst.rootNodes.length; r++) {
-        const root = inst.rootNodes[r];
-        if (root.isDisposed()) continue;
-        const kids = root.getChildMeshes(false);
-        for (let k = 0; k < kids.length; k++) {
-          const km = kids[k];
-          if (!km.isDisposed() && km.isEnabled() && km.isVisible) out.push(km);
-        }
+    const activeEntry = this.activePreviewKey ? this.previewCache.get(this.activePreviewKey) : undefined;
+    if (activeEntry && !activeEntry.rootNode.isDisposed()) {
+      for (let i = 0; i < activeEntry.meshes.length; i++) {
+        const m = activeEntry.meshes[i];
+        if (!m.isDisposed() && m.isEnabled(false) && m.isVisible) out.push(m);
       }
     }
     return out;
   }
 
-  public getPreviewMeshCount(): number {
-    let count = this.proceduralMeshes.filter((m) => !m.isDisposed()).length;
-    for (const inst of this.activeInsts) {
-      for (const root of inst.rootNodes) {
-        if (!root.isDisposed()) {
-          count += root.getChildMeshes(false).filter((m) => !m.isDisposed()).length;
+  /** Pre-compiles Gunsmith stage & active preview shaders under GUNSMITH_LAYER_MASK with exact camera/light context so 1st Gunsmith open triggers 0 shader links. */
+  public async precompileStageShadersAsync(): Promise<void> {
+    this.ensureArmoryPropsLoaded();
+    const prevCam = this.scene.activeCamera;
+    const prevEnabled = this.stageRoot.isEnabled();
+    this.scene.activeCamera = this.camera;
+    this.stageRoot.setEnabled(true);
+    try {
+      const meshes = this.getStageAndPreviewMeshes();
+      const seen = new Set<string>();
+      const tasks: Array<Promise<void>> = [];
+      for (let i = 0; i < meshes.length; i++) {
+        const m = meshes[i];
+        if (m.isDisposed() || m.getTotalVertices() <= 0) continue;
+        if (m.layerMask !== GUNSMITH_LAYER_MASK) {
+          m.layerMask = GUNSMITH_LAYER_MASK;
         }
+        (m as unknown as { _resyncLightSources?: () => void })._resyncLightSources?.();
+        const mat = m.material;
+        if (!mat) continue;
+        if ('maxSimultaneousLights' in mat && typeof (mat as PBRMaterial).maxSimultaneousLights === 'number') {
+          (mat as PBRMaterial).maxSimultaneousLights = 4;
+        }
+        const useInstances = m instanceof Mesh && m.hasThinInstances;
+        const hasUv = m.isVerticesDataPresent('uv') ? 1 : 0;
+        const hasTan = m.isVerticesDataPresent('tangent') ? 1 : 0;
+        const hasCol = m.isVerticesDataPresent('color') ? 1 : 0;
+        const sig = `${mat.uniqueId}|${useInstances ? 1 : 0}|${hasUv}|${hasTan}|${hasCol}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        tasks.push(
+          mat.forceCompilationAsync(m, { useInstances }).catch(() => {
+            /* ignore optional shader precompile errors */
+          }),
+        );
       }
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
+      }
+    } finally {
+      this.stageRoot.setEnabled(prevEnabled);
+      this.scene.activeCamera = prevCam;
+    }
+  }
+
+  public getPreviewMeshCount(): number {
+    const activeEntry = this.activePreviewKey ? this.previewCache.get(this.activePreviewKey) : undefined;
+    if (!activeEntry || activeEntry.rootNode.isDisposed()) return 0;
+    let count = 0;
+    for (let i = 0; i < activeEntry.meshes.length; i++) {
+      if (!activeEntry.meshes[i].isDisposed()) count++;
     }
     return count;
   }
@@ -804,8 +883,8 @@ export class GunsmithShowcaseRig {
     this.zoomBy(deltaY);
   }
 
-  public focusSlot(slot: GunsmithFocusSlot): void {
-    this.pulseTimer = 0.35;
+  public focusSlot(slot: GunsmithFocusSlot, immediate = false): void {
+    this.pulseTimer = immediate ? 0 : 0.35;
     if (slot === 'optic') {
       this.targetYaw = 0.16;
       this.targetPitch = 0.14;
@@ -823,41 +902,73 @@ export class GunsmithShowcaseRig {
       this.targetPitch = 0.11;
       this.targetDist = 1.28;
     }
+    if (immediate) {
+      this.orbitYaw = this.targetYaw;
+      this.orbitPitch = this.targetPitch;
+      this.orbitDist = this.targetDist;
+      this.updateCamera();
+    }
   }
 
-  private clearPreview(): void {
+  private disposePreviewEntry(entry: GunsmithPreviewEntry): void {
+    for (const m of entry.proceduralMeshes) {
+      if (!m.isDisposed()) m.dispose(false, false);
+    }
+    entry.proceduralMeshes.length = 0;
+
+    for (const inst of entry.insts) {
+      inst.dispose();
+    }
+    entry.insts.length = 0;
+
+    for (const mat of entry.ownedMaterials) {
+      mat.dispose(false, false);
+    }
+    entry.ownedMaterials.length = 0;
+
+    if (!entry.rootNode.isDisposed()) {
+      entry.rootNode.dispose(false, false);
+    }
+    const nodeIdx = this.ownedNodes.indexOf(entry.rootNode);
+    if (nodeIdx >= 0) {
+      this.ownedNodes.splice(nodeIdx, 1);
+    }
+    entry.meshes.length = 0;
+  }
+
+  private clearAllPreviewCaches(): void {
     this.activeOpticSocket = null;
     this.activeMuzzleSocket = null;
     this.activeGripSocket = null;
-
-    for (const m of this.proceduralMeshes) {
-      if (!m.isDisposed()) m.dispose(false, false);
+    this.activePreviewKey = null;
+    for (const entry of this.previewCache.values()) {
+      this.disposePreviewEntry(entry);
     }
-    this.proceduralMeshes.length = 0;
-
+    this.previewCache.clear();
     for (const n of this.ownedNodes) {
       if (!n.isDisposed()) n.dispose(false, false);
     }
     this.ownedNodes.length = 0;
+  }
 
-    for (const inst of this.activeInsts) {
-      inst.dispose();
-    }
-    this.activeInsts.length = 0;
-
-    for (const mat of this.ownedMaterials) {
-      mat.dispose(false, false);
-    }
-    this.ownedMaterials.length = 0;
-
-    this.camoTex?.dispose();
-    this.camoTex = null;
+  private getOrCreateCamoMaterial(camo: WeaponCamoSpec): PBRMaterial {
+    const cached = this.camoMatCache.get(camo.id);
+    if (cached) return cached;
+    const isMatteBlack = camo.id === 'matte_black';
+    const camoTex = this.getOrCreateCamoTexture(camo);
+    const activeCamoMat = new PBRMaterial(`gs_active_camo_${camo.id}`, this.scene);
+    activeCamoMat.albedoTexture = camoTex;
+    activeCamoMat.albedoColor = new Color3(1, 1, 1);
+    activeCamoMat.roughness = isMatteBlack ? 0.42 : camo.roughness;
+    activeCamoMat.metallic = isMatteBlack ? 0.62 : camo.metallic;
+    activeCamoMat.usePhysicalLightFalloff = false;
+    activeCamoMat.environmentIntensity = !isMatteBlack && camo.metallic > 0.7 ? 0.92 : 0.88;
+    activeCamoMat.directIntensity = isMatteBlack ? 1.08 : 1.05;
+    this.camoMatCache.set(camo.id, activeCamoMat);
+    return activeCamoMat;
   }
 
   public rebuildPreview(loadout: WeaponLoadout): void {
-    this.clearPreview();
-    this.currentWeaponId = loadout.weaponId;
-
     const spec = WEAPONS[loadout.weaponId];
     const isMelee = spec.weaponClass === 'melee';
     const safeOpticId = spec.allowedOptics.includes(loadout.optic)
@@ -873,56 +984,83 @@ export class GunsmithShowcaseRig {
     const barrel = BARRELS[safeBarrelId];
     const camo = WEAPON_CAMOS[loadout.camo ?? 'matte_black'] ?? WEAPON_CAMOS.matte_black;
     const isMatteBlack = camo.id === 'matte_black';
-    this.camoTex = this.createCamoTexture(camo);
+
+    const weaponRel = `weapons/${loadout.weaponId}.glb`;
+    const hasWeaponGlb = Boolean(this.assetRegistry?.hasContainer(weaponRel));
+    const hasOpticGlb = Boolean(
+      !isMelee && optic.id !== 'iron' && optic.glbRel && this.assetRegistry?.hasContainer(optic.glbRel),
+    );
+    const key = `${loadout.weaponId}|${safeOpticId}|${safeBarrelId}|${safeGripId}|${camo.id}|${hasWeaponGlb ? 1 : 0}|${hasOpticGlb ? 1 : 0}`;
+
+    // Fast-path 1: identical preview is already active (<0.01 ms, 0 allocations)
+    if (key === this.activePreviewKey) {
+      const activeEntry = this.previewCache.get(key);
+      if (activeEntry && !activeEntry.rootNode.isDisposed()) {
+        this.currentWeaponId = loadout.weaponId;
+        activeEntry.rootNode.setEnabled(true);
+        return;
+      }
+    }
+
+    // Fast-path 2: LRU cache hit (<0.05 ms, 0 GLB instantiations, 0 shader compiles)
+    const cached = this.previewCache.get(key);
+    if (cached && !cached.rootNode.isDisposed()) {
+      if (this.activePreviewKey && this.activePreviewKey !== key) {
+        const prev = this.previewCache.get(this.activePreviewKey);
+        if (prev && !prev.rootNode.isDisposed()) {
+          prev.rootNode.setEnabled(false);
+        }
+      }
+      // Refresh LRU insertion order
+      this.previewCache.delete(key);
+      this.previewCache.set(key, cached);
+      cached.rootNode.setEnabled(true);
+      this.activePreviewKey = key;
+      this.currentWeaponId = cached.weaponId;
+      this.activeOpticSocket = cached.opticSocket;
+      this.activeMuzzleSocket = cached.muzzleSocket;
+      this.activeGripSocket = cached.gripSocket;
+      this.pulseTimer = 0.24;
+      return;
+    }
+
+    // Disable previously active preview entry before building new cache entry
+    if (this.activePreviewKey) {
+      const prev = this.previewCache.get(this.activePreviewKey);
+      if (prev && !prev.rootNode.isDisposed()) {
+        prev.rootNode.setEnabled(false);
+      }
+    }
+
+    this.currentWeaponId = loadout.weaponId;
+    const camoTex = this.getOrCreateCamoTexture(camo);
+    const activeCamoMat = this.getOrCreateCamoMaterial(camo);
+    const attMat = this.attMat;
+    const polymerMat = this.polymerMat;
+    const boreDarkMat = this.boreDarkMat;
+
+    const entryRoot = new TransformNode(`gs_prev_${this.previewEntrySeq++}`, this.scene);
+    entryRoot.parent = this.weaponMount;
+    this.ownedNodes.push(entryRoot);
+
+    const entryMeshes: AbstractMesh[] = [];
+    const entryInsts: InstantiatedEntries[] = [];
+    const entryProceduralMeshes: AbstractMesh[] = [];
+    const entryOwnedMaterials: Material[] = [];
 
     const inst =
-      this.assetRegistry?.instantiate(`weapons/${loadout.weaponId}.glb`, `gs_wep_${loadout.weaponId}`, true, true) ??
-      null;
+      hasWeaponGlb && this.assetRegistry
+        ? this.assetRegistry.instantiate(weaponRel, `gs_wep_${loadout.weaponId}`, true, true)
+        : null;
     let opticSocket: TransformNode | null = null;
     let muzzleSocket: TransformNode | null = null;
     let gripSocket: TransformNode | null = null;
-
-    // Sleek dark anodized machined gunmetal & matte charcoal polymer hardware (zero pale grey Lego bricks!)
-    const attMat = new PBRMaterial('gs_att_mat', this.scene);
-    attMat.albedoColor = new Color3(0.068, 0.076, 0.090);
-    attMat.roughness = 0.34;
-    attMat.metallic = 0.78;
-    attMat.usePhysicalLightFalloff = false;
-    attMat.environmentIntensity = 0.85;
-    this.ownedMaterials.push(attMat);
-
-    const polymerMat = new PBRMaterial('gs_poly_mat', this.scene);
-    polymerMat.albedoColor = new Color3(0.044, 0.048, 0.056);
-    polymerMat.roughness = 0.72;
-    polymerMat.metallic = 0.14;
-    polymerMat.specularIntensity = 0.34;
-    polymerMat.usePhysicalLightFalloff = false;
-    polymerMat.environmentIntensity = 0.42;
-    this.ownedMaterials.push(polymerMat);
-
-    const boreDarkMat = new PBRMaterial('gs_bore_dark', this.scene);
-    boreDarkMat.albedoColor = new Color3(0.015, 0.017, 0.020);
-    boreDarkMat.roughness = 0.92;
-    boreDarkMat.metallic = 0.08;
-    boreDarkMat.usePhysicalLightFalloff = false;
-    boreDarkMat.environmentIntensity = 0.15;
-    this.ownedMaterials.push(boreDarkMat);
-
-    // Active camo material matching the firearm's live finish so M4 lower receiver blends seamlessly!
-    const activeCamoMat = new PBRMaterial('gs_active_camo_core', this.scene);
-    activeCamoMat.albedoTexture = this.camoTex;
-    activeCamoMat.albedoColor = new Color3(1, 1, 1);
-    activeCamoMat.roughness = isMatteBlack ? 0.42 : camo.roughness;
-    activeCamoMat.metallic = isMatteBlack ? 0.62 : camo.metallic;
-    activeCamoMat.usePhysicalLightFalloff = false;
-    activeCamoMat.environmentIntensity = !isMatteBlack && camo.metallic > 0.7 ? 0.92 : 0.88;
-    activeCamoMat.directIntensity = isMatteBlack ? 1.08 : 1.05;
-    this.ownedMaterials.push(activeCamoMat);
 
     // Batch procedural attachment primitives per (parent, material) to cut 4-8 draw calls on Gunsmith previews!
     const partBuckets = new Map<TransformNode, Map<Material, Mesh[]>>();
     const addPart = (mesh: Mesh, parent: TransformNode, mat: Material): void => {
       mesh.material = mat;
+      mesh.layerMask = GUNSMITH_LAYER_MASK;
       mesh.isPickable = false;
       mesh.computeWorldMatrix(true);
       let matMap = partBuckets.get(parent);
@@ -939,9 +1077,9 @@ export class GunsmithShowcaseRig {
     };
 
     if (inst && inst.rootNodes.length > 0) {
-      this.activeInsts.push(inst);
+      entryInsts.push(inst);
       const glbRoot = inst.rootNodes[0] as TransformNode;
-      glbRoot.parent = this.weaponMount;
+      glbRoot.parent = entryRoot;
       glbRoot.position.set(0, isMelee && spec.meleeKind === 'hatchet' ? -0.10 : 0, 0);
       glbRoot.rotation.set(0, Math.PI * 0.5, isMelee && spec.meleeKind === 'hatchet' ? -0.22 : 0);
       const fitScale = isMelee
@@ -960,12 +1098,15 @@ export class GunsmithShowcaseRig {
       glbRoot.scaling.set(fitScale, fitScale, fitScale);
 
       for (const m of glbRoot.getChildMeshes(false)) {
+        m.layerMask = GUNSMITH_LAYER_MASK;
         m.isPickable = false;
         if (m.material instanceof PBRMaterial) {
-          if (!this.ownedMaterials.includes(m.material)) {
-            this.ownedMaterials.push(m.material);
+          if (!entryOwnedMaterials.includes(m.material)) {
+            entryOwnedMaterials.push(m.material);
           }
           m.material.usePhysicalLightFalloff = false;
+          if (m.material.sheen.isEnabled) m.material.sheen.isEnabled = false;
+          if (m.material.anisotropy.isEnabled) m.material.anisotropy.isEnabled = false;
           const mLow = m.material.name.toLowerCase();
           const skipCamo = mLow.includes('chrome') || mLow.includes('glass') || mLow.includes('lens');
           if (!skipCamo) {
@@ -974,13 +1115,13 @@ export class GunsmithShowcaseRig {
               m.material.environmentIntensity = isMelee ? 0.95 : 0.84;
               m.material.directIntensity = isMelee ? 1.12 : 1.04;
               if (!m.material.albedoTexture) {
-                m.material.albedoTexture = this.camoTex;
+                m.material.albedoTexture = camoTex;
                 m.material.albedoColor = new Color3(1, 1, 1);
                 m.material.roughness = 0.52;
                 m.material.metallic = 0.56;
               }
             } else {
-              m.material.albedoTexture = this.camoTex;
+              m.material.albedoTexture = camoTex;
               m.material.albedoColor = new Color3(1, 1, 1);
               m.material.metallicTexture = null;
               m.material.roughness = camo.roughness;
@@ -989,6 +1130,9 @@ export class GunsmithShowcaseRig {
               m.material.directIntensity = 1.05;
             }
           }
+        }
+        if (m.isEnabled(false) && m.isVisible && m.getTotalVertices() > 0) {
+          entryMeshes.push(m);
         }
       }
       for (const n of glbRoot.getChildTransformNodes(false)) {
@@ -1013,24 +1157,23 @@ export class GunsmithShowcaseRig {
       }
     } else {
       const body = MeshBuilder.CreateBox('gs_fallback_body', { width: 0.06, height: 0.11, depth: spec.modelDimensions.receiverLen }, this.scene);
-      body.parent = this.weaponMount;
+      body.parent = entryRoot;
       body.rotation.y = Math.PI * 0.5;
       body.material = activeCamoMat;
-      this.proceduralMeshes.push(body);
+      body.layerMask = GUNSMITH_LAYER_MASK;
+      body.isPickable = false;
+      entryProceduralMeshes.push(body);
+      entryMeshes.push(body);
     }
-
-    this.activeOpticSocket = opticSocket;
-    this.activeMuzzleSocket = muzzleSocket;
-    this.activeGripSocket = gripSocket;
 
     if (!isMelee && opticSocket && optic.id !== 'iron') {
       const opticGlbInst =
-        optic.glbRel && this.assetRegistry?.hasContainer(optic.glbRel)
+        hasOpticGlb && optic.glbRel && this.assetRegistry
           ? this.assetRegistry.instantiate(optic.glbRel, `gs_opt_${optic.id}`, false, true)
           : null;
 
       if (opticGlbInst && opticGlbInst.rootNodes.length > 0) {
-        this.activeInsts.push(opticGlbInst);
+        entryInsts.push(opticGlbInst);
         const optRoot = opticGlbInst.rootNodes[0] as TransformNode;
         optRoot.parent = opticSocket;
         const optScale = optic.glbScale ?? 1.0;
@@ -1040,12 +1183,18 @@ export class GunsmithShowcaseRig {
         optRoot.rotation.set(0, 0, 0);
         optRoot.scaling.set(optScale, optScale, optScale);
         for (const om of optRoot.getChildMeshes(false)) {
+          om.layerMask = GUNSMITH_LAYER_MASK;
           om.isPickable = false;
           om.checkCollisions = false;
           if (om.material instanceof PBRMaterial) {
             om.material.usePhysicalLightFalloff = false;
+            if (om.material.sheen.isEnabled) om.material.sheen.isEnabled = false;
+            if (om.material.anisotropy.isEnabled) om.material.anisotropy.isEnabled = false;
             om.material.environmentIntensity = 0.78;
             om.material.directIntensity = 1.08;
+          }
+          if (om.isEnabled(false) && om.isVisible && om.getTotalVertices() > 0) {
+            entryMeshes.push(om);
           }
         }
       } else {
@@ -1176,8 +1325,10 @@ export class GunsmithShowcaseRig {
           const single = list[0];
           single.parent = parent;
           single.material = mat;
+          single.layerMask = GUNSMITH_LAYER_MASK;
           single.isPickable = false;
-          this.proceduralMeshes.push(single);
+          entryProceduralMeshes.push(single);
+          entryMeshes.push(single);
         } else if (list.length > 1) {
           for (let i = 0; i < list.length; i++) list[i].computeWorldMatrix(true);
           const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
@@ -1185,19 +1336,57 @@ export class GunsmithShowcaseRig {
             merged.name = `gs_att_batch_${attBatchIdx++}`;
             merged.parent = parent;
             merged.material = mat;
+            merged.layerMask = GUNSMITH_LAYER_MASK;
             merged.isPickable = false;
-            this.proceduralMeshes.push(merged);
+            entryProceduralMeshes.push(merged);
+            entryMeshes.push(merged);
           }
         }
       }
     }
 
+    const entry: GunsmithPreviewEntry = {
+      key,
+      weaponId: loadout.weaponId,
+      rootNode: entryRoot,
+      meshes: entryMeshes,
+      insts: entryInsts,
+      proceduralMeshes: entryProceduralMeshes,
+      ownedMaterials: entryOwnedMaterials,
+      opticSocket,
+      muzzleSocket,
+      gripSocket,
+    };
+    entryRoot.setEnabled(true);
+    this.previewCache.set(key, entry);
+    this.activePreviewKey = key;
+    this.activeOpticSocket = opticSocket;
+    this.activeMuzzleSocket = muzzleSocket;
+    this.activeGripSocket = gripSocket;
+
+    // LRU eviction: keep cache bounded to MAX_PREVIEW_CACHE_ENTRIES (16), never evicting the active entry
+    while (this.previewCache.size > MAX_PREVIEW_CACHE_ENTRIES) {
+      let evicted = false;
+      for (const [oldKey, oldEntry] of this.previewCache.entries()) {
+        if (oldKey === key) continue;
+        this.previewCache.delete(oldKey);
+        this.disposePreviewEntry(oldEntry);
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
+    }
+
     this.pulseTimer = 0.28;
   }
 
-  private createCamoTexture(camo: WeaponCamoSpec): DynamicTexture {
-    const tex = new DynamicTexture(`gs_camo_${camo.id}`, { width: 256, height: 256 }, this.scene, true);
+  private getOrCreateCamoTexture(camo: WeaponCamoSpec): DynamicTexture {
+    const cached = this.camoTexCache.get(camo.id);
+    if (cached) return cached;
+    const tex = new DynamicTexture(`gs_camo_${camo.id}`, { width: 128, height: 128 }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.save();
+    ctx.scale(0.5, 0.5);
     const toCss = (rgb: [number, number, number]): string =>
       `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
     ctx.fillStyle = toCss(camo.baseRgb);
@@ -1246,7 +1435,9 @@ export class GunsmithShowcaseRig {
         ctx.fillRect(0, y, 256, 1);
       }
     }
+    ctx.restore();
     tex.update(false);
+    this.camoTexCache.set(camo.id, tex);
     return tex;
   }
 
@@ -1284,7 +1475,15 @@ export class GunsmithShowcaseRig {
   }
 
   public dispose(): void {
-    this.clearPreview();
+    this.clearAllPreviewCaches();
+    for (const mat of this.camoMatCache.values()) {
+      mat.dispose(false, false);
+    }
+    this.camoMatCache.clear();
+    for (const tex of this.camoTexCache.values()) {
+      tex.dispose();
+    }
+    this.camoTexCache.clear();
     for (const entry of this.stageLights) {
       entry.light.dispose();
     }

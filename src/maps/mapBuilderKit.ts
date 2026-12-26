@@ -16,6 +16,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { InteriorLightSpec, TacticalLightingRig } from '../engine/lighting';
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
 import { createContactAoQuad } from '../engine/contactShadow';
+import { isSharedCachedResource } from '../engine/pbrMaterialForge';
 import { CollisionLayer } from '../engine/physics';
 import type { RappelZone, VaultZone } from '../player/fpsController';
 import type { HitZone } from '../weapons/ballisticsMath';
@@ -2669,111 +2670,119 @@ export class CqbMapBuilder {
   public addSkyBackdrop(zenithHex: string, horizonHex: string, hazeHex?: string): void {
     const W = 1024;
     const H = 512;
-    const tex = new DynamicTexture(`${this.mapId}_sky_grad_tex`, { width: W, height: H }, this.scene, false);
-    tex.wrapU = Texture.WRAP_ADDRESSMODE;
-    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
-    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const effHaze = hazeHex ?? horizonHex;
+    const tex = getOrCreateCachedDynamicTexture(
+      this.scene,
+      `sky_grad|${zenithHex}|${horizonHex}|${effHaze}`,
+      () => {
+        const dt = new DynamicTexture(`${this.mapId}_sky_grad_tex`, { width: W, height: H }, this.scene, false);
+        dt.wrapU = Texture.WRAP_ADDRESSMODE;
+        dt.wrapV = Texture.CLAMP_ADDRESSMODE;
+        const ctx = dt.getContext() as CanvasRenderingContext2D;
 
-    // 1. Rich Rayleigh atmospheric vertical gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0.0, zenithHex);
-    grad.addColorStop(0.32, zenithHex);
-    grad.addColorStop(0.49, horizonHex);
-    grad.addColorStop(0.56, hazeHex ?? horizonHex);
-    grad.addColorStop(1.0, hazeHex ?? horizonHex);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
+        // 1. Rich Rayleigh atmospheric vertical gradient
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0.0, zenithHex);
+        grad.addColorStop(0.32, zenithHex);
+        grad.addColorStop(0.49, horizonHex);
+        grad.addColorStop(0.56, effHaze);
+        grad.addColorStop(1.0, effHaze);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
 
-    // 2. Warm atmospheric solar scattering glow near the sun azimuth
-    const sunX = W * 0.24;
-    const sunY = H * 0.42;
-    const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 240);
-    sunGlow.addColorStop(0.0, 'rgba(255, 250, 232, 0.52)');
-    sunGlow.addColorStop(0.28, 'rgba(255, 236, 200, 0.22)');
-    sunGlow.addColorStop(0.65, 'rgba(240, 224, 202, 0.08)');
-    sunGlow.addColorStop(1.0, 'rgba(240, 224, 202, 0.0)');
-    ctx.fillStyle = sunGlow;
-    ctx.fillRect(0, 0, W, H * 0.65);
+        // 2. Warm atmospheric solar scattering glow near the sun azimuth
+        const sunX = W * 0.24;
+        const sunY = H * 0.42;
+        const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 240);
+        sunGlow.addColorStop(0.0, 'rgba(255, 250, 232, 0.52)');
+        sunGlow.addColorStop(0.28, 'rgba(255, 236, 200, 0.22)');
+        sunGlow.addColorStop(0.65, 'rgba(240, 224, 202, 0.08)');
+        sunGlow.addColorStop(1.0, 'rgba(240, 224, 202, 0.0)');
+        ctx.fillStyle = sunGlow;
+        ctx.fillRect(0, 0, W, H * 0.65);
 
-    // 3. Soft high-altitude wispy cirrus streaks
-    const drawCloudPuff = (cx: number, cy: number, rx: number, ry: number, colorInner: string, colorOuter: string) => {
-      for (const offset of [0, -W, W]) {
-        const px = cx + offset;
-        if (px + rx < 0 || px - rx > W) continue;
-        ctx.save();
-        ctx.translate(px, cy);
-        ctx.scale(1, ry / rx);
-        const cg = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
-        cg.addColorStop(0.0, colorInner);
-        cg.addColorStop(0.58, colorOuter);
-        cg.addColorStop(1.0, 'rgba(255,255,255,0)');
-        ctx.fillStyle = cg;
+        // 3. Soft high-altitude wispy cirrus streaks
+        const drawCloudPuff = (cx: number, cy: number, rx: number, ry: number, colorInner: string, colorOuter: string) => {
+          for (const offset of [0, -W, W]) {
+            const px = cx + offset;
+            if (px + rx < 0 || px - rx > W) continue;
+            ctx.save();
+            ctx.translate(px, cy);
+            ctx.scale(1, ry / rx);
+            const cg = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+            cg.addColorStop(0.0, colorInner);
+            cg.addColorStop(0.58, colorOuter);
+            cg.addColorStop(1.0, 'rgba(255,255,255,0)');
+            ctx.fillStyle = cg;
+            ctx.beginPath();
+            ctx.arc(0, 0, rx, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        };
+
+        for (let i = 0; i < 24; i++) {
+          const cx = ((i * 197 + 41) % W);
+          const cy = 54 + ((i * 53) % 92);
+          const rx = 58 + (i % 5) * 24;
+          const ry = 8 + (i % 3) * 5;
+          drawCloudPuff(cx, cy, rx, ry, 'rgba(248, 251, 255, 0.16)', 'rgba(228, 238, 248, 0.06)');
+        }
+
+        // 4. Layered realistic mid-sky sunlit cumulus cloud banks (cool underside shadow + warm bright sunlit crowns)
+        const cloudBanks: Array<[number, number, number, number]> = [
+          [110, 178, 128, 36],
+          [285, 198, 108, 28],
+          [445, 166, 152, 42],
+          [625, 190, 120, 32],
+          [785, 162, 146, 40],
+          [935, 186, 114, 30],
+        ];
+        for (let b = 0; b < cloudBanks.length; b++) {
+          const [bx, by, bw, bh] = cloudBanks[b];
+          // Soft cool slate cloud base
+          for (let p = 0; p < 5; p++) {
+            const ox = (p - 2) * (bw * 0.24);
+            const oy = bh * 0.22 + ((p * 7) % 5);
+            drawCloudPuff(bx + ox, by + oy, bw * 0.34, bh * 0.56, 'rgba(176, 194, 212, 0.32)', 'rgba(182, 198, 216, 0.12)');
+          }
+          // Sunlit ivory/white cumulus domes riding on top
+          for (let p = 0; p < 7; p++) {
+            const frac = (p - 3) / 3.0;
+            const ox = frac * bw * 0.44;
+            const arch = (1.0 - frac * frac * 0.65);
+            const oy = -bh * 0.18 * arch + ((p * 11) % 7) - 3;
+            const rad = bw * (0.24 + 0.14 * arch);
+            drawCloudPuff(bx + ox, by + oy, rad, bh * (0.48 + 0.26 * arch), 'rgba(255, 254, 250, 0.48)', 'rgba(242, 247, 252, 0.18)');
+          }
+        }
+
+        // 5. Distant atmospheric silhouetted treeline / alpine ridge band along the lower horizon seam
+        const ridgeY = Math.round(H * 0.505);
         ctx.beginPath();
-        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.moveTo(0, H * 0.62);
+        for (let x = 0; x <= W; x += 4) {
+          const t = (x / W) * Math.PI * 2;
+          const silhouette =
+            Math.sin(t * 3.0 + 0.4) * 14 +
+            Math.sin(t * 7.0 + 1.8) * 7 +
+            Math.sin(t * 17.0 + 0.7) * 3.5 +
+            Math.cos(t * 31.0) * 1.8;
+          ctx.lineTo(x, ridgeY - Math.max(2, silhouette + 12));
+        }
+        ctx.lineTo(W, H * 0.62);
+        ctx.closePath();
+        const ridgeGrad = ctx.createLinearGradient(0, ridgeY - 28, 0, H * 0.62);
+        ridgeGrad.addColorStop(0.0, 'rgba(128, 148, 168, 0.38)');
+        ridgeGrad.addColorStop(0.5, 'rgba(148, 166, 182, 0.28)');
+        ridgeGrad.addColorStop(1.0, 'rgba(176, 190, 204, 0.0)');
+        ctx.fillStyle = ridgeGrad;
         ctx.fill();
-        ctx.restore();
-      }
-    };
 
-    for (let i = 0; i < 24; i++) {
-      const cx = ((i * 197 + 41) % W);
-      const cy = 54 + ((i * 53) % 92);
-      const rx = 58 + (i % 5) * 24;
-      const ry = 8 + (i % 3) * 5;
-      drawCloudPuff(cx, cy, rx, ry, 'rgba(248, 251, 255, 0.16)', 'rgba(228, 238, 248, 0.06)');
-    }
-
-    // 4. Layered realistic mid-sky sunlit cumulus cloud banks (cool underside shadow + warm bright sunlit crowns)
-    const cloudBanks: Array<[number, number, number, number]> = [
-      [110, 178, 128, 36],
-      [285, 198, 108, 28],
-      [445, 166, 152, 42],
-      [625, 190, 120, 32],
-      [785, 162, 146, 40],
-      [935, 186, 114, 30],
-    ];
-    for (let b = 0; b < cloudBanks.length; b++) {
-      const [bx, by, bw, bh] = cloudBanks[b];
-      // Soft cool slate cloud base
-      for (let p = 0; p < 5; p++) {
-        const ox = (p - 2) * (bw * 0.24);
-        const oy = bh * 0.22 + ((p * 7) % 5);
-        drawCloudPuff(bx + ox, by + oy, bw * 0.34, bh * 0.56, 'rgba(176, 194, 212, 0.32)', 'rgba(182, 198, 216, 0.12)');
-      }
-      // Sunlit ivory/white cumulus domes riding on top
-      for (let p = 0; p < 7; p++) {
-        const frac = (p - 3) / 3.0;
-        const ox = frac * bw * 0.44;
-        const arch = (1.0 - frac * frac * 0.65);
-        const oy = -bh * 0.18 * arch + ((p * 11) % 7) - 3;
-        const rad = bw * (0.24 + 0.14 * arch);
-        drawCloudPuff(bx + ox, by + oy, rad, bh * (0.48 + 0.26 * arch), 'rgba(255, 254, 250, 0.48)', 'rgba(242, 247, 252, 0.18)');
-      }
-    }
-
-    // 5. Distant atmospheric silhouetted treeline / alpine ridge band along the lower horizon seam
-    const ridgeY = Math.round(H * 0.505);
-    ctx.beginPath();
-    ctx.moveTo(0, H * 0.62);
-    for (let x = 0; x <= W; x += 4) {
-      const t = (x / W) * Math.PI * 2;
-      const silhouette =
-        Math.sin(t * 3.0 + 0.4) * 14 +
-        Math.sin(t * 7.0 + 1.8) * 7 +
-        Math.sin(t * 17.0 + 0.7) * 3.5 +
-        Math.cos(t * 31.0) * 1.8;
-      ctx.lineTo(x, ridgeY - Math.max(2, silhouette + 12));
-    }
-    ctx.lineTo(W, H * 0.62);
-    ctx.closePath();
-    const ridgeGrad = ctx.createLinearGradient(0, ridgeY - 28, 0, H * 0.62);
-    ridgeGrad.addColorStop(0.0, 'rgba(128, 148, 168, 0.38)');
-    ridgeGrad.addColorStop(0.5, 'rgba(148, 166, 182, 0.28)');
-    ridgeGrad.addColorStop(1.0, 'rgba(176, 190, 204, 0.0)');
-    ctx.fillStyle = ridgeGrad;
-    ctx.fill();
-
-    tex.update(false);
+        dt.update(false);
+        return dt;
+      },
+    );
     this.disposableTextures.push(tex);
 
     const skyMat = new StandardMaterial(`${this.mapId}_sky_dome_mat`, this.scene);
@@ -3268,6 +3277,10 @@ export class CqbMapBuilder {
             const finalMat = localWorldMat.multiply(scratchPlace);
             finalMat.copyToArray(buf, i * 16);
           }
+          // CRITICAL: Cloned AssetContainer meshes share one Geometry object by default.
+          // thinInstanceSetBuffer attaches world0..world3 vertex buffers onto that Geometry, so
+          // without makeGeometryUnique() co-existing cached maps overwrite each other's GPU buffers!
+          cm.makeGeometryUnique();
           cm.thinInstanceSetBuffer('matrix', buf, 16, true);
           cm.thinInstanceRefreshBoundingInfo(true);
           cm.computeWorldMatrix(true);
@@ -3386,65 +3399,71 @@ export class CqbMapBuilder {
         const rows = Math.ceil(count / cols);
         const atlasW = cols * cellW;
         const atlasH = rows * cellH;
-        const tex = new DynamicTexture(
-          `${this.mapId}_sign_atlas_tex_${signGroupIdx}`,
-          { width: atlasW, height: atlasH },
-          this.scene,
-          true,
-        );
-        const ctx = tex.getContext() as CanvasRenderingContext2D | null;
-        if (ctx) {
-          ctx.fillStyle = grp[0].bgHex;
-          ctx.fillRect(0, 0, atlasW, atlasH);
-          for (let i = 0; i < count; i++) {
-            const s = grp[i];
-            const col = i % cols;
-            const row = Math.floor(i / cols);
-            const ox = col * cellW;
-            const oy = row * cellH;
-            ctx.fillStyle = s.bgHex;
-            ctx.fillRect(ox, oy, cellW, cellH);
+        const signAtlasKey = `sign_atlas|${this.mapId}|${signGroupIdx}|${grp
+          .map((s) => `${s.title}~${s.subtitle ?? ''}~${s.accentHex}~${s.bgHex}~${s.textHex}~${s.grime ? 1 : 0}`)
+          .join('|')}`;
+        const tex = getOrCreateCachedDynamicTexture(this.scene, signAtlasKey, () => {
+          const dt = new DynamicTexture(
+            `${this.mapId}_sign_atlas_tex_${signGroupIdx}`,
+            { width: atlasW, height: atlasH },
+            this.scene,
+            true,
+          );
+          const ctx = dt.getContext() as CanvasRenderingContext2D | null;
+          if (ctx) {
+            ctx.fillStyle = grp[0].bgHex;
+            ctx.fillRect(0, 0, atlasW, atlasH);
+            for (let i = 0; i < count; i++) {
+              const s = grp[i];
+              const col = i % cols;
+              const row = Math.floor(i / cols);
+              const ox = col * cellW;
+              const oy = row * cellH;
+              ctx.fillStyle = s.bgHex;
+              ctx.fillRect(ox, oy, cellW, cellH);
 
-            // Clean top & bottom horizontal accent rules (NEVER left-border stripe!)
-            const ruleH = s.subtitle ? 14 : 13;
-            ctx.fillStyle = s.accentHex;
-            ctx.fillRect(ox, oy, cellW, ruleH);
-            ctx.fillRect(ox, oy + cellH - ruleH, cellW, ruleH);
-
-            if (s.grime) {
-              for (let g = 0; g < 110; g++) {
-                const gx = ox + ((g * 73) % (cellW - 12)) + 6;
-                const gy = oy + ((g * 41) % (cellH - 32)) + 16;
-                ctx.fillStyle = g % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.16)';
-                ctx.fillRect(gx, gy, 10, 4);
-              }
-            }
-
-            const maxTextW = cellW - 48;
-            const fitFont = (text: string, weight: number, startPx: number, minPx: number, family: string): void => {
-              let px = startPx;
-              ctx.font = `${weight} ${px}px ${family}`;
-              while (px > minPx && ctx.measureText(text).width > maxTextW) {
-                px -= 2;
-                ctx.font = `${weight} ${px}px ${family}`;
-              }
-            };
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = s.textHex;
-            if (s.subtitle) {
-              fitFont(s.title, 900, 56, 26, '"Arial Narrow", "Roboto Condensed", Impact, sans-serif');
-              ctx.fillText(s.title, ox + cellW * 0.5, oy + 80, maxTextW);
+              // Clean top & bottom horizontal accent rules (NEVER left-border stripe!)
+              const ruleH = s.subtitle ? 14 : 13;
               ctx.fillStyle = s.accentHex;
-              fitFont(s.subtitle, 700, 26, 15, '"Arial Narrow", "Roboto Condensed", sans-serif');
-              ctx.fillText(s.subtitle, ox + cellW * 0.5, oy + 138, maxTextW);
-            } else {
-              fitFont(s.title, 900, 62, 28, '"Arial Narrow", "Roboto Condensed", Impact, sans-serif');
-              ctx.fillText(s.title, ox + cellW * 0.5, oy + cellH * 0.5 + 1, maxTextW);
+              ctx.fillRect(ox, oy, cellW, ruleH);
+              ctx.fillRect(ox, oy + cellH - ruleH, cellW, ruleH);
+
+              if (s.grime) {
+                for (let g = 0; g < 110; g++) {
+                  const gx = ox + ((g * 73) % (cellW - 12)) + 6;
+                  const gy = oy + ((g * 41) % (cellH - 32)) + 16;
+                  ctx.fillStyle = g % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.16)';
+                  ctx.fillRect(gx, gy, 10, 4);
+                }
+              }
+
+              const maxTextW = cellW - 48;
+              const fitFont = (text: string, weight: number, startPx: number, minPx: number, family: string): void => {
+                let px = startPx;
+                ctx.font = `${weight} ${px}px ${family}`;
+                while (px > minPx && ctx.measureText(text).width > maxTextW) {
+                  px -= 2;
+                  ctx.font = `${weight} ${px}px ${family}`;
+                }
+              };
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillStyle = s.textHex;
+              if (s.subtitle) {
+                fitFont(s.title, 900, 56, 26, '"Arial Narrow", "Roboto Condensed", Impact, sans-serif');
+                ctx.fillText(s.title, ox + cellW * 0.5, oy + 80, maxTextW);
+                ctx.fillStyle = s.accentHex;
+                fitFont(s.subtitle, 700, 26, 15, '"Arial Narrow", "Roboto Condensed", sans-serif');
+                ctx.fillText(s.subtitle, ox + cellW * 0.5, oy + 138, maxTextW);
+              } else {
+                fitFont(s.title, 900, 62, 28, '"Arial Narrow", "Roboto Condensed", Impact, sans-serif');
+                ctx.fillText(s.title, ox + cellW * 0.5, oy + cellH * 0.5 + 1, maxTextW);
+              }
             }
+            dt.update(false);
           }
-          tex.update(false);
-        }
+          return dt;
+        });
         this.disposableTextures.push(tex);
 
         const sample = grp[0];
@@ -3963,11 +3982,50 @@ export class CqbMapBuilder {
         for (const d of this.dummies) {
           if (!d.root.isDisposed()) d.root.dispose();
         }
-        for (const mat of this.disposableMats) mat.dispose();
-        for (const tex of this.disposableTextures) tex.dispose();
+        for (const mat of this.disposableMats) {
+          if (!isSharedCachedResource(mat)) mat.dispose();
+        }
+        for (const tex of this.disposableTextures) {
+          if (!isSharedCachedResource(tex)) tex.dispose();
+        }
       },
     };
   }
+}
+
+const sceneDynamicTextureCache = new WeakMap<Scene, Map<string, DynamicTexture>>();
+
+function getOrCreateCachedDynamicTexture(
+  scene: Scene,
+  cacheKey: string,
+  factory: () => DynamicTexture,
+): DynamicTexture {
+  let map = sceneDynamicTextureCache.get(scene);
+  if (!map) {
+    map = new Map<string, DynamicTexture>();
+    sceneDynamicTextureCache.set(scene, map);
+    scene.onDisposeObservable.addOnce(() => {
+      sceneDynamicTextureCache.delete(scene);
+    });
+  }
+  const existing = map.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+  const tex = factory();
+  const prevMeta =
+    tex.metadata && typeof tex.metadata === 'object'
+      ? (tex.metadata as Record<string, unknown>)
+      : {};
+  tex.metadata = { ...prevMeta, sharedForgedCache: true };
+  map.set(cacheKey, tex);
+  tex.onDisposeObservable.addOnce(() => {
+    const currentMap = sceneDynamicTextureCache.get(scene);
+    if (currentMap?.get(cacheKey) === tex) {
+      currentMap.delete(cacheKey);
+    }
+  });
+  return tex;
 }
 
 /**
@@ -4007,51 +4065,53 @@ export function applyWorldBoxUvs(mesh: Mesh, cx: number, cy: number, cz: number,
  * with steel reinforcement bands and stenciled BIOHAZARD markings for Bomb Sites A & B.
  */
 function createHazmatCanisterTexture(scene: Scene, name: string): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.CLAMP_ADDRESSMODE;
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = '#c89b28';
-  ctx.fillRect(0, 0, 256, 256);
+  return getOrCreateCachedDynamicTexture(scene, 'hazmat_canister', () => {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = '#c89b28';
+    ctx.fillRect(0, 0, 256, 256);
 
-  // Diagonal safety hazard bands top & bottom
-  const drawStripes = (y0: number, h: number) => {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, y0, 256, h);
-    ctx.clip();
-    ctx.fillStyle = '#1b1f26';
-    for (let x = -256; x < 512; x += 28) {
+    // Diagonal safety hazard bands top & bottom
+    const drawStripes = (y0: number, h: number) => {
+      ctx.save();
       ctx.beginPath();
-      ctx.moveTo(x, y0);
-      ctx.lineTo(x + 14, y0);
-      ctx.lineTo(x - 10, y0 + h);
-      ctx.lineTo(x - 24, y0 + h);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-  drawStripes(0, 34);
-  drawStripes(222, 34);
+      ctx.rect(0, y0, 256, h);
+      ctx.clip();
+      ctx.fillStyle = '#1b1f26';
+      for (let x = -256; x < 512; x += 28) {
+        ctx.beginPath();
+        ctx.moveTo(x, y0);
+        ctx.lineTo(x + 14, y0);
+        ctx.lineTo(x - 10, y0 + h);
+        ctx.lineTo(x - 24, y0 + h);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+    drawStripes(0, 34);
+    drawStripes(222, 34);
 
-  // Mid steel retaining collar + pressure gauge box
-  ctx.fillStyle = '#252b34';
-  ctx.fillRect(0, 34, 256, 8);
-  ctx.fillRect(0, 214, 256, 8);
-  ctx.fillStyle = '#1a1f28';
-  ctx.fillRect(24, 96, 208, 64);
-  ctx.strokeStyle = '#e5a823';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(27, 99, 202, 58);
-  ctx.fillStyle = '#f2be35';
-  ctx.font = 'bold 26px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('HAZMAT BIO', 128, 128);
+    // Mid steel retaining collar + pressure gauge box
+    ctx.fillStyle = '#252b34';
+    ctx.fillRect(0, 34, 256, 8);
+    ctx.fillRect(0, 214, 256, 8);
+    ctx.fillStyle = '#1a1f28';
+    ctx.fillRect(24, 96, 208, 64);
+    ctx.strokeStyle = '#e5a823';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(27, 99, 202, 58);
+    ctx.fillStyle = '#f2be35';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('HAZMAT BIO', 128, 128);
 
-  tex.update(true);
-  return tex;
+    tex.update(true);
+    return tex;
+  });
 }
 
 /**
@@ -4066,445 +4126,475 @@ function createArchitecturalTexture(
   accentHex: string,
   _uvScale: number,
 ): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.anisotropicFilteringLevel = 4;
+  return getOrCreateCachedDynamicTexture(scene, `arch|${pattern}|${baseHex}|${accentHex}`, () => {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.anisotropicFilteringLevel = 4;
 
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 256);
 
-  if (pattern === 'cedar_siding' || pattern === 'timber_log') {
-    const rows = pattern === 'timber_log' ? 6 : 10;
-    const h = 256 / rows;
-    for (let i = 0; i < rows; i++) {
-      const y = i * h;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.04)';
-      ctx.fillRect(0, y, 256, h);
-      ctx.fillStyle = accentHex;
-      ctx.fillRect(0, y + h - 3, 256, 3);
-      ctx.fillStyle = 'rgba(0,0,0,0.09)';
-      ctx.fillRect((i * 47) % 180, y + h * 0.4, 72, 2);
-      ctx.fillRect(((i * 93) + 60) % 210, y + h * 0.72, 46, 2);
-    }
-  } else if (pattern === 'wood_plank') {
-    const planks = 8;
-    const w = 256 / planks;
-    for (let i = 0; i < planks; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)';
-      ctx.fillRect(i * w, 0, w, 256);
+    if (pattern === 'cedar_siding' || pattern === 'timber_log') {
+      const rows = pattern === 'timber_log' ? 6 : 10;
+      const h = 256 / rows;
+      for (let i = 0; i < rows; i++) {
+        const y = i * h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.04)';
+        ctx.fillRect(0, y, 256, h);
+        ctx.fillStyle = accentHex;
+        ctx.fillRect(0, y + h - 3, 256, 3);
+        ctx.fillStyle = 'rgba(0,0,0,0.09)';
+        ctx.fillRect((i * 47) % 180, y + h * 0.4, 72, 2);
+        ctx.fillRect(((i * 93) + 60) % 210, y + h * 0.72, 46, 2);
+      }
+    } else if (pattern === 'wood_plank') {
+      const planks = 8;
+      const w = 256 / planks;
+      for (let i = 0; i < planks; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)';
+        ctx.fillRect(i * w, 0, w, 256);
+        ctx.strokeStyle = accentHex;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(i * w, 0);
+        ctx.lineTo(i * w, 256);
+        ctx.stroke();
+        const seamY = ((i * 83) % 200) + 28;
+        ctx.beginPath();
+        ctx.moveTo(i * w, seamY);
+        ctx.lineTo((i + 1) * w, seamY);
+        ctx.stroke();
+      }
+    } else if (pattern === 'limestone' || pattern === 'cinderblock' || pattern === 'alpine_stone') {
+      const rows = pattern === 'alpine_stone' ? 6 : 8;
+      const cols = pattern === 'alpine_stone' ? 3 : 4;
+      const rh = 256 / rows;
+      const cw = 256 / cols;
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = pattern === 'alpine_stone' ? 4 : 2;
+      for (let r = 0; r < rows; r++) {
+        const offset = (r % 2) * (cw * 0.5);
+        for (let c = -1; c <= cols; c++) {
+          const x = c * cw + offset;
+          const y = r * rh;
+          ctx.fillStyle = ((r + c) & 1) === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
+          ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
+          ctx.strokeRect(x, y, cw, rh);
+        }
+      }
+    } else if (pattern === 'marble_tile') {
       ctx.strokeStyle = accentHex;
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(i * w, 0);
-      ctx.lineTo(i * w, 256);
-      ctx.stroke();
-      const seamY = ((i * 83) % 200) + 28;
-      ctx.beginPath();
-      ctx.moveTo(i * w, seamY);
-      ctx.lineTo((i + 1) * w, seamY);
-      ctx.stroke();
-    }
-  } else if (pattern === 'limestone' || pattern === 'cinderblock' || pattern === 'alpine_stone') {
-    const rows = pattern === 'alpine_stone' ? 6 : 8;
-    const cols = pattern === 'alpine_stone' ? 3 : 4;
-    const rh = 256 / rows;
-    const cw = 256 / cols;
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = pattern === 'alpine_stone' ? 4 : 2;
-    for (let r = 0; r < rows; r++) {
-      const offset = (r % 2) * (cw * 0.5);
-      for (let c = -1; c <= cols; c++) {
-        const x = c * cw + offset;
-        const y = r * rh;
-        ctx.fillStyle = ((r + c) & 1) === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
-        ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
-        ctx.strokeRect(x, y, cw, rh);
+      for (let i = 0; i <= 256; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 256);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(256, i);
+        ctx.stroke();
       }
-    }
-  } else if (pattern === 'marble_tile') {
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 2;
-    for (let i = 0; i <= 256; i += 64) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i, 256);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, i);
-      ctx.lineTo(256, i);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(130,140,155,0.16)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(12, 240);
-    ctx.bezierCurveTo(90, 170, 150, 110, 244, 18);
-    ctx.stroke();
-  } else if (pattern === 'carpet') {
-    // Rich woven architectural modular carpet tiles (eliminates flat untextured matte blue!)
-    const tile = 64;
-    for (let y = 0; y < 256; y += tile) {
-      for (let x = 0; x < 256; x += tile) {
-        const alt = ((x / tile + y / tile) & 1) === 0;
-        ctx.fillStyle = alt ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.08)';
-        ctx.fillRect(x, y, tile, tile);
-        ctx.fillStyle = alt ? accentHex : 'rgba(255,255,255,0.06)';
-        ctx.globalAlpha = 0.24;
-        for (let k = 4; k < tile; k += 8) {
-          if (alt) ctx.fillRect(x + k, y + 2, 2, tile - 4);
-          else ctx.fillRect(x + 2, y + k, tile - 4, 2);
-        }
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x + 1, y + 1, tile - 2, tile - 2);
-      }
-    }
-  } else if (pattern === 'shingle') {
-    // Architectural layered asphalt roof shingles
-    const rows = 8;
-    const rh = 256 / rows;
-    for (let r = 0; r < rows; r++) {
-      const y = r * rh;
-      const off = (r % 2) * 32;
-      for (let x = -64; x < 320; x += 64) {
-        ctx.fillStyle = ((x / 64 + r) & 1) === 0 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.05)';
-        ctx.fillRect(x + off, y, 62, rh - 2);
-        ctx.fillStyle = accentHex;
-        ctx.fillRect(x + off, y + rh - 4, 64, 4);
-        ctx.fillRect(x + off + 62, y, 2, rh);
-      }
-    }
-  } else if (
-    pattern === 'concrete' ||
-    pattern === 'asphalt' ||
-    pattern === 'snow' ||
-    pattern === 'grass' ||
-    pattern === 'plaster'
-  ) {
-    // Deterministic crisp surface micro-grain + subtle seamless panel seams (zero horizontal baseboard banding!)
-    let seed = pattern === 'plaster' ? 4219 : 1337;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < 460; i++) {
-      const x = Math.floor(rand() * 256);
-      const y = Math.floor(rand() * 256);
-      const sz = pattern === 'snow' ? 4 : 3;
-      ctx.fillStyle = i % 2 === 0 ? accentHex : 'rgba(255,255,255,0.06)';
-      ctx.globalAlpha = pattern === 'plaster' ? 0.12 : pattern === 'snow' ? 0.16 : 0.22;
-      ctx.fillRect(x, y, sz, sz);
-    }
-    ctx.globalAlpha = 1;
-    if (pattern === 'concrete') {
-      ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+      ctx.strokeStyle = 'rgba(130,140,155,0.16)';
       ctx.lineWidth = 2;
-      ctx.strokeRect(1, 1, 254, 254);
-    } else if (pattern === 'plaster') {
-      ctx.strokeStyle = 'rgba(0,0,0,0.05)';
-      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(128, 0);
-      ctx.lineTo(128, 256);
+      ctx.moveTo(12, 240);
+      ctx.bezierCurveTo(90, 170, 150, 110, 244, 18);
       ctx.stroke();
+    } else if (pattern === 'carpet') {
+      // Rich woven architectural modular carpet tiles (eliminates flat untextured matte blue!)
+      const tile = 64;
+      for (let y = 0; y < 256; y += tile) {
+        for (let x = 0; x < 256; x += tile) {
+          const alt = ((x / tile + y / tile) & 1) === 0;
+          ctx.fillStyle = alt ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.08)';
+          ctx.fillRect(x, y, tile, tile);
+          ctx.fillStyle = alt ? accentHex : 'rgba(255,255,255,0.06)';
+          ctx.globalAlpha = 0.24;
+          for (let k = 4; k < tile; k += 8) {
+            if (alt) ctx.fillRect(x + k, y + 2, 2, tile - 4);
+            else ctx.fillRect(x + 2, y + k, tile - 4, 2);
+          }
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 1, y + 1, tile - 2, tile - 2);
+        }
+      }
+    } else if (pattern === 'shingle') {
+      // Architectural layered asphalt roof shingles
+      const rows = 8;
+      const rh = 256 / rows;
+      for (let r = 0; r < rows; r++) {
+        const y = r * rh;
+        const off = (r % 2) * 32;
+        for (let x = -64; x < 320; x += 64) {
+          ctx.fillStyle = ((x / 64 + r) & 1) === 0 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.05)';
+          ctx.fillRect(x + off, y, 62, rh - 2);
+          ctx.fillStyle = accentHex;
+          ctx.fillRect(x + off, y + rh - 4, 64, 4);
+          ctx.fillRect(x + off + 62, y, 2, rh);
+        }
+      }
+    } else if (
+      pattern === 'concrete' ||
+      pattern === 'asphalt' ||
+      pattern === 'snow' ||
+      pattern === 'grass' ||
+      pattern === 'plaster'
+    ) {
+      // Deterministic crisp surface micro-grain + subtle seamless panel seams (zero horizontal baseboard banding!)
+      let seed = pattern === 'plaster' ? 4219 : 1337;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      for (let i = 0; i < 460; i++) {
+        const x = Math.floor(rand() * 256);
+        const y = Math.floor(rand() * 256);
+        const sz = pattern === 'snow' ? 4 : 3;
+        ctx.fillStyle = i % 2 === 0 ? accentHex : 'rgba(255,255,255,0.06)';
+        ctx.globalAlpha = pattern === 'plaster' ? 0.12 : pattern === 'snow' ? 0.16 : 0.22;
+        ctx.fillRect(x, y, sz, sz);
+      }
+      ctx.globalAlpha = 1;
+      if (pattern === 'concrete') {
+        ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, 254, 254);
+      } else if (pattern === 'plaster') {
+        ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(128, 0);
+        ctx.lineTo(128, 256);
+        ctx.stroke();
+      }
+    } else if (pattern === 'metal_trim') {
+      ctx.fillStyle = accentHex;
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillRect(0, y, 256, 4);
+      }
     }
-  } else if (pattern === 'metal_trim') {
-    ctx.fillStyle = accentHex;
-    for (let y = 0; y < 256; y += 32) {
-      ctx.fillRect(0, y, 256, 4);
-    }
-  }
 
-  tex.update(true);
-  // World-space box UVs already encode exact meter scaling (2.2m per tile) -> keep 1:1 scale so textures wrap uniformly!
-  tex.uScale = 1.0;
-  tex.vScale = 1.0;
-  return tex;
+    tex.update(true);
+    // World-space box UVs already encode exact meter scaling (2.2m per tile) -> keep 1:1 scale so textures wrap uniformly!
+    tex.uScale = 1.0;
+    tex.vScale = 1.0;
+    return tex;
+  });
 }
 
 /** Commercial front-loading washer/dryer steel front fascia with cycle dials, digital LED display, detergent drawer & recessed louver vents. */
 function createWasherFrontTexture(scene: Scene, name: string): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  // Brushed light enamel appliance panel
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#dadde2');
-  grad.addColorStop(1, '#bfc4cc');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
+  return getOrCreateCachedDynamicTexture(scene, 'washer_front', () => {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    // Brushed light enamel appliance panel
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#dadde2');
+    grad.addColorStop(1, '#bfc4cc');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
 
-  // Top dark stainless control strip (Y 0..56)
-  ctx.fillStyle = '#242933';
-  ctx.fillRect(0, 0, 256, 56);
-  ctx.fillStyle = '#3b4352';
-  ctx.fillRect(0, 52, 256, 4);
+    // Top dark stainless control strip (Y 0..56)
+    ctx.fillStyle = '#242933';
+    ctx.fillRect(0, 0, 256, 56);
+    ctx.fillStyle = '#3b4352';
+    ctx.fillRect(0, 52, 256, 4);
 
-  // Left detergent pull drawer
-  ctx.fillStyle = '#cdd2da';
-  ctx.fillRect(14, 10, 68, 34);
-  ctx.fillStyle = '#1d222a';
-  ctx.fillRect(28, 30, 40, 6);
+    // Left detergent pull drawer
+    ctx.fillStyle = '#cdd2da';
+    ctx.fillRect(14, 10, 68, 34);
+    ctx.fillStyle = '#1d222a';
+    ctx.fillRect(28, 30, 40, 6);
 
-  // Center rotary cycle dial
-  ctx.fillStyle = '#aeb6c2';
-  ctx.beginPath();
-  ctx.arc(128, 28, 16, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#1b2028';
-  ctx.beginPath();
-  ctx.arc(128, 28, 11, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#36b8ff';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(128, 28);
-  ctx.lineTo(136, 19);
-  ctx.stroke();
+    // Center rotary cycle dial
+    ctx.fillStyle = '#aeb6c2';
+    ctx.beginPath();
+    ctx.arc(128, 28, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1b2028';
+    ctx.beginPath();
+    ctx.arc(128, 28, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#36b8ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(128, 28);
+    ctx.lineTo(136, 19);
+    ctx.stroke();
 
-  // Right digital cycle LED panel
-  ctx.fillStyle = '#0c1118';
-  ctx.fillRect(166, 12, 74, 30);
-  ctx.fillStyle = '#38e89e';
-  ctx.font = 'bold 16px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('00:42', 203, 27);
+    // Right digital cycle LED panel
+    ctx.fillStyle = '#0c1118';
+    ctx.fillRect(166, 12, 74, 30);
+    ctx.fillStyle = '#38e89e';
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('00:42', 203, 27);
 
-  // Subtle recessed panel crease + bottom service kickplate louver slots
-  ctx.strokeStyle = 'rgba(28, 34, 42, 0.35)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(4, 4, 248, 248);
-  ctx.fillStyle = '#474f5c';
-  for (let y = 224; y <= 240; y += 6) {
-    ctx.fillRect(166, y, 70, 3);
-  }
-  tex.update(false);
-  return tex;
+    // Subtle recessed panel crease + bottom service kickplate louver slots
+    ctx.strokeStyle = 'rgba(28, 34, 42, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 248, 248);
+    ctx.fillStyle = '#474f5c';
+    for (let y = 224; y <= 240; y += 6) {
+      ctx.fillRect(166, y, 70, 3);
+    }
+    tex.update(false);
+    return tex;
+  });
 }
 
 /** Stamped brushed bullion gold ingot texture with warm specular highlights & fine assay markings. */
 function createGoldIngotTexture(scene: Scene, name: string): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  const grad = ctx.createLinearGradient(0, 0, 256, 256);
-  grad.addColorStop(0.0, '#e8bc3e');
-  grad.addColorStop(0.35, '#ffd75e');
-  grad.addColorStop(0.65, '#cfa028');
-  grad.addColorStop(1.0, '#f3c84a');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
+  return getOrCreateCachedDynamicTexture(scene, 'gold_ingot', () => {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const grad = ctx.createLinearGradient(0, 0, 256, 256);
+    grad.addColorStop(0.0, '#e8bc3e');
+    grad.addColorStop(0.35, '#ffd75e');
+    grad.addColorStop(0.65, '#cfa028');
+    grad.addColorStop(1.0, '#f3c84a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle brushed metal micro-grain
-  ctx.fillStyle = 'rgba(255, 246, 198, 0.14)';
-  for (let y = 0; y < 256; y += 4) {
-    ctx.fillRect(0, y, 256, 1);
-  }
-  ctx.strokeStyle = 'rgba(110, 76, 12, 0.45)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(10, 10, 236, 236);
-  ctx.fillStyle = 'rgba(110, 76, 12, 0.55)';
-  ctx.font = 'bold 26px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('999.9 FINE', 128, 120);
-  ctx.font = 'bold 20px monospace';
-  ctx.fillText('RESERVE', 128, 152);
-  tex.update(true);
-  return tex;
+    // Subtle brushed metal micro-grain
+    ctx.fillStyle = 'rgba(255, 246, 198, 0.14)';
+    for (let y = 0; y < 256; y += 4) {
+      ctx.fillRect(0, y, 256, 1);
+    }
+    ctx.strokeStyle = 'rgba(110, 76, 12, 0.45)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, 236, 236);
+    ctx.fillStyle = 'rgba(110, 76, 12, 0.55)';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('999.9 FINE', 128, 120);
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText('RESERVE', 128, 152);
+    tex.update(true);
+    return tex;
+  });
 }
 
 /** Brushed stainless bank safety-deposit box locker wall grid with keyholes & brass number plates. */
 function createDepositBoxWallTexture(scene: Scene, name: string): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = '#4e5662';
-  ctx.fillRect(0, 0, 256, 256);
-  const cols = 6;
-  const rows = 8;
-  const cw = 256 / cols;
-  const rh = 256 / rows;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const x = c * cw;
-      const y = r * rh;
-      ctx.fillStyle = ((r + c) & 1) === 0 ? '#76808e' : '#697380';
-      ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
-      ctx.strokeStyle = '#252a33';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x + 1, y + 1, cw - 2, rh - 2);
-      // Tiny brass label & dual keyholes
-      ctx.fillStyle = '#c8a146';
-      ctx.fillRect(x + 6, y + 6, 10, 5);
-      ctx.fillStyle = '#1b1f26';
-      ctx.fillRect(x + cw - 12, y + rh * 0.5 - 2, 4, 4);
-      ctx.fillRect(x + cw - 12, y + rh * 0.5 + 4, 4, 4);
+  return getOrCreateCachedDynamicTexture(scene, 'deposit_box_wall', () => {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = '#4e5662';
+    ctx.fillRect(0, 0, 256, 256);
+    const cols = 6;
+    const rows = 8;
+    const cw = 256 / cols;
+    const rh = 256 / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = c * cw;
+        const y = r * rh;
+        ctx.fillStyle = ((r + c) & 1) === 0 ? '#76808e' : '#697380';
+        ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
+        ctx.strokeStyle = '#252a33';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, cw - 2, rh - 2);
+        // Tiny brass label & dual keyholes
+        ctx.fillStyle = '#c8a146';
+        ctx.fillRect(x + 6, y + 6, 10, 5);
+        ctx.fillStyle = '#1b1f26';
+        ctx.fillRect(x + cw - 12, y + rh * 0.5 - 2, 4, 4);
+        ctx.fillRect(x + cw - 12, y + rh * 0.5 + 4, 4, 4);
+      }
     }
-  }
-  tex.update(true);
-  return tex;
+    tex.update(true);
+    return tex;
+  });
 }
 
 /** Alpine rescue/utility snowmobile metallic crimson & carbon-black graphics cowl texture with air vents. */
 function createSnowmobileCowlTexture(scene: Scene, name: string): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = '#b4221d';
-  ctx.fillRect(0, 0, 256, 256);
+  return getOrCreateCachedDynamicTexture(scene, 'snowmobile_cowl', () => {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = '#b4221d';
+    ctx.fillRect(0, 0, 256, 256);
 
-  // Diagonal charcoal carbon graphics stripe + crisp white alpine pin-stripe
-  ctx.fillStyle = '#1e2228';
-  ctx.beginPath();
-  ctx.moveTo(0, 148);
-  ctx.lineTo(256, 98);
-  ctx.lineTo(256, 178);
-  ctx.lineTo(0, 218);
-  ctx.closePath();
-  ctx.fill();
+    // Diagonal charcoal carbon graphics stripe + crisp white alpine pin-stripe
+    ctx.fillStyle = '#1e2228';
+    ctx.beginPath();
+    ctx.moveTo(0, 148);
+    ctx.lineTo(256, 98);
+    ctx.lineTo(256, 178);
+    ctx.lineTo(0, 218);
+    ctx.closePath();
+    ctx.fill();
 
-  ctx.strokeStyle = '#eceff4';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(0, 145);
-  ctx.lineTo(256, 95);
-  ctx.stroke();
+    ctx.strokeStyle = '#eceff4';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, 145);
+    ctx.lineTo(256, 95);
+    ctx.stroke();
 
-  // Engine intake vent louvres
-  ctx.fillStyle = '#101318';
-  for (let i = 0; i < 6; i++) {
-    ctx.fillRect(36 + i * 28, 36, 16, 42);
-  }
-  ctx.fillStyle = '#f2c144';
-  ctx.font = 'bold 20px monospace';
-  ctx.fillText('ALPINE 850', 22, 236);
-  tex.update(true);
-  return tex;
+    // Engine intake vent louvres
+    ctx.fillStyle = '#101318';
+    for (let i = 0; i < 6; i++) {
+      ctx.fillRect(36 + i * 28, 36, 16, 42);
+    }
+    ctx.fillStyle = '#f2c144';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText('ALPINE 850', 22, 236);
+    tex.update(true);
+    return tex;
+  });
 }
 
 /** Deep architectural slate-teal reflecting pool water with organic interference caustics & aerated mist foam (zero cartoon ripple circles!). */
 function createFountainWaterTexture(scene: Scene, name: string): DynamicTexture {
-  const S = 512;
-  const tex = new DynamicTexture(name, { width: S, height: S }, scene, true);
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  return getOrCreateCachedDynamicTexture(scene, 'fountain_water', () => {
+    const S = 256;
+    const tex = new DynamicTexture(name, { width: S, height: S }, scene, true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
 
-  // Deep realistic architectural dark teal-slate stone basin bed gradient
-  const grad = ctx.createLinearGradient(0, 0, S, S);
-  grad.addColorStop(0.0, '#102d3a');
-  grad.addColorStop(0.5, '#173e4f');
-  grad.addColorStop(1.0, '#0c2430');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, S, S);
+    // Deep realistic architectural dark teal-slate stone basin bed gradient
+    const grad = ctx.createLinearGradient(0, 0, S, S);
+    grad.addColorStop(0.0, '#102d3a');
+    grad.addColorStop(0.5, '#173e4f');
+    grad.addColorStop(1.0, '#0c2430');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, S, S);
 
-  // Subtle submerged dark granite tile joints (muted, deep under water)
-  ctx.strokeStyle = 'rgba(6, 18, 24, 0.36)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= S; i += 48) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, S);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(S, i);
-    ctx.stroke();
-  }
-
-  // Organic Voronoi/wave-interference caustic highlights computed per pixel
-  const img = ctx.getImageData(0, 0, S, S);
-  const d = img.data;
-  for (let y = 0; y < S; y++) {
-    const ny = (y / S) * Math.PI * 2;
-    for (let x = 0; x < S; x++) {
-      const nx = (x / S) * Math.PI * 2;
-      const w1 = Math.sin(nx * 5.0 + Math.cos(ny * 4.0) * 1.4);
-      const w2 = Math.cos(ny * 6.0 - Math.sin(nx * 3.0 + ny * 2.0) * 1.3);
-      const w3 = Math.sin((nx + ny) * 4.0 + Math.sin((nx - ny) * 5.0));
-      const ridge = Math.pow(Math.max(0, 1.0 - Math.abs(w1 + w2 * 0.7 + w3 * 0.5) * 0.65), 3.0);
-      const idx = (y * S + x) * 4;
-      d[idx] = Math.min(255, d[idx] + Math.round(ridge * 38));
-      d[idx + 1] = Math.min(255, d[idx + 1] + Math.round(ridge * 62));
-      d[idx + 2] = Math.min(255, d[idx + 2] + Math.round(ridge * 72));
+    // Subtle submerged dark granite tile joints (muted, deep under water)
+    ctx.strokeStyle = 'rgba(6, 18, 24, 0.36)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= S; i += 24) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, S);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(S, i);
+      ctx.stroke();
     }
-  }
-  ctx.putImageData(img, 0, 0);
 
-  // Soft aerated mist bloom patches right beneath the two spillway bowls (natural feathered falloff, no hard outlines!)
-  for (const [fx, fy] of [[S * 0.28, S * 0.50], [S * 0.72, S * 0.50]] as const) {
-    const foam = ctx.createRadialGradient(fx, fy, 4, fx, fy, 74);
-    foam.addColorStop(0.0, 'rgba(186, 218, 228, 0.34)');
-    foam.addColorStop(0.45, 'rgba(128, 178, 196, 0.16)');
-    foam.addColorStop(1.0, 'rgba(20, 62, 78, 0.0)');
-    ctx.fillStyle = foam;
-    ctx.beginPath();
-    ctx.arc(fx, fy, 74, 0, Math.PI * 2);
-    ctx.fill();
-  }
+    // Organic Voronoi/wave-interference caustic highlights computed per pixel
+    const img = ctx.getImageData(0, 0, S, S);
+    const d = img.data;
+    const scale = (Math.PI * 2) / S;
+    for (let y = 0; y < S; y++) {
+      const ny = y * scale;
+      const cosNy4 = Math.cos(ny * 4.0) * 1.4;
+      const ny6 = ny * 6.0;
+      const ny2 = ny * 2.0;
+      const rowOff = y * S;
+      for (let x = 0; x < S; x++) {
+        const nx = x * scale;
+        const w1 = Math.sin(nx * 5.0 + cosNy4);
+        const w2 = Math.cos(ny6 - Math.sin(nx * 3.0 + ny2) * 1.3);
+        const w3 = Math.sin((nx + ny) * 4.0 + Math.sin((nx - ny) * 5.0));
+        const base = 1.0 - Math.abs(w1 + w2 * 0.7 + w3 * 0.5) * 0.65;
+        if (base > 0) {
+          const ridge = base * base * base;
+          const idx = (rowOff + x) * 4;
+          d[idx] = Math.min(255, d[idx] + ((ridge * 38 + 0.5) | 0));
+          d[idx + 1] = Math.min(255, d[idx + 1] + ((ridge * 62 + 0.5) | 0));
+          d[idx + 2] = Math.min(255, d[idx + 2] + ((ridge * 72 + 0.5) | 0));
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
 
-  tex.update(true);
-  return tex;
+    // Soft aerated mist bloom patches right beneath the two spillway bowls (natural feathered falloff, no hard outlines!)
+    for (const [fx, fy] of [[S * 0.28, S * 0.50], [S * 0.72, S * 0.50]] as const) {
+      const foam = ctx.createRadialGradient(fx, fy, 2, fx, fy, 37);
+      foam.addColorStop(0.0, 'rgba(186, 218, 228, 0.34)');
+      foam.addColorStop(0.45, 'rgba(128, 178, 196, 0.16)');
+      foam.addColorStop(1.0, 'rgba(20, 62, 78, 0.0)');
+      ctx.fillStyle = foam;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 37, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    tex.update(true);
+    return tex;
+  });
 }
 
 /** Subtle wave-interference tangent-space normal map so sunlit sky glints realistically across fountain pools. */
 function createFountainWaterNormalTexture(scene: Scene, name: string): DynamicTexture {
-  const S = 256;
-  const tex = new DynamicTexture(name, { width: S, height: S }, scene, true);
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  const img = ctx.createImageData(S, S);
-  const d = img.data;
-  for (let y = 0; y < S; y++) {
-    const ny = (y / S) * Math.PI * 2;
-    for (let x = 0; x < S; x++) {
-      const nx = (x / S) * Math.PI * 2;
-      const dx =
-        Math.cos(nx * 6.0 + ny * 2.0) * 0.45 +
-        Math.cos(nx * 11.0 - ny * 7.0) * 0.28 +
-        Math.sin(nx * 4.0 + ny * 9.0) * 0.20;
-      const dy =
-        Math.sin(ny * 7.0 - nx * 3.0) * 0.45 +
-        Math.cos(ny * 13.0 + nx * 5.0) * 0.28;
-      const idx = (y * S + x) * 4;
-      d[idx] = Math.max(0, Math.min(255, Math.round((dx * 0.24 + 0.5) * 255)));
-      d[idx + 1] = Math.max(0, Math.min(255, Math.round((dy * 0.24 + 0.5) * 255)));
-      d[idx + 2] = 248;
-      d[idx + 3] = 255;
+  return getOrCreateCachedDynamicTexture(scene, 'fountain_water_normal', () => {
+    const S = 128;
+    const tex = new DynamicTexture(name, { width: S, height: S }, scene, true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const img = ctx.createImageData(S, S);
+    const d = img.data;
+    const scale = (Math.PI * 2) / S;
+    for (let y = 0; y < S; y++) {
+      const ny = y * scale;
+      const ny2 = ny * 2.0;
+      const ny7 = ny * 7.0;
+      const ny9 = ny * 9.0;
+      const ny13 = ny * 13.0;
+      const rowOff = y * S;
+      for (let x = 0; x < S; x++) {
+        const nx = x * scale;
+        const dx =
+          Math.cos(nx * 6.0 + ny2) * 0.45 +
+          Math.cos(nx * 11.0 - ny7) * 0.28 +
+          Math.sin(nx * 4.0 + ny9) * 0.20;
+        const dy =
+          Math.sin(ny7 - nx * 3.0) * 0.45 +
+          Math.cos(ny13 + nx * 5.0) * 0.28;
+        const idx = (rowOff + x) * 4;
+        d[idx] = Math.max(0, Math.min(255, ((dx * 0.24 + 0.5) * 255 + 0.5) | 0));
+        d[idx + 1] = Math.max(0, Math.min(255, ((dy * 0.24 + 0.5) * 255 + 0.5) | 0));
+        d[idx + 2] = 248;
+        d[idx + 3] = 255;
+      }
     }
-  }
-  ctx.putImageData(img, 0, 0);
-  tex.update(true);
-  return tex;
+    ctx.putImageData(img, 0, 0);
+    tex.update(true);
+    return tex;
+  });
 }
 
 /** Soft feathered translucent aerated falling-water mist veil for stone fountain spillway bowls. */
 function createWaterVeilTexture(scene: Scene, name: string): DynamicTexture {
-  const W = 128;
-  const H = 128;
-  const tex = new DynamicTexture(name, { width: W, height: H }, scene, true);
-  tex.hasAlpha = true;
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.clearRect(0, 0, W, H);
-  // Subtle vertical streaming water threads along outer bowl edges (X near 0.14 & 0.86) fading smoothly to alpha=0!
-  for (const cx of [W * 0.14, W * 0.86]) {
-    for (let s = -3; s <= 3; s++) {
-      const sx = cx + s * 3.2;
-      const g = ctx.createLinearGradient(sx, 0, sx, H);
-      const peakA = 0.22 - Math.abs(s) * 0.028;
-      g.addColorStop(0.0, 'rgba(210, 232, 240, 0.0)');
-      g.addColorStop(0.14, `rgba(218, 238, 246, ${peakA.toFixed(3)})`);
-      g.addColorStop(0.75, `rgba(196, 224, 236, ${(peakA * 0.62).toFixed(3)})`);
-      g.addColorStop(1.0, 'rgba(180, 214, 228, 0.0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(sx - 1.4, 0, 2.8, H);
+  return getOrCreateCachedDynamicTexture(scene, 'water_veil', () => {
+    const W = 128;
+    const H = 128;
+    const tex = new DynamicTexture(name, { width: W, height: H }, scene, true);
+    tex.hasAlpha = true;
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, W, H);
+    // Subtle vertical streaming water threads along outer bowl edges (X near 0.14 & 0.86) fading smoothly to alpha=0!
+    for (const cx of [W * 0.14, W * 0.86]) {
+      for (let s = -3; s <= 3; s++) {
+        const sx = cx + s * 3.2;
+        const g = ctx.createLinearGradient(sx, 0, sx, H);
+        const peakA = 0.22 - Math.abs(s) * 0.028;
+        g.addColorStop(0.0, 'rgba(210, 232, 240, 0.0)');
+        g.addColorStop(0.14, `rgba(218, 238, 246, ${peakA.toFixed(3)})`);
+        g.addColorStop(0.75, `rgba(196, 224, 236, ${(peakA * 0.62).toFixed(3)})`);
+        g.addColorStop(1.0, 'rgba(180, 214, 228, 0.0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(sx - 1.4, 0, 2.8, H);
+      }
     }
-  }
-  tex.update(true);
-  return tex;
+    tex.update(true);
+    return tex;
+  });
 }
 
 /** Woven patterned interior area rug texture with decorative double border & central medallion. */
@@ -4514,44 +4604,46 @@ function createAreaRugTexture(
   primaryHex: string,
   borderHex: string,
 ): DynamicTexture {
-  const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = primaryHex;
-  ctx.fillRect(0, 0, 256, 256);
+  return getOrCreateCachedDynamicTexture(scene, `area_rug|${primaryHex}|${borderHex}`, () => {
+    const tex = new DynamicTexture(name, { width: 256, height: 256 }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = primaryHex;
+    ctx.fillRect(0, 0, 256, 256);
 
-  // Outer & inner decorative woven borders
-  ctx.strokeStyle = borderHex;
-  ctx.lineWidth = 14;
-  ctx.strokeRect(14, 14, 228, 228);
-  ctx.strokeStyle = 'rgba(240, 228, 200, 0.36)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(28, 28, 200, 200);
+    // Outer & inner decorative woven borders
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 14;
+    ctx.strokeRect(14, 14, 228, 228);
+    ctx.strokeStyle = 'rgba(240, 228, 200, 0.36)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(28, 28, 200, 200);
 
-  // Subtle geometric diamond weave inside center field
-  ctx.strokeStyle = 'rgba(255, 245, 224, 0.16)';
-  ctx.lineWidth = 2;
-  for (let y = 48; y < 210; y += 32) {
-    for (let x = 48; x < 210; x += 32) {
-      ctx.beginPath();
-      ctx.moveTo(x, y - 10);
-      ctx.lineTo(x + 10, y);
-      ctx.lineTo(x, y + 10);
-      ctx.lineTo(x - 10, y);
-      ctx.closePath();
-      ctx.stroke();
+    // Subtle geometric diamond weave inside center field
+    ctx.strokeStyle = 'rgba(255, 245, 224, 0.16)';
+    ctx.lineWidth = 2;
+    for (let y = 48; y < 210; y += 32) {
+      for (let x = 48; x < 210; x += 32) {
+        ctx.beginPath();
+        ctx.moveTo(x, y - 10);
+        ctx.lineTo(x + 10, y);
+        ctx.lineTo(x, y + 10);
+        ctx.lineTo(x - 10, y);
+        ctx.closePath();
+        ctx.stroke();
+      }
     }
-  }
-  // Central medallion diamond
-  ctx.fillStyle = borderHex;
-  ctx.globalAlpha = 0.42;
-  ctx.beginPath();
-  ctx.moveTo(128, 86);
-  ctx.lineTo(170, 128);
-  ctx.lineTo(128, 170);
-  ctx.lineTo(86, 128);
-  ctx.closePath();
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  tex.update(true);
-  return tex;
+    // Central medallion diamond
+    ctx.fillStyle = borderHex;
+    ctx.globalAlpha = 0.42;
+    ctx.beginPath();
+    ctx.moveTo(128, 86);
+    ctx.lineTo(170, 128);
+    ctx.lineTo(128, 170);
+    ctx.lineTo(86, 128);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    tex.update(true);
+    return tex;
+  });
 }

@@ -47,14 +47,24 @@ async function ensureRecastInitialized(): Promise<void> {
   await recastInitPromise;
 }
 
+interface CachedMapNavMeshEntry {
+  plugin: RecastNavigationJSPluginV2;
+  sourceMeshCount: number;
+  activeObstacles: IObstacle[];
+  owner: TacticalNavMeshManager | null;
+  dirtyAfterClear: boolean;
+}
+
+const cachedMapNavMeshes = new Map<string, CachedMapNavMeshEntry>();
+
 /**
  * Babylon.js 9 Recast NavMesh V2 + Detour TileCache Manager.
  *
  * Architecture:
  * - Initializes bundled `@recast-navigation/core` + `@recast-navigation/generators` locally
  *   (passing `{ instance }` into `CreateNavigationPluginAsync` so zero unpkg/CDN fetches occur).
- * - Bakes multi-story static architecture (floors, ramps/stairs, exterior yards, concrete walls),
- *   deliberately omitting destructible soft walls & barricades from the static heightfield.
+ * - Caches baked static Recast TileCache NavMeshes per `mapCacheKey` at module scope so revisiting
+ *   any map reattaches its baked NavMesh in < 2ms instead of rebaking for 1.5–4.5s.
  * - Registers every intact `SoftWallPanel` and `DoorBarricade` as a real Detour `TileCache`
  *   oriented box obstacle (half-extents).
  * - When a soft wall becomes walkable (`hasWalkableBreach()`) or a barricade becomes vaultable/
@@ -63,6 +73,7 @@ async function ensureRecastInitialized(): Promise<void> {
  */
 export class TacticalNavMeshManager {
   private plugin: RecastNavigationJSPluginV2 | null = null;
+  private activeCacheKey: string | null = null;
   private ready = false;
   private buildTimeMs = 0;
   private sourceMeshCount = 0;
@@ -73,13 +84,62 @@ export class TacticalNavMeshManager {
   private tileCacheDirty = false;
   private disposed = false;
 
+  public static hasCachedNavMesh(mapCacheKey: string): boolean {
+    return cachedMapNavMeshes.has(mapCacheKey);
+  }
+
+  public hasCachedNavMesh(mapCacheKey: string): boolean {
+    return cachedMapNavMeshes.has(mapCacheKey);
+  }
+
+  public static disposeAllCached(): void {
+    for (const entry of cachedMapNavMeshes.values()) {
+      entry.activeObstacles.length = 0;
+      entry.owner = null;
+      entry.plugin.dispose();
+    }
+    cachedMapNavMeshes.clear();
+  }
+
+  private trackAddedObstacle(obs: IObstacle | null): void {
+    if (!obs || !this.activeCacheKey) return;
+    const entry = cachedMapNavMeshes.get(this.activeCacheKey);
+    if (entry && entry.owner === this) {
+      entry.activeObstacles.push(obs);
+    }
+  }
+
+  private trackRemovedObstacle(obs: IObstacle): void {
+    if (!this.activeCacheKey) return;
+    const entry = cachedMapNavMeshes.get(this.activeCacheKey);
+    if (entry && entry.owner === this) {
+      const idx = entry.activeObstacles.indexOf(obs);
+      if (idx !== -1) {
+        entry.activeObstacles.splice(idx, 1);
+      }
+    }
+  }
+
+  private flushTileCacheNow(): void {
+    if (!this.plugin || !this.plugin.tileCache || !this.plugin.navMesh) return;
+    let upToDate = false;
+    while (!upToDate) {
+      const res = this.plugin.tileCache.update(this.plugin.navMesh);
+      upToDate = res.upToDate;
+    }
+    this.tileCacheDirty = false;
+  }
+
   /**
    * Builds a tiled Detour TileCache NavMesh from static walkable/blocking meshes.
    * Works cleanly in right-handed (`scene.useRightHandedSystem = true`) Babylon.js 9 scenes.
+   * When `options.mapCacheKey` matches a previously baked map, reuses the cached Recast plugin
+   * in-place (< 2ms) while refreshing all dynamic destructible TileCache obstacles.
    */
   public async buildFromMeshes(
     meshes: Mesh[],
     options?: {
+      mapCacheKey?: string;
       softWalls?: SoftWallPanel[];
       barricades?: DoorBarricade[];
       hatches?: CeilingHatch[];
@@ -92,6 +152,38 @@ export class TacticalNavMeshManager {
   ): Promise<boolean> {
     if (this.disposed) return false;
     const t0 = performance.now();
+    const mapCacheKey = options?.mapCacheKey;
+
+    if (mapCacheKey) {
+      const cached = cachedMapNavMeshes.get(mapCacheKey);
+      if (cached) {
+        this.clearPlugin();
+        if (cached.activeObstacles.length > 0) {
+          for (let i = 0; i < cached.activeObstacles.length; i++) {
+            cached.plugin.removeObstacle(cached.activeObstacles[i], true);
+          }
+          cached.activeObstacles.length = 0;
+          cached.dirtyAfterClear = true;
+        }
+        cached.owner = this;
+        this.plugin = cached.plugin;
+        this.activeCacheKey = mapCacheKey;
+        this.sourceMeshCount = cached.sourceMeshCount;
+        this.ready = true;
+
+        this.softWalls = options?.softWalls ?? [];
+        this.barricades = options?.barricades ?? [];
+        this.hatches = options?.hatches ?? [];
+        const flushed = this.registerInitialDestructibleObstacles();
+        if (!flushed && cached.dirtyAfterClear) {
+          this.flushTileCacheNow();
+        }
+        cached.dirtyAfterClear = false;
+
+        this.buildTimeMs = Number((performance.now() - t0).toFixed(1));
+        return true;
+      }
+    }
 
     await ensureRecastInitialized();
     const plugin = await CreateNavigationPluginAsync({
@@ -147,17 +239,40 @@ export class TacticalNavMeshManager {
     };
 
     const result = await plugin.createNavMeshAsync(validMeshes, params);
+    if (this.disposed) {
+      plugin.dispose();
+      return false;
+    }
     if (!result || !result.navMesh || !result.navMeshQuery) {
       plugin.dispose();
       return false;
     }
 
-    // Dispose any prior NavMesh cleanly before swapping
+    // Dispose or detach any prior NavMesh cleanly before swapping
     this.clearPlugin();
     this.plugin = plugin;
     this.plugin.setDefaultQueryExtent({ x: 2.2, y: 2.4, z: 2.2 });
     this.sourceMeshCount = validMeshes.length;
     this.ready = true;
+
+    if (mapCacheKey) {
+      const prevCached = cachedMapNavMeshes.get(mapCacheKey);
+      if (prevCached && prevCached.plugin !== plugin) {
+        prevCached.owner = null;
+        prevCached.activeObstacles.length = 0;
+        prevCached.plugin.dispose();
+      }
+      cachedMapNavMeshes.set(mapCacheKey, {
+        plugin,
+        sourceMeshCount: validMeshes.length,
+        activeObstacles: [],
+        owner: this,
+        dirtyAfterClear: false,
+      });
+      this.activeCacheKey = mapCacheKey;
+    } else {
+      this.activeCacheKey = null;
+    }
 
     this.softWalls = options?.softWalls ?? [];
     this.barricades = options?.barricades ?? [];
@@ -168,10 +283,10 @@ export class TacticalNavMeshManager {
     return true;
   }
 
-  private registerInitialDestructibleObstacles(): void {
+  private registerInitialDestructibleObstacles(): boolean {
     this.bindings.clear();
     this.tileCacheDirty = false;
-    if (!this.plugin) return;
+    if (!this.plugin) return false;
 
     const toAdd: Array<{
       id: string;
@@ -226,6 +341,7 @@ export class TacticalNavMeshManager {
       const obstacle = item.shouldBlock
         ? this.plugin.addBoxObstacle(item.center, item.halfExtents, item.yawRad, doNotWait)
         : null;
+      this.trackAddedObstacle(obstacle);
       this.bindings.set(item.id, {
         id: item.id,
         kind: item.kind,
@@ -236,6 +352,7 @@ export class TacticalNavMeshManager {
         obstacle,
       });
     }
+    return lastBlockingIdx >= 0;
   }
 
   /** Zero-cost O(N) check for whether any soft wall/barricade transitioned or incremental TileCache tiles remain. */
@@ -269,11 +386,13 @@ export class TacticalNavMeshManager {
       if (shouldBlock !== b.blocked) {
         if (!shouldBlock && b.obstacle) {
           this.plugin.removeObstacle(b.obstacle, true);
+          this.trackRemovedObstacle(b.obstacle);
           b.obstacle = null;
           b.blocked = false;
           changed += 1;
         } else if (shouldBlock && !b.obstacle) {
           const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, true);
+          this.trackAddedObstacle(obs);
           b.obstacle = obs;
           b.blocked = obs !== null;
           changed += 1;
@@ -287,11 +406,13 @@ export class TacticalNavMeshManager {
       if (shouldBlock !== b.blocked) {
         if (!shouldBlock && b.obstacle) {
           this.plugin.removeObstacle(b.obstacle, true);
+          this.trackRemovedObstacle(b.obstacle);
           b.obstacle = null;
           b.blocked = false;
           changed += 1;
         } else if (shouldBlock && !b.obstacle) {
           const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, true);
+          this.trackAddedObstacle(obs);
           b.obstacle = obs;
           b.blocked = obs !== null;
           changed += 1;
@@ -340,11 +461,13 @@ export class TacticalNavMeshManager {
       const deferRebuild = i < ops.length - 1;
       if (!shouldBlock && b.obstacle) {
         this.plugin.removeObstacle(b.obstacle, deferRebuild);
+        this.trackRemovedObstacle(b.obstacle);
         b.obstacle = null;
         b.blocked = false;
         changed += 1;
       } else if (shouldBlock && !b.obstacle) {
         const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, deferRebuild);
+        this.trackAddedObstacle(obs);
         b.obstacle = obs;
         b.blocked = obs !== null;
         changed += 1;
@@ -352,12 +475,7 @@ export class TacticalNavMeshManager {
     }
 
     if (this.tileCacheDirty && this.plugin.tileCache && this.plugin.navMesh) {
-      let upToDate = false;
-      while (!upToDate) {
-        const res = this.plugin.tileCache.update(this.plugin.navMesh);
-        upToDate = res.upToDate;
-      }
-      this.tileCacheDirty = false;
+      this.flushTileCacheNow();
     } else if (changed > 0) {
       this.tileCacheDirty = false;
     }
@@ -378,6 +496,7 @@ export class TacticalNavMeshManager {
     if (this.bindings.has(id)) this.removeDynamicObstacle(id);
     const obs = this.plugin.addBoxObstacle(center, halfExtents, yawRad, false);
     if (!obs) return false;
+    this.trackAddedObstacle(obs);
     this.bindings.set(id, {
       id,
       kind: 'barricade',
@@ -395,6 +514,7 @@ export class TacticalNavMeshManager {
     const b = this.bindings.get(id);
     if (!b || !b.obstacle) return false;
     this.plugin.removeObstacle(b.obstacle, false);
+    this.trackRemovedObstacle(b.obstacle);
     b.obstacle = null;
     b.blocked = false;
     return true;
@@ -467,9 +587,25 @@ export class TacticalNavMeshManager {
   private clearPlugin(): void {
     this.bindings.clear();
     if (this.plugin) {
-      this.plugin.dispose();
+      const cached = this.activeCacheKey ? cachedMapNavMeshes.get(this.activeCacheKey) : undefined;
+      if (cached && cached.plugin === this.plugin) {
+        // Keep cached Recast plugin alive across map switches; only detach ownership cleanly.
+        if (cached.owner === this) {
+          if (cached.activeObstacles.length > 0) {
+            for (let i = 0; i < cached.activeObstacles.length; i++) {
+              cached.plugin.removeObstacle(cached.activeObstacles[i], true);
+            }
+            cached.activeObstacles.length = 0;
+            cached.dirtyAfterClear = true;
+          }
+          cached.owner = null;
+        }
+      } else {
+        this.plugin.dispose();
+      }
       this.plugin = null;
     }
+    this.activeCacheKey = null;
     this.ready = false;
   }
 

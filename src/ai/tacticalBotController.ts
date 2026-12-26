@@ -159,6 +159,7 @@ export class TacticalBotController {
   private spawnYaw = 0;
   private readonly moveSpeedWalk: number;
   private readonly moveSpeedSprint: number;
+  private disposed = false;
 
   constructor(
     scene: Scene,
@@ -170,6 +171,7 @@ export class TacticalBotController {
       role: TacticalBotRole;
       spawnPos: Vector3;
       spawnYawRad: number;
+      pooledRig?: TacticalOperatorRig;
     },
   ) {
     this.scene = scene;
@@ -251,15 +253,24 @@ export class TacticalBotController {
       botTeam: this.team,
     };
 
-    this.rig = registry
-      ? new TacticalOperatorRig(scene, registry, {
-          id: `bot_${this.slotId}`,
-          team: this.team,
-          parent: this.root,
-          initialState: 'ads',
-          externalWeaponManaged: true,
-        })
-      : null;
+    if (opts.pooledRig) {
+      this.rig = opts.pooledRig;
+      this.rig.reparentTo(this.root);
+      this.rig.playState('ads', true);
+      this.rig.setVisible(true);
+      this.rig.forceStepPoseNow(0.016);
+    } else {
+      this.rig = registry
+        ? new TacticalOperatorRig(scene, registry, {
+            id: `bot_${this.slotId}`,
+            team: this.team,
+            parent: this.root,
+            initialState: 'ads',
+            externalWeaponManaged: true,
+            skipRetarget: true,
+          })
+        : null;
+    }
 
     this.syncWorldCenters();
   }
@@ -590,8 +601,19 @@ export class TacticalBotController {
     };
   }
 
-  public dispose(): void {
-    this.rig?.dispose();
+  public dispose(detachRigForPool?: (rig: TacticalOperatorRig) => void): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.rig) {
+      if (detachRigForPool) {
+        this.rig.exitRagdollVisualMode(false);
+        this.rig.reparentTo(null);
+        this.rig.setVisible(false);
+        detachRigForPool(this.rig);
+      } else {
+        this.rig.dispose();
+      }
+    }
     if (!this.headMesh.isDisposed()) this.headMesh.dispose();
     if (!this.torsoMesh.isDisposed()) this.torsoMesh.dispose();
     if (!this.legsMesh.isDisposed()) this.legsMesh.dispose();

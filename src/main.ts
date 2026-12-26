@@ -1,14 +1,18 @@
 import { Scene } from '@babylonjs/core/scene';
-import { Color4 } from '@babylonjs/core/Maths/math.color';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Viewport } from '@babylonjs/core/Maths/math.viewport';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import { Ray } from '@babylonjs/core/Culling/ray';
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import type { PhysicsBody } from '@babylonjs/core/Physics/v2/physicsBody';
 
 import { createGameEngine } from './engine/renderer';
 import { initHavokPhysics, preloadHavokWasm } from './engine/physics';
 import { createTacticalFrameGraph } from './engine/frameGraph';
-import { createTacticalLightingRig } from './engine/lighting';
+import { createTacticalLightingRig, GUNSMITH_LAYER_MASK } from './engine/lighting';
 import { TacticalAssetRegistry, type AssetLoadTelemetry } from './engine/assetLoader';
 import { createProceduralTacticalIbl } from './engine/environmentIbl';
 import { PerformanceTelemetry, type TelemetrySnapshot } from './engine/telemetry';
@@ -497,24 +501,24 @@ declare global {
 // Remaining optics, weapons, fractured prop variants, and extra map props stream immediately after Lobby mounts!
 const CORE_BOOT_ASSETS: string[] = [
   'weapons/m4_cqb.glb',
+  'weapons/p226_tac.glb',
   'weapons/mp5_k.glb',
   'weapons/knife_karambit.glb',
   'optics/optic_holo.glb',
   'viewmodel/fp_gloves.glb',
   'operators/op_attacker_base.glb',
   'operators/op_defender_base.glb',
-  'operators/tactical_anims.glb',
 ];
 
 const BACKGROUND_ASSETS: string[] = [
-  // Priority tier 1: remaining scopes & core combat weapons (needed immediately if player opens Gunsmith or deploys)
+  // Priority tier 1: remaining scopes, retargeted anim library (firing range/legacy), & core combat weapons
+  'operators/tactical_anims.glb',
   'optics/optic_red_dot.glb',
   'optics/optic_reflex.glb',
   'optics/optic_acog.glb',
   'optics/optic_lpvo.glb',
   'optics/optic_sniper.glb',
   'weapons/ak_tac.glb',
-  'weapons/p226_tac.glb',
   'weapons/deagle_50.glb',
   'weapons/smg11_sec.glb',
   'weapons/super_shorty.glb',
@@ -762,6 +766,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   scene.detachControl();
   // Day-1 coordinate invariant: right-handed glTF coordinate system globally
   scene.useRightHandedSystem = true;
+  // Every pass in SUPERSTRIKE uses <= 4 lights (World=4, Gunsmith=4, AvatarHUD=3).
+  // Babylon glTFLoader sets maxSimultaneousLights = Math.max(4, scene.lights.length) (=11 after boot!),
+  // which would otherwise force brand-new MAXLIGHTCOUNT=11 shader compilations on every map/weapon load!
+  scene.onNewMaterialAddedObservable.add((mat) => {
+    const m = mat as { maxSimultaneousLights?: number; enableSpecularAntiAliasing?: boolean };
+    if (typeof m.maxSimultaneousLights === 'number' && m.maxSimultaneousLights !== 4) {
+      m.maxSimultaneousLights = 4;
+    }
+    if (m.enableSpecularAntiAliasing === true) {
+      m.enableSpecularAntiAliasing = false;
+    }
+  });
   const skyColor = new Color4(0.10, 0.15, 0.23, 1.0);
   scene.clearColor = skyColor;
 
@@ -787,15 +803,214 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }),
     portalAudio.initAudioEngineV2(),
   ]);
-  setBootSplashProgress(66, 'PREPARING OPERATORS');
-  await TacticalOperatorRig.initSharedAnimationLibrary(scene, assets);
+  let operatorAnimLibPromise: Promise<boolean> | null = null;
+  const ensureOperatorAnimLibraryLoaded = (): Promise<boolean> => {
+    if (!operatorAnimLibPromise) {
+      operatorAnimLibPromise = TacticalOperatorRig.initSharedAnimationLibrary(scene, assets).catch(() => false);
+    }
+    return operatorAnimLibPromise;
+  };
 
   const audio = new TacticalAudio();
   audio.setVolumes(settings.masterVolume, settings.sfxVolume);
 
+  const CACHEABLE_V2_MAPS: ReadonlySet<MapId> = new Set([
+    'killbox_maze',
+    'cargo_yard',
+    'helios_vault',
+    'sandstorm_souk',
+  ]);
+
+  interface HavokBodyPluginDataRef {
+    hpBodyId: [bigint];
+    worldRegion?: { world: bigint };
+  }
+  interface HavokInternalPluginRef {
+    _hknp?: {
+      HP_World_RemoveBody: (world: bigint, bodyId: [bigint]) => void;
+      HP_World_AddBody: (world: bigint, bodyId: [bigint], startAsleep: boolean) => void;
+    };
+    _bodies?: Map<bigint, { body: PhysicsBody; index: number }>;
+  }
+  interface CachedMapWorldEntry {
+    world: TacticalMapWorld;
+    navMesh: TacticalNavMeshManager;
+    fogDensity: number;
+    fogColor: Color3;
+    ownedMeshes: AbstractMesh[];
+    ownedNodes: TransformNode[];
+    savedMeshEnabled: Map<AbstractMesh, boolean>;
+    savedNodeEnabled: Map<TransformNode, boolean>;
+    parkedBodies: Array<{
+      body: PhysicsBody;
+      prevDisablePreStep: boolean;
+      prevDisableSync: boolean;
+    }>;
+    parked: boolean;
+    dirtyForReset: boolean;
+  }
+
+  const parkedMapMeshes = new WeakSet<AbstractMesh>();
+  const mapWorldCache = new Map<MapId, CachedMapWorldEntry>();
+
+  const buildMapFast = (mapId: MapId, sitePairIndex: number): TacticalMapWorld => {
+    const prevBlock = scene.blockMaterialDirtyMechanism;
+    scene.blockMaterialDirtyMechanism = true;
+    try {
+      return buildMapById(scene, mapId, assets, sitePairIndex);
+    } finally {
+      scene.blockMaterialDirtyMechanism = prevBlock;
+    }
+  };
+
+  const markActiveMapDirty = (mapId: MapId): void => {
+    const entry = mapWorldCache.get(mapId);
+    if (entry) entry.dirtyForReset = true;
+  };
+
+  const parkMapWorld = (entry: CachedMapWorldEntry): void => {
+    if (entry.parked) return;
+    if (entry.dirtyForReset) {
+      const preResetMeshes = new Set(scene.meshes);
+      const preResetNodes = new Set(scene.transformNodes);
+      entry.world.resetForNewRound();
+      if (entry.navMesh.isReady()) {
+        entry.navMesh.syncDestructibles();
+      }
+      for (let i = 0; i < scene.meshes.length; i++) {
+        const m = scene.meshes[i];
+        if (!preResetMeshes.has(m)) entry.ownedMeshes.push(m);
+      }
+      for (let i = 0; i < scene.transformNodes.length; i++) {
+        const n = scene.transformNodes[i];
+        if (!preResetNodes.has(n)) entry.ownedNodes.push(n);
+      }
+      entry.dirtyForReset = false;
+    }
+
+    // Prune disposed meshes/nodes and detach every Havok body owned by this map from the physics world
+    const aliveMeshes: AbstractMesh[] = [];
+    const aliveNodes: TransformNode[] = [];
+    const seenBodies = new Set<PhysicsBody>();
+    for (let i = 0; i < entry.ownedMeshes.length; i++) {
+      const m = entry.ownedMeshes[i];
+      if (!m || m.isDisposed()) continue;
+      aliveMeshes.push(m);
+      if (m.physicsBody) seenBodies.add(m.physicsBody);
+    }
+    for (let i = 0; i < entry.ownedNodes.length; i++) {
+      const n = entry.ownedNodes[i];
+      if (!n || n.isDisposed()) continue;
+      aliveNodes.push(n);
+      if (n.physicsBody) seenBodies.add(n.physicsBody);
+    }
+    entry.ownedMeshes = aliveMeshes;
+    entry.ownedNodes = aliveNodes;
+
+    const plugin = scene.getPhysicsEngine()?.getPhysicsPlugin() as HavokInternalPluginRef | undefined;
+    const hknp = plugin?._hknp;
+    const pluginBodies = plugin?._bodies;
+    entry.parkedBodies.length = 0;
+    for (const body of seenBodies) {
+      const bAny = body as unknown as {
+        _pluginData?: HavokBodyPluginDataRef;
+        _pluginDataInstances?: HavokBodyPluginDataRef[];
+      };
+      const prevDisablePreStep = body.disablePreStep;
+      const prevDisableSync = body.disableSync;
+      body.disablePreStep = true;
+      body.disableSync = true;
+      if (hknp && pluginBodies) {
+        if (bAny._pluginDataInstances && bAny._pluginDataInstances.length > 0) {
+          for (let k = 0; k < bAny._pluginDataInstances.length; k++) {
+            const instPd = bAny._pluginDataInstances[k];
+            if (instPd?.worldRegion?.world !== undefined) {
+              hknp.HP_World_RemoveBody(instPd.worldRegion.world, instPd.hpBodyId);
+              pluginBodies.delete(instPd.hpBodyId[0]);
+            }
+          }
+        }
+        if (bAny._pluginData?.worldRegion?.world !== undefined) {
+          hknp.HP_World_RemoveBody(bAny._pluginData.worldRegion.world, bAny._pluginData.hpBodyId);
+          pluginBodies.delete(bAny._pluginData.hpBodyId[0]);
+        }
+      }
+      entry.parkedBodies.push({ body, prevDisablePreStep, prevDisableSync });
+    }
+
+    entry.savedMeshEnabled.clear();
+    for (let i = 0; i < aliveMeshes.length; i++) {
+      const m = aliveMeshes[i];
+      entry.savedMeshEnabled.set(m, m.isEnabled(false));
+      m.setEnabled(false);
+      parkedMapMeshes.add(m);
+    }
+    entry.savedNodeEnabled.clear();
+    for (let i = 0; i < aliveNodes.length; i++) {
+      const n = aliveNodes[i];
+      entry.savedNodeEnabled.set(n, n.isEnabled(false));
+      n.setEnabled(false);
+    }
+    entry.parked = true;
+  };
+
+  const unparkMapWorld = (entry: CachedMapWorldEntry): void => {
+    if (!entry.parked) return;
+    for (let i = 0; i < entry.ownedNodes.length; i++) {
+      const n = entry.ownedNodes[i];
+      if (!n || n.isDisposed()) continue;
+      n.setEnabled(entry.savedNodeEnabled.get(n) ?? true);
+    }
+    for (let i = 0; i < entry.ownedMeshes.length; i++) {
+      const m = entry.ownedMeshes[i];
+      if (!m || m.isDisposed()) continue;
+      parkedMapMeshes.delete(m);
+      m.setEnabled(entry.savedMeshEnabled.get(m) ?? true);
+    }
+    const plugin = scene.getPhysicsEngine()?.getPhysicsPlugin() as HavokInternalPluginRef | undefined;
+    const hknp = plugin?._hknp;
+    const pluginBodies = plugin?._bodies;
+    for (let i = 0; i < entry.parkedBodies.length; i++) {
+      const rec = entry.parkedBodies[i];
+      const body = rec.body;
+      const bAny = body as unknown as {
+        _pluginData?: HavokBodyPluginDataRef;
+        _pluginDataInstances?: HavokBodyPluginDataRef[];
+      };
+      if (hknp && pluginBodies) {
+        if (bAny._pluginDataInstances && bAny._pluginDataInstances.length > 0) {
+          for (let k = 0; k < bAny._pluginDataInstances.length; k++) {
+            const instPd = bAny._pluginDataInstances[k];
+            if (instPd?.worldRegion?.world !== undefined) {
+              hknp.HP_World_AddBody(instPd.worldRegion.world, instPd.hpBodyId, body.startAsleep);
+              pluginBodies.set(instPd.hpBodyId[0], { body, index: k });
+            }
+          }
+        }
+        if (bAny._pluginData?.worldRegion?.world !== undefined) {
+          hknp.HP_World_AddBody(bAny._pluginData.worldRegion.world, bAny._pluginData.hpBodyId, body.startAsleep);
+          pluginBodies.set(bAny._pluginData.hpBodyId[0], { body, index: 0 });
+        }
+      }
+      body.disablePreStep = rec.prevDisablePreStep;
+      body.disableSync = rec.prevDisableSync;
+    }
+    entry.parkedBodies.length = 0;
+    scene.fogMode = Scene.FOGMODE_EXP2;
+    scene.fogDensity = entry.fogDensity;
+    scene.fogColor.copyFrom(entry.fogColor);
+    entry.parked = false;
+  };
+
   setBootSplashProgress(72, 'LOADING KILLBOX');
-  // Active V2 Continuous-Loop CQB Maze Arena (zero dead ends; hot-swappable if requested via API)
-  let range: TacticalMapWorld = buildMapById(scene, 'killbox_maze', assets, 0);
+  // Active V2 Continuous-Loop CQB Maze Arena (zero dead ends; hot-swappable & cached in mapWorldCache)
+  const preBootMapMeshes = new Set(scene.meshes);
+  const preBootMapNodes = new Set(scene.transformNodes);
+  let range: TacticalMapWorld = buildMapFast('killbox_maze', 0);
+  const bootMapOwnedMeshes = scene.meshes.filter((m) => !preBootMapMeshes.has(m));
+  const bootMapOwnedNodes = scene.transformNodes.filter((n) => !preBootMapNodes.has(n));
+  const bootMapFogDensity = scene.fogDensity;
+  const bootMapFogColor = scene.fogColor.clone();
   let navMesh = new TacticalNavMeshManager();
 
   // Bind acoustic graph onto already-initialized Babylon.js 9 AudioEngineV2
@@ -853,7 +1068,30 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   for (const caster of range.shadowCasters) {
     lightingRig.addShadowCaster(caster);
   }
+  const preBootLightsMeshes = new Set(scene.meshes);
+  const preBootLightsNodes = new Set(scene.transformNodes);
   range.killhouse.bindShootableLights(lightingRig);
+  for (let i = 0; i < scene.meshes.length; i++) {
+    const m = scene.meshes[i];
+    if (!preBootLightsMeshes.has(m)) bootMapOwnedMeshes.push(m);
+  }
+  for (let i = 0; i < scene.transformNodes.length; i++) {
+    const n = scene.transformNodes[i];
+    if (!preBootLightsNodes.has(n)) bootMapOwnedNodes.push(n);
+  }
+  mapWorldCache.set('killbox_maze', {
+    world: range,
+    navMesh,
+    fogDensity: bootMapFogDensity,
+    fogColor: bootMapFogColor,
+    ownedMeshes: bootMapOwnedMeshes,
+    ownedNodes: bootMapOwnedNodes,
+    savedMeshEnabled: new Map(),
+    savedNodeEnabled: new Map(),
+    parkedBodies: [],
+    parked: false,
+    dirtyForReset: false,
+  });
   lightingRig.enforceClusteredMaterialCompatibility();
 
   // Late-bound references for clean cross-system callbacks
@@ -1201,6 +1439,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         ? gunsmithShowcase.getStageAndPreviewMeshes()
         : scene.meshes.filter(
             (m) =>
+              !parkedMapMeshes.has(m) &&
+              (m.layerMask & GUNSMITH_LAYER_MASK) === 0 &&
               m.metadata?.isViewmodel !== true &&
               m.metadata?.isAvatarHud !== true &&
               m.metadata?.isShadowOnlyProxy !== true,
@@ -1311,6 +1551,20 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   }> | null = null;
   let backgroundAssetPromise: Promise<void> | null = null;
   let firingRangeNavMeshPromise: Promise<boolean> | null = null;
+  let lastMenuRenderMs = 0;
+  let staticModalSettleFrames = 0;
+  let lastUserInteractionMs = performance.now();
+  let hasRenderedOnce = false;
+  let lastRenderedWasGunsmith = false;
+  const wakeMenuRenderNow = (needsRedraw = true): void => {
+    lastUserInteractionMs = performance.now();
+    if (needsRedraw) {
+      lastMenuRenderMs = 0;
+    } else if (hasRenderedOnce && !lastRenderedWasGunsmith) {
+      // Static overlay over an already-painted world/lobby frame: let DOM paint on frame 1 with 0 wasted 3D draws!
+      lastMenuRenderMs = lastUserInteractionMs;
+    }
+  };
 
   const applyLobbyHeroCamera = (mapId: MapId, driftSec: number): void => {
     const swayX = Math.sin(driftSec * 0.24) * 0.55;
@@ -1377,6 +1631,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       if (refreshed) {
         lightingRig.enforceClusteredMaterialCompatibility();
         fg.refreshObjectLists();
+        wakeMenuRenderNow();
       }
     });
   };
@@ -1401,13 +1656,19 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       if (refreshed) {
         lightingRig.enforceClusteredMaterialCompatibility();
         fg.refreshObjectLists();
+        wakeMenuRenderNow();
       }
     });
   };
 
   const ensureLoadoutAssetsLoaded = (loadout: WeaponLoadout): void => {
-    ensureWeaponAssetLoaded(loadout.weaponId);
-    ensureOpticAssetLoaded(loadout.optic);
+    const wepRel = `weapons/${loadout.weaponId}.glb`;
+    const optRel = OPTICS[loadout.optic]?.glbRel;
+    const hasWep = assets.hasContainer(wepRel);
+    const hasOpt = !optRel || assets.hasContainer(optRel);
+    if (hasWep && hasOpt) return;
+    if (!hasWep) ensureWeaponAssetLoaded(loadout.weaponId);
+    if (!hasOpt) ensureOpticAssetLoaded(loadout.optic);
   };
 
   const buildGunGameLoadoutForTier = (tier: number): WeaponLoadout => {
@@ -2605,10 +2866,164 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     return gadgets.tryShootGadget(mesh, isMelee);
   };
 
+  const skipMenuBoot = new URLSearchParams(window.location.search).get('skipMenu') === '1';
   setBootSplashProgress(84, 'COMPILING SHADERS & MATERIALS...');
-  prewarmRagdollResources(scene);
-  await gadgets.prewarmMaterialsAsync();
-  await scene.whenReadyAsync(true);
+  if (botManager.getAllBots().length === 0) {
+    botManager.prewarmBotRigs(4, 5);
+  }
+  lightingRig.enforceClusteredMaterialCompatibility();
+
+  // Exact real FrameGraph shader warmup (ZERO approximate forceCompilationAsync mismatches!):
+  // Pass 1: Gunsmith workshop + M4/optic preview under GUNSMITH_LAYER_MASK
+  // Pass 2: Killbox world + sun shadows + clustered lights + pooled attacker/defender bots + thin weapons + viewmodel + 3D corner avatar HUD
+  // Pass 3: Clean 1st Play Lobby Hero Vista frame already painted on canvas before splash hides!
+  try {
+    // Pass 1: Gunsmith real FrameGraph frame (force all stage + prop + preview meshes active so rear/side meshes never stall on 1st open!)
+    gunsmithShowcase.setActive(true);
+    gunsmithShowcase.focusSlot('overview', true);
+    gunsmithShowcase.update(0);
+    const gsMeshes = gunsmithShowcase.getStageAndPreviewMeshes();
+    const savedGsAlways = new Array<boolean>(gsMeshes.length);
+    for (let i = 0; i < gsMeshes.length; i++) {
+      savedGsAlways[i] = gsMeshes[i].alwaysSelectAsActiveMesh;
+      gsMeshes[i].alwaysSelectAsActiveMesh = true;
+    }
+    fg.setWorldCamera(gunsmithShowcase.camera);
+    fg.setViewmodelCamera(undefined);
+    fg.setShadowTaskDisabled(true);
+    viewmodel.setVisible(false);
+    hudAvatarPaperDoll.setVisible(false);
+    fg.refreshObjectLists();
+    scene.render();
+    for (let i = 0; i < gsMeshes.length; i++) {
+      if (!gsMeshes[i].isDisposed()) gsMeshes[i].alwaysSelectAsActiveMesh = savedGsAlways[i];
+    }
+    gunsmithShowcase.setActive(false);
+
+    // Pass 2: Full combat + ALL world meshes + bots + thin weapons + viewmodel + avatar HUD real FrameGraph frame
+    const prewarmMeshes = botManager.getPrewarmableMeshes();
+    const savedMeshStates: Array<{
+      mesh: AbstractMesh;
+      enabled: boolean;
+      visible: boolean;
+      alwaysSelect: boolean;
+      thinCount: number;
+    }> = [];
+    const seenPrewarm = new Set<AbstractMesh>();
+    const reenabledParents: Array<{ node: TransformNode; prev: boolean }> = [];
+    const seenParents = new Set<TransformNode>();
+    for (let i = 0; i < prewarmMeshes.length; i++) {
+      const m = prewarmMeshes[i];
+      if (!m || m.isDisposed() || seenPrewarm.has(m)) continue;
+      seenPrewarm.add(m);
+      let p = m.parent;
+      while (p) {
+        if (p instanceof TransformNode && !seenParents.has(p) && !p.isEnabled(false)) {
+          seenParents.add(p);
+          reenabledParents.push({ node: p, prev: false });
+          p.setEnabled(true);
+        }
+        p = p.parent;
+      }
+      const isThin =
+        m instanceof Mesh &&
+        (m.hasThinInstances || m.name.includes('_thin_') || m.name.includes('thin_'));
+      const prevThin = isThin && m instanceof Mesh ? m.thinInstanceCount : -1;
+      savedMeshStates.push({
+        mesh: m,
+        enabled: m.isEnabled(false),
+        visible: m.isVisible,
+        alwaysSelect: m.alwaysSelectAsActiveMesh,
+        thinCount: prevThin,
+      });
+      m.setEnabled(true);
+      m.isVisible = true;
+      m.alwaysSelectAsActiveMesh = true;
+      if (isThin && m instanceof Mesh && m.thinInstanceCount === 0) {
+        m.thinInstanceCount = 1;
+      }
+    }
+
+    // Enable viewmodel + avatar HUD BEFORE collecting meshes so all 1P weapon, lens, and avatar shaders compile in Pass 2!
+    viewmodel.setVisible(true);
+    hudAvatarPaperDoll.setVisible(true);
+
+    // Also include every enabled visible world, viewmodel, and avatar HUD mesh so off-frustum map/viewmodel meshes never compile mid-pan or on Deploy!
+    const extraAlwaysSelect: Array<{ mesh: AbstractMesh; prev: boolean }> = [];
+    const worldAndHudMeshes = [
+      ...scene.meshes,
+      ...viewmodel.getMeshes(),
+      ...hudAvatarPaperDoll.getMeshes(),
+    ];
+    for (let i = 0; i < worldAndHudMeshes.length; i++) {
+      const m = worldAndHudMeshes[i];
+      if (
+        !m ||
+        m.isDisposed() ||
+        seenPrewarm.has(m) ||
+        parkedMapMeshes.has(m) ||
+        (m.layerMask & GUNSMITH_LAYER_MASK) !== 0 ||
+        m.metadata?.isShadowOnlyProxy === true ||
+        !m.isEnabled() ||
+        !m.isVisible ||
+        m.getTotalVertices() <= 0
+      ) {
+        continue;
+      }
+      seenPrewarm.add(m);
+      extraAlwaysSelect.push({ mesh: m, prev: m.alwaysSelectAsActiveMesh });
+      m.alwaysSelectAsActiveMesh = true;
+    }
+
+    applyLobbyHeroCamera(range.mapId, 0);
+    fg.setWorldCamera(fps.camera);
+    fg.setViewmodelCamera(fps.viewmodelCamera);
+    fg.setShadowTaskDisabled(false);
+    fg.refreshObjectLists();
+    scene.render();
+
+    // Restore pooled bot, world, & HUD prewarm states cleanly
+    for (let i = 0; i < extraAlwaysSelect.length; i++) {
+      const rec = extraAlwaysSelect[i];
+      if (!rec.mesh.isDisposed()) rec.mesh.alwaysSelectAsActiveMesh = rec.prev;
+    }
+    for (let i = 0; i < savedMeshStates.length; i++) {
+      const s = savedMeshStates[i];
+      if (s.mesh.isDisposed()) continue;
+      if (s.thinCount >= 0 && s.mesh instanceof Mesh) {
+        s.mesh.thinInstanceCount = s.thinCount;
+      }
+      s.mesh.alwaysSelectAsActiveMesh = s.alwaysSelect;
+      s.mesh.isVisible = s.visible;
+      s.mesh.setEnabled(s.enabled);
+    }
+    for (let i = 0; i < reenabledParents.length; i++) {
+      const rp = reenabledParents[i];
+      if (!rp.node.isDisposed()) rp.node.setEnabled(rp.prev);
+    }
+    hudAvatarPaperDoll.setVisible(false);
+    viewmodel.setVisible(skipMenuBoot);
+
+    // Pass 3: Paint clean initial Lobby Hero Vista (or live FPS view if skipMenuBoot)
+    fg.setShadowTaskDisabled(!skipMenuBoot);
+    fg.refreshObjectLists();
+    scene.render();
+    hasRenderedOnce = true;
+    lastRenderedWasGunsmith = false;
+  } catch (err) {
+    console.warn('[SUPERSTRIKE] FrameGraph boot warmup fallback:', err);
+    gunsmithShowcase.setActive(false);
+    hudAvatarPaperDoll.setVisible(false);
+    viewmodel.setVisible(skipMenuBoot);
+    fg.setWorldCamera(fps.camera);
+    fg.setViewmodelCamera(fps.viewmodelCamera);
+    fg.refreshObjectLists();
+  }
+
+  if (skipMenuBoot) {
+    prewarmRagdollResources(scene);
+    await gadgets.prewarmMaterialsAsync();
+  }
 
   // Pre-warm Babylon single & multi raycast caches on boot (simulation warmup runs once below)
   const warmupRay = fps.getAimRay();
@@ -2706,6 +3121,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     gunsmithLastX = e.clientX;
     gunsmithLastY = e.clientY;
     gunsmithShowcase.orbitBy(dx, dy);
+    wakeMenuRenderNow();
   });
   window.addEventListener('pointerup', () => {
     gunsmithDragging = false;
@@ -2715,6 +3131,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     (e) => {
       if (!hud?.isGunsmithOpen()) return;
       gunsmithShowcase.zoomBy(e.deltaY);
+      wakeMenuRenderNow();
     },
     { passive: true },
   );
@@ -2777,6 +3194,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       ensureLoadoutAssetsLoaded(nextLoadout);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
+      wakeMenuRenderNow();
     },
     onPreviewLoadout: (previewLoadout) => {
       if (!hud.isGunsmithOpen()) return;
@@ -2786,6 +3204,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       ensureLoadoutAssetsLoaded(target);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
+      wakeMenuRenderNow();
     },
     onGunsmithStateChanged: (open, focusSlot) => {
       gunsmithShowcase.setActive(open);
@@ -2794,7 +3213,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         const curLoadout = weapon.getLoadout();
         gunsmithShowcase.setLoadout(curLoadout);
         ensureLoadoutAssetsLoaded(curLoadout);
-        gunsmithShowcase.focusSlot(focusSlot);
+        gunsmithShowcase.focusSlot(focusSlot, true);
         fg.setWorldCamera(gunsmithShowcase.camera);
         fg.setViewmodelCamera(undefined);
         fg.setShadowTaskDisabled(true);
@@ -2809,6 +3228,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
+      // Only force an immediate 3D redraw when entering Gunsmith or returning to an active 3D view (Play / In-Match);
+      // opaque static modals (Custom Lobby / Settings) paint instantly on frame 1!
+      wakeMenuRenderNow(open || !hud.isStaticOverlayOpen());
     },
     onRequestInstantRespawn: () => {
       roundManager.requestInstantRespawn();
@@ -2818,12 +3240,17 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     },
     onChangeSettings: (nextSettings) => {
       applyPlayerSettings(nextSettings);
+      wakeMenuRenderNow(false);
     },
     onChangeDummyArmor: (hp) => {
       range.setDummyArmorHp(hp);
     },
     onDrawerToggle: () => {
       syncInputLock();
+      // Only redraw when leaving Gunsmith into Play or when no world frame has been painted yet;
+      // switching Play <-> Custom Lobby <-> Settings or In-Match -> Pause reuses the already-painted canvas frame!
+      const needsRedraw = !hasRenderedOnce || (lastRenderedWasGunsmith && !hud.isGunsmithOpen() && !hud.isStaticOverlayOpen());
+      wakeMenuRenderNow(needsRedraw);
     },
     onSelectOperator: (opId, primaryId, secGadgetId) => {
       applyOperatorSelection(opId, primaryId, secGadgetId, false);
@@ -2859,6 +3286,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         fg.refreshObjectLists();
       }
       hud.syncOperatorSelection(operatorSelection);
+      wakeMenuRenderNow();
     },
     onConfirmOperatorReady: () => {
       roundManager.confirmOperatorReady();
@@ -2911,14 +3339,22 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
                   `weapons/${operatorSelection.primaryLoadout.weaponId}.glb`,
                   `weapons/${operatorSelection.secondaryLoadout.weaponId}.glb`,
                 ];
+          const activeOpticRel = OPTICS[weapon.getLoadout().optic]?.glbRel;
+          if (activeOpticRel) {
+            requiredWeaponRels.push(activeOpticRel);
+          }
+          let loadedAnyRequiredAsset = false;
           for (const rel of requiredWeaponRels) {
             if (!assets.hasContainer(rel)) {
               await assets.loadContainer(rel);
+              loadedAnyRequiredAsset = true;
             }
           }
-          weapon.refreshViewmodelMesh();
-          lightingRig.enforceClusteredMaterialCompatibility();
-          fg.refreshObjectLists();
+          if (loadedAnyRequiredAsset) {
+            weapon.refreshViewmodelMesh();
+            lightingRig.enforceClusteredMaterialCompatibility();
+            fg.refreshObjectLists();
+          }
           hud.closeAllOverlays();
           if (mode === 'sandbox') {
             roundManager.returnToSandbox();
@@ -2944,12 +3380,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       })();
     },
     onSelectLobbyMap: (mapId) => {
+      wakeMenuRenderNow();
       if (range.mapId === mapId && (!pendingMapId || pendingMapId === mapId)) {
         hud.setLobbyMapLoading(null);
         return;
       }
       hud.setLobbyMapLoading(mapId);
-      void loadMap(mapId, 0);
+      void loadMap(mapId, 0, { deferNavMesh: true, skipWhenReady: true });
     },
     onSkipPrepPhase: () => {
       if (
@@ -2969,6 +3406,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       intel.selectCameraById(camId);
     },
     onSelectMap: (mapId, sitePairIndex = 0) => {
+      wakeMenuRenderNow();
       if (mapId === range.mapId && sitePairIndex !== range.activeSitePairIndex) {
         const sites = range.setActiveSitePair(sitePairIndex);
         intel.setBombSites(sites);
@@ -3015,7 +3453,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   applyPlayerSettings(settings);
   hud.syncOperatorSelection(operatorSelection);
   hud.syncP2pSnapshot(netSync.session.getSnapshot());
-  const skipMenuBoot = new URLSearchParams(window.location.search).get('skipMenu') === '1';
   if (!skipMenuBoot) {
     hud.setMainMenuOpen(true);
   }
@@ -3110,6 +3547,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       ch: 0.16,
       tileSize: 32,
       maxObstacles: 64,
+      mapCacheKey: range.mapId,
     });
     if (expectedSeq !== mapLoadSeq) {
       nextNav.dispose();
@@ -3137,6 +3575,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const loadMap = (
     mapId: MapId,
     sitePairIndex = 0,
+    opts?: { deferNavMesh?: boolean; skipWhenReady?: boolean },
   ): Promise<{
     mapId: MapId;
     mapName: string;
@@ -3155,8 +3594,16 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         hud.setMapTransitionOverlay(true, mapId);
       }
 
-      // Stream required map GLBs BEFORE pausing rendering or disposing the active world
-      await assets.preload(getRequiredAssetsForMap(mapId, extraWeapons), { concurrency: 6 });
+      const cachedIncoming = mapWorldCache.get(mapId);
+      // Stream required map GLBs (plus legacy anim library for non-V2 maps) BEFORE switching worlds
+      const needsAnimLib = !CACHEABLE_V2_MAPS.has(mapId);
+      const requiredAssets = cachedIncoming
+        ? extraWeapons.map((wid) => `weapons/${wid}.glb`)
+        : getRequiredAssetsForMap(mapId, extraWeapons);
+      await Promise.all([
+        assets.preload(requiredAssets, { concurrency: 6 }),
+        needsAnimLib ? ensureOperatorAnimLibraryLoaded() : Promise.resolve(true),
+      ]);
       if (seq !== mapLoadSeq) {
         return {
           mapId: range.mapId,
@@ -3185,20 +3632,94 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         gadgets.clearAllDeployed();
         explosives.resetForNewRound();
 
-        range.dispose();
-        scene.fogMode = Scene.FOGMODE_NONE;
-        range = buildMapById(scene, mapId, assets, sitePairIndex);
+        const sameMapCached = range.mapId === mapId ? mapWorldCache.get(mapId) : undefined;
+        if (sameMapCached) {
+          if (sameMapCached.dirtyForReset) {
+            const preResetMeshes = new Set(scene.meshes);
+            const preResetNodes = new Set(scene.transformNodes);
+            range.resetForNewRound();
+            if (navMesh.isReady()) {
+              navMesh.syncDestructibles();
+            }
+            for (let i = 0; i < scene.meshes.length; i++) {
+              const m = scene.meshes[i];
+              if (!preResetMeshes.has(m)) sameMapCached.ownedMeshes.push(m);
+            }
+            for (let i = 0; i < scene.transformNodes.length; i++) {
+              const n = scene.transformNodes[i];
+              if (!preResetNodes.has(n)) sameMapCached.ownedNodes.push(n);
+            }
+            sameMapCached.dirtyForReset = false;
+          }
+          if (range.activeSitePairIndex !== sitePairIndex) {
+            range.setActiveSitePair(sitePairIndex);
+          }
+        } else {
+          const outgoingCached = mapWorldCache.get(range.mapId);
+          if (outgoingCached) {
+            parkMapWorld(outgoingCached);
+          } else {
+            range.dispose();
+            navMesh.dispose();
+          }
 
-        scene.clearColor = range.skyColor.clone();
-        fg.setClearColor(range.skyColor);
-        lightingRig.rebuildForMap(range.lightSpecs, {
-          sunDirection: range.sunDirection,
-          sunColor: range.sunColor,
-          sunIntensity: range.sunIntensity,
-          hemiIntensity: range.hemiIntensity,
-          shadowCasters: range.shadowCasters,
-        });
-        range.bindShootableLights(lightingRig);
+          const targetCached = mapWorldCache.get(mapId);
+          if (targetCached) {
+            unparkMapWorld(targetCached);
+            range = targetCached.world;
+            navMesh = targetCached.navMesh;
+            if (range.activeSitePairIndex !== sitePairIndex) {
+              range.setActiveSitePair(sitePairIndex);
+            }
+            scene.clearColor = range.skyColor.clone();
+            fg.setClearColor(range.skyColor);
+            lightingRig.rebuildForMap(range.lightSpecs, {
+              sunDirection: range.sunDirection,
+              sunColor: range.sunColor,
+              sunIntensity: range.sunIntensity,
+              hemiIntensity: range.hemiIntensity,
+              shadowCasters: range.shadowCasters,
+            });
+          } else {
+            navMesh = new TacticalNavMeshManager();
+            // Keep scene.fogMode stable (FOGMODE_EXP2) so cached PBR materials never flip #define FOG across map swaps;
+            // maps that don't configure fog get fogDensity = 0 instead of toggling fogMode off/on!
+            scene.fogDensity = 0;
+            const shouldCache = CACHEABLE_V2_MAPS.has(mapId);
+            const preBuildMeshes = shouldCache ? new Set(scene.meshes) : null;
+            const preBuildNodes = shouldCache ? new Set(scene.transformNodes) : null;
+            range = buildMapFast(mapId, sitePairIndex);
+            const mapFogDensity = scene.fogDensity;
+            const mapFogColor = scene.fogColor.clone();
+
+            scene.clearColor = range.skyColor.clone();
+            fg.setClearColor(range.skyColor);
+            lightingRig.rebuildForMap(range.lightSpecs, {
+              sunDirection: range.sunDirection,
+              sunColor: range.sunColor,
+              sunIntensity: range.sunIntensity,
+              hemiIntensity: range.hemiIntensity,
+              shadowCasters: range.shadowCasters,
+            });
+            range.bindShootableLights(lightingRig);
+
+            if (shouldCache && preBuildMeshes && preBuildNodes) {
+              mapWorldCache.set(mapId, {
+                world: range,
+                navMesh,
+                fogDensity: mapFogDensity,
+                fogColor: mapFogColor,
+                ownedMeshes: scene.meshes.filter((m) => !preBuildMeshes.has(m)),
+                ownedNodes: scene.transformNodes.filter((n) => !preBuildNodes.has(n)),
+                savedMeshEnabled: new Map(),
+                savedNodeEnabled: new Map(),
+                parkedBodies: [],
+                parked: false,
+                dirtyForReset: false,
+              });
+            }
+          }
+        }
         telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
 
         portalAudio.setGraph(range.acousticGraph);
@@ -3246,17 +3767,27 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           applyLobbyHeroCamera(range.mapId, 0);
         }
 
-        const navMeshReady = await buildNavMeshForActiveMap(seq);
-        if (seq !== mapLoadSeq) {
-          return {
-            mapId: range.mapId,
-            mapName: range.mapName,
-            navMeshReady: navMesh.isReady(),
-            calloutCount: range.acousticGraph.getAllRooms().length,
-            cctvCount: range.mapCameras.length,
-          };
+        let navMeshReady = navMesh.isReady();
+        if (!navMeshReady) {
+          if (!opts?.deferNavMesh) {
+            navMeshReady = await buildNavMeshForActiveMap(seq);
+            if (seq !== mapLoadSeq) {
+              return {
+                mapId: range.mapId,
+                mapName: range.mapName,
+                navMeshReady: navMesh.isReady(),
+                calloutCount: range.acousticGraph.getAllRooms().length,
+                cctvCount: range.mapCameras.length,
+              };
+            }
+          } else {
+            window.setTimeout(() => {
+              if (seq === mapLoadSeq && !navMesh.isReady() && !mapTransitionInFlight) {
+                void ensureActiveNavMeshReady();
+              }
+            }, 350);
+          }
         }
-        await scene.whenReadyAsync(true);
         if (hud.isMainMenuOpen() && intel.getMode() === 'fps') {
           applyLobbyHeroCamera(range.mapId, menuDriftSec);
         } else {
@@ -3280,6 +3811,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           activeMapLoadPromise = null;
           hud.setLobbyMapLoading(null);
           hud.setMapTransitionOverlay(false);
+          wakeMenuRenderNow();
         }
       }
     })();
@@ -4554,9 +5086,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   let loggedSimError = false;
   let loggedRenderError = false;
   let loggedHudError = false;
-  let lastMenuRenderMs = 0;
   let wasMenuThrottled = false;
-  let staticModalSettleFrames = 0;
   let lastStaticModalActive = false;
   let lastRenderedMenuMapId: MapId | null = range.mapId;
   let lastRenderedCanvasKey = `${canvas.width}x${canvas.height}`;
@@ -4578,23 +5108,24 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       !gunsmithOpen &&
       (hud.isStaticOverlayOpen() || !mainMenuOpen);
 
-    // Detect resize / modal transition / map change so static menus redraw cleanly then idle at 0 GPU renders/sec!
+    // Detect resize / unrendered frame / map change so static modals reuse the live canvas at 0 GPU renders/sec!
     const curCanvasKey = `${canvas.width}x${canvas.height}`;
     const canvasResized = curCanvasKey !== lastRenderedCanvasKey;
     if (canvasResized) {
       lastRenderedCanvasKey = curCanvasKey;
-      staticModalSettleFrames = 2;
+      staticModalSettleFrames = 1;
     }
     if (isStaticModal !== lastStaticModalActive) {
       lastStaticModalActive = isStaticModal;
-      if (isStaticModal) staticModalSettleFrames = 2;
-    }
-    if (visualListsDirty && isStaticModal) {
-      staticModalSettleFrames = Math.max(staticModalSettleFrames, 2);
+      if (isStaticModal) {
+        staticModalSettleFrames = !hasRenderedOnce || lastRenderedMenuMapId !== range.mapId ? 1 : 0;
+      } else {
+        staticModalSettleFrames = 0;
+      }
     }
 
     // Menu thermal cap:
-    // - Static modals (Pause / Settings / Custom Lobby): 0 renders/sec after 2 settle frames -> dead-silent fans!
+    // - Static modals (Pause / Settings / Custom Lobby): 0 renders/sec over existing canvas frame -> instant paint & silent fans!
     // - Idle Play Lobby or idle Gunsmith (not dragging/zooming/pulsing): gentle 24 FPS (~41ms) -> >60% less GPU load!
     // - Active Gunsmith drag/zoom/equip pulse or live combat: full uncapped 60+ FPS!
     const nowMs = performance.now();
@@ -4653,6 +5184,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     if (soloSimPaused) {
       accumulator = 0;
     } else {
+      markActiveMapDirty(range.mapId);
       try {
         const heavyCombat = botManager.getAllBots().length > 0 || netConnected;
         let maxSteps = frameMs > 22 ? 1 : 2;
@@ -4745,6 +5277,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
 
       scene.render();
+      hasRenderedOnce = true;
+      lastRenderedWasGunsmith = gunsmithOpen;
+      if (soloMenuPowerSave) {
+        lastMenuRenderMs = performance.now();
+      }
       consecutiveRenderErrors = 0;
     } catch (err) {
       consecutiveRenderErrors += 1;
@@ -5133,35 +5670,61 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   });
 
   bootCompleted = true;
+  lastUserInteractionMs = performance.now();
   dismissBootSplash();
 
-  // Pre-bake KILLBOX // SECTOR-09 NavMesh quietly right after Lobby renders so clicking DEPLOY launches in <50ms!
-  window.setTimeout(() => {
-    if (!navMesh.isReady() && !mapTransitionInFlight) {
-      void ensureActiveNavMeshReady();
-    }
-  }, 180);
+  const noteUserActivity = (): void => {
+    lastUserInteractionMs = performance.now();
+  };
+  window.addEventListener('pointerdown', noteUserActivity, { capture: true, passive: true });
+  window.addEventListener('keydown', noteUserActivity, { capture: true, passive: true });
 
-  // Gently trickle non-core weapon/map GLBs one-by-one after Main Menu settles so clicks & map loads never stall
+  // Pre-build off-DOM Gunsmith, Custom Lobby, and Settings DOM panes right after first paint so even the 1st tab switch takes < 2ms JS!
   window.setTimeout(() => {
-    let idx = 0;
-    const stepNext = (): void => {
-      if (idx >= BACKGROUND_ASSETS.length) return;
-      if (document.hidden || mapTransitionInFlight || mainMenuLaunchInFlight) {
-        window.setTimeout(stepNext, 400);
+    try {
+      hud.prewarmTabPanes();
+    } catch {
+      // Ignore optional DOM prewarm errors
+    }
+  }, 40);
+
+  const waitUntilUserIdle = async (minIdleMs = 5000): Promise<void> => {
+    for (;;) {
+      const idleElapsed = performance.now() - lastUserInteractionMs;
+      if (
+        !document.hidden &&
+        !mapTransitionInFlight &&
+        !mainMenuLaunchInFlight &&
+        !gunsmithShowcase.isActive() &&
+        idleElapsed >= minIdleMs
+      ) {
         return;
       }
-      const rel = BACKGROUND_ASSETS[idx++];
-      if (assets.hasContainer(rel)) {
-        window.setTimeout(stepNext, 20);
-        return;
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
+    }
+  };
+
+  // Prefetch remaining weapon/map GLB bytes into RAM off the WebGL thread (0.00 ms GPU/texImage2D stall!)
+  window.setTimeout(() => {
+    void assets.prefetchBytes(BACKGROUND_ASSETS, 4);
+  }, 600);
+
+  // Run strictly non-shader idle warmup (Recast NavMesh WASM + optional legacy operator anim GLB) only when truly idle (>= 5s)
+  // so menu navigation, Gunsmith browsing, and Deploy NEVER suffer a single background WebGL stall!
+  window.setTimeout(() => {
+    void (async () => {
+      try {
+        await waitUntilUserIdle(5000);
+        if (!navMesh.isReady() && !mapTransitionInFlight) {
+          await ensureActiveNavMeshReady();
+        }
+        await waitUntilUserIdle(5000);
+        await ensureOperatorAnimLibraryLoaded();
+      } catch (err) {
+        console.warn('[SUPERSTRIKE] Deferred idle warmup skipped:', err);
       }
-      void assets.loadContainer(rel).finally(() => {
-        window.setTimeout(stepNext, 140);
-      });
-    };
-    stepNext();
-  }, 1500);
+    })();
+  }, 5200);
 }
 
 void (async () => {

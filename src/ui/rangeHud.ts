@@ -998,7 +998,19 @@ export class RangeHud {
   private shellEl!: HTMLElement;
   private brandSubEl!: HTMLElement;
   private topNavEl!: HTMLElement;
+  private topbarRightEl!: HTMLElement;
   private shellContentEl!: HTMLElement;
+  private paneElByTab!: Record<ShellTabId, HTMLElement>;
+  private readonly dirtyTabs: Record<ShellTabId, boolean> = {
+    play: true,
+    gunsmith: true,
+    lobby: true,
+    settings: true,
+  };
+  private topNavMidMatchMode: boolean | null = null;
+  private lastTopbarRightSig = '';
+  private hoverPreviewTimer: number | null = null;
+  private hoverPreviewDispatched = false;
   private scoreboardEl!: HTMLElement;
   private scoreboardInnerEl!: HTMLElement;
   private pauseEl!: HTMLElement;
@@ -1410,7 +1422,20 @@ export class RangeHud {
     this.shellEl = this.uiRoot.querySelector('#fps-shell')!;
     this.brandSubEl = this.uiRoot.querySelector('#fps-brand-sub')!;
     this.topNavEl = this.uiRoot.querySelector('#fps-nav-tabs')!;
+    this.topbarRightEl = this.uiRoot.querySelector('#fps-topbar-right')!;
     this.shellContentEl = this.uiRoot.querySelector('#fps-shell-content')!;
+    const makeShellPane = (tab: ShellTabId): HTMLElement => {
+      const el = document.createElement('div');
+      el.dataset.shellPane = tab;
+      el.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0;';
+      return el;
+    };
+    this.paneElByTab = {
+      play: makeShellPane('play'),
+      gunsmith: makeShellPane('gunsmith'),
+      lobby: makeShellPane('lobby'),
+      settings: makeShellPane('settings'),
+    };
     this.scoreboardEl = this.uiRoot.querySelector('#fps-scoreboard')!;
     this.scoreboardInnerEl = this.uiRoot.querySelector('#fps-scoreboard-inner')!;
     this.pauseEl = this.uiRoot.querySelector('#fps-pause-overlay')!;
@@ -1466,15 +1491,36 @@ export class RangeHud {
    * SHELL NAVIGATION & STATE MANAGEMENT
    * ========================================================================= */
 
+  private clearHoverPreview(notify = true): void {
+    if (this.hoverPreviewTimer !== null) {
+      window.clearTimeout(this.hoverPreviewTimer);
+      this.hoverPreviewTimer = null;
+    }
+    const hadPreview = this.previewLoadout !== null || this.hoverPreviewDispatched;
+    this.previewLoadout = null;
+    this.hoverPreviewDispatched = false;
+    if (notify && hadPreview) {
+      this.callbacks.onPreviewLoadout?.(null);
+    }
+  }
+
   private openShellTab(tab: ShellTabId): void {
-    const wasGunsmith = this.shellOpen && this.shellTab === 'gunsmith';
-    if (tab !== 'gunsmith') {
-      this.gsCalloutPins.clear();
+    const wasOpen = this.shellOpen;
+    const wasTab = this.shellTab;
+    const wasGunsmith = wasOpen && wasTab === 'gunsmith';
+    if (
+      wasOpen &&
+      wasTab === tab &&
+      !this.dirtyTabs[tab] &&
+      this.topNavMidMatchMode === this.gunsmithOpenedMidMatch
+    ) {
+      this.clearHoverPreview(true);
+      this.callbacks.onDrawerToggle(true);
+      return;
     }
     this.shellOpen = true;
     this.shellTab = tab;
-    this.previewLoadout = null;
-    this.callbacks.onPreviewLoadout?.(null);
+    this.clearHoverPreview(true);
     this.shellEl.classList.add('open');
     this.shellEl.classList.toggle('gunsmith-mode', tab === 'gunsmith');
     this.renderShell();
@@ -1489,12 +1535,22 @@ export class RangeHud {
   }
 
   public openGunsmith(midMatch = false): void {
+    const prevMidMatch = this.gunsmithOpenedMidMatch;
+    const prevWSlot = this.gunsmithWeaponSlot;
+    const prevSlot = this.activeGunsmithSlot;
     this.gunsmithOpenedMidMatch = midMatch;
     if (!midMatch && this.gunsmithWeaponSlot !== 'primary') {
       this.gunsmithWeaponSlot = 'primary';
       this.loadout = { ...this.primaryLoadout };
     }
     this.activeGunsmithSlot = this.gunsmithWeaponSlot === 'melee' ? 'knife' : 'weapon';
+    if (
+      prevMidMatch !== this.gunsmithOpenedMidMatch ||
+      prevWSlot !== this.gunsmithWeaponSlot ||
+      prevSlot !== this.activeGunsmithSlot
+    ) {
+      this.dirtyTabs.gunsmith = true;
+    }
     this.pauseMenuOpen = false;
     this.pauseEl.classList.remove('open');
     this.scoreboardOpen = false;
@@ -1506,8 +1562,7 @@ export class RangeHud {
   public closeGunsmithAndResume(): void {
     const wasMidMatch = this.gunsmithOpenedMidMatch;
     this.gunsmithOpenedMidMatch = false;
-    this.previewLoadout = null;
-    this.callbacks.onPreviewLoadout?.(null);
+    this.clearHoverPreview(true);
     if (wasMidMatch) {
       this.shellOpen = false;
       this.shellEl.classList.remove('open', 'gunsmith-mode');
@@ -1520,51 +1575,90 @@ export class RangeHud {
   }
 
   private renderShell(): void {
-    const tabs: Array<{ id: ShellTabId; label: string }> = this.gunsmithOpenedMidMatch
-      ? [
-          { id: 'gunsmith', label: 'GUNSMITH' },
-          { id: 'settings', label: 'SETTINGS' },
-        ]
-      : [
-          { id: 'play', label: 'PLAY' },
-          { id: 'gunsmith', label: 'GUNSMITH' },
-          { id: 'lobby', label: 'CUSTOM LOBBY' },
-          { id: 'settings', label: 'SETTINGS' },
-        ];
+    if (this.topNavMidMatchMode !== this.gunsmithOpenedMidMatch) {
+      this.topNavMidMatchMode = this.gunsmithOpenedMidMatch;
+      this.dirtyTabs.gunsmith = true;
+      this.dirtyTabs.lobby = true;
+      this.dirtyTabs.settings = true;
+      const tabs: Array<{ id: ShellTabId; label: string }> = this.gunsmithOpenedMidMatch
+        ? [
+            { id: 'gunsmith', label: 'GUNSMITH' },
+            { id: 'settings', label: 'SETTINGS' },
+          ]
+        : [
+            { id: 'play', label: 'PLAY' },
+            { id: 'gunsmith', label: 'GUNSMITH' },
+            { id: 'lobby', label: 'CUSTOM LOBBY' },
+            { id: 'settings', label: 'SETTINGS' },
+          ];
 
-    this.topNavEl.innerHTML = tabs
-      .map(
-        (t) =>
-          `<button type="button" class="fps-nav-tab ${this.shellTab === t.id ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>`,
-      )
-      .join('');
-    this.bindHoverSound(this.topNavEl, '[data-tab]');
-    this.topNavEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.playUiSound('click');
-        this.openShellTab(btn.dataset.tab as ShellTabId);
+      this.topNavEl.innerHTML = tabs
+        .map(
+          (t) =>
+            `<button type="button" class="fps-nav-tab ${this.shellTab === t.id ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>`,
+        )
+        .join('');
+      this.bindHoverSound(this.topNavEl, '[data-tab]');
+      this.topNavEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.playUiSound('click');
+          this.openShellTab(btn.dataset.tab as ShellTabId);
+        });
       });
-    });
+    } else {
+      const navBtns = this.topNavEl.querySelectorAll<HTMLButtonElement>('[data-tab]');
+      for (let i = 0; i < navBtns.length; i++) {
+        const btn = navBtns[i];
+        btn.classList.toggle('active', btn.dataset.tab === this.shellTab);
+      }
+    }
 
     this.renderTopbarRightSlot();
 
-    if (this.shellTab === 'play') {
-      this.renderPlayLobby();
-    } else if (this.shellTab === 'gunsmith') {
+    const activePane = this.paneElByTab[this.shellTab];
+    if (this.shellContentEl.firstElementChild !== activePane) {
+      this.shellContentEl.replaceChildren(activePane);
+    }
+
+    if (this.dirtyTabs[this.shellTab]) {
+      if (this.shellTab === 'play') {
+        this.renderPlayLobby();
+      } else if (this.shellTab === 'gunsmith') {
+        this.renderGunsmithView();
+      } else if (this.shellTab === 'lobby') {
+        this.renderCustomLobbyView();
+      } else {
+        this.renderSettingsView();
+      }
+    }
+  }
+
+  /** Pre-builds off-DOM Gunsmith, Custom Lobby, and Settings tab panes once after boot so even the 1st tab switch takes < 2ms JS. */
+  public prewarmTabPanes(): void {
+    if (this.dirtyTabs.gunsmith) {
       this.renderGunsmithView();
-    } else if (this.shellTab === 'lobby') {
+    }
+    if (this.dirtyTabs.lobby) {
       this.renderCustomLobbyView();
-    } else {
+    }
+    if (this.dirtyTabs.settings) {
       this.renderSettingsView();
     }
   }
 
   private renderTopbarRightSlot(): void {
-    const rightEl = this.uiRoot.querySelector('#fps-topbar-right');
+    const rightEl = this.topbarRightEl;
     if (!rightEl) return;
+    const resumeKey = this.gunsmithOpenedMidMatch
+      ? this.shellTab === 'settings'
+        ? 'ESC'
+        : formatKeyCodeLabel(this.settings.keybinds.gunsmith)
+      : '';
+    const sig = `${this.gunsmithOpenedMidMatch ? 1 : 0}|${this.selectedMode}|${this.currentMapId}|${resumeKey}`;
+    if (sig === this.lastTopbarRightSig) return;
+    this.lastTopbarRightSig = sig;
+
     if (this.gunsmithOpenedMidMatch) {
-      const resumeKey =
-        this.shellTab === 'settings' ? 'ESC' : formatKeyCodeLabel(this.settings.keybinds.gunsmith);
       rightEl.innerHTML = `<button type="button" class="fps-back-match-btn" id="btn-back-to-match">RESUME MATCH [${escapeHtml(resumeKey)}]</button>`;
       this.bindHoverSound(rightEl, '#btn-back-to-match');
       rightEl.querySelector('#btn-back-to-match')?.addEventListener('click', () => {
@@ -1629,6 +1723,8 @@ export class RangeHud {
   }
 
   private renderPlayLobby(): void {
+    const pane = this.paneElByTab.play;
+    this.dirtyTabs.play = false;
     const primarySpec = WEAPONS[this.primaryLoadout.weaponId];
     const secondarySpec = WEAPONS[this.secondaryLoadout.weaponId];
     const opticName = OPTICS[this.primaryLoadout.optic]?.name ?? 'IRON SIGHTS';
@@ -1666,7 +1762,7 @@ export class RangeHud {
         </button>`;
     }).join('');
 
-    this.shellContentEl.innerHTML = `
+    pane.innerHTML = `
       <div class="lobby-body">
         <div class="lobby-main-stage">
           <div class="lobby-hero-copy">
@@ -1772,20 +1868,21 @@ export class RangeHud {
     `;
 
     this.bindHoverSound(
-      this.shellContentEl,
+      pane,
       '.hex-plate-btn, .lobby-map-tile, .lobby-loadout-chip, .squad-pill-btn',
     );
 
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('#lobby-map-strip [data-map-id]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('#lobby-map-strip [data-map-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMapId = btn.dataset.mapId as MapId | undefined;
         if (!nextMapId || !MAP_CATALOG[nextMapId]) return;
         this.playUiSound('click');
         const changed = this.currentMapId !== nextMapId;
         this.currentMapId = nextMapId;
+        this.dirtyTabs.lobby = true;
         this.syncTopbarMapName(nextMapId);
         this.renderPlayLobby();
-        this.triggerPop(this.shellContentEl.querySelector(`#lobby-map-strip [data-map-id="${nextMapId}"]`));
+        this.triggerPop(pane.querySelector(`#lobby-map-strip [data-map-id="${nextMapId}"]`));
         if (changed) {
           if (this.callbacks.onSelectLobbyMap) {
             this.callbacks.onSelectLobbyMap(nextMapId);
@@ -1795,7 +1892,7 @@ export class RangeHud {
         }
       });
     });
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rawMode = btn.dataset.mode;
         this.selectedMode =
@@ -1808,25 +1905,25 @@ export class RangeHud {
                 : 'ffa';
         this.playUiSound('click');
         this.renderPlayLobby();
-        this.triggerPop(this.shellContentEl.querySelector(`[data-mode="${this.selectedMode}"]`));
+        this.triggerPop(pane.querySelector(`[data-mode="${this.selectedMode}"]`));
       });
     });
-    this.shellContentEl.querySelector('[data-open-custom]')?.addEventListener('click', () => {
+    pane.querySelector('[data-open-custom]')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.openShellTab('lobby');
     });
-    this.shellContentEl.querySelector('#btn-lobby-gunsmith')?.addEventListener('click', () => {
+    pane.querySelector('#btn-lobby-gunsmith')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.openGunsmith(false);
     });
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-side]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-side]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedSide = btn.dataset.side === 'defender' ? 'defender' : 'attacker';
         this.playUiSound('click');
         this.renderPlayLobby();
       });
     });
-    this.shellContentEl.querySelector('#btn-deploy-now')?.addEventListener('click', (e) => {
+    pane.querySelector('#btn-deploy-now')?.addEventListener('click', (e) => {
       this.triggerPop(e.currentTarget as Element);
       this.playUiSound('confirm');
       this.callbacks.onMainMenuPlay?.(this.selectedMode, this.currentMapId, this.selectedSide);
@@ -1847,13 +1944,13 @@ export class RangeHud {
           : { ...this.primaryLoadout };
     this.loadout = target;
     this.activeGunsmithSlot = slot === 'melee' ? 'knife' : 'weapon';
-    this.previewLoadout = null;
-    this.callbacks.onPreviewLoadout?.(null);
+    this.clearHoverPreview(false);
+    this.dirtyTabs.play = true;
     this.callbacks.onSelectLoadout({ ...target }, slot);
     this.callbacks.onGunsmithStateChanged?.(true, toShowcaseFocusSlot(this.activeGunsmithSlot));
     this.playUiSound('click');
     this.renderGunsmithView();
-    this.triggerPop(this.shellContentEl.querySelector(`[data-gs-wslot="${slot}"]`));
+    this.triggerPop(this.paneElByTab.gunsmith.querySelector(`[data-gs-wslot="${slot}"]`));
   }
 
   private compactSlotValue(slot: GunsmithSlotCategory, active: WeaponLoadout): string {
@@ -1959,6 +2056,8 @@ export class RangeHud {
   }
 
   private renderGunsmithView(): void {
+    const pane = this.paneElByTab.gunsmith;
+    this.dirtyTabs.gunsmith = false;
     const active = this.loadout;
     const allowed = this.getAllowedForActiveWeapon();
     const k1 = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.slotPrimary));
@@ -2017,7 +2116,7 @@ export class RangeHud {
     };
     const meta = trayMeta[this.activeGunsmithSlot];
 
-    this.shellContentEl.innerHTML = `
+    pane.innerHTML = `
       <div class="gunsmith-body">
         <div class="gs-callout-layer" id="gs-callout-layer"></div>
         <div class="gunsmith-top-row">
@@ -2071,7 +2170,7 @@ export class RangeHud {
     `;
 
     this.gsCalloutPins.clear();
-    const calloutLayer = this.shellContentEl.querySelector<HTMLElement>('#gs-callout-layer');
+    const calloutLayer = pane.querySelector<HTMLElement>('#gs-callout-layer');
     if (calloutLayer) {
       const pinDefs: Array<{ slot: 'optic' | 'barrel' | 'grip' | 'camo'; label: string }> = allowed.isMelee
         ? [{ slot: 'camo', label: `FINISH · ${this.compactSlotValue('camo', active)}` }]
@@ -2094,8 +2193,7 @@ export class RangeHud {
         btn.addEventListener('click', () => {
           this.playUiSound('click');
           this.activeGunsmithSlot = p.slot;
-          this.previewLoadout = null;
-          this.callbacks.onPreviewLoadout?.(null);
+          this.clearHoverPreview(true);
           this.callbacks.onGunsmithStateChanged?.(true, toShowcaseFocusSlot(this.activeGunsmithSlot));
           this.renderGunsmithView();
         });
@@ -2107,34 +2205,33 @@ export class RangeHud {
     this.renderGunsmithStatsPanel();
     this.renderGunsmithOptionsTray();
     this.bindHoverSound(
-      this.shellContentEl,
+      pane,
       '.gs-wslot-btn, .gs-slot-btn, .gs-tray-arrow, #btn-gs-deploy',
     );
 
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-gs-wslot]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-gs-wslot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextSlot = btn.dataset.gsWslot as GunsmithWeaponSlot;
         this.switchGunsmithWeaponSlot(nextSlot);
       });
     });
 
-    const trayEl = this.shellContentEl.querySelector<HTMLElement>('#gs-option-tray');
-    this.shellContentEl.querySelector('#gs-tray-prev')?.addEventListener('click', () => {
+    const trayEl = pane.querySelector<HTMLElement>('#gs-option-tray');
+    pane.querySelector('#gs-tray-prev')?.addEventListener('click', () => {
       this.playUiSound('click');
       trayEl?.scrollBy({ left: -340, behavior: 'smooth' });
     });
-    this.shellContentEl.querySelector('#gs-tray-next')?.addEventListener('click', () => {
+    pane.querySelector('#gs-tray-next')?.addEventListener('click', () => {
       this.playUiSound('click');
       trayEl?.scrollBy({ left: 340, behavior: 'smooth' });
     });
 
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-gs-slot]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-gs-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
         this.playUiSound('click');
         this.activeGunsmithSlot = btn.dataset.gsSlot as GunsmithSlotCategory;
-        this.previewLoadout = null;
-        this.callbacks.onPreviewLoadout?.(null);
+        this.clearHoverPreview(true);
         this.callbacks.onGunsmithStateChanged?.(
           true,
           toShowcaseFocusSlot(this.activeGunsmithSlot),
@@ -2143,7 +2240,7 @@ export class RangeHud {
       });
     });
 
-    this.shellContentEl.querySelector('#btn-gs-deploy')?.addEventListener('click', (e) => {
+    pane.querySelector('#btn-gs-deploy')?.addEventListener('click', (e) => {
       this.triggerPop(e.currentTarget as Element);
       this.playUiSound('confirm');
       if (this.gunsmithOpenedMidMatch) {
@@ -2206,7 +2303,7 @@ export class RangeHud {
   }
 
   private renderGunsmithStatsPanel(): void {
-    const panel = this.shellContentEl.querySelector('#gs-stats-panel');
+    const panel = this.paneElByTab.gunsmith.querySelector('#gs-stats-panel');
     if (!panel) return;
     const baseStats = computeGunsmithStats(this.loadout);
     const p = this.previewLoadout;
@@ -2288,7 +2385,8 @@ export class RangeHud {
   }
 
   private renderGunsmithOptionsTray(): void {
-    const tray = this.shellContentEl.querySelector('#gs-option-tray');
+    const pane = this.paneElByTab.gunsmith;
+    const tray = pane.querySelector('#gs-option-tray');
     if (!tray) return;
 
     const slot = this.activeGunsmithSlot;
@@ -2428,12 +2526,29 @@ export class RangeHud {
         const cand = buildCandidate(val);
         this.previewLoadout = cand;
         this.renderGunsmithStatsPanel();
-        this.callbacks.onPreviewLoadout?.({ ...cand });
+        if (this.hoverPreviewTimer !== null) {
+          window.clearTimeout(this.hoverPreviewTimer);
+        }
+        this.hoverPreviewTimer = window.setTimeout(() => {
+          this.hoverPreviewTimer = null;
+          if (this.isGunsmithOpen() && this.previewLoadout === cand) {
+            this.hoverPreviewDispatched = true;
+            this.callbacks.onPreviewLoadout?.({ ...cand });
+          }
+        }, 85);
       });
       btn.addEventListener('mouseleave', () => {
+        if (this.hoverPreviewTimer !== null) {
+          window.clearTimeout(this.hoverPreviewTimer);
+          this.hoverPreviewTimer = null;
+        }
+        const shouldReset3d = this.hoverPreviewDispatched;
+        this.hoverPreviewDispatched = false;
         this.previewLoadout = null;
         this.renderGunsmithStatsPanel();
-        this.callbacks.onPreviewLoadout?.(null);
+        if (shouldReset3d) {
+          this.callbacks.onPreviewLoadout?.(null);
+        }
       });
       btn.addEventListener('click', () => {
         const next = buildCandidate(val);
@@ -2451,12 +2566,12 @@ export class RangeHud {
         } else {
           this.primaryLoadout = { ...next };
         }
-        this.previewLoadout = null;
-        this.callbacks.onPreviewLoadout?.(null);
+        this.clearHoverPreview(false);
+        this.dirtyTabs.play = true;
         this.callbacks.onSelectLoadout({ ...next }, targetSlot);
         this.playUiSound('equip');
         this.renderGunsmithView();
-        this.triggerPop(this.shellContentEl.querySelector(`#gs-option-tray [data-val="${val}"]`));
+        this.triggerPop(pane.querySelector(`#gs-option-tray [data-val="${val}"]`));
       });
     });
   }
@@ -2466,6 +2581,8 @@ export class RangeHud {
    * ========================================================================= */
 
   private renderCustomLobbyView(): void {
+    const pane = this.paneElByTab.lobby;
+    this.dirtyTabs.lobby = false;
     const snap = this.p2pSnap;
     const connected = Boolean(snap?.connected);
     const isHost = Boolean(snap?.isHost);
@@ -2563,7 +2680,7 @@ export class RangeHud {
       `;
     }
 
-    this.shellContentEl.innerHTML = `
+    pane.innerHTML = `
       <div class="fps-modal-panel">
         <div class="sb-header">
           <div>
@@ -2577,16 +2694,16 @@ export class RangeHud {
     `;
 
     this.bindHoverSound(
-      this.shellContentEl,
+      pane,
       'button',
     );
 
-    this.shellContentEl.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
+    pane.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.openShellTab('play');
     });
 
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('#p2p-map-strip [data-p2p-map-id]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('#p2p-map-strip [data-p2p-map-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (!canPickMap) return;
         const nextMapId = btn.dataset.p2pMapId as MapId | undefined;
@@ -2594,6 +2711,7 @@ export class RangeHud {
         this.playUiSound('click');
         const changed = this.currentMapId !== nextMapId;
         this.currentMapId = nextMapId;
+        this.dirtyTabs.play = true;
         this.syncTopbarMapName(nextMapId);
         if (connected && isHost) {
           this.callbacks.onP2pUpdateConfig?.({ mapId: nextMapId, sitePairIndex: 0 });
@@ -2609,29 +2727,29 @@ export class RangeHud {
       });
     });
 
-    const codeInput = this.shellContentEl.querySelector<HTMLInputElement>('#p2p-code-input');
+    const codeInput = pane.querySelector<HTMLInputElement>('#p2p-code-input');
     codeInput?.addEventListener('input', () => {
       this.p2pJoinCodeInput = codeInput.value.toUpperCase();
     });
-    this.shellContentEl.querySelector('#p2p-create')?.addEventListener('click', () => {
+    pane.querySelector('#p2p-create')?.addEventListener('click', () => {
       this.playUiSound('confirm');
       this.callbacks.onP2pCreateRoom?.(this.p2pTransport, this.currentMapId);
     });
-    this.shellContentEl.querySelector('#p2p-join')?.addEventListener('click', () => {
+    pane.querySelector('#p2p-join')?.addEventListener('click', () => {
       const code = this.p2pJoinCodeInput.trim();
       if (code) {
         this.playUiSound('confirm');
         this.callbacks.onP2pJoinRoom?.(code, this.p2pTransport);
       }
     });
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-tr]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-tr]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.playUiSound('click');
         this.p2pTransport = btn.dataset.tr as P2pTransportMode;
         this.renderCustomLobbyView();
       });
     });
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-p2p-mode]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-p2p-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.playUiSound('click');
         this.callbacks.onP2pUpdateConfig?.({
@@ -2640,19 +2758,19 @@ export class RangeHud {
         });
       });
     });
-    this.shellContentEl.querySelector('#p2p-fill-bots')?.addEventListener('click', () => {
+    pane.querySelector('#p2p-fill-bots')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.callbacks.onP2pUpdateConfig?.({ fillWithBots: !snap?.config.fillWithBots });
     });
-    this.shellContentEl.querySelector('#p2p-swap-team')?.addEventListener('click', () => {
+    pane.querySelector('#p2p-swap-team')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.callbacks.onP2pToggleTeam?.();
     });
-    this.shellContentEl.querySelector('#p2p-launch')?.addEventListener('click', () => {
+    pane.querySelector('#p2p-launch')?.addEventListener('click', () => {
       this.playUiSound('confirm');
       this.callbacks.onP2pLaunchMatch?.();
     });
-    this.shellContentEl.querySelector('#p2p-leave')?.addEventListener('click', () => {
+    pane.querySelector('#p2p-leave')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.callbacks.onP2pLeaveRoom?.();
     });
@@ -2663,6 +2781,8 @@ export class RangeHud {
    * ========================================================================= */
 
   private renderSettingsView(): void {
+    const pane = this.paneElByTab.settings;
+    this.dirtyTabs.settings = false;
     const s = this.settings;
     const BASE_HIP_RAD_PER_PX = 0.0022;
     let bodyHtml = '';
@@ -2788,7 +2908,7 @@ export class RangeHud {
       `;
     }
 
-    this.shellContentEl.innerHTML = `
+    pane.innerHTML = `
       <div class="fps-modal-panel">
         <div class="sb-header">
           <div class="sb-title">SETTINGS</div>
@@ -2806,15 +2926,15 @@ export class RangeHud {
       </div>
     `;
 
-    this.bindHoverSound(this.shellContentEl, 'button');
+    this.bindHoverSound(pane, 'button');
 
-    this.shellContentEl.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
+    pane.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.capturingKeybindAction = null;
       this.openShellTab('play');
     });
 
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-stab]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-stab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.playUiSound('click');
         this.capturingKeybindAction = null;
@@ -2823,7 +2943,7 @@ export class RangeHud {
       });
     });
 
-    this.shellContentEl.querySelectorAll<HTMLInputElement>('[data-sens-scale]').forEach((inp) => {
+    pane.querySelectorAll<HTMLInputElement>('[data-sens-scale]').forEach((inp) => {
       inp.addEventListener('input', () => {
         const scale = Math.max(0.25, Math.min(4.0, parseFloat(inp.value) || 1.0));
         const radPerPx = Math.max(0.0005, Math.min(0.01, scale * BASE_HIP_RAD_PER_PX));
@@ -2834,7 +2954,7 @@ export class RangeHud {
       });
     });
 
-    this.shellContentEl.querySelectorAll<HTMLInputElement>('[data-num]').forEach((inp) => {
+    pane.querySelectorAll<HTMLInputElement>('[data-num]').forEach((inp) => {
       inp.addEventListener('input', () => {
         const key = inp.dataset.num as keyof PlayerSettings;
         const val = parseFloat(inp.value);
@@ -2849,7 +2969,7 @@ export class RangeHud {
       });
     });
 
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-bool]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-bool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.playUiSound('click');
         const key = btn.dataset.bool as keyof PlayerSettings;
@@ -2859,7 +2979,7 @@ export class RangeHud {
       });
     });
 
-    this.shellContentEl.querySelectorAll<HTMLButtonElement>('[data-kb]').forEach((btn) => {
+    pane.querySelectorAll<HTMLButtonElement>('[data-kb]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.playUiSound('click');
         this.capturingKeybindAction = btn.dataset.kb as KeybindAction;
@@ -2867,10 +2987,12 @@ export class RangeHud {
       });
     });
 
-    this.shellContentEl.querySelector('#btn-reset-settings')?.addEventListener('click', () => {
+    pane.querySelector('#btn-reset-settings')?.addEventListener('click', () => {
       this.playUiSound('confirm');
       this.capturingKeybindAction = null;
       this.settings = cloneDefaultSettings();
+      this.dirtyTabs.play = true;
+      this.dirtyTabs.gunsmith = true;
       this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
       this.syncDynamicHudKeycaps();
       this.renderSettingsView();
@@ -2899,6 +3021,8 @@ export class RangeHud {
           ...this.settings,
           keybinds: nextKeybinds,
         };
+        this.dirtyTabs.play = true;
+        this.dirtyTabs.gunsmith = true;
         this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
         this.syncDynamicHudKeycaps();
         this.playUiSound('equip');
@@ -3030,6 +3154,8 @@ export class RangeHud {
       this.primaryLoadout = { ...normalized };
       this.gunsmithWeaponSlot = 'primary';
     }
+    this.dirtyTabs.gunsmith = true;
+    this.dirtyTabs.play = true;
     if (this.shellOpen) {
       if (this.shellTab === 'gunsmith') this.renderGunsmithView();
       else if (this.shellTab === 'play') this.renderPlayLobby();
@@ -3038,6 +3164,9 @@ export class RangeHud {
 
   public syncSettings(next: PlayerSettings): void {
     this.settings = { ...next, keybinds: { ...next.keybinds } };
+    this.dirtyTabs.settings = true;
+    this.dirtyTabs.gunsmith = true;
+    this.dirtyTabs.play = true;
     this.syncDynamicHudKeycaps();
     if (this.shellOpen && this.shellTab === 'settings') {
       this.renderSettingsView();
@@ -3060,6 +3189,7 @@ export class RangeHud {
       reticleColor: this.knifeLoadout.reticleColor ?? 'red',
       ...sel.knifeLoadout,
     };
+    this.dirtyTabs.play = true;
     if (!this.isGunsmithOpen()) {
       this.gunsmithWeaponSlot = sel.activeSlot;
       this.loadout =
@@ -3068,6 +3198,7 @@ export class RangeHud {
           : sel.activeSlot === 'secondary'
             ? { ...this.secondaryLoadout }
             : { ...this.primaryLoadout };
+      this.dirtyTabs.gunsmith = true;
     }
     if (this.shellOpen && this.shellTab === 'play') {
       this.renderPlayLobby();
@@ -3076,6 +3207,7 @@ export class RangeHud {
 
   public syncP2pSnapshot(snap: P2pSessionSnapshot): void {
     this.p2pSnap = snap;
+    this.dirtyTabs.lobby = true;
     if (this.shellOpen && this.shellTab === 'lobby') {
       this.renderCustomLobbyView();
     }
@@ -3086,6 +3218,8 @@ export class RangeHud {
     if (this.loadingLobbyMapId === mapId) {
       this.loadingLobbyMapId = null;
     }
+    this.dirtyTabs.play = true;
+    this.dirtyTabs.lobby = true;
     this.syncTopbarMapName(mapId);
     if (this.shellOpen) {
       if (this.shellTab === 'play') {
@@ -3099,6 +3233,7 @@ export class RangeHud {
   public setLobbyMapLoading(mapId: MapId | null): void {
     if (this.loadingLobbyMapId === mapId) return;
     this.loadingLobbyMapId = mapId;
+    this.dirtyTabs.play = true;
     if (this.shellOpen && this.shellTab === 'play') {
       this.renderPlayLobby();
     }
@@ -3166,8 +3301,7 @@ export class RangeHud {
     this.gunsmithOpenedMidMatch = false;
     this.pauseMenuOpen = false;
     this.scoreboardOpen = false;
-    this.previewLoadout = null;
-    this.callbacks.onPreviewLoadout?.(null);
+    this.clearHoverPreview(true);
     this.shellEl.classList.remove('open', 'gunsmith-mode');
     this.pauseEl.classList.remove('open');
     this.scoreboardEl.classList.remove('open');
@@ -3192,7 +3326,10 @@ export class RangeHud {
   }
 
   public setSettingsOpen(open: boolean, tab?: SettingsTabId): void {
-    if (tab) this.settingsTab = tab;
+    if (tab && tab !== this.settingsTab) {
+      this.settingsTab = tab;
+      this.dirtyTabs.settings = true;
+    }
     if (open) {
       this.openShellTab('settings');
     } else if (this.shellOpen && this.shellTab === 'settings') {
@@ -4683,6 +4820,7 @@ export class RangeHud {
   }
 
   public dispose(): void {
+    this.clearHoverPreview(false);
     window.removeEventListener('keydown', this.keydownHandler, true);
     window.removeEventListener('keyup', this.keyupHandler, true);
     this.hudRoot.innerHTML = '';

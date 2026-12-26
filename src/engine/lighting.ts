@@ -7,9 +7,14 @@ import { PointLight } from '@babylonjs/core/Lights/pointLight';
 import { SpotLight } from '@babylonjs/core/Lights/spotLight';
 import { ClusteredLightContainer } from '@babylonjs/core/Lights/Clustered/clusteredLightContainer';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
-import { Constants } from '@babylonjs/core/Engines/constants';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
+
+export const WORLD_LAYER_MASK = 0x0FFFFFFF;
+export const AVATAR_HUD_LAYER_MASK = 0x10000000;
+export const GUNSMITH_LAYER_MASK = 0x20000000;
+
+const WORLD_LIGHT_EXCLUDE_MASK = GUNSMITH_LAYER_MASK | AVATAR_HUD_LAYER_MASK;
 
 export interface InteriorLightSpec {
   id: string;
@@ -71,11 +76,13 @@ export function createTacticalLightingRig(
   sunLight.intensity = options?.sunIntensity ?? 2.95;
   sunLight.autoCalcShadowZBounds = true;
   sunLight.shadowOrthoScale = 0.06;
+  sunLight.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
 
   const hemiLight = new HemisphericLight('ambient_fill_light', new Vector3(0, 1, 0), scene);
   hemiLight.diffuse = new Color3(0.76, 0.86, 1.0);
   hemiLight.groundColor = new Color3(0.24, 0.27, 0.32);
   hemiLight.intensity = options?.hemiIntensity ?? 0.52;
+  hemiLight.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
 
   // Dynamic zero-GC muzzle flash light that flares warm orange illumination onto nearby maze walls on fire!
   const muzzleLight = new PointLight('dynamic_muzzle_flash_light', new Vector3(0, -100, 0), scene);
@@ -83,6 +90,7 @@ export function createTacticalLightingRig(
   muzzleLight.specular = new Color3(1.0, 0.82, 0.48);
   muzzleLight.range = 10.5;
   muzzleLight.intensity = 0;
+  muzzleLight.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
   let muzzleFlashRemaining = 0;
   let muzzleFlashPeak = 0;
 
@@ -91,50 +99,107 @@ export function createTacticalLightingRig(
   const initialRanges = new Map<string, number>();
   const shadowCasters: AbstractMesh[] = [];
 
-  const createInteriorLight = (spec: InteriorLightSpec): PointLight | SpotLight => {
-    let light: PointLight | SpotLight;
-    if (spec.spotDirection) {
-      light = new SpotLight(
-        spec.id,
-        spec.position.clone(),
-        spec.spotDirection.clone().normalize(),
-        spec.spotAngle ?? Math.PI * 0.42,
-        spec.spotExponent ?? 2.2,
-        scene,
-        true,
-      );
-    } else {
-      light = new PointLight(spec.id, spec.position.clone(), scene, true);
+  // Permanently pooled clustered child lights (never removed/disposed across map switches -> zero shader recompiles!)
+  const pointLightPool: PointLight[] = [];
+  const spotLightPool: SpotLight[] = [];
+
+  const clusteredContainer = new ClusteredLightContainer('clustered_cqb_lights', [], scene);
+  clusteredContainer.horizontalTiles = 16;
+  clusteredContainer.verticalTiles = 9;
+  clusteredContainer.depthSlices = 16;
+  clusteredContainer.maxRange = 36;
+  clusteredContainer.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
+
+  const configurePooledLight = (light: PointLight | SpotLight, spec: InteriorLightSpec): void => {
+    light.name = spec.id;
+    light.position.copyFrom(spec.position);
+    if (light instanceof SpotLight && spec.spotDirection) {
+      light.direction.copyFrom(spec.spotDirection).normalize();
+      light.angle = spec.spotAngle ?? Math.PI * 0.42;
+      light.exponent = spec.spotExponent ?? 2.2;
     }
-    light.diffuse = spec.color.clone();
-    light.specular = spec.color.clone();
+    light.diffuse.copyFrom(spec.color);
+    light.specular.copyFrom(spec.color);
     light.intensity = spec.intensity;
     const clampedRange = Math.max(2.0, Math.min(24.0, spec.range));
     light.range = clampedRange;
+    light.setEnabled(true);
     interiorLights.set(spec.id, light);
     initialIntensities.set(spec.id, spec.intensity);
     initialRanges.set(spec.id, clampedRange);
-    return light;
   };
 
-  const buildClustered = (specs: InteriorLightSpec[]): ClusteredLightContainer => {
-    const clusteredList = specs.map((spec) => createInteriorLight(spec));
-    const container = new ClusteredLightContainer(
-      'clustered_cqb_lights',
-      clusteredList,
-      scene,
-    );
-    container.horizontalTiles = 16;
-    container.verticalTiles = 9;
-    container.depthSlices = 16;
-    container.maxRange = 36;
-    return container;
+  const disablePooledLight = (light: PointLight | SpotLight): void => {
+    light.intensity = 0;
+    light.range = 0.001; // Babylon 9 ClusteredLightContainer workaround (#19217)
+    light.setEnabled(false);
   };
 
-  const clusteredContainer = buildClustered(interiorSpecs);
+  const applyInteriorSpecsToPool = (specs: InteriorLightSpec[]): void => {
+    interiorLights.clear();
+    initialIntensities.clear();
+    initialRanges.clear();
+
+    let nextPointIdx = 0;
+    let nextSpotIdx = 0;
+
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i];
+      let light: PointLight | SpotLight;
+      if (spec.spotDirection) {
+        if (nextSpotIdx < spotLightPool.length) {
+          light = spotLightPool[nextSpotIdx++];
+        } else {
+          light = new SpotLight(
+            spec.id,
+            spec.position.clone(),
+            spec.spotDirection.clone().normalize(),
+            spec.spotAngle ?? Math.PI * 0.42,
+            spec.spotExponent ?? 2.2,
+            scene,
+            true,
+          );
+          clusteredContainer.addLight(light);
+          light.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
+          spotLightPool.push(light);
+          nextSpotIdx++;
+        }
+      } else {
+        if (nextPointIdx < pointLightPool.length) {
+          light = pointLightPool[nextPointIdx++];
+        } else {
+          light = new PointLight(spec.id, spec.position.clone(), scene, true);
+          clusteredContainer.addLight(light);
+          light.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
+          pointLightPool.push(light);
+          nextPointIdx++;
+        }
+      }
+      configurePooledLight(light, spec);
+    }
+
+    for (let i = nextPointIdx; i < pointLightPool.length; i++) {
+      disablePooledLight(pointLightPool[i]);
+    }
+    for (let i = nextSpotIdx; i < spotLightPool.length; i++) {
+      disablePooledLight(spotLightPool[i]);
+    }
+  };
+
+  applyInteriorSpecsToPool(interiorSpecs);
+
+  const compatibleMaterials = new WeakSet<object>();
 
   const enforceClusteredMaterialCompatibility = () => {
-    for (const mat of scene.materials) {
+    const mats = scene.materials;
+    for (let i = 0; i < mats.length; i++) {
+      const mat = mats[i];
+      if (compatibleMaterials.has(mat)) continue;
+      if ('maxSimultaneousLights' in mat && typeof (mat as PBRMaterial).maxSimultaneousLights === 'number') {
+        if ((mat as PBRMaterial).maxSimultaneousLights !== 4) {
+          (mat as PBRMaterial).maxSimultaneousLights = 4;
+        }
+      }
       if (mat instanceof PBRMaterial) {
         mat.usePhysicalLightFalloff = false;
         // Guard against Babylon 9.x ClusteredLightContainer + PBR Sheen/Anisotropy WGSL/GLSL compile errors
@@ -145,6 +210,7 @@ export function createTacticalLightingRig(
           mat.anisotropy.isEnabled = false;
         }
       }
+      compatibleMaterials.add(mat);
     }
   };
 
@@ -166,9 +232,7 @@ export function createTacticalLightingRig(
     disableLightById: (id: string) => {
       const light = interiorLights.get(id);
       if (!light || !light.isEnabled()) return false;
-      light.intensity = 0;
-      light.range = 0.001; // Babylon 9 ClusteredLightContainer workaround (#19217)
-      light.setEnabled(false);
+      disablePooledLight(light);
       return true;
     },
     restoreAllLights: () => {
@@ -194,23 +258,6 @@ export function createTacticalLightingRig(
     },
     enforceClusteredMaterialCompatibility,
     rebuildForMap: (nextSpecs, nextOpts) => {
-      // Reuse ClusteredLightContainer across map switches so its WebGPU StorageBuffer,
-      // RawTexture, and async WGSL lightProxy pipeline stay valid for all live PBR materials.
-      // removeLight() re-adds each child to scene.lights, so dispose immediately after removal.
-      for (const light of [...clusteredContainer.lights]) {
-        clusteredContainer.removeLight(light);
-        if (!light.isDisposed()) {
-          light.dispose();
-        }
-      }
-      for (const light of interiorLights.values()) {
-        if (!light.isDisposed()) {
-          light.dispose();
-        }
-      }
-      interiorLights.clear();
-      initialIntensities.clear();
-      initialRanges.clear();
       shadowCasters.length = 0;
 
       if (nextOpts?.sunDirection) {
@@ -230,19 +277,28 @@ export function createTacticalLightingRig(
       if (nextOpts?.shadowCasters) {
         for (const c of nextOpts.shadowCasters) shadowCasters.push(c);
       }
-      for (const spec of nextSpecs) {
-        clusteredContainer.addLight(createInteriorLight(spec));
-      }
-      scene.markAllMaterialsAsDirty(Constants.MATERIAL_LightDirtyFlag);
+
+      // Reuse pooled lights in-place inside ClusteredLightContainer (zero removeLight/dispose/markAllMaterialsAsDirty!)
+      applyInteriorSpecsToPool(nextSpecs);
       enforceClusteredMaterialCompatibility();
     },
     dispose: () => {
       clusteredContainer.dispose();
-      for (const light of interiorLights.values()) {
+      for (const light of pointLightPool) {
         if (!light.isDisposed()) {
           light.dispose();
         }
       }
+      for (const light of spotLightPool) {
+        if (!light.isDisposed()) {
+          light.dispose();
+        }
+      }
+      pointLightPool.length = 0;
+      spotLightPool.length = 0;
+      interiorLights.clear();
+      initialIntensities.clear();
+      initialRanges.clear();
       sunLight.dispose();
       hemiLight.dispose();
       muzzleLight.dispose();

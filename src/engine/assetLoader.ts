@@ -5,17 +5,21 @@ import { MeshoptCompression } from '@babylonjs/core/Meshes/Compression/meshoptCo
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import '@babylonjs/loaders/glTF';
+import { GLTFLoaderDefaultOptions } from '@babylonjs/loaders/glTF';
 
 let loaderConfigured = false;
 
 /**
  * Configures Babylon.js 9 glTF/GLB loaders to use strictly self-hosted local
- * Meshopt decoder WASM (`./wasm/meshopt_decoder.js`) with zero external CDN requests.
+ * Meshopt decoder WASM (`./wasm/meshopt_decoder.js`) with zero external CDN requests,
+ * and disables TransmissionHelper so KHR_materials_transmission props cannot spawn a
+ * hidden 1024px 4x-MSAA full-scene refraction pass or mutate enableSpecularAntiAliasing
+ * on every PBRMaterial in the scene two ticks after boot.
  */
 export function configureSelfHostedAssetLoaders(): void {
   if (loaderConfigured) return;
   loaderConfigured = true;
+  GLTFLoaderDefaultOptions.dontUseTransmissionHelper = true;
   MeshoptCompression.Configuration = {
     decoder: {
       url: './wasm/meshopt_decoder.js',
@@ -39,12 +43,74 @@ export class TacticalAssetRegistry {
   private readonly scene: Scene;
   private readonly containers = new Map<string, AssetContainer>();
   private readonly pending = new Map<string, Promise<AssetContainer | null>>();
+  private readonly prefetchedBytes = new Map<string, Uint8Array>();
+  private readonly prefetchInFlight = new Map<string, Promise<Uint8Array | null>>();
   private readonly failed = new Set<string>();
   private instantiations = 0;
+  private disposed = false;
 
   constructor(scene: Scene) {
     configureSelfHostedAssetLoaders();
     this.scene = scene;
+  }
+
+  /**
+   * Non-blocking RAM-only network prefetch for GLB assets.
+   * Performs ZERO WebGL/WebGPU parsing, decoding, or `texImage2D` work so frame times stay flat.
+   */
+  public async prefetchBytes(relativePaths: string[], concurrency = 4): Promise<void> {
+    if (this.disposed) return;
+    const unique = Array.from(new Set(relativePaths.map((p) => p.replace(/^\.?\//, ''))));
+    const toFetch: string[] = [];
+    for (let i = 0; i < unique.length; i++) {
+      const rel = unique[i];
+      if (
+        this.containers.has(rel) ||
+        this.pending.has(rel) ||
+        this.prefetchedBytes.has(rel) ||
+        this.prefetchInFlight.has(rel)
+      ) {
+        continue;
+      }
+      toFetch.push(rel);
+    }
+    if (toFetch.length === 0) return;
+
+    const workerCount = Math.max(1, Math.min(concurrency, toFetch.length));
+    let nextIdx = 0;
+    const worker = async (): Promise<void> => {
+      while (nextIdx < toFetch.length && !this.disposed) {
+        const cleanRel = toFetch[nextIdx++];
+        if (
+          this.containers.has(cleanRel) ||
+          this.pending.has(cleanRel) ||
+          this.prefetchedBytes.has(cleanRel) ||
+          this.prefetchInFlight.has(cleanRel)
+        ) {
+          continue;
+        }
+        const url = `./assets/${cleanRel}`;
+        const fetchPromise = (async (): Promise<Uint8Array | null> => {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) return null;
+            const buf = await res.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            if (!this.disposed && !this.containers.has(cleanRel)) {
+              this.prefetchedBytes.set(cleanRel, bytes);
+            }
+            return bytes;
+          } catch {
+            return null;
+          } finally {
+            this.prefetchInFlight.delete(cleanRel);
+          }
+        })();
+        this.prefetchInFlight.set(cleanRel, fetchPromise);
+        await fetchPromise;
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
   }
 
   public async preload(
@@ -95,9 +161,36 @@ export class TacticalAssetRegistry {
     const url = `./assets/${cleanRel}`;
     const promise = (async (): Promise<AssetContainer | null> => {
       try {
-        const container = await LoadAssetContainerAsync(url, this.scene, {
-          pluginExtension: '.glb',
-        });
+        let bytes = this.prefetchedBytes.get(cleanRel) ?? null;
+        if (bytes) {
+          this.prefetchedBytes.delete(cleanRel);
+        } else {
+          const prefetchJob = this.prefetchInFlight.get(cleanRel);
+          if (prefetchJob) {
+            bytes = await prefetchJob;
+            this.prefetchedBytes.delete(cleanRel);
+          }
+        }
+        const container =
+          bytes && bytes.byteLength > 0
+            ? await LoadAssetContainerAsync(bytes, this.scene, {
+                pluginExtension: '.glb',
+                name: cleanRel,
+              })
+            : await LoadAssetContainerAsync(url, this.scene, {
+                pluginExtension: '.glb',
+              });
+        // CRITICAL: Babylon.js glTFLoader.pure.js:427 mutates `mat.maxSimultaneousLights = scene.lights.length`
+        // on EVERY material in `scene.materials` whenever ANY GLB loads! Because SUPERSTRIKE uses layer-masked
+        // passes with <= 4 simultaneous lights per mesh, restore all scene materials back to 4 immediately so
+        // ZERO shaders ever recompile from MAXLIGHTCOUNT=4 -> 11!
+        const sceneMats = this.scene.materials;
+        for (let i = 0; i < sceneMats.length; i++) {
+          const sm = sceneMats[i] as { maxSimultaneousLights?: number };
+          if (typeof sm.maxSimultaneousLights === 'number' && sm.maxSimultaneousLights !== 4) {
+            sm.maxSimultaneousLights = 4;
+          }
+        }
         this.normalizeContainerMaterials(container, cleanRel);
         this.containers.set(cleanRel, container);
         return container;
@@ -133,12 +226,14 @@ export class TacticalAssetRegistry {
       cloneMaterials,
       { doNotInstantiate },
     );
-    // Ensure clustered-lighting compatibility on any cloned materials too
+    // Ensure clustered-lighting compatibility and constant MAXLIGHTCOUNT=4 / SPECULARAA=false on any cloned materials too
     if (cloneMaterials) {
       for (const root of entries.rootNodes) {
         for (const m of root.getChildMeshes(false)) {
           if (m.material instanceof PBRMaterial) {
             m.material.usePhysicalLightFalloff = false;
+            m.material.enableSpecularAntiAliasing = false;
+            m.material.maxSimultaneousLights = 4;
           }
         }
       }
@@ -157,8 +252,15 @@ export class TacticalAssetRegistry {
       }
     }
     for (const mat of container.materials) {
+      if ('maxSimultaneousLights' in mat && typeof (mat as PBRMaterial).maxSimultaneousLights === 'number') {
+        (mat as PBRMaterial).maxSimultaneousLights = 4;
+      }
       if (mat instanceof PBRMaterial) {
         mat.usePhysicalLightFalloff = false;
+        mat.enableSpecularAntiAliasing = false;
+        if (mat.subSurface.isRefractionEnabled) {
+          mat.subSurface.isRefractionEnabled = false;
+        }
         // Clamp extreme mirror-black or chalk-flat materials into realistic CQB PBR bands
         if (mat.roughness === null || mat.roughness === undefined) {
           mat.roughness = 0.55;
@@ -196,10 +298,13 @@ export class TacticalAssetRegistry {
   }
 
   public dispose(): void {
+    this.disposed = true;
     for (const container of this.containers.values()) {
       container.dispose();
     }
     this.containers.clear();
     this.pending.clear();
+    this.prefetchedBytes.clear();
+    this.prefetchInFlight.clear();
   }
 }

@@ -13,6 +13,7 @@ import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
+import { AVATAR_HUD_LAYER_MASK } from '../engine/lighting';
 import {
   TacticalOperatorRig,
   type OperatorAnimState,
@@ -104,21 +105,25 @@ export class HudAvatarPaperDoll {
     this.camera.minZ = 0.15;
     this.camera.maxZ = 20;
     this.camera.fov = 0.56;
+    this.camera.layerMask = AVATAR_HUD_LAYER_MASK;
     this.camera.viewport = new Viewport(0.016, 0.042, 0.072, 0.168);
     this.camera.setTarget(STAGE_ORIGIN.add(DEFAULT_TARGET_OFFSET));
 
-    // Dedicated scoped portrait studio lights (includedOnlyMeshes -> zero bleed into main world!)
+    // Dedicated scoped portrait studio lights strictly isolated via AVATAR_HUD_LAYER_MASK (zero world bleed or array scans!)
     this.keyLight = new DirectionalLight('hud_avatar_key', new Vector3(-0.38, -0.45, 0.81).normalize(), scene);
+    this.keyLight.includeOnlyWithLayerMask = AVATAR_HUD_LAYER_MASK;
     this.keyLight.intensity = 3.25;
     this.keyLight.diffuse = new Color3(1.0, 0.99, 0.96);
     this.keyLight.specular = new Color3(0.85, 0.88, 0.94);
 
     this.fillLight = new HemisphericLight('hud_avatar_fill', new Vector3(0.25, 1.0, -0.45), scene);
+    this.fillLight.includeOnlyWithLayerMask = AVATAR_HUD_LAYER_MASK;
     this.fillLight.intensity = 1.85;
     this.fillLight.diffuse = new Color3(0.88, 0.93, 1.0);
     this.fillLight.groundColor = new Color3(0.38, 0.44, 0.52);
 
     this.rimLight = new PointLight('hud_avatar_rim', STAGE_ORIGIN.add(new Vector3(-1.65, 1.55, 1.45)), scene);
+    this.rimLight.includeOnlyWithLayerMask = AVATAR_HUD_LAYER_MASK;
     this.rimLight.intensity = 7.6;
     this.rimLight.range = 9.0;
     this.rimLight.diffuse = new Color3(0.42, 0.86, 1.0);
@@ -144,9 +149,11 @@ export class HudAvatarPaperDoll {
       initialState: 'idle',
       externalWeaponManaged: true,
       manualStep: true,
+      skipRetarget: true,
     });
     this.rig.attachExternalWeaponHolder(this.weaponHolder);
     for (const m of this.rig.meshes) {
+      m.layerMask = AVATAR_HUD_LAYER_MASK;
       m.metadata = { ...(m.metadata ?? {}), isAvatarHud: true, isViewmodel: false, isWorldCollider: false };
       m.isPickable = false;
       m.checkCollisions = false;
@@ -214,6 +221,7 @@ export class HudAvatarPaperDoll {
       wRoot.rotation.set(0, 0, 0);
 
       for (const wm of wRoot.getChildMeshes(false)) {
+        wm.layerMask = AVATAR_HUD_LAYER_MASK;
         if (wm.getTotalVertices() <= 0) continue;
         const low = wm.name.toLowerCase();
         if (!isMelee && (low.includes('trigger') || low.includes('bolt') || low.includes('charging'))) {
@@ -250,9 +258,6 @@ export class HudAvatarPaperDoll {
       if (!wm.isDisposed()) all.push(wm);
     }
     this.activeMeshes = all;
-    this.keyLight.includedOnlyMeshes = all;
-    this.fillLight.includedOnlyMeshes = all;
-    this.rimLight.includedOnlyMeshes = all;
     this.dirtyMeshList = true;
   }
 
@@ -283,6 +288,11 @@ export class HudAvatarPaperDoll {
 
   public getMeshes(): AbstractMesh[] {
     return this.visible ? this.activeMeshes : [];
+  }
+
+  /** Returns active paper-doll operator & weapon meshes even while hidden so boot/idle warmup can pre-compile their shaders. */
+  public getPrewarmableMeshes(): AbstractMesh[] {
+    return this.activeMeshes.filter((m) => !m.isDisposed());
   }
 
   /** Locks the 3D corner viewport pixel-perfectly onto the `#hud-avatar-slot` DOM box across all aspect ratios! */

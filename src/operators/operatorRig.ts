@@ -295,6 +295,8 @@ export class TacticalOperatorRig {
   private static readonly WEAPON_3P_PISTOL_SCALE = 1.04;
   private static readonly WEAPON_3P_MELEE_SCALE = 1.18;
 
+  private static readonly styledTeamMats = new WeakSet<PBRMaterial>();
+
   constructor(
     scene: Scene,
     registry: TacticalAssetRegistry,
@@ -306,6 +308,7 @@ export class TacticalOperatorRig {
       initialState?: OperatorAnimState;
       externalWeaponManaged?: boolean;
       manualStep?: boolean;
+      skipRetarget?: boolean;
     },
   ) {
     this.scene = scene;
@@ -353,52 +356,57 @@ export class TacticalOperatorRig {
             this.skeleton = m.skeleton;
           }
           if (m.material instanceof PBRMaterial) {
-            m.material.usePhysicalLightFalloff = false;
-            m.material.environmentIntensity = 0.58;
-            const mlow = m.material.name.toLowerCase();
-            const isGoggle = mlow.includes('goggle') || mlow.includes('nvg') || mlow.includes('eye') || mlow.includes('visor');
-            const isPouch = mlow.includes('pouch') || mlow.includes('patch');
-            const isFace = mlow.includes('face') || mlow.includes('mask');
-            const isArmor =
-              mlow.includes('helmet') ||
-              mlow.includes('boot') ||
-              mlow.includes('vest') ||
-              mlow.includes('armor') ||
-              mlow.includes('lambert');
-            if (!isGoggle) {
-              m.material.roughness = Math.max(0.74, m.material.roughness ?? 0.78);
-              m.material.metallic = Math.min(0.14, m.material.metallic ?? 0.08);
-              m.material.specularIntensity = 0.22;
-            }
-            if (opts.team === 'attacker') {
-              if (isGoggle) {
-                m.material.albedoColor = new Color3(0.14, 0.24, 0.34);
-                m.material.emissiveColor = new Color3(0.03, 0.12, 0.18);
-                m.material.roughness = 0.44;
-              } else if (isPouch) {
-                m.material.albedoColor = new Color3(0.95, 0.92, 0.84);
-              } else if (isFace) {
-                m.material.albedoColor = new Color3(0.92, 0.88, 0.84);
-              } else if (isArmor) {
-                m.material.albedoColor = new Color3(0.68, 0.76, 0.86);
+            if (opts.accentTint || !TacticalOperatorRig.styledTeamMats.has(m.material)) {
+              m.material.usePhysicalLightFalloff = false;
+              m.material.environmentIntensity = 0.58;
+              const mlow = m.material.name.toLowerCase();
+              const isGoggle = mlow.includes('goggle') || mlow.includes('nvg') || mlow.includes('eye') || mlow.includes('visor');
+              const isPouch = mlow.includes('pouch') || mlow.includes('patch');
+              const isFace = mlow.includes('face') || mlow.includes('mask');
+              const isArmor =
+                mlow.includes('helmet') ||
+                mlow.includes('boot') ||
+                mlow.includes('vest') ||
+                mlow.includes('armor') ||
+                mlow.includes('lambert');
+              if (!isGoggle) {
+                m.material.roughness = Math.max(0.74, m.material.roughness ?? 0.78);
+                m.material.metallic = Math.min(0.14, m.material.metallic ?? 0.08);
+                m.material.specularIntensity = 0.22;
+              }
+              if (opts.team === 'attacker') {
+                if (isGoggle) {
+                  m.material.albedoColor = new Color3(0.14, 0.24, 0.34);
+                  m.material.emissiveColor = new Color3(0.03, 0.12, 0.18);
+                  m.material.roughness = 0.44;
+                } else if (isPouch) {
+                  m.material.albedoColor = new Color3(0.95, 0.92, 0.84);
+                } else if (isFace) {
+                  m.material.albedoColor = new Color3(0.92, 0.88, 0.84);
+                } else if (isArmor) {
+                  m.material.albedoColor = new Color3(0.68, 0.76, 0.86);
+                } else {
+                  m.material.albedoColor = new Color3(0.72, 0.86, 1.0);
+                }
               } else {
-                m.material.albedoColor = new Color3(0.72, 0.86, 1.0);
+                if (isGoggle) {
+                  m.material.albedoColor = new Color3(0.16, 0.16, 0.19);
+                  m.material.emissiveColor = new Color3(0.04, 0.015, 0.015);
+                  m.material.roughness = 0.48;
+                  m.material.metallic = 0.26;
+                } else if (isPouch) {
+                  m.material.albedoColor = new Color3(0.62, 0.44, 0.34);
+                  m.material.emissiveColor = new Color3(0.02, 0.008, 0.004);
+                } else if (isArmor) {
+                  m.material.albedoColor = new Color3(0.42, 0.40, 0.42);
+                }
               }
-            } else {
-              if (isGoggle) {
-                m.material.albedoColor = new Color3(0.16, 0.16, 0.19);
-                m.material.emissiveColor = new Color3(0.04, 0.015, 0.015);
-                m.material.roughness = 0.48;
-                m.material.metallic = 0.26;
-              } else if (isPouch) {
-                m.material.albedoColor = new Color3(0.62, 0.44, 0.34);
-                m.material.emissiveColor = new Color3(0.02, 0.008, 0.004);
-              } else if (isArmor) {
-                m.material.albedoColor = new Color3(0.42, 0.40, 0.42);
+              if (opts.accentTint && !m.material.albedoTexture) {
+                m.material.albedoColor = Color3.Lerp(m.material.albedoColor, opts.accentTint, 0.35);
               }
-            }
-            if (opts.accentTint && !m.material.albedoTexture) {
-              m.material.albedoColor = Color3.Lerp(m.material.albedoColor, opts.accentTint, 0.35);
+              if (!opts.accentTint) {
+                TacticalOperatorRig.styledTeamMats.add(m.material);
+              }
             }
           }
         }
@@ -412,7 +420,7 @@ export class TacticalOperatorRig {
       this.captureRagdollRestBones();
 
       const animLib = TacticalOperatorRig.animSourceContainer;
-      if (animLib && this.avatar.skeletons.size > 0) {
+      if (!opts.skipRetarget && animLib && this.avatar.skeletons.size > 0) {
         this.retargetAllClips(animLib);
       }
 
@@ -1714,6 +1722,38 @@ export class TacticalOperatorRig {
       this.stepProceduralSkeletonAndWeaponIK(0.016);
       this.syncManagedWeaponHolder();
     }
+  }
+
+  /** Cleanly attaches or detaches this rig for bot pooling without destroying skeletons or meshes. */
+  public reparentTo(parent: TransformNode | null): void {
+    if (this.root.isDisposed()) return;
+    if (this.ragdollMode) {
+      this.exitRagdollVisualMode(false);
+    }
+    this.preRagdollParent = parent;
+    this.root.parent = parent;
+    this.root.rotationQuaternion = null;
+    this.root.position.set(0, 0, 0);
+    this.root.rotation.set(0, 0, 0);
+    this.root.scaling.set(1, 1, 1);
+    this.recoilKick = 0;
+    this.landSquash = 0;
+    this.wasJumpState = false;
+    this.targetSpeedMps = 0;
+    this.targetAimPitchRad = 0;
+    this.targetLeanAmount = 0;
+    this.meleeSwingPhase = 0;
+    this.smoothLean = 0;
+    this.smoothAimPitch = 0;
+    this.wWalk = 0;
+    this.wRun = 0;
+    this.wSprint = 0;
+    this.wCrouch = 0;
+    this.wJump = 0;
+    this.wSlide = 0;
+    this.wProne = 0;
+    this.wAds = 0;
+    this.root.computeWorldMatrix(true);
   }
 
   public getHeadWorldPosition(fallback: Vector3): Vector3 {

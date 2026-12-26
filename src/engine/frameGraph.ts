@@ -44,6 +44,7 @@ export interface TacticalFrameGraphHandle {
   setClearColor: (color: Color4) => void;
   setDamageVignette: (intensity01: number) => void;
   setShadowTaskDisabled: (disabled: boolean) => void;
+  getShadowGenerator: () => ShadowGenerator | null;
   refreshObjectLists: () => void;
   rebuildAsync: () => Promise<void>;
   dispose: () => void;
@@ -106,8 +107,16 @@ export async function createTacticalFrameGraph(
   imgCfg.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
   imgCfg.vignetteColor = new Color4(0.015, 0.02, 0.032, 0);
 
-  const filterAlive = (meshes: AbstractMesh[]): AbstractMesh[] =>
-    meshes.filter((m) => !m.isDisposed());
+  const filterAlive = (meshes: AbstractMesh[]): AbstractMesh[] => {
+    const out: AbstractMesh[] = [];
+    for (let i = 0; i < meshes.length; i++) {
+      const m = meshes[i];
+      if (!m.isDisposed()) {
+        out.push(m);
+      }
+    }
+    return out;
+  };
 
   const worldList: FrameGraphObjectList = {
     meshes: filterAlive(getWorldMeshes ? getWorldMeshes() : scene.meshes),
@@ -173,7 +182,8 @@ export async function createTacticalFrameGraph(
     if (shadowLight) {
       shadowTask = new FrameGraphShadowGeneratorTask('sunShadows', fg);
       shadowTask.light = shadowLight;
-      shadowTask.camera = currentWorldCamera;
+      // Keep permanently bound to initial worldCamera so camera swaps never dispose/reallocate the 2048px RTT!
+      shadowTask.camera = worldCamera;
       shadowTask.mapSize = shadowMapSize;
       shadowTask.filter = ShadowGenerator.FILTER_PCF;
       shadowTask.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
@@ -282,14 +292,15 @@ export async function createTacticalFrameGraph(
     }
 
     // Linear HDR Bloom on bright practical lights, hazard strobes, tracers, optics & muzzle flashes
+    // Compact 20-tap kernel at 0.3x scale keeps crisp tactical glow with ~5x lower GPU fill-rate on MacBook Air!
     const bloomTask = new FrameGraphBloomTask(
       'hdrBloom',
       fg,
       0.26,
-      48,
+      20,
       useHalfFloat ? 0.96 : 0.82,
       useHalfFloat,
-      0.5,
+      0.3,
     );
     bloomTask.sourceTexture = postInputHandle;
     fg.addTask(bloomTask);
@@ -355,6 +366,7 @@ export async function createTacticalFrameGraph(
 
   let state = await buildFreshGraph();
   scene.frameGraph = state.frameGraph;
+  scene.activeCamera = currentWorldCamera;
   scene.cameraToUseForPointers = currentWorldCamera;
 
   let disposed = false;
@@ -438,9 +450,13 @@ export async function createTacticalFrameGraph(
     setWorldCamera: (camera: Camera) => {
       currentWorldCamera = camera;
       state.renderWorldTask.camera = camera;
-      if (state.shadowTask) {
-        state.shadowTask.camera = camera;
+      // NEVER assign state.shadowTask.camera — Babylon 9's ShadowGenerator.camera setter disposes
+      // and reallocates the 2048x2048 shadow RTT and forces scene-wide shader recompilations!
+      const sm = state.shadowTask?.shadowGenerator?.getShadowMap();
+      if (sm) {
+        sm.cameraForLOD = camera;
       }
+      scene.activeCamera = camera;
       scene.cameraToUseForPointers = camera;
     },
     setViewmodelCamera: (camera: Camera | undefined) => {
@@ -472,6 +488,7 @@ export async function createTacticalFrameGraph(
         state.shadowTask.disabled = disabled;
       }
     },
+    getShadowGenerator: () => state.shadowTask?.shadowGenerator ?? null,
     refreshObjectLists,
     rebuildAsync,
     dispose: () => {

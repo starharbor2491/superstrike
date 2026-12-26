@@ -22,7 +22,7 @@ import {
   type RosterSlot,
 } from '../match/roundManager';
 import { DEFENDER_IDS, type OperatorId, type TeamSide } from '../operators/operatorRoster';
-import type { OperatorAnimState, TacticalOperatorRig } from '../operators/operatorRig';
+import { TacticalOperatorRig, type OperatorAnimState } from '../operators/operatorRig';
 import { computeBallisticDamage, type HitZone } from '../weapons/ballisticsMath';
 import { WEAPONS, type WeaponSpec } from '../weapons/weaponData';
 import type { BlastableTarget } from '../destruction/explosives';
@@ -169,6 +169,9 @@ export class TacticalBotManager {
   private readonly ragdollPool: HumanoidRagdoll[] = [];
   private readonly activeRagdolls: HumanoidRagdoll[] = [];
   private readonly botBlastTargets: BlastableTarget[] = [];
+  private readonly attackerRigPool: TacticalOperatorRig[] = [];
+  private readonly defenderRigPool: TacticalOperatorRig[] = [];
+  private pooledRigSeq = 0;
 
   // Thin-Instanced 3P Firearms (1 master M4 + 1 master MP5 + optional Karambit) & Contact AO batch (zero per-bot draw calls!)
   private atkWeaponBatch: ThinWeaponBatch | null = null;
@@ -538,10 +541,108 @@ export class TacticalBotManager {
     return this.botWeaponOverrides.get(slotId)?.id ?? this.botBySlotId.get(slotId)?.weaponSpec.id ?? null;
   }
 
+  private createPooledRig(team: TeamSide): TacticalOperatorRig | undefined {
+    if (!this.assetRegistry) return undefined;
+    const assetRel =
+      team === 'attacker'
+        ? 'operators/op_attacker_base.glb'
+        : 'operators/op_defender_base.glb';
+    if (!this.assetRegistry.hasContainer(assetRel)) return undefined;
+    return new TacticalOperatorRig(this.scene, this.assetRegistry, {
+      id: `pool_${team}_${this.pooledRigSeq++}`,
+      team,
+      parent: undefined,
+      initialState: 'ads',
+      externalWeaponManaged: true,
+      skipRetarget: true,
+    });
+  }
+
+  /** Pre-allocates pooled AI operator rigs (hidden) and thin-instanced weapon batches so Deploy has zero spawn stall. */
+  public prewarmBotRigs(attackerCount = 5, defenderCount = 9): void {
+    let activeAtk = 0;
+    let activeDef = 0;
+    for (let i = 0; i < this.bots.length; i++) {
+      if (this.bots[i].team === 'attacker') activeAtk += 1;
+      else activeDef += 1;
+    }
+    const needAtk = Math.max(0, attackerCount - (activeAtk + this.attackerRigPool.length));
+    const needDef = Math.max(0, defenderCount - (activeDef + this.defenderRigPool.length));
+
+    for (let i = 0; i < needAtk; i++) {
+      const rig = this.createPooledRig('attacker');
+      if (!rig) break;
+      rig.setVisible(false);
+      this.attackerRigPool.push(rig);
+    }
+    for (let i = 0; i < needDef; i++) {
+      const rig = this.createPooledRig('defender');
+      if (!rig) break;
+      rig.setVisible(false);
+      this.defenderRigPool.push(rig);
+    }
+    this.ensureWeaponBatchesReady();
+  }
+
+  /**
+   * Returns representative unique-material meshes covering attacker & defender rigs,
+   * thin-instanced weapon batches, contact AO quad, tracers, and muzzle flashes for upfront shader pre-compilation.
+   */
+  public getPrewarmableMeshes(): AbstractMesh[] {
+    const out: AbstractMesh[] = [];
+    const seenKeys = new Set<string>();
+    const pushUnique = (meshes: readonly AbstractMesh[], tag: string): void => {
+      for (let i = 0; i < meshes.length; i++) {
+        const m = meshes[i];
+        if (!m || m.isDisposed() || m.getTotalVertices() <= 0 || !m.material) continue;
+        const key = `${tag}::${m.material.uniqueId}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        out.push(m);
+      }
+    };
+
+    const repAtk =
+      this.bots.find((b) => b.team === 'attacker' && b.rig)?.rig ??
+      this.attackerRigPool[0];
+    if (repAtk) {
+      pushUnique(repAtk.meshes, 'skel_atk');
+    }
+
+    const repDef =
+      this.bots.find((b) => b.team === 'defender' && b.rig)?.rig ??
+      this.defenderRigPool[0];
+    if (repDef) {
+      pushUnique(repDef.meshes, 'skel_def');
+    }
+
+    if (this.atkWeaponBatch) pushUnique(this.atkWeaponBatch.meshes, 'thin_wep');
+    if (this.defWeaponBatch) pushUnique(this.defWeaponBatch.meshes, 'thin_wep');
+    if (this.knifeWeaponBatch) pushUnique(this.knifeWeaponBatch.meshes, 'thin_wep');
+    if (this.aoMasterMesh && !this.aoMasterMesh.isDisposed()) {
+      pushUnique([this.aoMasterMesh], 'thin_ao');
+    }
+    if (this.tracerPool.length > 0 && !this.tracerPool[0].mesh.isDisposed()) {
+      pushUnique([this.tracerPool[0].mesh], 'fx');
+    }
+    if (this.muzzleFlashPool.length > 0 && !this.muzzleFlashPool[0].mesh.isDisposed()) {
+      pushUnique([this.muzzleFlashPool[0].mesh], 'fx');
+    }
+    return out;
+  }
+
   public clearAllBots(): void {
     for (const r of this.activeRagdolls) r.deactivate();
     this.activeRagdolls.length = 0;
-    for (const b of this.bots) b.dispose();
+    for (const b of this.bots) {
+      b.dispose((rig) => {
+        if (rig.team === 'attacker') {
+          this.attackerRigPool.push(rig);
+        } else {
+          this.defenderRigPool.push(rig);
+        }
+      });
+    }
     this.bots.length = 0;
     this.botBySlotId.clear();
     this.botByHitboxId.clear();
@@ -879,6 +980,11 @@ export class TacticalBotManager {
     pos: Vector3,
     yawRad: number,
   ): void {
+    const pool = team === 'attacker' ? this.attackerRigPool : this.defenderRigPool;
+    let pooledRig = pool.pop();
+    if (!pooledRig) {
+      pooledRig = this.createPooledRig(team);
+    }
     const bot = new TacticalBotController(this.scene, this.assetRegistry, {
       slotId,
       team,
@@ -886,6 +992,7 @@ export class TacticalBotManager {
       role,
       spawnPos: pos,
       spawnYawRad: yawRad,
+      pooledRig,
     });
     const room = this.mapWorld.acousticGraph.findRoomAt([pos.x, pos.y + 0.5, pos.z]);
     bot.currentFloor = room?.floor ?? (pos.y < -1.2 ? 'B1' : pos.y > 2.0 ? '2F' : '1F');
@@ -3390,6 +3497,10 @@ export class TacticalBotManager {
 
   public dispose(): void {
     this.clearAllBots();
+    for (const rig of this.attackerRigPool) rig.dispose();
+    this.attackerRigPool.length = 0;
+    for (const rig of this.defenderRigPool) rig.dispose();
+    this.defenderRigPool.length = 0;
     for (const r of this.ragdollPool) r.dispose();
     this.ragdollPool.length = 0;
     if (this.atkWeaponBatch) {
