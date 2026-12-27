@@ -7,14 +7,18 @@ import { CqbMapBuilder } from './mapBuilderKit';
 import type { SpawnPointSpec, TacticalMapWorld } from './mapTypes';
 
 /**
- * MIRAGE TUNNELS — Sunlit Desert Kasbah Alleyways & Underground Cistern Passages (46m x 38m)
+ * MIRAGE TUNNELS — 96m x 80m Golden-Hour Old-Town Kasbah Bazaar & 2F Rooftop Circuit,
+ * Sun-Drenched Grand Cloister Fountain Courtyard & 100% Roofed Subterranean Aqueduct Cisterns
  *
- * Inspired by Deadshot.io Vineyard/Redrock + tight Moroccan souk tunnel geometry:
- *  - Bright golden-hour desert sunlight slashing across narrow 4.2m-4.6m sandstone & terracotta
- *    alleyways shaded by overhead timber pergola slats, vaulted stone arch ribs, and teal/crimson
- *    market canopies — contrasted with a cool, 100% roofed East Underground Cistern Tunnel!
- *  - Intimate Central Fountain Oasis anchored by the Neoclassical Marble Fountain and overlooked
- *    by a West-Wall 2F Kasbah Rooftop Terrace with twin sandstone staircases!
+ * Macro Topology (100% distinct from Killbox Factory, Cargo Refinery, and Helios Metro):
+ *  - West Half: Organic staggered sandstone & terracotta Kasbah Bazaar Alleys shaded by timber
+ *    pergola beams & crimson/teal market awnings, topped by a connected 2F Sandstone Rooftop
+ *    Circuit (y = 3.2m) and dual Archway Overpass Bridges overlooking the Cloister!
+ *  - Center Hub: Open-sky Grand Cloister Courtyard anchored by the Neoclassical Marble Fountain,
+ *    ringed by a 4-sided vaulted colonnade arcade and golden-hour volumetric sunbeams.
+ *  - East Half: 100% roofed subterranean Roman/Moorish Aqueduct Cistern Basilica recessed to
+ *    y = -1.4m with wet reflective water-channel floors, 12 vaulted terracotta piers, hanging
+ *    brass lanterns, elevated 0m overlook galleries, and 4 gentle stone stepped-hall ramps!
  */
 export function buildSandstormSoukMap(
   scene: Scene,
@@ -24,87 +28,174 @@ export function buildSandstormSoukMap(
   const b = new CqbMapBuilder(scene, 'sandstorm_souk', assetRegistry);
 
   scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogDensity = 0.0024;
-  scene.fogColor = new Color3(0.84, 0.68, 0.48);
+  scene.fogDensity = 0.0014;
+  scene.fogColor = new Color3(0.76, 0.59, 0.40);
 
-  // Warm golden-hour desert sky & distant sunlit sandstone haze
-  b.addSkyBackdrop('#5e82a8', '#d6a472', '#edd0a4');
+  // Warm late-afternoon Saharan golden-hour desert sky
+  b.addSkyBackdrop('#5e6b8a', '#c9935f', '#f0c98e');
+  b.configureVolumetricShafts(new Color3(1.0, 0.88, 0.66), 0.15);
 
-  // Tight 8-material sunlit Mediterranean/Kasbah PBR palette
-  const floorSandstone = b.makeMaterial('ss_floor_sand', 'limestone', '#ccb088', '#9f835e', 0.86, 0.04, 3.8);
-  const floorCistern = b.makeMaterial('ss_floor_cist', 'asphalt', '#685f54', '#484038', 0.84, 0.06, 3.6);
-  const wallSandstone = b.makeMaterial('ss_wall_sand', 'plaster', '#d8bc90', '#ad8f64', 0.88, 0.04, 2.2, true);
-  const wallTerracotta = b.makeMaterial('ss_wall_terra', 'cinderblock', '#a85a3a', '#743b24', 0.86, 0.04, 2.2, true);
-  const woodBeam = b.makeMaterial('ss_wood_beam', 'wood_plank', '#66462a', '#422c18', 0.84, 0.05, 2.2, true);
-  const awningTeal = b.makeMaterial('ss_awning_teal', 'carpet', '#1f7078', '#144c52', 0.78, 0.08, 2.6, true);
-  const awningCrimson = b.makeMaterial('ss_awning_crim', 'carpet', '#9e3028', '#6a1f1a', 0.78, 0.08, 2.6, true);
-  const ironDark = b.makeMaterial('ss_iron_dark', 'metal_trim', '#2d2824', '#1b1815', 0.48, 0.62, 2.2, true);
+  // =========================================================================
+  // 1. MULTI-CHANNEL FORGED KASBAH SANDSTONE, TERRACOTTA & CISTERN PBR PALETTE
+  // =========================================================================
+  const floorSandstone = b.forgeMaterial('ss_fl_sand', 'kasbah_sandstone', {
+    baseHex: '#cfb082',
+    accentHex: '#8d6c45',
+    seed: 401,
+    normalStrength: 2.1,
+    roughnessScale: 0.96,
+    uvScale: 0.78,
+    worldSurface: { macroBreakup: 0.76, creviceGrime: 0.34, wetPuddles: 0.0, topDust: 0.14 },
+  });
+  const floorCisternWet = b.forgeMaterial('ss_fl_cistern', 'wet_concrete_floor', {
+    baseHex: '#5e6b6b',
+    accentHex: '#28363a',
+    seed: 407,
+    normalStrength: 2.2,
+    roughnessScale: 0.84,
+    uvScale: 0.62,
+    worldSurface: { macroBreakup: 0.64, creviceGrime: 0.42, wetPuddles: 0.72, topDust: 0.04 },
+  });
+  const wallSandstone = b.forgeMaterial('ss_wl_sand', 'kasbah_sandstone', {
+    baseHex: '#d8b786',
+    accentHex: '#947148',
+    seed: 413,
+    normalStrength: 2.5,
+    uvScale: 0.88,
+    castShadow: true,
+    worldSurface: { macroBreakup: 0.78, creviceGrime: 0.62, wetPuddles: 0.0, topDust: 0.30 },
+  });
+  const wallTerracotta = b.forgeMaterial('ss_wl_terra', 'terracotta_brick', {
+    baseHex: '#ab5c3e',
+    accentHex: '#63311e',
+    seed: 419,
+    normalStrength: 2.8,
+    uvScale: 0.96,
+    castShadow: true,
+    worldSurface: { macroBreakup: 0.68, creviceGrime: 0.68, wetPuddles: 0.0, topDust: 0.26 },
+  });
+  const wallCisternStone = b.forgeMaterial('ss_wl_cistern', 'formwork_concrete', {
+    baseHex: '#7d776c',
+    accentHex: '#47433b',
+    seed: 425,
+    normalStrength: 2.6,
+    uvScale: 0.84,
+    castShadow: true,
+    worldSurface: { macroBreakup: 0.70, creviceGrime: 0.74, wetPuddles: 0.0, topDust: 0.18 },
+  });
+  const timberCedar = b.forgeMaterial('ss_timber', 'wood_timber_slat', {
+    baseHex: '#6e4b2e',
+    accentHex: '#3c2614',
+    seed: 431,
+    normalStrength: 2.4,
+    uvScale: 1.0,
+    castShadow: true,
+    worldSurface: { macroBreakup: 0.50, creviceGrime: 0.44, wetPuddles: 0.0, topDust: 0.20 },
+  });
+  const ironDark = b.forgeMaterial('ss_iron', 'brushed_metal_trim', {
+    baseHex: '#2f2c29',
+    accentHex: '#181614',
+    seed: 437,
+    normalStrength: 2.2,
+    metallicBase: 0.72,
+    uvScale: 1.0,
+    castShadow: true,
+    worldSurface: { macroBreakup: 0.42, creviceGrime: 0.44, wetPuddles: 0.0, topDust: 0.16 },
+  });
+  const brassLantern = b.forgeMaterial('ss_brass', 'brushed_metal_trim', {
+    baseHex: '#cf9f42',
+    accentHex: '#7c5a1a',
+    seed: 443,
+    normalStrength: 1.9,
+    metallicBase: 0.84,
+    uvScale: 1.0,
+    worldSurface: { macroBreakup: 0.32, creviceGrime: 0.34, wetPuddles: 0.0, topDust: 0.12 },
+  });
+  const fabricCrimson = b.forgeMaterial('ss_fab_red', 'painted_steel_panel', {
+    baseHex: '#8f3028',
+    accentHex: '#591b16',
+    seed: 449,
+    normalStrength: 1.5,
+    metallicBase: 0.02,
+    roughnessScale: 1.15,
+    uvScale: 0.90,
+    castShadow: true,
+    worldSurface: { macroBreakup: 0.48, creviceGrime: 0.30, wetPuddles: 0.0, topDust: 0.24 },
+  });
+  const fabricIndigo = b.forgeMaterial('ss_fab_teal', 'painted_steel_panel', {
+    baseHex: '#285a64',
+    accentHex: '#16363d',
+    seed: 455,
+    normalStrength: 1.5,
+    metallicBase: 0.02,
+    roughnessScale: 1.15,
+    uvScale: 0.90,
+    castShadow: true,
+    worldSurface: { macroBreakup: 0.48, creviceGrime: 0.30, wetPuddles: 0.0, topDust: 0.24 },
+  });
 
-  const glowLantern = b.makeFlatMaterial('ss_glow_lant', [1.0, 0.80, 0.42], 0.16, 0.04);
-  glowLantern.emissiveColor = new Color3(1.0, 0.68, 0.24);
-  const glowCyan = b.makeFlatMaterial('ss_glow_cyan', [0.58, 0.90, 0.96], 0.16, 0.04);
-  glowCyan.emissiveColor = new Color3(0.36, 0.80, 0.90);
+  const glowLantern = b.makeFlatMaterial('ss_glow_lan', [1.0, 0.78, 0.40], 0.18, 0.04);
+  glowLantern.emissiveColor = new Color3(1.25, 0.78, 0.30);
+  const glowAqua = b.makeFlatMaterial('ss_glow_aqua', [0.36, 0.82, 0.90], 0.18, 0.04);
+  glowAqua.emissiveColor = new Color3(0.22, 0.76, 0.88);
 
-  const WALL_H = 5.4;
-  const TUN_H = 3.8;
-  const TERR_Y = 2.8;
+  const ROOF_Y = 3.2;
+  const CIST_Y = -1.4;
+  const CIST_H = 6.2;
+  const PERIM_H = 6.6;
 
-  const addKasbahBlock = (
-    name: string,
-    x0: number,
-    z0: number,
-    x1: number,
-    z1: number,
-    h = WALL_H,
-    mat = wallSandstone,
-  ): void => {
-    b.addSolid(name, x0, 0, z0, x1, h, z1, mat, 'concrete', true, true);
-    b.addDeco(`${name}_plinth`, x0 - 0.03, 0, z0 - 0.03, x1 + 0.03, 0.24, z1 + 0.03, wallTerracotta, false);
-    b.addDeco(`${name}_coping`, x0 - 0.05, h - 0.18, z0 - 0.05, x1 + 0.05, h + 0.04, z1 + 0.05, wallTerracotta, false);
-  };
-
-  // Overhead wooden pergola slats & stone archway lintels creating dramatic striped sun-and-shadow alleys!
-  const addAlleyArchway = (
-    name: string,
-    x0: number,
-    z0: number,
-    x1: number,
-    z1: number,
-    archY = TUN_H,
-    mat = wallSandstone,
-  ): void => {
-    b.addDeco(`${name}_lintel`, x0, archY - 0.42, z0, x1, archY + 0.14, z1, mat, true);
-  };
-
-  const addLanternBar = (
+  const addHangingLantern = (
     id: string,
     cx: number,
-    ceilingBottomY: number,
+    ceilY: number,
     cz: number,
-    alongX: boolean,
     color: [number, number, number],
     intensity: number,
     range: number,
     shootable = false,
   ): void => {
-    const hw = alongX ? 0.78 : 0.16;
-    const hd = alongX ? 0.16 : 0.78;
-    b.addDeco(`${id}_hous`, cx - hw, ceilingBottomY - 0.05, cz - hd, cx + hw, ceilingBottomY, cz + hd, ironDark, false);
+    const lanY = ceilY - 0.85;
+    b.addDeco(`${id}_rod`, cx - 0.035, lanY + 0.22, cz - 0.035, cx + 0.035, ceilY, cz + 0.035, ironDark, false);
+    b.addDeco(`${id}_cap`, cx - 0.22, lanY + 0.16, cz - 0.22, cx + 0.22, lanY + 0.26, cz + 0.22, brassLantern, false);
     if (!shootable) {
-      const glow = color[2] > color[0] + 0.10 ? glowCyan : glowLantern;
-      b.addDeco(`${id}_tube`, cx - hw + 0.06, ceilingBottomY - 0.08, cz - hd + 0.04, cx + hw - 0.06, ceilingBottomY - 0.045, cz + hd - 0.04, glow, false);
+      const gl = color[2] > color[0] + 0.12 ? glowAqua : glowLantern;
+      b.addDeco(`${id}_gl`, cx - 0.16, lanY - 0.18, cz - 0.16, cx + 0.16, lanY + 0.16, cz + 0.16, gl, false);
     }
     b.addRoomLight({
       id,
-      position: new Vector3(cx, ceilingBottomY - 0.42, cz),
+      position: new Vector3(cx, lanY - 0.25, cz),
       color,
       intensity,
       range,
       shootableFixture: shootable,
-      ceilingY: ceilingBottomY,
-      flushMount: true,
-      alongX,
+      ceilingY: ceilY,
+      flushMount: false,
+      alongX: true,
     });
+  };
+
+  /** Builds striped overhead Kasbah timber pergola shade beams casting dramatic golden-hour sunlight bars! */
+  const addTimberPergola = (
+    name: string,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    y: number,
+    alongX: boolean,
+  ): void => {
+    const span = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
+    const count = Math.max(3, Math.floor(span / 1.45));
+    const step = span / count;
+    for (let i = 0; i <= count; i++) {
+      if (alongX) {
+        const rx = x0 + i * step;
+        b.addDeco(`${name}_b${i}`, rx - 0.09, y, z0, rx + 0.09, y + 0.22, z1, timberCedar, true);
+      } else {
+        const rz = z0 + i * step;
+        b.addDeco(`${name}_b${i}`, x0, y, rz - 0.09, x1, y + 0.22, rz + 0.09, timberCedar, true);
+      }
+    }
   };
 
   const addWallCctv = (
@@ -118,331 +209,439 @@ export function buildSandstormSoukMap(
     lookTarget: Vector3,
   ): void => {
     if (axis === 'x') {
-      const px0 = outSign > 0 ? wx - 0.05 : wx - 0.07;
-      const px1 = outSign > 0 ? wx + 0.07 : wx + 0.05;
-      const ax0 = outSign > 0 ? wx - 0.02 : wx - 0.20;
-      const ax1 = outSign > 0 ? wx + 0.20 : wx + 0.02;
-      b.addDeco(`${id}_pl`, px0, wy - 0.14, wz - 0.14, px1, wy + 0.14, wz + 0.14, ironDark, false);
-      b.addDeco(`${id}_ar`, ax0, wy - 0.06, wz - 0.06, ax1, wy + 0.06, wz + 0.06, ironDark, false);
-      b.addMapCctv({ id, label, position: new Vector3(wx + outSign * 0.15, wy, wz), lookTarget });
+      b.addDeco(`${id}_pl`, wx - 0.07, wy - 0.15, wz - 0.15, wx + 0.07, wy + 0.15, wz + 0.15, ironDark, false);
+      b.addMapCctv({ id, label, position: new Vector3(wx + outSign * 0.18, wy, wz), lookTarget });
     } else {
-      const pz0 = outSign > 0 ? wz - 0.05 : wz - 0.07;
-      const pz1 = outSign > 0 ? wz + 0.07 : wz + 0.05;
-      const az0 = outSign > 0 ? wz - 0.02 : wz - 0.20;
-      const az1 = outSign > 0 ? wz + 0.20 : wz + 0.02;
-      b.addDeco(`${id}_pl`, wx - 0.14, wy - 0.14, pz0, wx + 0.14, wy + 0.14, pz1, ironDark, false);
-      b.addDeco(`${id}_ar`, wx - 0.06, wy - 0.06, az0, wx + 0.06, wy + 0.06, az1, ironDark, false);
-      b.addMapCctv({ id, label, position: new Vector3(wx, wy, wz + outSign * 0.15), lookTarget });
+      b.addDeco(`${id}_pl`, wx - 0.15, wy - 0.15, wz - 0.07, wx + 0.15, wy + 0.15, wz + 0.07, ironDark, false);
+      b.addMapCctv({ id, label, position: new Vector3(wx, wy, wz + outSign * 0.18), lookTarget });
     }
   };
 
   // =========================================================================
-  // 1. WARM SANDSTONE FLOOR & KASBAH PERIMETER WALLS (46m x 38m)
+  // 2. SANDSTONE FLOOR SLABS + SUNKEN EAST AQUEDUCT CISTERN BASIN (96m x 80m)
   // =========================================================================
-  b.addSolid('ss_floor_main', -23.4, -0.4, -19.4, 23.4, 0.0, 19.4, floorSandstone, 'concrete', true, false);
-  // Shaded cool stone floor inside the underground East Cistern Tunnel & North Bazaar Arcade
-  b.addDeco('ss_fl_cist', 18.0, 0.004, -18.8, 22.8, 0.012, 18.8, floorCistern, false);
-  b.addDeco('ss_fl_n_arc', -22.8, 0.004, -18.8, 18.0, 0.012, -14.0, floorCistern, false);
-  // Decorative woven Moroccan bazaar rugs marking key alley junctions
-  b.addAreaRug('ss_rug_n', -13.2, 0.014, -17.4, -9.6, -15.0, '#9c2d24', '#d8a648');
-  b.addAreaRug('ss_rug_s', 9.6, 0.014, 15.0, 13.2, 17.4, '#1c646a', '#d8a648');
-  b.addAreaRug('ss_rug_w', -21.6, 0.014, -3.8, -19.2, -0.2, '#8a2820', '#d8a648');
+  // Main 1F Kasbah & Cloister Slabs framing the recessed East Cistern Basin cutout (x=19..41, z=-26..+26)
+  b.addSolid('ss_fl_west_mid', -48.4, -0.4, -40.4, 19.0, 0.0, 40.4, floorSandstone, 'concrete', true, false);
+  b.addSolid('ss_fl_en', 19.0, -0.4, -40.4, 48.4, 0.0, -26.0, floorSandstone, 'concrete', true, false);
+  b.addSolid('ss_fl_es', 19.0, -0.4, 26.0, 48.4, 0.0, 40.4, floorSandstone, 'concrete', true, false);
+  b.addSolid('ss_fl_e_gal', 41.0, -0.4, -26.0, 48.4, 0.0, 26.0, floorSandstone, 'concrete', true, false);
 
-  addKasbahBlock('ss_perim_n', -23.5, -19.5, 23.5, -19.0, WALL_H, wallSandstone);
-  addKasbahBlock('ss_perim_s', -23.5, 19.0, 23.5, 19.5, WALL_H, wallSandstone);
-  addKasbahBlock('ss_perim_w', -23.5, -19.0, -23.0, 19.0, WALL_H, wallTerracotta);
-  addKasbahBlock('ss_perim_e', 23.0, -19.0, 23.5, 19.0, WALL_H, wallSandstone);
+  // Subterranean Cistern Basilica Recessed Wet Floor (y = -1.4m, wetPuddles = 0.72 mirror reflection!)
+  b.addSolid('ss_cis_floor', 18.8, CIST_Y - 0.4, -26.2, 41.2, CIST_Y, 26.2, floorCisternWet, 'concrete', true, false);
+  // Subtle recessed glowing turquoise aqueduct water-channel strips running North-South inside the Cistern!
+  b.addDeco('ss_aqua_ch_w', 25.4, CIST_Y + 0.006, -24.5, 26.6, CIST_Y + 0.022, 24.5, glowAqua, false);
+  b.addDeco('ss_aqua_ch_e', 33.4, CIST_Y + 0.006, -24.5, 34.6, CIST_Y + 0.022, 24.5, glowAqua, false);
 
-  // Offset Kasbah wall baffles breaking long alley sightlines into intimate corner fights
-  addKasbahBlock('ss_baf_n', -1.8, -19.0, 1.8, -16.8, TUN_H, wallTerracotta);
-  addKasbahBlock('ss_baf_s', -1.8, 16.8, 1.8, 19.0, TUN_H, wallTerracotta);
-  addKasbahBlock('ss_baf_w', -23.0, 3.2, -21.2, 5.6, TUN_H, wallSandstone);
-  addKasbahBlock('ss_baf_e', 21.2, -5.6, 23.0, -3.2, TUN_H, wallTerracotta);
+  // Cistern Basin Retaining Walls (split cleanly for the 4 wide stone access ramps!)
+  b.addSolid('ss_cis_wn1', 19.0, CIST_Y, -26.3, 28.0, 0.0, -25.9, wallCisternStone, 'concrete', true, false);
+  b.addSolid('ss_cis_wn2', 32.0, CIST_Y, -26.3, 41.0, 0.0, -25.9, wallCisternStone, 'concrete', true, false);
+  b.addSolid('ss_cis_ws1', 19.0, CIST_Y, 25.9, 28.0, 0.0, 26.3, wallCisternStone, 'concrete', true, false);
+  b.addSolid('ss_cis_ws2', 32.0, CIST_Y, 25.9, 41.0, 0.0, 26.3, wallCisternStone, 'concrete', true, false);
+  b.addSolid('ss_cis_ww1', 18.7, CIST_Y, -26.0, 19.1, 0.0, -14.0, wallCisternStone, 'concrete', true, false);
+  b.addSolid('ss_cis_ww2', 18.7, CIST_Y, -10.2, 19.1, 0.0, 10.2, wallCisternStone, 'concrete', true, false);
+  b.addSolid('ss_cis_ww3', 18.7, CIST_Y, 14.0, 19.1, 0.0, 26.0, wallCisternStone, 'concrete', true, false);
+  b.addSolid('ss_cis_we', 40.9, CIST_Y, -26.0, 41.3, 0.0, 26.0, wallCisternStone, 'concrete', true, false);
+  // Waist-high sandstone overlook balustrade along the East Upper Cistern Gallery
+  b.addSolid('ss_cis_rail_e1', 40.9, 0.0, -26.0, 41.3, 0.94, -4.0, wallSandstone, 'concrete');
+  b.addSolid('ss_cis_rail_e2', 40.9, 0.0, 4.0, 41.3, 0.94, 26.0, wallSandstone, 'concrete');
 
-  // =========================================================================
-  // 2. SOLID KASBAH BUILDINGS CARVING TIGHT BRANCHING ALLEYS & CISTERN TUNNELS
-  // =========================================================================
-  // West Oasis Wall block (x=-18.0..-9.0, z=-7.2..7.2 — clean solid backing for West 2F Rooftop Terrace!)
-  addKasbahBlock('ss_blk_w_oasis', -18.0, -7.2, -9.0, 7.2, WALL_H, wallSandstone);
-  // NW Bazaar block (separates West Kasbah Alley from NW Spice Alley at x=-9.0..-4.8; NW Cut runs z=-10.2..-7.2!)
-  addKasbahBlock('ss_blk_nw_n', -18.0, -14.0, -9.0, -10.2, WALL_H, wallTerracotta);
-  // SW Bazaar block (SW Carpet Passage runs z=7.2..10.4 linking West Alley -> SW Alley!)
-  addKasbahBlock('ss_blk_sw_s', -18.0, 10.4, -9.0, 14.0, WALL_H, wallTerracotta);
-  // North mid blocks (split at x=-1.6..1.6 by North Framed Plaster Breach Cut!)
-  addKasbahBlock('ss_blk_n_w', -4.8, -14.0, -1.6, -7.2, WALL_H, wallSandstone);
-  addKasbahBlock('ss_blk_n_e', 1.6, -14.0, 9.0, -7.2, WALL_H, wallTerracotta);
-  // NE Cistern block (separates East Cistern Tunnel from NE Archway Alley x=9.0..13.6; East Cistern Cut runs z=-4.4..0.0!)
-  addKasbahBlock('ss_blk_ne_out', 13.6, -14.0, 18.0, -4.4, WALL_H, wallSandstone);
-  // East center block (between East Cistern Passage z=-4.4..0.0 and SE Breach Cut z=4.6..7.6!)
-  addKasbahBlock('ss_blk_e_mid', 9.0, 0.0, 18.0, 4.6, WALL_H, wallTerracotta);
-  addKasbahBlock('ss_blk_se_out', 13.6, 7.6, 18.0, 14.0, WALL_H, wallSandstone);
-  // South center blocks (split at x=-1.7..1.7 by South Glass Bazaar Archway!)
-  addKasbahBlock('ss_blk_s_w', -4.8, 7.2, -1.7, 14.0, WALL_H, wallTerracotta);
-  addKasbahBlock('ss_blk_s_e', 1.7, 7.2, 9.0, 14.0, WALL_H, wallSandstone);
+  // 4 Wide Gentle Stone Ramps descending smoothly into the -1.4m Subterranean Cistern Basilica!
+  b.addStaircase({ name: 'ss_cis_rw1', x0: 19.0, z0: -14.0, x1: 23.8, z1: -10.2, yLow: CIST_Y, yHigh: 0.0, riseAxis: '-x', treadMat: wallCisternStone, railMat: wallSandstone, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_cis_rw2', x0: 19.0, z0: 10.2, x1: 23.8, z1: 14.0, yLow: CIST_Y, yHigh: 0.0, riseAxis: '-x', treadMat: wallCisternStone, railMat: wallSandstone, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_cis_rn', x0: 28.0, z0: -26.0, x1: 32.0, z1: -21.2, yLow: CIST_Y, yHigh: 0.0, riseAxis: '-z', treadMat: wallCisternStone, railMat: wallSandstone, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_cis_rs', x0: 28.0, z0: 21.2, x1: 32.0, z1: 26.0, yLow: CIST_Y, yHigh: 0.0, riseAxis: '+z', treadMat: wallCisternStone, railMat: wallSandstone, railSides: 'both', surface: 'concrete' });
+
+  // Outer Kasbah Fortress Curtain Walls (96m x 80m)
+  b.addDetailedWall({ name: 'ss_per_n', x0: -48.5, y0: 0, z0: -40.5, x1: 48.5, y1: PERIM_H, z1: -39.6, wallMat: wallSandstone, trimMat: wallTerracotta, pilasterSpacing: 7.2 });
+  b.addDetailedWall({ name: 'ss_per_s', x0: -48.5, y0: 0, z0: 39.6, x1: 48.5, y1: PERIM_H, z1: 40.5, wallMat: wallSandstone, trimMat: wallTerracotta, pilasterSpacing: 7.2 });
+  b.addDetailedWall({ name: 'ss_per_w', x0: -48.5, y0: 0, z0: -39.6, x1: -47.8, y1: PERIM_H, z1: 39.6, wallMat: wallTerracotta, trimMat: wallSandstone, pilasterSpacing: 7.2 });
+  b.addDetailedWall({ name: 'ss_per_e', x0: 47.8, y0: 0, z0: -39.6, x1: 48.5, y1: PERIM_H, z1: 39.6, wallMat: wallCisternStone, trimMat: wallTerracotta, pilasterSpacing: 7.2 });
 
   // =========================================================================
-  // 3. VAULTED CISTERN ROOFS, STONE ALLEY ARCHES & TIMBER PERGOLA SHADE BEAMS
+  // 3. WEST HALF: ORGANIC KASBAH BAZAAR ALLEYS, AWNINGS & 2F ROOFTOP CIRCUIT
   // =========================================================================
-  // 100% roofed cool Underground East Cistern Tunnel & North Vaulted Bazaar Arcade!
-  b.addSolid('ss_roof_cist_e', 17.8, TUN_H, -19.2, 23.2, TUN_H + 0.34, 19.2, wallSandstone, 'concrete', false, true);
-  b.addSolid('ss_roof_cist_br', 9.0, TUN_H, -14.0, 18.0, TUN_H + 0.34, 14.0, wallSandstone, 'concrete', false, true);
-  b.addSolid('ss_roof_n_arc', -23.2, TUN_H, -19.2, 18.0, TUN_H + 0.34, -13.8, wallSandstone, 'concrete', false, true);
-  // Roofed narrow cut-through tunnels on West & North/South
-  b.addSolid('ss_roof_nw_cut', -18.0, TUN_H, -10.4, -9.0, TUN_H + 0.34, -7.2, wallSandstone, 'concrete', false, true);
-  b.addSolid('ss_roof_sw_cut', -18.0, TUN_H, 7.2, -9.0, TUN_H + 0.34, 10.6, wallSandstone, 'concrete', false, true);
-  b.addSolid('ss_roof_n_mid', -1.8, TUN_H, -14.0, 1.8, TUN_H + 0.34, -7.2, wallSandstone, 'concrete', false, true);
-  b.addSolid('ss_roof_s_mid', -1.8, TUN_H, 7.2, 1.8, TUN_H + 0.34, 14.0, wallSandstone, 'concrete', false, true);
+  // 3 Walkable Flat-Roofed Kasbah Bazaar Houses (y = 0..3.2m) with vaulted underside Carpet Tunnel through middle house!
+  b.addDetailedWall({ name: 'ss_kas_nw', x0: -41.0, y0: 0, z0: -32.0, x1: -29.0, y1: ROOF_Y, z1: -18.0, wallMat: wallSandstone, trimMat: wallTerracotta });
+  b.addDetailedWall({ name: 'ss_kas_mid_n', x0: -41.0, y0: 0, z0: -11.5, x1: -29.0, y1: ROOF_Y, z1: -2.6, wallMat: wallTerracotta, trimMat: wallSandstone });
+  b.addDetailedWall({ name: 'ss_kas_mid_s', x0: -41.0, y0: 0, z0: 2.6, x1: -29.0, y1: ROOF_Y, z1: 11.5, wallMat: wallTerracotta, trimMat: wallSandstone });
+  // Arched Carpet Tunnel Roof Slab bridging mid-N & mid-S at y=3.2m (2.94m clear bazaar tunnel underneath!)
+  b.addSolid('ss_kas_mid_arch', -41.0, ROOF_Y - 0.26, -2.6, -29.0, ROOF_Y, 2.6, floorSandstone, 'concrete', true, true);
+  b.addDetailedWall({ name: 'ss_kas_sw', x0: -41.0, y0: 0, z0: 18.0, x1: -29.0, y1: ROOF_Y, z1: 32.0, wallMat: wallSandstone, trimMat: wallTerracotta });
 
-  // Overhead stone archway lintels & timber pergola shade beams across West Kasbah & South Canyon Alleys!
-  for (const rz of [-12.0, -6.0, 0.0, 6.0, 12.0]) {
-    addAlleyArchway(`ss_arch_w_${rz}`, -23.0, rz - 0.30, -18.0, rz + 0.30, TUN_H, wallSandstone);
-    b.addDeco(`ss_beam_w_${rz}`, -23.0, TUN_H + 0.14, rz + 1.6, -18.0, TUN_H + 0.34, rz + 2.0, woodBeam, true);
+  // Mid-West Bazaar Shop Alcoves (x = -23.5 .. -18.0, creating staggered winding souk lanes!)
+  b.addDetailedWall({ name: 'ss_shop_n', x0: -23.5, y0: 0, z0: -32.0, x1: -18.0, y1: 4.8, z1: -21.0, wallMat: wallTerracotta, trimMat: wallSandstone });
+  b.addDetailedWall({ name: 'ss_shop_m', x0: -23.5, y0: 0, z0: -6.0, x1: -18.0, y1: 4.8, z1: 6.0, wallMat: wallSandstone, trimMat: wallTerracotta });
+  b.addDetailedWall({ name: 'ss_shop_s', x0: -23.5, y0: 0, z0: 21.0, x1: -18.0, y1: 4.8, z1: 32.0, wallMat: wallTerracotta, trimMat: wallSandstone });
+
+  // Connected 2F Kasbah Rooftop Bridges & Cloister West Balcony Terrace (y = 3.2m!)
+  b.addSolid('ss_rf_br_n', -37.2, ROOF_Y - 0.26, -18.0, -32.2, ROOF_Y, -11.5, floorSandstone, 'concrete', true, true);
+  b.addSolid('ss_rf_br_s', -37.2, ROOF_Y - 0.26, 11.5, -32.2, ROOF_Y, 18.0, floorSandstone, 'concrete', true, true);
+  b.addSolid('ss_rf_cl_n', -29.0, ROOF_Y - 0.26, -14.0, -14.0, ROOF_Y, -9.4, floorSandstone, 'concrete', true, true);
+  b.addSolid('ss_rf_cl_s', -29.0, ROOF_Y - 0.26, 9.4, -14.0, ROOF_Y, 14.0, floorSandstone, 'concrete', true, true);
+  b.addSolid('ss_rf_terrace', -18.0, ROOF_Y - 0.26, -14.0, -14.0, ROOF_Y, 14.0, floorSandstone, 'concrete', true, true);
+
+  // Authentic Sandstone Rooftop Parapet Walls (carefully leaving EVERY stair landing & bridge junction open!)
+  b.addSolid('ss_par_nw_w', -41.0, ROOF_Y, -32.0, -40.72, ROOF_Y + 0.96, -18.0, wallSandstone, 'concrete');
+  b.addSolid('ss_par_nw_n1', -41.0, ROOF_Y, -32.0, -37.5, ROOF_Y + 0.96, -31.72, wallSandstone, 'concrete');
+  b.addSolid('ss_par_nw_n2', -34.5, ROOF_Y, -32.0, -29.0, ROOF_Y + 0.96, -31.72, wallSandstone, 'concrete');
+  b.addSolid('ss_par_nw_e', -29.28, ROOF_Y, -32.0, -29.0, ROOF_Y + 0.96, -18.0, wallSandstone, 'concrete');
+  b.addSolid('ss_par_mid_w', -41.0, ROOF_Y, -11.5, -40.72, ROOF_Y + 0.96, 11.5, wallSandstone, 'concrete');
+  b.addSolid('ss_par_mid_e', -29.28, ROOF_Y, -9.4, -29.0, ROOF_Y + 0.96, 9.4, wallSandstone, 'concrete');
+  b.addSolid('ss_par_sw_w', -41.0, ROOF_Y, 18.0, -40.72, ROOF_Y + 0.96, 32.0, wallSandstone, 'concrete');
+  b.addSolid('ss_par_sw_s1', -41.0, ROOF_Y, 31.72, -37.5, ROOF_Y + 0.96, 32.0, wallSandstone, 'concrete');
+  b.addSolid('ss_par_sw_s2', -34.5, ROOF_Y, 31.72, -29.0, ROOF_Y + 0.96, 32.0, wallSandstone, 'concrete');
+  b.addSolid('ss_par_sw_e', -29.28, ROOF_Y, 18.0, -29.0, ROOF_Y + 0.96, 32.0, wallSandstone, 'concrete');
+  // Cloister West Terrace Crenellated Balcony Parapet overlooking the Grand Fountain Courtyard!
+  b.addSolid('ss_par_ter_e1', -14.28, ROOF_Y, -14.0, -14.0, ROOF_Y + 0.96, -3.5, wallSandstone, 'concrete');
+  b.addSolid('ss_par_ter_e2', -14.28, ROOF_Y, 3.5, -14.0, ROOF_Y + 0.96, 14.0, wallSandstone, 'concrete');
+  b.addDeco('ss_par_ter_em', -14.24, ROOF_Y, -3.5, -14.04, ROOF_Y + 0.86, 3.5, timberCedar, false);
+
+  // 4 Wide Stone Kasbah Staircases climbing cleanly to the 2F Rooftop Circuit!
+  b.addStaircase({ name: 'ss_st_nw', x0: -37.5, z0: -37.8, x1: -34.5, z1: -32.0, yLow: 0, yHigh: ROOF_Y, riseAxis: '+z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_st_sw', x0: -37.5, z0: 32.0, x1: -34.5, z1: 37.8, yLow: 0, yHigh: ROOF_Y, riseAxis: '-z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_st_cl_n', x0: -17.6, z0: -20.2, x1: -14.4, z1: -14.0, yLow: 0, yHigh: ROOF_Y, riseAxis: '+z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_st_cl_s', x0: -17.6, z0: 14.0, x1: -14.4, z1: 20.2, yLow: 0, yHigh: ROOF_Y, riseAxis: '-z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
+
+  // Overhead Timber Pergola Shade Beams & Crimson/Indigo Market Fabric Awnings across the Bazaar Alleys!
+  addTimberPergola('ss_perg_w1', -47.8, -32.0, -41.0, -14.0, 4.4, false);
+  addTimberPergola('ss_perg_w2', -47.8, 14.0, -41.0, 32.0, 4.4, false);
+  addTimberPergola('ss_perg_n', -29.0, -39.6, 14.0, -32.5, 4.5, true);
+  addTimberPergola('ss_perg_s', -29.0, 32.5, 14.0, 39.6, 4.5, true);
+  // Colorful woven Crimson & Indigo Bazaar Shade Canopies (0 extra DC!)
+  b.addDeco('ss_awn_1', -47.4, 3.65, -10.0, -41.2, 3.82, -2.5, fabricCrimson, true);
+  b.addDeco('ss_awn_2', -47.4, 3.65, 2.5, -41.2, 3.82, 10.0, fabricIndigo, true);
+  b.addDeco('ss_awn_3', -28.8, 3.75, -18.0, -23.6, 3.92, -14.2, fabricCrimson, true);
+  b.addDeco('ss_awn_4', -28.8, 3.75, 14.2, -23.6, 3.92, 18.0, fabricIndigo, true);
+  b.addDeco('ss_awn_5', -28.8, 3.80, -4.5, -23.6, 3.96, 4.5, fabricCrimson, true);
+
+  // =========================================================================
+  // 4. CENTER HUB: GRAND SUN-DRENCHED CLOISTER FOUNTAIN COURTYARD
+  // =========================================================================
+  // 4-Sided Vaulted Sandstone Colonnade Arcade enclosing the Fountain Plaza (x=-14..+14, z=-22..+22)
+  for (const cz of [-18.0, -10.0, -2.5, 2.5, 10.0, 18.0]) {
+    b.addSolid(`ss_col_w_${cz}`, -14.8, 0, cz - 0.52, -13.8, 4.2, cz + 0.52, wallSandstone, 'concrete', true, true);
+    b.addSolid(`ss_col_e_${cz}`, 13.8, 0, cz - 0.52, 14.8, 4.2, cz + 0.52, wallSandstone, 'concrete', true, true);
   }
-  for (const rx of [-16.0, -10.0, -4.0, 4.0, 10.0, 16.0]) {
-    addAlleyArchway(`ss_arch_s_${rx}`, rx - 0.30, 14.0, rx + 0.30, 19.0, TUN_H, wallTerracotta);
-    b.addDeco(`ss_beam_s_${rx}`, rx + 1.6, TUN_H + 0.14, 14.0, rx + 2.0, TUN_H + 0.34, 19.0, woodBeam, true);
+  for (const cx of [-9.0, -3.5, 3.5, 9.0]) {
+    b.addSolid(`ss_col_n_${cx}`, cx - 0.52, 0, -22.5, cx + 0.52, 4.2, -21.5, wallSandstone, 'concrete', true, true);
+    b.addSolid(`ss_col_s_${cx}`, cx - 0.52, 0, 21.5, cx + 0.52, 4.2, 22.5, wallSandstone, 'concrete', true, true);
   }
-  // Vivid teal & crimson bazaar shade awnings tucked cleanly over West & South alley stretches!
-  b.addDeco('ss_awn_w_n', -23.0, 3.35, -11.5, -20.2, 3.45, -7.0, awningTeal, false);
-  b.addDeco('ss_awn_w_s', -20.6, 3.35, 7.2, -18.0, 3.45, 11.4, awningCrimson, false);
-  b.addDeco('ss_awn_s_w', -15.4, 3.35, 16.2, -11.0, 3.45, 19.0, awningCrimson, false);
-  b.addDeco('ss_awn_s_e', 11.0, 3.35, 14.0, 15.4, 3.45, 16.6, awningTeal, false);
+  // Cloister Colonnade Upper Frieze Beams & North/South Shaded Arcade Roofs!
+  b.addDeco('ss_cl_beam_w', -14.9, 3.5, -22.5, -13.7, 4.35, 22.5, wallTerracotta, true);
+  b.addDeco('ss_cl_beam_e', 13.7, 3.5, -22.5, 14.9, 4.35, 22.5, wallTerracotta, true);
+  b.addDeco('ss_cl_beam_n', -14.9, 3.5, -22.6, 14.9, 4.35, -21.4, wallTerracotta, true);
+  b.addDeco('ss_cl_beam_s', -14.9, 3.5, 21.4, 14.9, 4.35, 22.6, wallTerracotta, true);
+  b.addSolid('ss_cl_roof_n', -14.9, 4.2, -27.5, 14.9, 4.55, -21.5, wallSandstone, 'concrete', false, true);
+  b.addSolid('ss_cl_roof_s', -14.9, 4.2, 21.5, 14.9, 4.55, 27.5, wallSandstone, 'concrete', false, true);
 
-  // Vaulted cistern stone wall pilasters alternating cleanly along East Cistern Tunnel (open sprint centerline!)
-  for (const [cx, cz] of [[18.45, -11.4], [22.45, -1.6], [18.45, 8.8]] as const) {
-    b.addCylinder({ name: `ss_cist_col_${cz}`, x: cx, y: 0, z: cz, height: TUN_H, diameter: 0.68, mat: wallSandstone, grounded: true, collider: true, tessellation: 12, includeInNav: true });
+  // Neoclassical Marble Fountain Hero Centerpiece + 4 Courtyard Planter Benches
+  b.addNeoclassicalFountainMonument('ss_fountain', 0.0, 0.0, 0.0, wallSandstone, brassLantern, floorCisternWet);
+  b.addSolid('ss_pl_nw', -7.6, 0, -9.4, -4.6, 0.88, -7.8, wallSandstone, 'concrete');
+  b.addSolid('ss_pl_ne', 4.6, 0, -9.4, 7.6, 0.88, -7.8, wallSandstone, 'concrete');
+  b.addSolid('ss_pl_sw', -7.6, 0, 7.8, -4.6, 0.88, 9.4, wallSandstone, 'concrete');
+  b.addSolid('ss_pl_se', 4.6, 0, 7.8, 7.6, 0.88, 9.4, wallSandstone, 'concrete');
+
+  // Golden-hour volumetric sunbeams slanting diagonally from West Kasbah Rooftops across the Fountain Cloister!
+  b.addVolumetricShaft(new Vector3(-16.0, 8.8, -11.0), new Vector3(-4.0, 0.0, -5.0), 1.8, 4.5);
+  b.addVolumetricShaft(new Vector3(-15.0, 8.8, 4.0), new Vector3(-2.0, 0.0, 9.5), 1.8, 4.5);
+  b.addVolumetricShaft(new Vector3(-6.0, 9.2, -4.0), new Vector3(6.5, 0.0, 2.0), 1.9, 4.8);
+  b.addVolumetricShaft(new Vector3(-35.0, 8.5, -16.0), new Vector3(-25.5, 0.0, -10.5), 1.5, 3.6);
+  b.addVolumetricShaft(new Vector3(-35.0, 8.5, 12.0), new Vector3(-25.5, 0.0, 17.5), 1.5, 3.6);
+
+  // =========================================================================
+  // 5. EAST HALF: 100% ROOFED SUBTERRANEAN AQUEDUCT CISTERN BASILICA (x=14.5..48.2)
+  // =========================================================================
+  // Continuous Vaulted Stone Basilica Ceiling over ENTIRE East Half (y = 6.2m -> cool atmospheric darkness!)
+  b.addSolid('ss_cis_roof', 14.5, CIST_H, -40.2, 48.4, CIST_H + 0.45, 40.2, wallCisternStone, 'concrete', false, true);
+  // East Entrance Dividing Wall between Sunlit Cloister & Subterranean Cistern (3 dramatic recessed arched entryways!)
+  b.addDetailedWall({ name: 'ss_cis_ent_1', x0: 14.5, y0: 0, z0: -32.0, x1: 15.6, y1: CIST_H, z1: -15.5, wallMat: wallTerracotta, trimMat: wallSandstone });
+  b.addDetailedWall({ name: 'ss_cis_ent_2a', x0: 14.5, y0: 0, z0: -8.5, x1: 15.6, y1: CIST_H, z1: -1.9, wallMat: wallTerracotta, trimMat: wallSandstone });
+  b.addDetailedWall({ name: 'ss_cis_ent_2b', x0: 14.5, y0: 0, z0: 1.9, x1: 15.6, y1: CIST_H, z1: 8.5, wallMat: wallTerracotta, trimMat: wallSandstone });
+  b.addDetailedWall({ name: 'ss_cis_ent_3', x0: 14.5, y0: 0, z0: 15.5, x1: 15.6, y1: CIST_H, z1: 32.0, wallMat: wallTerracotta, trimMat: wallSandstone });
+  b.addRecessedDoorway({ name: 'ss_cis_arch_n', cx: 15.05, floorY: 0, cz: -12.0, width: 7.0, height: 4.4, wallThickness: 1.1, alongX: false, frameMat: wallSandstone, accentMat: brassLantern });
+  b.addRecessedDoorway({ name: 'ss_cis_arch_s', cx: 15.05, floorY: 0, cz: 12.0, width: 7.0, height: 4.4, wallThickness: 1.1, alongX: false, frameMat: wallSandstone, accentMat: brassLantern });
+
+  // 12 Iconic Vaulted Subterranean Cistern Basilica Columns rising from y=-1.4m floor to 6.2m ceiling!
+  for (const cx of [24.0, 30.0, 36.0]) {
+    for (const cz of [-18.0, -6.0, 6.0, 18.0]) {
+      b.addSolid(`ss_bpier_${cx}_${cz}`, cx - 0.72, CIST_Y, cz - 0.72, cx + 0.72, CIST_H, cz + 0.72, wallTerracotta, 'concrete', true, true);
+      b.addDeco(`ss_bplinth_${cx}_${cz}`, cx - 0.88, CIST_Y, cz - 0.88, cx + 0.88, CIST_Y + 0.45, cz + 0.88, wallSandstone, false);
+      b.addDeco(`ss_bcap_${cx}_${cz}`, cx - 0.90, CIST_H - 0.55, cz - 0.90, cx + 0.90, CIST_H, cz + 0.90, wallSandstone, false);
+    }
   }
+  // Vaulted Basilica Ceiling Cross-Ribs spanning every pier row (dramatic cathedral-like underground scale!)
+  for (const cz of [-18.0, -6.0, 6.0, 18.0]) {
+    b.addDeco(`ss_vrib_ew_${cz}`, 15.6, CIST_H - 0.65, cz - 0.38, 47.8, CIST_H, cz + 0.38, wallSandstone, false);
+  }
+  for (const cx of [24.0, 30.0, 36.0]) {
+    b.addDeco(`ss_vrib_ns_${cx}`, cx - 0.38, CIST_H - 0.65, -39.6, cx + 0.38, CIST_H, 39.6, wallSandstone, false);
+  }
+  // Overhead Stone Aqueduct Conduit Pipe Runs along North & South Cistern Galleries
+  b.addOverheadPipeBundle({ name: 'ss_aq_p1', x0: 16.0, z0: -33.0, x1: 46.0, z1: -33.0, y: 5.2, pipeMat: wallCisternStone, bracketMat: ironDark, count: 2, diameter: 0.36, spacing: 0.58 });
+  b.addOverheadPipeBundle({ name: 'ss_aq_p2', x0: 16.0, z0: 33.0, x1: 46.0, z1: 33.0, y: 5.2, pipeMat: wallCisternStone, bracketMat: ironDark, count: 2, diameter: 0.36, spacing: 0.58 });
+  // Decorative hanging market festoon cables across the West Kasbah Alleys
+  b.addHangingCable({ name: 'ss_cab_1', start: new Vector3(-47.6, 5.2, -15.0), end: new Vector3(-41.0, 4.8, -15.0), sag: 0.55, mat: ironDark });
+  b.addHangingCable({ name: 'ss_cab_2', start: new Vector3(-29.0, 4.6, 0.0), end: new Vector3(-23.5, 4.6, 0.0), sag: 0.45, mat: ironDark });
+  b.addHangingCable({ name: 'ss_cab_3', start: new Vector3(-14.0, 4.4, -5.0), end: new Vector3(14.0, 4.4, -5.0), sag: 0.95, mat: ironDark });
 
   // =========================================================================
-  // 4. CENTRAL FOUNTAIN OASIS & WEST 2F KASBAH ROOFTOP TERRACE
+  // 6. 6 FRAMED BREACHABLE PLASTER/TIMBER PARTITIONS & 12 VOXEL COVERS
   // =========================================================================
-  // Iconic Sketchfab Neoclassical Marble Fountain anchoring the sunlit Central Oasis!
-  b.addNeoclassicalFountainMonument('ss_fountain_core', 0.4, 0, 0.0, wallSandstone, woodBeam, awningTeal);
+  // 3 in Kasbah Bazaar Alleys + 3 in Cistern & Cloister Cut-Throughs!
+  b.addSoftWall({ id: 'ss_soft_w1', position: new Vector3(-20.8, 0, -16.2), width: 3.6, height: 3.0, yawRad: Math.PI * 0.5 });
+  b.addSolid('ss_soft_w1_p1', -21.1, 0, -21.0, -20.5, 4.6, -18.0, wallSandstone, 'concrete');
+  b.addSolid('ss_soft_w1_p2', -21.1, 0, -14.4, -20.5, 4.6, -13.6, wallSandstone, 'concrete');
+  b.addSoftWall({ id: 'ss_soft_w2', position: new Vector3(-20.8, 0, 16.2), width: 3.6, height: 3.0, yawRad: Math.PI * 0.5 });
+  b.addSolid('ss_soft_w2_p1', -21.1, 0, 13.6, -20.5, 4.6, 14.4, wallSandstone, 'concrete');
+  b.addSolid('ss_soft_w2_p2', -21.1, 0, 18.0, -20.5, 4.6, 21.0, wallSandstone, 'concrete');
+  b.addSoftWall({ id: 'ss_soft_n', position: new Vector3(-44.4, 0, -14.5), width: 3.8, height: 3.0, yawRad: 0 });
+  b.addSolid('ss_soft_n_p1', -47.8, 0, -14.8, -46.3, 4.4, -14.2, wallTerracotta, 'concrete');
+  b.addSolid('ss_soft_n_p2', -42.5, 0, -14.8, -41.0, 4.4, -14.2, wallTerracotta, 'concrete');
+  // 3 Cistern Basilica Breach Cuts (open direct flank corridors between the Vaulted Piers!)
+  b.addSoftWall({ id: 'ss_soft_cis1', position: new Vector3(27.0, CIST_Y, -6.0), width: 4.4, height: 3.2, yawRad: 0 });
+  b.addSolid('ss_soft_cis1_hd', 24.7, CIST_Y + 3.2, -6.3, 29.3, CIST_H, -5.7, wallCisternStone, 'concrete', false);
+  b.addSoftWall({ id: 'ss_soft_cis2', position: new Vector3(33.0, CIST_Y, 6.0), width: 4.4, height: 3.2, yawRad: 0 });
+  b.addSolid('ss_soft_cis2_hd', 30.7, CIST_Y + 3.2, 5.7, 35.3, CIST_H, 6.3, wallCisternStone, 'concrete', false);
+  b.addSoftWall({ id: 'ss_soft_cis_ent', position: new Vector3(15.0, 0, 0.0), width: 3.8, height: 3.0, yawRad: Math.PI * 0.5 });
+  b.addSolid('ss_soft_cis_hd', 14.7, 3.0, -2.0, 15.3, CIST_H, 2.0, wallSandstone, 'concrete', false);
 
-  // West-Wall 2F Kasbah Rooftop Terrace (y = 2.8m) spanning x=-9.0..-6.6, z=-2.2..+2.2 with twin sandstone stairs!
-  b.addSolid('ss_terr_deck', -9.0, TERR_Y - 0.24, -2.2, -6.6, TERR_Y, 2.2, wallSandstone, 'concrete');
-  b.addSolid('ss_terr_post_n', -6.95, 0, -2.2, -6.6, TERR_Y - 0.24, -1.85, wallTerracotta, 'concrete');
-  b.addSolid('ss_terr_post_s', -6.95, 0, 1.85, -6.6, TERR_Y - 0.24, 2.2, wallTerracotta, 'concrete');
-  b.addSolid('ss_terr_rail_n', -6.82, TERR_Y, -2.2, -6.6, TERR_Y + 0.96, -0.7, wallSandstone, 'concrete');
-  b.addSolid('ss_terr_rail_s', -6.82, TERR_Y, 0.7, -6.6, TERR_Y + 0.96, 2.2, wallSandstone, 'concrete');
-  b.addDeco('ss_terr_bar', -6.80, TERR_Y + 0.92, -2.2, -6.62, TERR_Y + 1.00, 2.2, woodBeam, false);
-
-  b.addStaircase({
-    name: 'ss_stair_terr_n',
-    x0: -8.8,
-    z0: -7.0,
-    x1: -6.6,
-    z1: -2.2,
-    yLow: 0,
-    yHigh: TERR_Y,
-    riseAxis: '+z',
-    treadMat: wallSandstone,
-    railMat: woodBeam,
-    railSides: 'max',
-  });
-  b.addStaircase({
-    name: 'ss_stair_terr_s',
-    x0: -8.8,
-    z0: 2.2,
-    x1: -6.6,
-    z1: 7.0,
-    yLow: 0,
-    yHigh: TERR_Y,
-    riseAxis: '-z',
-    treadMat: wallSandstone,
-    railMat: woodBeam,
-    railSides: 'max',
-  });
+  // 12 All-Material Destructible Voxel Covers (Sandstone, Terracotta, Cedar, Cistern Stone)
+  b.addDestructibleConcrete({ id: 'ss_vox_w1', x0: -45.4, y0: 0, z0: -28.0, x1: -42.8, y1: 1.40, z1: -27.4, material: wallSandstone });
+  b.addDestructibleMaterial({ id: 'ss_vox_w2', x0: -45.4, y0: 0, z0: 25.0, x1: -42.8, y1: 1.44, z1: 25.6, materialKind: 'brick', material: wallTerracotta });
+  b.addDestructibleMaterial({ id: 'ss_vox_b1', x0: -27.2, y0: 0, z0: -7.5, x1: -24.8, y1: 1.46, z1: -6.9, materialKind: 'wood', material: timberCedar });
+  b.addDestructibleMaterial({ id: 'ss_vox_b2', x0: -27.2, y0: 0, z0: 7.0, x1: -24.8, y1: 1.44, z1: 7.6, materialKind: 'brick', material: wallTerracotta });
+  b.addDestructibleConcrete({ id: 'ss_vox_n1', x0: -10.5, y0: 0, z0: -35.8, x1: -7.8, y1: 1.40, z1: -35.2, material: wallSandstone });
+  b.addDestructibleConcrete({ id: 'ss_vox_s1', x0: 7.8, y0: 0, z0: 35.2, x1: 10.5, y1: 1.40, z1: 35.8, material: wallSandstone });
+  b.addDestructibleConcrete({ id: 'ss_vox_cl1', x0: -10.4, y0: 0, z0: -1.4, x1: -9.8, y1: 1.38, z1: 1.4, material: wallSandstone });
+  b.addDestructibleConcrete({ id: 'ss_vox_cl2', x0: 9.8, y0: 0, z0: -1.4, x1: 10.4, y1: 1.38, z1: 1.4, material: wallSandstone });
+  b.addDestructibleConcrete({ id: 'ss_vox_cis1', x0: 26.2, y0: CIST_Y, z0: -14.5, x1: 28.8, y1: CIST_Y + 1.42, z1: -13.9, material: wallCisternStone });
+  b.addDestructibleMaterial({ id: 'ss_vox_cis2', x0: 31.2, y0: CIST_Y, z0: 13.9, x1: 33.8, y1: CIST_Y + 1.44, z1: 14.5, materialKind: 'brick', material: wallTerracotta });
+  b.addDestructibleMaterial({ id: 'ss_vox_rf1', x0: -36.0, y0: ROOF_Y, z0: -6.2, x1: -33.4, y1: ROOF_Y + 1.36, z1: -5.6, materialKind: 'wood', material: timberCedar });
+  b.addDestructibleConcrete({ id: 'ss_vox_eg', x0: 43.2, y0: 0, z0: -8.5, x1: 45.8, y1: 1.40, z1: -7.9, material: wallCisternStone });
 
   // =========================================================================
-  // 5. 3 FRAMED BREACHABLE PLASTER SOFT WALLS, 2 GLASS ARCHES & 7 VOXELS
+  // 7. SKETCHFAB BAZAAR PROPS, HEDGE PLANTERS & 12 DYNAMIC HAVOK CLUTTER PROPS
   // =========================================================================
-  b.addSoftWall({ id: 'ss_soft_n_mid', position: new Vector3(0, 0, -10.6), width: 3.2, height: 2.8, yawRad: 0 });
-  b.addSolid('ss_soft_n_hdr', -1.6, 2.8, -10.85, 1.6, TUN_H, -10.35, wallTerracotta, 'concrete', false);
+  b.addSwatBearCat('ss_bearcat_s', -24.5, 0, 35.6, Math.PI * 0.5);
+  b.addOrganicHedgeRow('ss_bush_1', -7.2, 0.88, -9.2, -5.0, 1.68, -8.0, timberCedar, false);
+  b.addOrganicHedgeRow('ss_bush_2', 5.0, 0.88, -9.2, 7.2, 1.68, -8.0, timberCedar, false);
+  b.addOrganicHedgeRow('ss_bush_3', -7.2, 0.88, 8.0, -5.0, 1.68, 9.2, timberCedar, false);
+  b.addOrganicHedgeRow('ss_bush_4', 5.0, 0.88, 8.0, 7.2, 1.68, 9.2, timberCedar, false);
 
-  b.addSoftWall({ id: 'ss_soft_nw_cut', position: new Vector3(-13.5, 0, -8.7), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSolid('ss_soft_nw_hdr', -13.75, 2.8, -10.2, -13.25, TUN_H, -7.2, wallTerracotta, 'concrete', false);
+  b.addSketchfabSandbags('ss_sb_1', -44.2, 0, -2.5, 0.15);
+  b.addSketchfabSandbags('ss_sb_2', -26.2, 0, -35.2, -0.1);
+  b.addSketchfabSandbags('ss_sb_3', 22.0, 0, -34.0, 0.18);
+  b.addSketchfabSandbags('ss_sb_4', 22.0, 0, 34.0, -0.18);
+  b.addSketchfabSandbags('ss_sb_rf', -35.0, ROOF_Y, 6.2, 0.08);
+  b.addSketchfabPalletCrates('ss_cr_1', -44.0, 0, -35.8, 0.25);
+  b.addSketchfabPalletCrates('ss_cr_2', -26.5, 0, 12.2, -0.2);
+  b.addSketchfabPalletCrates('ss_cr_3', 44.5, 0, -34.2, 0.3);
+  b.addSketchfabPalletCrates('ss_cr_4', 44.5, 0, 34.2, -0.3);
+  b.addSketchfabPalletCrates('ss_cr_cis', 37.8, CIST_Y, 0.0, 0.2);
+  b.addSketchfabOilDrum('ss_dr_1', -37.2, 0, 0.0, 0.4);
+  b.addSketchfabOilDrum('ss_dr_2', 11.2, 0, -29.5, -0.3);
+  b.addSketchfabOilDrum('ss_dr_3', 11.2, 0, 29.5, 0.5);
+  b.addSketchfabOilDrum('ss_dr_4', 21.8, CIST_Y, 0.0, 0.2);
+  b.addEditedJerseyBarrier('ss_jb_n', new Vector3(-2.0, 0, -35.6), 0.12);
+  b.addEditedJerseyBarrier('ss_jb_s', new Vector3(-2.0, 0, 35.6), -0.12);
 
-  b.addSoftWall({ id: 'ss_soft_se_cut', position: new Vector3(15.8, 0, 6.1), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSolid('ss_soft_se_hdr', 15.55, 2.8, 4.6, 16.05, TUN_H, 7.6, wallTerracotta, 'concrete', false);
-
-  // Shatterable Bazaar Glass Archways (South Courtyard Arch + East Cistern Arch)
-  b.addGlassPartition({ id: 'ss_glass_s_mid', position: new Vector3(0, 1.4, 10.6), width: 3.4, height: 2.8, yawRad: 0, frameMat: woodBeam, floorY: 0, ceilingY: TUN_H });
-  b.addSolid('ss_glass_s_hdr', -1.7, 2.8, 10.45, 1.7, TUN_H, 10.75, wallTerracotta, 'concrete', false);
-
-  b.addGlassPartition({ id: 'ss_glass_e_cist', position: new Vector3(13.6, 1.4, -2.2), width: 4.4, height: 2.8, yawRad: Math.PI * 0.5, frameMat: woodBeam, floorY: 0, ceilingY: TUN_H });
-  b.addSolid('ss_glass_e_hdr', 13.45, 2.8, -4.4, 13.75, TUN_H, 0.0, wallTerracotta, 'concrete', false);
-
-  // 7 All-Material Destructible Voxel Covers (sandstone, wood market stalls, terracotta brick)
-  b.addDestructibleMaterial({ id: 'ss_vox_n_w', x0: -9.8, y0: 0, z0: -16.7, x1: -7.6, y1: 1.42, z1: -16.2, materialKind: 'sandstone', material: wallSandstone });
-  b.addDestructibleMaterial({ id: 'ss_vox_n_e', x0: 7.6, y0: 0, z0: -16.7, x1: 9.8, y1: 1.44, z1: -16.24, materialKind: 'wood', material: woodBeam });
-  b.addDestructibleMaterial({ id: 'ss_vox_w_n', x0: -21.2, y0: 0, z0: -6.8, x1: -19.2, y1: 1.44, z1: -6.34, materialKind: 'brick', material: wallTerracotta });
-  b.addDestructibleMaterial({ id: 'ss_vox_e_s', x0: 19.2, y0: 0, z0: 3.4, x1: 21.2, y1: 1.42, z1: 3.9, materialKind: 'sandstone', material: wallSandstone });
-  b.addDestructibleMaterial({ id: 'ss_vox_oasis_e', x0: 5.4, y0: 0, z0: -1.4, x1: 5.9, y1: 1.42, z1: 1.2, materialKind: 'sandstone', material: wallSandstone });
-  b.addDestructibleMaterial({ id: 'ss_vox_oasis_n', x0: 2.2, y0: 0, z0: -5.2, x1: 4.4, y1: 1.44, z1: -4.74, materialKind: 'wood', material: woodBeam });
-  b.addDestructibleMaterial({ id: 'ss_vox_s_w', x0: -12.4, y0: 0, z0: 16.0, x1: -10.2, y1: 1.42, z1: 16.5, materialKind: 'brick', material: wallTerracotta });
-
-  // =========================================================================
-  // 6. KASBAH BAZAAR PROPS (SANDBAGS, PALLETS, BARRELS, BARRIERS & HEDGES)
-  // =========================================================================
-  b.addSketchfabSandbags('ss_sb_nw', -20.2, 0, -17.2, 0.2);
-  b.addSketchfabPalletCrates('ss_cr_ne', 21.2, 0, -16.8, -0.2);
-  b.addSketchfabOilDrum('ss_dr_w_mid', -19.2, 0, -1.8, 0.35);
-  b.addSketchfabSandbags('ss_sb_oasis_n', -3.6, 0, -4.6, 0.25);
-  b.addSketchfabPalletCrates('ss_cr_oasis_s', 4.4, 0, 4.6, -0.18);
-  b.addSketchfabOilDrum('ss_dr_cist', 11.4, 0, -9.8, 0.4);
-  b.addEditedJerseyBarrier('ss_jb_sw', new Vector3(-20.0, 0, 14.8), 0.32);
-  b.addEditedJerseyBarrier('ss_jb_se', new Vector3(20.0, 0, 14.8), -0.32);
-  b.addSketchfabPalletCrates('ss_cr_s_e', 11.4, 0, 11.4, 0.12);
-  b.addSketchfabSandbags('ss_sb_n_e', 14.8, 0, -17.4, -0.2);
+  // 12 Dynamic Havok Clutter Props
+  b.addClutter('ss_ext_1', 'extinguisher', new Vector3(-13.4, 0, -14.2), 0.2);
+  b.addClutter('ss_ext_2', 'extinguisher', new Vector3(13.4, 0, 14.2), -0.2);
+  b.addClutter('ss_ext_3', 'extinguisher', new Vector3(46.5, 0, 0.0), 0.4);
+  b.addClutter('ss_ext_4', 'extinguisher', new Vector3(-46.5, 0, 12.0), -0.3);
+  b.addTacticalDeskOrTable('ss_stall_n', -8.0, 0, -26.6, -5.8, 0.78, -25.4, timberCedar, ironDark);
+  b.addClutter('ss_mon_n', 'monitor', new Vector3(-6.9, 0.78, -26.0), 0);
+  b.addClutter('ss_chair_n', 'office_chair', new Vector3(-6.9, 0, -24.6), Math.PI);
+  b.addTacticalDeskOrTable('ss_stall_s', 5.8, 0, 25.4, 8.0, 0.78, 26.6, timberCedar, ironDark);
+  b.addClutter('ss_mon_s', 'monitor', new Vector3(6.9, 0.78, 26.0), Math.PI);
+  b.addClutter('ss_chair_s', 'office_chair', new Vector3(6.9, 0, 24.6), 0);
+  b.addClutter('ss_crate_1', 'crate', new Vector3(-26.2, 0, -17.5), 0.25);
+  b.addClutter('ss_crate_2', 'crate', new Vector3(29.8, CIST_Y, 0.0), -0.3);
 
   // =========================================================================
-  // 7. 8 DYNAMIC HAVOK CLUTTER PROPS
+  // 8. 6 ARCHITECTURAL SIGNS & 22 POOLED CLUSTERED LIGHTS
   // =========================================================================
-  b.addClutter('ss_ext_n', 'extinguisher', new Vector3(-4.2, 0, -18.2), 0.2);
-  b.addClutter('ss_ext_cist', 'extinguisher', new Vector3(18.6, 0, -6.2), 0.5);
-  b.addClutter('ss_ext_s', 'extinguisher', new Vector3(4.2, 0, 18.2), -0.2);
+  b.addWallSign({ name: 'ss_sg_cl', x: 0.0, y: 4.0, z: -21.38, yawRad: 0, title: 'FOUNTAIN CLOISTER', subtitle: 'GRAND COURTYARD · 2F TERRACE', width: 4.4, height: 0.84, accentHex: '#f59e0b', bgHex: '#2b1e14', textHex: '#fef3c7' });
+  b.addWallSign({ name: 'ss_sg_cis', x: 14.46, y: 4.9, z: -12.0, yawRad: -Math.PI * 0.5, title: 'AQUEDUCT CISTERN', subtitle: 'B1 SUBTERRANEAN BASILICA', width: 4.2, height: 0.82, accentHex: '#22d3ee', bgHex: '#13242c', textHex: '#e0f2fe' });
+  b.addWallSign({ name: 'ss_sg_souk', x: -47.76, y: 3.6, z: 0.0, yawRad: Math.PI * 0.5, title: 'KASBAH BAZAAR', subtitle: 'CARPET TUNNEL · 2F ROOFTOPS', width: 4.0, height: 0.80, accentHex: '#ef4444', bgHex: '#2c1714', textHex: '#fef2f2' });
+  b.addWallSign({ name: 'ss_sg_n', x: 0.0, y: 4.2, z: -39.54, yawRad: 0, title: 'CARPET MARKET', subtitle: 'NORTH BAZAAR PASSAGE', width: 3.8, height: 0.76, accentHex: '#f59e0b', bgHex: '#2b1e14', textHex: '#fef3c7' });
+  b.addWallSign({ name: 'ss_sg_s', x: 0.0, y: 4.2, z: 39.54, yawRad: Math.PI, title: 'CARAVAN GATE', subtitle: 'SOUTH ARCHWAY CORRIDOR', width: 3.8, height: 0.76, accentHex: '#f59e0b', bgHex: '#2b1e14', textHex: '#fef3c7' });
+  b.addWallSign({ name: 'ss_sg_eg', x: 47.76, y: 4.2, z: 0.0, yawRad: -Math.PI * 0.5, title: 'EAST AQUEDUCT', subtitle: 'CISTERN OVERLOOK GALLERY', width: 3.8, height: 0.78, accentHex: '#22d3ee', bgHex: '#13242c', textHex: '#e0f2fe' });
 
-  b.addTacticalDeskOrTable('ss_desk_ne', 11.4, 0, -6.4, 12.8, 0.78, -5.7, woodBeam, ironDark);
-  b.addClutter('ss_mon_ne', 'monitor', new Vector3(12.1, 0.78, -6.05), 0);
-  b.addClutter('ss_chair_ne', 'office_chair', new Vector3(12.1, 0, -5.05), Math.PI);
+  // 22 Pooled Clustered Lights (Warm golden lantern glow in Kasbah vs Cool Turquoise + Warm Lanterns in Roofed Cistern!)
+  addHangingLantern('ss_l_cis_nw', 24.0, CIST_H, -12.0, [1.0, 0.78, 0.44], 3.3, 24.0, true);
+  addHangingLantern('ss_l_cis_ne', 36.0, CIST_H, -12.0, [0.46, 0.88, 0.96], 3.2, 24.0, false);
+  addHangingLantern('ss_l_cis_c1', 30.0, CIST_H, 0.0, [1.0, 0.80, 0.46], 3.6, 26.0, true);
+  addHangingLantern('ss_l_cis_sw', 24.0, CIST_H, 12.0, [0.46, 0.88, 0.96], 3.2, 24.0, false);
+  addHangingLantern('ss_l_cis_se', 36.0, CIST_H, 12.0, [1.0, 0.78, 0.44], 3.3, 24.0, true);
+  addHangingLantern('ss_l_cis_gn', 30.0, CIST_H, -33.0, [1.0, 0.82, 0.52], 3.1, 24.0, false);
+  addHangingLantern('ss_l_cis_gs', 30.0, CIST_H, 33.0, [1.0, 0.82, 0.52], 3.1, 24.0, false);
+  addHangingLantern('ss_l_cis_ge1', 44.5, CIST_H, -14.0, [0.56, 0.90, 0.98], 3.0, 22.0, false);
+  addHangingLantern('ss_l_cis_ge2', 44.5, CIST_H, 14.0, [0.56, 0.90, 0.98], 3.0, 22.0, false);
+  addHangingLantern('ss_l_cis_ent', 17.5, CIST_H, 0.0, [1.0, 0.82, 0.52], 3.0, 20.0, false);
 
-  b.addClutter('ss_crate_w', 'crate', new Vector3(-20.4, 0, 10.6), 0.28);
-  b.addClutter('ss_crate_oasis', 'crate', new Vector3(-3.8, 0, 4.4), -0.22);
-  b.addClutter('ss_crate_sw', 'crate', new Vector3(-14.6, 0, 8.8), 0.35);
+  // Shaded Carpet Tunnel & Cloister Arcade warm lanterns
+  addHangingLantern('ss_l_carpet', -35.0, ROOF_Y - 0.26, 0.0, [1.0, 0.78, 0.44], 3.0, 18.0, false);
+  addHangingLantern('ss_l_cl_n', 0.0, 4.18, -24.5, [1.0, 0.84, 0.56], 3.0, 22.0, false);
+  addHangingLantern('ss_l_cl_s', 0.0, 4.18, 24.5, [1.0, 0.84, 0.56], 3.0, 22.0, false);
+  addHangingLantern('ss_l_cl_w', -16.0, ROOF_Y - 0.26, 0.0, [1.0, 0.82, 0.52], 2.9, 20.0, false);
+
+  // Warm Desert Golden-Hour Sun & Bounce Fill across West Kasbah Alleys & Central Cloister Fountain
+  b.addRoomLight({ id: 'ss_l_baz_nw', position: new Vector3(-35.0, 6.4, -35.0), color: [1.0, 0.88, 0.68], intensity: 3.0, range: 28.0, shootableFixture: false });
+  b.addRoomLight({ id: 'ss_l_baz_w', position: new Vector3(-44.4, 5.8, 0.0), color: [1.0, 0.86, 0.64], intensity: 3.1, range: 28.0, shootableFixture: false });
+  b.addRoomLight({ id: 'ss_l_baz_sw', position: new Vector3(-35.0, 6.4, 35.0), color: [1.0, 0.88, 0.68], intensity: 3.0, range: 28.0, shootableFixture: false });
+  b.addRoomLight({ id: 'ss_l_baz_mn', position: new Vector3(-26.0, 6.2, -16.0), color: [1.0, 0.88, 0.66], intensity: 2.9, range: 24.0, shootableFixture: false });
+  b.addRoomLight({ id: 'ss_l_baz_ms', position: new Vector3(-26.0, 6.2, 16.0), color: [1.0, 0.88, 0.66], intensity: 2.9, range: 24.0, shootableFixture: false });
+  b.addRoomLight({ id: 'ss_l_fnt_n', position: new Vector3(0.0, 7.6, -8.5), color: [1.0, 0.90, 0.72], intensity: 3.3, range: 28.0, shootableFixture: false });
+  b.addRoomLight({ id: 'ss_l_fnt_s', position: new Vector3(0.0, 7.6, 8.5), color: [1.0, 0.90, 0.72], intensity: 3.3, range: 28.0, shootableFixture: false });
+  b.addRoomLight({ id: 'ss_l_rf_top', position: new Vector3(-35.0, 6.6, 0.0), color: [1.0, 0.90, 0.70], intensity: 2.8, range: 26.0, shootableFixture: false });
 
   // =========================================================================
-  // 8. 4 FLUSH ARCHITECTURAL WALL SIGNS (CLEAR SIGHTLINES)
+  // 9. 6 FLUSH CCTVS, 13 ACOUSTIC ROOMS, 24 SPAWNS & 44 PATROL WAYPOINTS
   // =========================================================================
-  b.addWallSign({ name: 'ss_sign_oasis_n', x: 5.2, y: 4.35, z: -7.18, yawRad: 0, title: 'FOUNTAIN OASIS', subtitle: 'KASBAH COURT · 2F TERRACE', width: 3.4, height: 0.74, accentHex: '#f59e0b' });
-  b.addWallSign({ name: 'ss_sign_oasis_s', x: 5.2, y: 4.35, z: 7.18, yawRad: Math.PI, title: 'SOUTH CANYON', subtitle: 'BAZAAR ARCHWAYS', width: 3.4, height: 0.74, accentHex: '#14b8a6' });
-  b.addWallSign({ name: 'ss_sign_w_alley', x: -22.98, y: 2.95, z: -3.0, yawRad: Math.PI * 0.5, title: 'KASBAH ALLEY', subtitle: 'SPICE ARCADE · WEST LANE', width: 3.0, height: 0.66, accentHex: '#f97316' });
-  b.addWallSign({ name: 'ss_sign_e_cist', x: 22.98, y: 2.95, z: 2.4, yawRad: -Math.PI * 0.5, title: 'CISTERN TUNNEL', subtitle: 'UNDERGROUND PASSAGE', width: 3.0, height: 0.66, accentHex: '#38bdf8' });
+  addWallCctv('ss_cam_nw', 'CAM 01 KASBAH WEST N', -47.8, 4.4, -34.0, 'x', 1, new Vector3(-30.0, 1.5, -34.0));
+  addWallCctv('ss_cam_sw', 'CAM 02 KASBAH WEST S', -47.8, 4.4, 34.0, 'x', 1, new Vector3(-30.0, 1.5, 34.0));
+  addWallCctv('ss_cam_cl', 'CAM 03 FOUNTAIN CLOISTER', -13.8, 4.6, 16.0, 'x', 1, new Vector3(0.0, 1.4, 0.0));
+  addWallCctv('ss_cam_cis_n', 'CAM 04 CISTERN NORTH', 47.8, 4.8, -18.0, 'x', -1, new Vector3(30.0, -0.4, -4.0));
+  addWallCctv('ss_cam_cis_s', 'CAM 05 CISTERN SOUTH', 47.8, 4.8, 18.0, 'x', -1, new Vector3(30.0, -0.4, 4.0));
+  addWallCctv('ss_cam_mid', 'CAM 06 SOUK ALLEY', -23.5, 4.2, -16.0, 'x', -1, new Vector3(-26.5, 1.5, 0.0));
 
-  // =========================================================================
-  // 9. PRACTICAL WARM LANTERN & GOLDEN SUNLIGHT FILL (3 SHOOTABLE)
-  // =========================================================================
-  addLanternBar('ss_l_n_w', -11.0, TUN_H, -16.4, true, [1.0, 0.84, 0.56], 2.4, 16.0, true);
-  addLanternBar('ss_l_cist_mid', 20.4, TUN_H, 1.5, false, [0.76, 0.94, 1.0], 2.5, 16.0, true);
-  addLanternBar('ss_l_cist_br', 11.4, TUN_H, -2.2, true, [1.0, 0.84, 0.56], 2.4, 14.0, true);
-
-  addLanternBar('ss_l_n_e', 11.0, TUN_H, -16.4, true, [1.0, 0.84, 0.56], 2.2, 16.0, false);
-  addLanternBar('ss_l_cist_n', 20.4, TUN_H, -9.2, false, [0.78, 0.94, 1.0], 2.2, 15.0, false);
-  addLanternBar('ss_l_cist_s', 20.4, TUN_H, 11.2, false, [1.0, 0.84, 0.56], 2.2, 15.0, false);
-  addLanternBar('ss_l_se_br', 11.4, TUN_H, 10.6, false, [1.0, 0.84, 0.56], 2.1, 13.0, false);
-
-  b.addRoomLight({ id: 'ss_sun_oasis', position: new Vector3(0.4, 5.2, 0.0), color: [1.0, 0.92, 0.78], intensity: 2.8, range: 24.0, shootableFixture: false });
-  b.addRoomLight({ id: 'ss_sun_w', position: new Vector3(-20.4, 4.8, -1.0), color: [1.0, 0.90, 0.74], intensity: 2.2, range: 22.0, shootableFixture: false });
-  b.addRoomLight({ id: 'ss_sun_s', position: new Vector3(0.0, 4.8, 16.2), color: [1.0, 0.90, 0.74], intensity: 2.2, range: 22.0, shootableFixture: false });
-
-  // =========================================================================
-  // 10. 4 FLUSH CCTVS, ACOUSTIC ROOMS, 16 SPAWNS & 28 ALLEY WAYPOINTS
-  // =========================================================================
-  addWallCctv('ss_cam_n', 'CAM 01 NORTH ARCADE', -18.5, 3.3, -18.8, 'z', 1, new Vector3(-5.0, 1.2, -16.2));
-  addWallCctv('ss_cam_oasis', 'CAM 02 FOUNTAIN OASIS', 9.0, 4.2, -5.6, 'x', -1, new Vector3(0.4, 1.4, 0.0));
-  addWallCctv('ss_cam_cist', 'CAM 03 CISTERN TUNNEL', 23.0, 3.3, 12.0, 'x', -1, new Vector3(20.4, 1.2, 0.0));
-  addWallCctv('ss_cam_s', 'CAM 04 SOUTH CANYON', 18.0, 3.3, 18.8, 'z', -1, new Vector3(4.0, 1.2, 16.2));
-
-  const rooms: Array<[string, string, '1F' | '2F', number, number, number, number, number, number]> = [
-    ['ss_terr_2f', 'KASBAH TERRACE', '2F', -9.0, 2.5, -2.6, -6.4, WALL_H, 2.6],
-    ['ss_oasis', 'CENTRAL FOUNTAIN OASIS', '1F', -9.0, 0, -7.2, 9.0, WALL_H, 7.2],
-    ['ss_n_arc', 'NORTH BAZAAR ARCADE', '1F', -23.0, 0, -19.0, 23.0, TUN_H, -14.0],
-    ['ss_s_can', 'SOUTH CANYON ALLEY', '1F', -23.0, 0, 14.0, 23.0, WALL_H, 19.0],
-    ['ss_w_alley', 'WEST KASBAH ALLEY', '1F', -23.0, 0, -14.0, -18.0, WALL_H, 14.0],
-    ['ss_e_cist', 'EAST CISTERN TUNNEL', '1F', 18.0, 0, -14.0, 23.0, TUN_H, 14.0],
-    ['ss_ne_cist', 'NE CISTERN PASSAGE', '1F', 9.0, 0, -14.0, 18.0, TUN_H, 0.0],
+  const rooms: Array<[string, string, 'B1' | '1F' | '2F', number, number, number, number, number, number]> = [
+    ['ss_roof_2f', 'KASBAH ROOFTOPS', '2F', -41.0, 2.9, -32.0, -14.0, 7.2, 32.0],
+    ['ss_cistern_b1', 'AQUEDUCT CISTERN BASILICA', 'B1', 19.0, CIST_Y - 0.2, -26.0, 41.0, CIST_H, 26.0],
+    ['ss_cloister', 'GRAND FOUNTAIN CLOISTER', '1F', -14.0, 0, -22.0, 14.0, 9.0, 22.0],
+    ['ss_n_market', 'NORTH CARPET MARKET', '1F', -47.8, 0, -39.6, 15.0, 7.0, -22.0],
+    ['ss_s_caravan', 'SOUTH CARAVAN GATE', '1F', -47.8, 0, 22.0, 15.0, 7.0, 39.6],
+    ['ss_w_alley', 'WEST BAZAAR ALLEY', '1F', -47.8, 0, -22.0, -41.0, 7.0, 22.0],
+    ['ss_carpet_tun', 'CARPET TUNNEL', '1F', -41.0, 0, -2.8, -29.0, 3.0, 2.8],
+    ['ss_mid_souk', 'MID SOUK PASSAGE', '1F', -29.0, 0, -22.0, -14.0, 7.0, 22.0],
+    ['ss_cis_gn', 'NORTH AQUEDUCT GALLERY', '1F', 15.0, 0, -39.6, 47.8, CIST_H, -26.0],
+    ['ss_cis_gs', 'SOUTH AQUEDUCT GALLERY', '1F', 15.0, 0, 26.0, 47.8, CIST_H, 39.6],
+    ['ss_cis_ge', 'EAST CISTERN OVERLOOK', '1F', 41.0, 0, -26.0, 47.8, CIST_H, 26.0],
+    ['ss_cis_ent', 'CISTERN ANTECHAMBER', '1F', 14.5, 0, -26.0, 19.0, CIST_H, 26.0],
   ];
   for (const [id, calloutName, floor, x0, y0, z0, x1, y1, z1] of rooms) {
     b.addRoom({ id, calloutName, floor, min: [x0, y0, z0], max: [x1, y1, z1], surface: 'concrete' });
   }
 
   const portals: Array<[string, string, string, [number, number, number]]> = [
-    ['p_n_w', 'ss_n_arc', 'ss_w_alley', [-20.4, 1.5, -14.0]],
-    ['p_n_e', 'ss_n_arc', 'ss_e_cist', [20.4, 1.5, -14.0]],
-    ['p_s_w', 'ss_s_can', 'ss_w_alley', [-20.4, 1.5, 14.0]],
-    ['p_s_e', 'ss_s_can', 'ss_e_cist', [20.4, 1.5, 14.0]],
-    ['p_n_nw', 'ss_n_arc', 'ss_oasis', [-7.0, 1.5, -10.6]],
-    ['p_n_ne', 'ss_n_arc', 'ss_ne_cist', [11.4, 1.5, -14.0]],
-    ['p_e_ne', 'ss_e_cist', 'ss_ne_cist', [18.0, 1.5, -2.2]],
-    ['p_ne_oa', 'ss_ne_cist', 'ss_oasis', [9.0, 1.5, -2.2]],
-    ['p_s_sw', 'ss_s_can', 'ss_oasis', [-7.0, 1.5, 10.6]],
-    ['p_w_sw', 'ss_w_alley', 'ss_oasis', [-13.6, 1.5, 8.8]],
-    ['p_s_se', 'ss_s_can', 'ss_oasis', [11.4, 1.5, 10.6]],
-    ['p_oa_terr', 'ss_oasis', 'ss_terr_2f', [-7.8, 2.8, 0.0]],
+    ['p_w_nm', 'ss_w_alley', 'ss_n_market', [-44.4, 1.5, -22.0]],
+    ['p_w_sc', 'ss_w_alley', 'ss_s_caravan', [-44.4, 1.5, 22.0]],
+    ['p_w_ct', 'ss_w_alley', 'ss_carpet_tun', [-41.0, 1.5, 0.0]],
+    ['p_ct_ms', 'ss_carpet_tun', 'ss_mid_souk', [-29.0, 1.5, 0.0]],
+    ['p_ms_cl', 'ss_mid_souk', 'ss_cloister', [-14.0, 1.5, 0.0]],
+    ['p_nm_cl', 'ss_n_market', 'ss_cloister', [0.0, 1.5, -22.0]],
+    ['p_sc_cl', 'ss_s_caravan', 'ss_cloister', [0.0, 1.5, 22.0]],
+    ['p_cl_ce', 'ss_cloister', 'ss_cis_ent', [15.0, 1.5, -12.0]],
+    ['p_ce_b1', 'ss_cis_ent', 'ss_cistern_b1', [19.0, 0.0, -12.0]],
+    ['p_nm_gn', 'ss_n_market', 'ss_cis_gn', [15.0, 1.5, -34.0]],
+    ['p_sc_gs', 'ss_s_caravan', 'ss_cis_gs', [15.0, 1.5, 34.0]],
+    ['p_gn_b1', 'ss_cis_gn', 'ss_cistern_b1', [30.0, 0.0, -26.0]],
+    ['p_gs_b1', 'ss_cis_gs', 'ss_cistern_b1', [30.0, 0.0, 26.0]],
+    ['p_gn_ge', 'ss_cis_gn', 'ss_cis_ge', [44.4, 1.5, -26.0]],
+    ['p_gs_ge', 'ss_cis_gs', 'ss_cis_ge', [44.4, 1.5, 26.0]],
+    ['p_ms_rf', 'ss_mid_souk', 'ss_roof_2f', [-16.0, 3.2, -14.0]],
   ];
   for (const [id, roomA, roomB, pos] of portals) {
     b.addPortal({ id, roomA, roomB, position: pos, kind: 'open', openness: 1.0 });
   }
 
+  // 24 Geometry-verified spawn points across Kasbah Alleys, Rooftops, Cloister & Sunken Aqueduct Cisterns!
   const attackerSpawns: SpawnPointSpec[] = [
-    { id: 'ss_sp_atk_nw', label: 'NW ARCADE', team: 'attacker', position: new Vector3(-20.4, 0.02, -15.2), yawRad: -Math.PI * 0.5 },
-    { id: 'ss_sp_atk_n_w', label: 'NORTH ARCADE W', team: 'attacker', position: new Vector3(-13.4, 0.02, -16.4), yawRad: -Math.PI * 0.5 },
-    { id: 'ss_sp_atk_w_n', label: 'KASBAH ALLEY N', team: 'attacker', position: new Vector3(-20.4, 0.02, -10.4), yawRad: Math.PI },
-    { id: 'ss_sp_atk_w_s', label: 'KASBAH ALLEY S', team: 'attacker', position: new Vector3(-20.4, 0.02, 0.6), yawRad: 0 },
-    { id: 'ss_sp_atk_sw', label: 'SW CANYON TURN', team: 'attacker', position: new Vector3(-20.4, 0.02, 16.8), yawRad: -Math.PI * 0.5 },
-    { id: 'ss_sp_atk_s_w', label: 'SOUTH CANYON W', team: 'attacker', position: new Vector3(-14.2, 0.02, 16.2), yawRad: -Math.PI * 0.5 },
-    { id: 'ss_sp_atk_nw_cut', label: 'NW SPICE ALLEY', team: 'attacker', position: new Vector3(-7.0, 0.02, -10.8), yawRad: Math.PI },
-    { id: 'ss_sp_atk_sw_cut', label: 'SW CARPET ALLEY', team: 'attacker', position: new Vector3(-7.0, 0.02, 10.8), yawRad: 0 },
+    { id: 'ss_sp_a01', label: 'NW KASBAH CORNER', team: 'attacker', position: new Vector3(-44.4, 0.02, -35.8), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a02', label: 'WEST BAZAAR NORTH', team: 'attacker', position: new Vector3(-44.4, 0.02, -19.0), yawRad: Math.PI },
+    { id: 'ss_sp_a03', label: 'WEST BAZAAR MID', team: 'attacker', position: new Vector3(-44.4, 0.02, 5.5), yawRad: 0 },
+    { id: 'ss_sp_a04', label: 'SW KASBAH CORNER', team: 'attacker', position: new Vector3(-44.4, 0.02, 33.5), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a05', label: 'NORTH CARPET ALLEY', team: 'attacker', position: new Vector3(-32.0, 0.02, -35.8), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a06', label: 'NORTH BAZAAR GATE', team: 'attacker', position: new Vector3(-13.5, 0.02, -35.8), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a07', label: 'SOUTH CARAVAN W', team: 'attacker', position: new Vector3(-16.0, 0.02, 35.8), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a08', label: 'MID SOUK NORTH', team: 'attacker', position: new Vector3(-26.2, 0.02, -14.0), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a09', label: 'MID SOUK SOUTH', team: 'attacker', position: new Vector3(-26.2, 0.02, 16.5), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a10', label: 'CARPET TUNNEL', team: 'attacker', position: new Vector3(-34.0, 0.02, 0.0), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a11', label: '2F KASBAH ROOF N', team: 'attacker', position: new Vector3(-35.0, ROOF_Y + 0.02, -23.0), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_a12', label: '2F CLOISTER TERRACE', team: 'attacker', position: new Vector3(-16.0, ROOF_Y + 0.02, 0.0), yawRad: -Math.PI * 0.5 },
   ];
   const defenderSpawns: SpawnPointSpec[] = [
-    { id: 'ss_sp_def_ne', label: 'NE CISTERN', team: 'defender', position: new Vector3(20.4, 0.02, -14.8), yawRad: Math.PI * 0.5 },
-    { id: 'ss_sp_def_n_e', label: 'NORTH ARCADE E', team: 'defender', position: new Vector3(12.2, 0.02, -16.4), yawRad: Math.PI * 0.5 },
-    { id: 'ss_sp_def_e_n', label: 'CISTERN TUNNEL N', team: 'defender', position: new Vector3(20.2, 0.02, -7.8), yawRad: Math.PI },
-    { id: 'ss_sp_def_e_s', label: 'CISTERN TUNNEL S', team: 'defender', position: new Vector3(20.2, 0.02, 11.4), yawRad: 0 },
-    { id: 'ss_sp_def_se', label: 'SE CANYON TURN', team: 'defender', position: new Vector3(20.4, 0.02, 16.8), yawRad: Math.PI * 0.5 },
-    { id: 'ss_sp_def_s_e', label: 'SOUTH CANYON E', team: 'defender', position: new Vector3(13.8, 0.02, 16.4), yawRad: Math.PI * 0.5 },
-    { id: 'ss_sp_def_se_cut', label: 'SE MOSQUE STEPS', team: 'defender', position: new Vector3(11.4, 0.02, 8.8), yawRad: 0 },
-    { id: 'ss_sp_def_terr', label: '2F KASBAH TERRACE', team: 'defender', position: new Vector3(-7.8, TERR_Y + 0.02, 0.0), yawRad: -Math.PI * 0.5 },
+    { id: 'ss_sp_d01', label: 'NE AQUEDUCT CORNER', team: 'defender', position: new Vector3(44.4, 0.02, -30.5), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d02', label: 'EAST OVERLOOK N', team: 'defender', position: new Vector3(44.4, 0.02, -16.0), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d03', label: 'EAST OVERLOOK S', team: 'defender', position: new Vector3(44.4, 0.02, 16.0), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d04', label: 'SE AQUEDUCT CORNER', team: 'defender', position: new Vector3(44.4, 0.02, 30.5), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d05', label: 'NORTH AQUEDUCT GAL', team: 'defender', position: new Vector3(28.0, 0.02, -33.5), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d06', label: 'SOUTH AQUEDUCT GAL', team: 'defender', position: new Vector3(28.0, 0.02, 33.5), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d07', label: 'B1 CISTERN NW', team: 'defender', position: new Vector3(27.0, CIST_Y + 0.02, -18.5), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d08', label: 'B1 CISTERN CENTER', team: 'defender', position: new Vector3(33.0, CIST_Y + 0.02, 0.0), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d09', label: 'B1 CISTERN SW', team: 'defender', position: new Vector3(27.0, CIST_Y + 0.02, 18.5), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d10', label: 'B1 CISTERN EAST', team: 'defender', position: new Vector3(38.2, CIST_Y + 0.02, -12.0), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d11', label: 'CLOISTER ARCADE E', team: 'defender', position: new Vector3(11.0, 0.02, -12.0), yawRad: Math.PI * 0.5 },
+    { id: 'ss_sp_d12', label: 'CLOISTER ARCADE S', team: 'defender', position: new Vector3(0.0, 0.02, 17.5), yawRad: 0 },
   ];
   for (const sp of attackerSpawns) b.attackerSpawns.push(sp);
 
   b.droneSpawns.push(
-    { pos: new Vector3(-20.4, 0.14, -15.2), yawRad: -Math.PI * 0.5 },
-    { pos: new Vector3(20.4, 0.14, 16.6), yawRad: Math.PI * 0.5 },
-    { pos: new Vector3(0.0, 0.14, 15.2), yawRad: 0 },
+    { pos: new Vector3(-44.4, 0.14, -32.0), yawRad: -Math.PI * 0.5 },
+    { pos: new Vector3(44.4, 0.14, 30.5), yawRad: Math.PI * 0.5 },
+    { pos: new Vector3(0.0, 0.14, -35.8), yawRad: Math.PI },
   );
 
   b.addSitePair(
     {
       id: 'ss_circuit_core',
-      label: 'Fountain Oasis & Cistern Tunnels',
-      floorLabel: '1F',
-      siteA: { callout: '1F FOUNTAIN OASIS', floor: '1F', center: new Vector3(-2.6, 0, 0.0), radiusM: 2.8 },
-      siteB: { callout: '1F EAST CISTERN TUNNEL', floor: '1F', center: new Vector3(20.2, 0, 1.4), radiusM: 2.6 },
+      label: 'Fountain Cloister & Subterranean Cisterns',
+      floorLabel: 'B1 / 1F / 2F',
+      siteA: { callout: '1F GRAND FOUNTAIN CLOISTER', floor: '1F', center: new Vector3(0.0, 0, -13.5), radiusM: 3.6 },
+      siteB: { callout: 'B1 AQUEDUCT CISTERN BASILICA', floor: 'B1', center: new Vector3(30.0, CIST_Y, 0.0), radiusM: 3.8 },
       defenderSpawns,
     },
     false,
   );
 
-  const waypoints: Array<[string, '1F' | '2F', 'roam' | 'approach' | 'anchor', number, number, number]> = [
-    ['wp_ss_nw', '1F', 'roam', -20.4, 0, -15.2],
-    ['wp_ss_n1', '1F', 'roam', -12.0, 0, -16.2],
-    ['wp_ss_n2', '1F', 'roam', -4.2, 0, -15.4],
-    ['wp_ss_n3', '1F', 'roam', 4.2, 0, -15.4],
-    ['wp_ss_n4', '1F', 'roam', 11.4, 0, -16.2],
-    ['wp_ss_ne', '1F', 'roam', 20.4, 0, -15.2],
-    ['wp_ss_e1', '1F', 'roam', 20.2, 0, -7.8],
-    ['wp_ss_e2', '1F', 'roam', 19.2, 0, 0.2],
-    ['wp_ss_e3', '1F', 'roam', 20.4, 0, 11.4],
-    ['wp_ss_se', '1F', 'roam', 20.4, 0, 16.6],
-    ['wp_ss_s1', '1F', 'roam', 11.4, 0, 16.4],
-    ['wp_ss_s2', '1F', 'roam', 4.0, 0, 15.4],
-    ['wp_ss_s3', '1F', 'roam', -4.0, 0, 15.4],
-    ['wp_ss_s4', '1F', 'roam', -13.8, 0, 16.4],
-    ['wp_ss_sw', '1F', 'roam', -20.4, 0, 16.6],
-    ['wp_ss_w1', '1F', 'roam', -20.4, 0, 8.8],
-    ['wp_ss_w2', '1F', 'roam', -20.4, 0, 0.2],
-    ['wp_ss_w3', '1F', 'roam', -20.4, 0, -9.8],
-    ['wp_ss_nw_cut', '1F', 'approach', -7.0, 0, -10.4],
-    ['wp_ss_ne_cut', '1F', 'approach', 11.4, 0, -10.2],
-    ['wp_ss_e_arch', '1F', 'approach', 15.6, 0, -2.2],
-    ['wp_ss_se_cut', '1F', 'approach', 11.4, 0, 9.2],
-    ['wp_ss_sw_pass', '1F', 'approach', -13.4, 0, 8.8],
-    ['wp_ss_sw_cut', '1F', 'approach', -7.0, 0, 10.4],
-    ['wp_ss_oa_n', '1F', 'anchor', 0.4, 0, -4.6],
-    ['wp_ss_oa_w', '1F', 'anchor', -4.2, 0, 0.0],
-    ['wp_ss_oa_s', '1F', 'anchor', 0.4, 0, 4.8],
-    ['wp_ss_terr_c', '2F', 'anchor', -7.8, TERR_Y, 0.0],
+  // 44 Continuous Multi-Elevation Patrol Waypoints (Kasbah Alleys + 2F Rooftops + Fountain Cloister + B1 Cisterns!)
+  const waypoints: Array<[string, 'B1' | '1F' | '2F', 'roam' | 'approach' | 'anchor', number, number, number]> = [
+    ['wp_ss_w1', '1F', 'roam', -44.4, 0, -32.0],
+    ['wp_ss_w2', '1F', 'roam', -44.4, 0, -18.0],
+    ['wp_ss_w3', '1F', 'roam', -44.4, 0, 2.0],
+    ['wp_ss_w4', '1F', 'roam', -44.4, 0, 18.0],
+    ['wp_ss_w5', '1F', 'roam', -44.4, 0, 33.5],
+    ['wp_ss_n1', '1F', 'roam', -31.0, 0, -35.8],
+    ['wp_ss_n2', '1F', 'roam', -14.0, 0, -35.8],
+    ['wp_ss_n3', '1F', 'roam', 4.0, 0, -35.8],
+    ['wp_ss_n4', '1F', 'roam', 24.0, 0, -34.0],
+    ['wp_ss_n5', '1F', 'roam', 44.4, 0, -30.5],
+    ['wp_ss_s1', '1F', 'roam', -31.0, 0, 35.8],
+    ['wp_ss_s2', '1F', 'roam', -14.0, 0, 35.8],
+    ['wp_ss_s3', '1F', 'roam', 4.0, 0, 35.8],
+    ['wp_ss_s4', '1F', 'roam', 24.0, 0, 34.0],
+    ['wp_ss_s5', '1F', 'roam', 44.4, 0, 30.5],
+    ['wp_ss_ms1', '1F', 'approach', -26.2, 0, -24.0],
+    ['wp_ss_ms2', '1F', 'approach', -26.2, 0, -12.0],
+    ['wp_ss_ms3', '1F', 'approach', -26.2, 0, 0.0],
+    ['wp_ss_ms4', '1F', 'approach', -26.2, 0, 12.0],
+    ['wp_ss_ms5', '1F', 'approach', -26.2, 0, 24.0],
+    ['wp_ss_ct', '1F', 'approach', -35.0, 0, 0.0],
+    ['wp_ss_cl1', '1F', 'anchor', -10.5, 0, -14.0],
+    ['wp_ss_cl2', '1F', 'anchor', 0.0, 0, -16.0],
+    ['wp_ss_cl3', '1F', 'anchor', 10.5, 0, -14.0],
+    ['wp_ss_cl4', '1F', 'anchor', -10.5, 0, 14.0],
+    ['wp_ss_cl5', '1F', 'anchor', 0.0, 0, 16.0],
+    ['wp_ss_cl6', '1F', 'anchor', 10.5, 0, 14.0],
+    ['wp_ss_ce1', '1F', 'approach', 17.0, 0, -12.0],
+    ['wp_ss_ce2', '1F', 'approach', 17.0, 0, 12.0],
+    ['wp_ss_ge1', '1F', 'roam', 44.4, 0, -16.0],
+    ['wp_ss_ge2', '1F', 'roam', 44.4, 0, 0.0],
+    ['wp_ss_ge3', '1F', 'roam', 44.4, 0, 16.0],
+    ['wp_ss_cis1', 'B1', 'anchor', 27.0, CIST_Y, -18.5],
+    ['wp_ss_cis2', 'B1', 'anchor', 27.0, CIST_Y, -11.5],
+    ['wp_ss_cis3', 'B1', 'anchor', 27.0, CIST_Y, 0.0],
+    ['wp_ss_cis4', 'B1', 'anchor', 27.0, CIST_Y, 11.5],
+    ['wp_ss_cis5', 'B1', 'anchor', 27.0, CIST_Y, 18.5],
+    ['wp_ss_cis6', 'B1', 'roam', 33.0, CIST_Y, -12.0],
+    ['wp_ss_cis7', 'B1', 'roam', 33.0, CIST_Y, 0.0],
+    ['wp_ss_cis8', 'B1', 'roam', 33.0, CIST_Y, 12.0],
+    ['wp_ss_rf1', '2F', 'anchor', -35.0, ROOF_Y, -24.0],
+    ['wp_ss_rf2', '2F', 'anchor', -35.0, ROOF_Y, 0.0],
+    ['wp_ss_rf3', '2F', 'anchor', -35.0, ROOF_Y, 24.0],
+    ['wp_ss_rf4', '2F', 'anchor', -16.0, ROOF_Y, 0.0],
   ];
   for (const [id, floor, role, x, y, z] of waypoints) {
     b.tacticalWaypoints.push({ id, floor, role, position: new Vector3(x, y, z) });
@@ -450,7 +649,7 @@ export function buildSandstormSoukMap(
 
   return b.finalize({
     defaultSpawn: attackerSpawns[0],
-    calibFocalPoint: new Vector3(-4.0, 1.5, -15.6),
+    calibFocalPoint: new Vector3(-26.2, 1.5, -14.0),
     initialSitePairIndex,
   });
 }

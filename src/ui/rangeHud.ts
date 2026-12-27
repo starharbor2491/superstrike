@@ -230,33 +230,33 @@ const LOBBY_MAP_META: Record<string, LobbyMapPresentation> = {
     id: 'killbox_maze',
     shortName: 'KILLBOX',
     tag: 'FACTORY',
-    sizeLabel: '48×38M',
-    kicker: '48×38M · FACTORY TUNNELS',
-    desc: 'INDUSTRIAL PIPE & BOILER CORRIDORS',
+    sizeLabel: '96×78M',
+    kicker: '96×78M · FIGURE-8 TWIN LOOPS',
+    desc: 'FOUNDRY & ASSEMBLY PLANT · 2F CONTROL GANTRY',
   },
   cargo_yard: {
     id: 'cargo_yard',
     shortName: 'CARGO',
     tag: 'REFINERY',
-    sizeLabel: '48×38M',
-    kicker: '48×38M · REFINERY LANES',
-    desc: 'CONTAINER TUNNELS & OIL SILO ALLEYS',
+    sizeLabel: '104×76M',
+    kicker: '104×76M · 3-TRACK CANYON & DRYDOCK',
+    desc: 'TANK FARM, CONTAINER BRIDGES & B1 SUMP PIT',
   },
   helios_vault: {
     id: 'helios_vault',
     shortName: 'HELIOS',
     tag: 'METRO',
-    sizeLabel: '46×38M',
-    kicker: '46×38M · METRO COMPLEX',
-    desc: 'INDOOR SECURITY & GOLD VAULT TUNNELS',
+    sizeLabel: '96×80M',
+    kicker: '96×80M · SUBWAY & MARBLE VAULT',
+    desc: 'WALK-THROUGH RAILCARS, SERVER LAB & 2F SKYBRIDGE',
   },
   sandstorm_souk: {
     id: 'sandstorm_souk',
     shortName: 'MIRAGE',
     tag: 'KASBAH',
-    sizeLabel: '46×38M',
-    kicker: '46×38M · KASBAH ALLEYS',
-    desc: 'SUNLIT BAZAAR & CISTERN PASSAGES',
+    sizeLabel: '96×80M',
+    kicker: '96×80M · KASBAH & AQUEDUCT CISTERNS',
+    desc: '2F ROOFTOPS, FOUNTAIN CLOISTER & B1 BASILICA',
   },
 };
 
@@ -266,9 +266,9 @@ function getLobbyMapPresentation(mapId: MapId): LobbyMapPresentation {
       id: mapId,
       shortName: (MAP_CATALOG[mapId]?.name ?? 'KILLBOX').split(' ')[0],
       tag: 'TUNNELS',
-      sizeLabel: '48×38M',
-      kicker: '48×38M · TUNNEL NETWORK',
-      desc: (MAP_CATALOG[mapId]?.subtitle ?? 'BRANCHING CQB TUNNELS').toUpperCase(),
+      sizeLabel: '96×80M',
+      kicker: '96×80M · TACTICAL ARENA',
+      desc: (MAP_CATALOG[mapId]?.subtitle ?? 'MULTI-LEVEL CQB COMPLEX').toUpperCase(),
     }
   );
 }
@@ -304,201 +304,217 @@ interface RadarMapBlueprint {
 }
 
 const RADAR_BLUEPRINTS: Partial<Record<MapId, RadarMapBlueprint>> = {
-  /* 1. KILLBOX FACTORY (48x38m branching industrial pipe tunnels + skylit Central Boiler Hall) */
+  /* 1. KILLBOX FACTORY (96x78m Asymmetric Figure-8 Twin-Loop Foundry + Assembly Plant + 2F Gantry & Control Booth) */
   killbox_maze: {
-    scale: 3.35,
-    perimeter: [-24, -19, 24, 19],
-    bgFill: 'rgba(16, 24, 36, 0.80)',
-    borderStroke: 'rgba(218, 232, 248, 0.56)',
+    scale: 2.15,
+    perimeter: [-48, -39, 48, 39],
+    bgFill: 'rgba(16, 24, 36, 0.82)',
+    borderStroke: 'rgba(218, 232, 248, 0.58)',
     wallFill: 'rgba(226, 236, 248, 0.50)',
     wallStroke: 'rgba(244, 248, 255, 0.64)',
     zones: [
-      { rect: [-24, -19, 24, -14.2], fill: 'rgba(245, 158, 11, 0.14)' },
-      { rect: [-24, 14.2, 24, 19], fill: 'rgba(56, 189, 248, 0.14)' },
-      { rect: [-24, -14.2, -19.2, 14.2], fill: 'rgba(239, 68, 68, 0.14)' },
-      { rect: [19.2, -14.2, 24, 14.2], fill: 'rgba(20, 184, 166, 0.14)' },
-      { rect: [-9.6, -7.2, 9.6, 7.2], fill: 'rgba(226, 236, 248, 0.20)' },
+      { rect: [-47.8, -38.8, -14.0, 38.8], fill: 'rgba(245, 130, 32, 0.13)' },
+      { rect: [14.0, -38.8, 47.8, 38.8], fill: 'rgba(56, 189, 248, 0.13)' },
+      { rect: [-14.0, -16.0, 14.0, 16.0], fill: 'rgba(226, 236, 248, 0.20)' },
     ],
     circles: [
-      { cx: -1.15, cz: 0.0, r: 1.0, fill: 'rgba(148, 163, 184, 0.72)', stroke: 'rgba(245, 158, 11, 0.90)' },
-      { cx: 1.15, cz: 0.0, r: 1.0, fill: 'rgba(148, 163, 184, 0.72)', stroke: 'rgba(245, 158, 11, 0.90)' },
+      { cx: -8.0, cz: -4.2, r: 1.5, fill: 'rgba(148, 163, 184, 0.72)', stroke: 'rgba(245, 158, 11, 0.90)' },
+      { cx: -8.0, cz: 4.2, r: 1.5, fill: 'rgba(148, 163, 184, 0.72)', stroke: 'rgba(245, 158, 11, 0.90)' },
     ],
     walls: [
-      [-19.2, -14.2, -14.0, -9.5],
-      [-19.2, -6.5, -14.0, 1.8],
-      [-14.0, -2.8, -9.6, 1.8],
-      [-9.6, -14.2, -1.6, -7.2],
-      [1.6, -14.2, 9.6, -7.2],
-      [14.0, -14.2, 19.2, -6.2],
-      [9.6, -1.8, 19.2, 6.5],
-      [14.0, 9.5, 19.2, 14.2],
-      [9.6, 10.2, 14.0, 14.2],
-      [-19.2, 6.2, -9.6, 14.2],
-      [-5.2, 7.2, -1.7, 14.2],
-      [1.7, 7.2, 5.2, 14.2],
-      // Perimeter tunnel baffles
-      [-1.8, -19.0, 1.8, -16.8],
-      [-1.8, 16.8, 1.8, 19.0],
-      [-24.0, -8.4, -22.2, -6.4],
-      [-24.0, 9.2, -22.2, 11.2],
-      [22.2, -11.2, 24.0, -9.2],
-      [22.2, 6.4, 24.0, 8.4],
-      // Central boiler plinth
-      [-2.5, -1.7, 2.5, 1.7],
+      [-41.0, -32.2, -35.5, -14.5],
+      [-31.5, -32.2, -26.0, -14.5],
+      [-41.0, -8.5, -26.0, -1.8],
+      [-41.0, 1.8, -26.0, 8.5],
+      [-41.0, 14.5, -26.0, 24.5],
+      [-20.0, -32.2, -14.0, -14.5],
+      [-20.0, -8.5, -14.0, -1.8],
+      [-20.0, 1.8, -14.0, 8.5],
+      [-20.0, 14.5, -14.0, 32.2],
+      [-7.5, -32.2, -1.8, -16.0],
+      [1.8, -32.2, 7.5, -16.0],
+      [-7.5, 16.0, -2.0, 32.2],
+      [2.0, 16.0, 7.5, 32.2],
+      [14.0, -32.2, 20.0, -14.5],
+      [14.0, -8.5, 20.0, -1.8],
+      [14.0, 1.8, 20.0, 8.5],
+      [14.0, 14.5, 20.0, 32.2],
+      [26.0, -25.5, 41.0, -14.5],
+      [26.0, -8.5, 41.0, -1.8],
+      [26.0, 1.8, 41.0, 8.5],
+      [26.0, 14.5, 41.0, 25.5],
+      [-1.4, -1.5, 1.4, 1.5],
     ],
     cover: [
-      { rect: [-9.8, -16.8, -7.6, -16.2], fill: 'rgba(186, 198, 214, 0.58)' },
-      { rect: [7.6, -16.8, 9.8, -16.2], fill: 'rgba(186, 198, 214, 0.58)' },
-      { rect: [-6.4, 0.2, -5.8, 2.6], fill: 'rgba(186, 198, 214, 0.58)' },
-      { rect: [5.8, -1.8, 6.4, 0.6], fill: 'rgba(180, 132, 84, 0.58)' },
-      { rect: [-12.6, 16.2, -10.4, 16.7], fill: 'rgba(180, 132, 84, 0.58)' },
-      { rect: [10.4, 16.2, 12.6, 16.7], fill: 'rgba(186, 198, 214, 0.58)' },
+      { rect: [-32.0, -35.8, -29.4, -35.0], fill: 'rgba(186, 198, 214, 0.58)' },
+      { rect: [29.4, -35.8, 32.0, -35.0], fill: 'rgba(186, 198, 214, 0.58)' },
+      { rect: [-10.8, -9.8, -10.0, -7.2], fill: 'rgba(186, 198, 214, 0.58)' },
+      { rect: [6.2, 7.4, 8.8, 8.2], fill: 'rgba(186, 198, 214, 0.58)' },
     ],
     upperLevel: [
-      [-8.6, -7.2, 8.6, -4.8],
+      [-2.8, -15.6, 2.8, 15.6],
+      [2.8, -4.6, 11.6, 4.6],
     ],
   },
 
-  /* 2. CARGO REFINERY (48x38m container canyons, roofed underpasses & twin vertical oil tanks) */
+  /* 2. CARGO REFINERY (104x76m 4-Silo Tank Farm + 3-Track Staggered Container Switchback + B1 Recessed East Drydock) */
   cargo_yard: {
-    scale: 3.35,
-    perimeter: [-24, -19, 24, 19],
-    bgFill: 'rgba(14, 26, 40, 0.80)',
+    scale: 2.05,
+    perimeter: [-52, -38, 52, 38],
+    bgFill: 'rgba(14, 26, 40, 0.82)',
     borderStroke: 'rgba(142, 206, 248, 0.58)',
     wallFill: 'rgba(196, 214, 232, 0.50)',
     wallStroke: 'rgba(232, 244, 255, 0.64)',
     zones: [
-      { rect: [-24, -19, 24, -14.0], fill: 'rgba(249, 115, 22, 0.14)' },
-      { rect: [-24, 14.0, 24, 19], fill: 'rgba(56, 189, 248, 0.14)' },
-      { rect: [-24, -14.0, -19.0, 14.0], fill: 'rgba(245, 184, 61, 0.14)' },
-      { rect: [19.0, -14.0, 24, 14.0], fill: 'rgba(34, 197, 94, 0.13)' },
-      { rect: [-9.6, -7.2, 9.6, 7.2], fill: 'rgba(226, 236, 248, 0.20)' },
+      { rect: [-51.8, -37.8, -26.0, 37.8], fill: 'rgba(249, 115, 22, 0.14)' },
+      { rect: [-10.0, -17.0, 6.0, -7.0], fill: 'rgba(245, 184, 61, 0.18)' },
+      { rect: [30.0, -18.0, 48.0, 18.0], fill: 'rgba(14, 165, 233, 0.24)' },
     ],
     circles: [
-      { cx: -3.5, cz: -1.6, r: 1.6, fill: 'rgba(148, 163, 184, 0.70)', stroke: 'rgba(245, 184, 61, 0.90)' },
-      { cx: 3.5, cz: 1.4, r: 1.6, fill: 'rgba(148, 163, 184, 0.70)', stroke: 'rgba(249, 115, 22, 0.90)' },
+      { cx: -39.5, cz: -22.5, r: 3.1, fill: 'rgba(164, 178, 196, 0.72)', stroke: 'rgba(245, 184, 61, 0.90)' },
+      { cx: -39.5, cz: 22.5, r: 3.1, fill: 'rgba(164, 178, 196, 0.72)', stroke: 'rgba(245, 184, 61, 0.90)' },
+      { cx: -34.5, cz: -7.2, r: 3.1, fill: 'rgba(164, 178, 196, 0.72)', stroke: 'rgba(249, 115, 22, 0.90)' },
+      { cx: -34.5, cz: 7.2, r: 3.1, fill: 'rgba(164, 178, 196, 0.72)', stroke: 'rgba(249, 115, 22, 0.90)' },
     ],
     walls: [
-      [-19.0, -14.0, -14.2, -2.4],
-      [-9.6, -14.0, -1.6, -7.2],
-      [1.6, -14.0, 5.2, -7.2],
-      [9.6, -14.0, 19.0, -9.5],
-      [9.6, -6.5, 19.0, 2.2],
-      [-19.0, 2.0, -9.6, 6.5],
-      [-19.0, 9.5, -14.2, 14.0],
-      [-14.2, 10.2, -9.6, 14.0],
-      [-5.2, 7.2, -1.7, 14.0],
-      [1.7, 7.2, 9.6, 14.0],
-      [14.2, 6.6, 19.0, 14.0],
-      // Perimeter canyon baffles
-      [-1.8, -19.0, 1.8, -16.8],
-      [-1.8, 16.8, 1.8, 19.0],
-      [-24.0, 4.4, -22.2, 6.8],
-      [22.2, -6.8, 24.0, -4.4],
+      [-24.0, -29.0, -14.0, -23.0],
+      [-8.0, -29.0, 4.0, -23.0],
+      [10.0, -29.0, 22.0, -23.0],
+      [29.0, -29.0, 42.0, -23.0],
+      [-24.0, -17.0, -15.5, -10.5],
+      [12.0, -15.5, 23.0, -9.5],
+      [-24.0, -3.0, -13.0, 3.0],
+      [19.5, 5.0, 27.5, 11.5],
+      [-23.0, 8.2, -13.0, 14.2],
+      [-24.0, 20.0, -12.0, 26.5],
+      [-5.0, 20.0, 8.0, 26.5],
+      [14.0, 20.0, 26.5, 26.5],
+      [30.5, 22.5, 43.0, 28.5],
+      // Drydock Keel Blocks
+      [37.8, -9.2, 40.4, -6.2],
+      [43.2, -3.5, 45.8, 3.5],
+      [37.8, 6.2, 40.4, 9.2],
     ],
     cover: [
-      { rect: [-9.8, -16.7, -7.6, -16.2], fill: 'rgba(180, 132, 84, 0.60)' },
-      { rect: [7.6, -16.7, 9.8, -16.2], fill: 'rgba(186, 198, 214, 0.58)' },
-      { rect: [0.4, -5.4, 2.6, -4.9], fill: 'rgba(186, 198, 214, 0.58)' },
-      { rect: [-7.2, 1.4, -6.7, 3.6], fill: 'rgba(180, 132, 84, 0.60)' },
-      { rect: [10.2, 16.2, 12.4, 16.7], fill: 'rgba(186, 198, 214, 0.58)' },
+      { rect: [-9.5, 0.4, -6.8, 1.2], fill: 'rgba(245, 184, 61, 0.62)' },
+      { rect: [7.2, -2.0, 9.8, -1.2], fill: 'rgba(180, 132, 84, 0.62)' },
+      { rect: [-20.0, -33.6, -17.4, -32.8], fill: 'rgba(186, 198, 214, 0.60)' },
     ],
     upperLevel: [
-      [-8.6, 4.8, 8.6, 7.2],
+      [-23.0, 8.2, -13.0, 14.2],
+      [-13.0, 4.0, 16.5, 8.2],
+      [12.0, -15.5, 23.0, -9.5],
+      [12.0, -9.5, 16.5, 4.0],
     ],
   },
 
-  /* 3. HELIOS METRO (46x38m roofed indoor security/metro tunnels + pass-through Gold Vault Core) */
+  /* 3. HELIOS METRO (96x80m Split-Level Subway Station + Skylit Marble Rotunda & Gold Vault + Server Lab + 2F Skybridge) */
   helios_vault: {
-    scale: 3.4,
-    perimeter: [-23, -19, 23, 19],
-    bgFill: 'rgba(12, 18, 28, 0.82)',
+    scale: 2.15,
+    perimeter: [-48, -40, 48, 40],
+    bgFill: 'rgba(12, 18, 28, 0.84)',
     borderStroke: 'rgba(148, 210, 255, 0.58)',
     wallFill: 'rgba(204, 224, 246, 0.50)',
     wallStroke: 'rgba(186, 230, 253, 0.66)',
     zones: [
-      { rect: [-23, -19, 23, -14.0], fill: 'rgba(56, 189, 248, 0.15)' },
-      { rect: [-23, -14.0, -18.0, 14.0], fill: 'rgba(56, 189, 248, 0.14)' },
-      { rect: [-23, 14.0, 23, 19], fill: 'rgba(245, 198, 108, 0.14)' },
-      { rect: [18.0, -14.0, 23, 14.0], fill: 'rgba(217, 119, 6, 0.15)' },
-      { rect: [-9.2, -7.2, 9.2, 7.2], fill: 'rgba(226, 238, 255, 0.22)' },
+      { rect: [-47.8, -32.0, -16.0, 12.0], fill: 'rgba(6, 182, 212, 0.16)' },
+      { rect: [-16.0, -32.0, 16.0, 12.0], fill: 'rgba(226, 238, 255, 0.22)' },
+      { rect: [16.0, -32.0, 47.8, 12.0], fill: 'rgba(217, 119, 6, 0.16)' },
+      { rect: [-47.8, 21.5, 47.8, 31.5], fill: 'rgba(30, 64, 110, 0.34)' },
+      { rect: [-7.5, -15.5, 7.5, -2.5], fill: 'rgba(234, 179, 8, 0.24)' },
+    ],
+    circles: [
+      { cx: -3.55, cz: -0.95, r: 1.7, fill: 'rgba(234, 179, 8, 0.72)', stroke: 'rgba(255, 244, 200, 0.92)' },
     ],
     walls: [
-      [-18.0, -14.0, -13.6, -4.4],
-      [-18.0, 0.0, -9.2, 4.6],
-      [-18.0, 7.6, -13.6, 14.0],
-      [-9.2, -14.0, -1.6, -7.2],
-      [1.6, -14.0, 4.8, -7.2],
-      [9.2, -14.0, 18.0, -10.2],
-      [9.2, -7.2, 18.0, 7.2],
-      [9.2, 10.4, 18.0, 14.0],
-      [-9.2, 7.2, -1.7, 14.0],
-      [1.7, 7.2, 4.8, 14.0],
-      // Perimeter corridor baffles
-      [-1.8, -19.0, 1.8, -16.8],
-      [-1.8, 16.8, 1.8, 19.0],
-      [-23.0, -2.4, -21.2, 0.0],
-      [21.2, 0.0, 23.0, 2.4],
-      // Pass-through Gold Vault side walls
-      [-3.0, -2.6, -2.2, 2.6],
-      [2.2, -2.6, 3.0, 2.6],
+      [-47.8, 11.4, -38.0, 12.2],
+      [-31.5, 11.4, -11.0, 12.2],
+      [-4.5, 11.4, 4.5, 12.2],
+      [11.0, 11.4, 31.5, 12.2],
+      [38.0, 11.4, 47.8, 12.2],
+      // Walk-through Metro Railcar silhouettes
+      [-34.5, 22.4, -20.5, 25.4],
+      [4.5, 27.4, 21.5, 30.4],
+      // NW Data Center walls
+      [-40.0, -32.0, -34.0, -14.0],
+      [-40.0, -6.5, -34.0, 5.0],
+      [-28.0, -32.0, -22.0, -20.0],
+      [-28.0, -12.0, -22.0, -2.0],
+      [-28.0, 2.0, -22.0, 5.5],
+      // Gold Vault Core perimeter
+      [-7.5, -15.5, -2.2, -14.7],
+      [2.2, -15.5, 7.5, -14.7],
+      [-7.5, -3.3, -2.2, -2.5],
+      [2.2, -3.3, 7.5, -2.5],
+      // NE Executive Wing walls
+      [23.0, -11.0, 29.0, 4.5],
+      [35.5, -11.0, 41.0, -3.0],
+      [35.5, 1.0, 41.0, 5.5],
     ],
     cover: [
-      { rect: [-9.6, -16.7, -7.4, -16.2], fill: 'rgba(232, 238, 246, 0.62)' },
-      { rect: [7.4, -16.7, 9.6, -16.2], fill: 'rgba(232, 238, 246, 0.62)' },
-      { rect: [-6.2, -1.4, -5.7, 1.2], fill: 'rgba(232, 238, 246, 0.62)' },
-      { rect: [-4.2, 4.4, -2.0, 4.9], fill: 'rgba(232, 238, 246, 0.62)' },
-      { rect: [10.2, 16.0, 12.4, 16.5], fill: 'rgba(203, 213, 225, 0.58)' },
+      { rect: [-47.8, 21.5, -41.5, 31.5], fill: 'rgba(218, 232, 248, 0.36)' },
+      { rect: [-13.5, 21.5, -7.5, 31.5], fill: 'rgba(218, 232, 248, 0.36)' },
+      { rect: [41.5, 21.5, 47.8, 31.5], fill: 'rgba(218, 232, 248, 0.36)' },
     ],
     upperLevel: [
-      [6.6, -7.0, 9.2, 7.0],
+      [20.0, -32.0, 46.0, -16.0],
+      [9.5, -24.5, 20.0, -18.5],
     ],
   },
 
-  /* 4. MIRAGE TUNNELS (46x38m sunlit Kasbah alleys, Fountain Oasis & East Cistern Tunnel) */
+  /* 4. MIRAGE TUNNELS (96x80m Kasbah Bazaar Alleys & 2F Rooftops + Fountain Cloister + B1 Roofed Aqueduct Cisterns) */
   sandstorm_souk: {
-    scale: 3.4,
-    perimeter: [-23, -19, 23, 19],
-    bgFill: 'rgba(42, 31, 20, 0.80)',
+    scale: 2.15,
+    perimeter: [-48, -40, 48, 40],
+    bgFill: 'rgba(42, 31, 20, 0.82)',
     borderStroke: 'rgba(245, 198, 124, 0.62)',
     wallFill: 'rgba(232, 196, 146, 0.50)',
     wallStroke: 'rgba(255, 226, 180, 0.66)',
     zones: [
-      { rect: [-23, -19, 23, -14.0], fill: 'rgba(217, 119, 6, 0.16)' },
-      { rect: [-23, -14.0, -18.0, 14.0], fill: 'rgba(180, 83, 9, 0.16)' },
-      { rect: [-23, 14.0, 23, 19], fill: 'rgba(245, 158, 11, 0.15)' },
-      { rect: [18.0, -14.0, 23, 14.0], fill: 'rgba(20, 184, 166, 0.16)' },
-      { rect: [-9.0, -7.2, 9.0, 7.2], fill: 'rgba(253, 224, 158, 0.22)' },
+      { rect: [-47.8, -39.6, -14.0, 39.6], fill: 'rgba(217, 119, 6, 0.16)' },
+      { rect: [-14.0, -22.0, 14.0, 22.0], fill: 'rgba(253, 224, 158, 0.22)' },
+      { rect: [19.0, -26.0, 41.0, 26.0], fill: 'rgba(20, 184, 166, 0.24)' },
     ],
     circles: [
-      { cx: 0.4, cz: 0.0, r: 2.1, fill: 'rgba(34, 211, 238, 0.54)', stroke: 'rgba(255, 232, 188, 0.90)' },
+      { cx: 0.0, cz: 0.0, r: 3.0, fill: 'rgba(34, 211, 238, 0.58)', stroke: 'rgba(255, 232, 188, 0.92)' },
     ],
     walls: [
-      [-18.0, -7.2, -9.0, 7.2],
-      [-18.0, -14.0, -9.0, -10.2],
-      [-18.0, 10.4, -9.0, 14.0],
-      [-4.8, -14.0, -1.6, -7.2],
-      [1.6, -14.0, 9.0, -7.2],
-      [13.6, -14.0, 18.0, -4.4],
-      [9.0, 0.0, 18.0, 4.6],
-      [13.6, 7.6, 18.0, 14.0],
-      [-4.8, 7.2, -1.7, 14.0],
-      [1.7, 7.2, 9.0, 14.0],
-      // Perimeter alley baffles
-      [-1.8, -19.0, 1.8, -16.8],
-      [-1.8, 16.8, 1.8, 19.0],
-      [-23.0, 3.2, -21.2, 5.6],
-      [21.2, -5.6, 23.0, -3.2],
+      [-41.0, -32.0, -29.0, -18.0],
+      [-41.0, -11.5, -29.0, -2.6],
+      [-41.0, 2.6, -29.0, 11.5],
+      [-41.0, 18.0, -29.0, 32.0],
+      [-23.5, -32.0, -18.0, -21.0],
+      [-23.5, -6.0, -18.0, 6.0],
+      [-23.5, 21.0, -18.0, 32.0],
+      [14.5, -32.0, 15.6, -15.5],
+      [14.5, -8.5, 15.6, -1.9],
+      [14.5, 1.9, 15.6, 8.5],
+      [14.5, 15.5, 15.6, 32.0],
+      // Subterranean Cistern Basilica Piers
+      [23.3, -18.7, 24.7, -17.3],
+      [29.3, -18.7, 30.7, -17.3],
+      [35.3, -18.7, 36.7, -17.3],
+      [23.3, -6.7, 24.7, -5.3],
+      [29.3, -6.7, 30.7, -5.3],
+      [35.3, -6.7, 36.7, -5.3],
+      [23.3, 5.3, 24.7, 6.7],
+      [29.3, 5.3, 30.7, 6.7],
+      [35.3, 5.3, 36.7, 6.7],
+      [23.3, 17.3, 24.7, 18.7],
+      [29.3, 17.3, 30.7, 18.7],
+      [35.3, 17.3, 36.7, 18.7],
     ],
     cover: [
-      { rect: [-9.8, -16.7, -7.6, -16.2], fill: 'rgba(217, 174, 118, 0.64)' },
-      { rect: [7.6, -16.7, 9.8, -16.2], fill: 'rgba(161, 98, 48, 0.62)' },
-      { rect: [5.4, -1.4, 5.9, 1.2], fill: 'rgba(217, 174, 118, 0.64)' },
-      { rect: [2.2, -5.2, 4.4, -4.7], fill: 'rgba(161, 98, 48, 0.62)' },
-      { rect: [-12.4, 16.0, -10.2, 16.5], fill: 'rgba(180, 83, 9, 0.62)' },
+      { rect: [-7.6, -9.4, -4.6, -7.8], fill: 'rgba(186, 154, 108, 0.62)' },
+      { rect: [4.6, -9.4, 7.6, -7.8], fill: 'rgba(186, 154, 108, 0.62)' },
+      { rect: [-7.6, 7.8, -4.6, 9.4], fill: 'rgba(186, 154, 108, 0.62)' },
+      { rect: [4.6, 7.8, 7.6, 9.4], fill: 'rgba(186, 154, 108, 0.62)' },
     ],
     upperLevel: [
-      [-9.0, -7.0, -6.6, 7.0],
+      [-41.0, -32.0, -29.0, 32.0],
+      [-29.0, -14.0, -14.0, -9.4],
+      [-29.0, 9.4, -14.0, 14.0],
+      [-18.0, -14.0, -14.0, 14.0],
     ],
   },
 };
@@ -2777,6 +2793,17 @@ export class RangeHud {
         <div class="settings-grid">
           <div class="setting-row">
             <div class="setting-row-top">
+              <span class="setting-label">GRAPHICS QUALITY</span>
+              <span class="setting-value">${s.graphicsPreset === 'laptop_performance' ? 'LOW' : s.graphicsPreset === 'high_fidelity' ? 'CINEMATIC' : 'BALANCED'}</span>
+            </div>
+            <div style="display:flex;gap:6px;margin-top:6px;">
+              <button type="button" class="fps-toggle-btn ${s.graphicsPreset === 'laptop_performance' ? 'on' : ''}" data-preset="laptop_performance" style="flex:1;white-space:nowrap;">LOW</button>
+              <button type="button" class="fps-toggle-btn ${s.graphicsPreset === 'macbook_air_balanced' ? 'on' : ''}" data-preset="macbook_air_balanced" style="flex:1;white-space:nowrap;">BALANCED</button>
+              <button type="button" class="fps-toggle-btn ${s.graphicsPreset === 'high_fidelity' ? 'on' : ''}" data-preset="high_fidelity" style="flex:1;white-space:nowrap;">CINEMATIC</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-top">
               <span class="setting-label">FIELD OF VIEW</span>
               <span class="setting-value">${Math.round(s.fovHorizontalDeg)}°</span>
             </div>
@@ -2907,6 +2934,25 @@ export class RangeHud {
           else if (key === 'adsSensitivityMultiplier') valEl.textContent = `${val.toFixed(2)}x`;
           else valEl.textContent = `${Math.round(val * 100)}%`;
         }
+      });
+    });
+
+    pane.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.playUiSound('click');
+        const preset = btn.dataset.preset as PlayerSettings['graphicsPreset'];
+        if (!preset) return;
+        const nextScale =
+          preset === 'laptop_performance' ? 0.85 : preset === 'high_fidelity' ? 1.15 : 1.0;
+        const nextDyn = preset === 'laptop_performance' ? true : this.settings.dynamicResolution;
+        this.settings = {
+          ...this.settings,
+          graphicsPreset: preset,
+          renderScale: nextScale,
+          dynamicResolution: nextDyn,
+        };
+        this.callbacks.onChangeSettings({ ...this.settings, keybinds: { ...this.settings.keybinds } });
+        this.renderSettingsView();
       });
     });
 

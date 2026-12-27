@@ -70,12 +70,12 @@ export function createTacticalLightingRig(
 ): TacticalLightingRig {
   const sunDirection = (options?.sunDirection ?? new Vector3(-0.45, -0.82, -0.35)).clone().normalize();
   const sunLight = new DirectionalLight('sun_dir_light', sunDirection, scene);
-  sunLight.position = sunDirection.scale(-40);
+  sunLight.position = sunDirection.scale(-68);
   sunLight.diffuse = (options?.sunColor ?? new Color3(1.0, 0.94, 0.84)).clone();
   sunLight.specular = new Color3(1.0, 0.95, 0.88);
   sunLight.intensity = options?.sunIntensity ?? 2.95;
   sunLight.autoCalcShadowZBounds = true;
-  sunLight.shadowOrthoScale = 0.06;
+  sunLight.shadowOrthoScale = 0.04;
   sunLight.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
 
   const hemiLight = new HemisphericLight('ambient_fill_light', new Vector3(0, 1, 0), scene);
@@ -99,15 +99,16 @@ export function createTacticalLightingRig(
   const initialRanges = new Map<string, number>();
   const shadowCasters: AbstractMesh[] = [];
 
-  // Permanently pooled clustered child lights (never removed/disposed across map switches -> zero shader recompiles!)
+  // Permanently pooled clustered child lights (pre-allocated to 24 so oversized maps NEVER grow the pool or recompile shaders!)
   const pointLightPool: PointLight[] = [];
   const spotLightPool: SpotLight[] = [];
+  const MIN_PREALLOC_POINT_LIGHTS = 24;
 
   const clusteredContainer = new ClusteredLightContainer('clustered_cqb_lights', [], scene);
   clusteredContainer.horizontalTiles = 16;
   clusteredContainer.verticalTiles = 9;
   clusteredContainer.depthSlices = 16;
-  clusteredContainer.maxRange = 36;
+  clusteredContainer.maxRange = 68;
   clusteredContainer.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
 
   const configurePooledLight = (light: PointLight | SpotLight, spec: InteriorLightSpec): void => {
@@ -121,7 +122,7 @@ export function createTacticalLightingRig(
     light.diffuse.copyFrom(spec.color);
     light.specular.copyFrom(spec.color);
     light.intensity = spec.intensity;
-    const clampedRange = Math.max(2.0, Math.min(24.0, spec.range));
+    const clampedRange = Math.max(2.0, Math.min(34.0, spec.range));
     light.range = clampedRange;
     light.setEnabled(true);
     interiorLights.set(spec.id, light);
@@ -134,6 +135,14 @@ export function createTacticalLightingRig(
     light.range = 0.001; // Babylon 9 ClusteredLightContainer workaround (#19217)
     light.setEnabled(false);
   };
+
+  for (let i = 0; i < MIN_PREALLOC_POINT_LIGHTS; i++) {
+    const pre = new PointLight(`clustered_pool_pt_${i}`, new Vector3(0, -100, 0), scene, true);
+    clusteredContainer.addLight(pre);
+    pre.excludeWithLayerMask = WORLD_LIGHT_EXCLUDE_MASK;
+    disablePooledLight(pre);
+    pointLightPool.push(pre);
+  }
 
   const applyInteriorSpecsToPool = (specs: InteriorLightSpec[]): void => {
     interiorLights.clear();
@@ -263,7 +272,7 @@ export function createTacticalLightingRig(
       if (nextOpts?.sunDirection) {
         const dir = nextOpts.sunDirection.clone().normalize();
         sunLight.direction.copyFrom(dir);
-        sunLight.position = dir.scale(-40);
+        sunLight.position = dir.scale(-68);
       }
       if (nextOpts?.sunColor) {
         sunLight.diffuse.copyFrom(nextOpts.sunColor);

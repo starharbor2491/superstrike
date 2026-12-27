@@ -18,6 +18,14 @@ import type { PhysicsBody } from '@babylonjs/core/Physics/v2/physicsBody';
 import { createGameEngine } from './engine/renderer';
 import { initHavokPhysics, preloadHavokWasm } from './engine/physics';
 import { createTacticalFrameGraph } from './engine/frameGraph';
+import {
+  SuperstrikeWorldSurfacePlugin,
+  setGlobalWorldMist,
+} from './engine/worldSurfacePlugin';
+import {
+  buildVolumetricShaftBatch,
+  setGlobalVolumetricShaftsEnabled,
+} from './engine/volumetricShafts';
 import { createTacticalLightingRig, GUNSMITH_LAYER_MASK } from './engine/lighting';
 import { TacticalAssetRegistry, type AssetLoadTelemetry } from './engine/assetLoader';
 import { createProceduralTacticalIbl } from './engine/environmentIbl';
@@ -598,6 +606,7 @@ function getRequiredAssetsForMap(
     set.add('props/prop_cctv.glb');
     set.add('props/prop_monitor.glb');
     set.add('props/prop_office_chair.glb');
+    set.add('props/prop_ceiling_light.glb');
   } else if (mapId === 'helios_vault') {
     set.add('props/prop_server_rack.glb');
     set.add('props/prop_security_terminal.glb');
@@ -623,6 +632,7 @@ function getRequiredAssetsForMap(
     set.add('props/prop_monitor.glb');
     set.add('props/prop_crate.glb');
     set.add('props/prop_cctv.glb');
+    set.add('props/prop_ceiling_light.glb');
     set.add('props/prop_swat_bearcat.glb');
     set.add('props/prop_hedge_bush.glb');
     set.add('props/prop_office_chair.glb');
@@ -670,31 +680,31 @@ interface LobbyHeroVistaSpec {
   readonly sway: readonly [number, number, number];
 }
 
-// Geometry-verified unobstructed corridor/tunnel Lobby hero camera vistas for all 4 Deadshot/TTK branching tunnel maps
+// Geometry-verified unobstructed TTK establishing hero vistas for all 4 distinct oversized maps
 const LOBBY_HERO_VISTAS: Partial<Record<MapId, LobbyHeroVistaSpec>> = {
-  // Looking straight down the roofed West Conveyor Tunnel (overhead pipe + cyan light bar) into the skylit Central Boiler Hall & twin steel boilers!
+  // Soaring Central Turbine Hall looking past the twin steam turbines & wet puddles toward the 2F Steel Gantry, Control Booth & volumetric skylight beams!
   killbox_maze: {
-    pos: [-16.2, 2.05, 4.4],
-    target: [0.5, 1.95, 0.2],
-    sway: [0.18, 0.08, 0.12],
+    pos: [-9.2, 2.55, 11.8],
+    target: [4.5, 3.0, -5.5],
+    sway: [0.22, 0.08, 0.14],
   },
-  // Looking straight out of the roofed West Manifold Container Underpass into the sunlit Refinery Yard, twin vertical oil tanks & 2F Gantry Bridge!
+  // Looking diagonally across the Mid Switchback Container Canyon past the Z-shaped 2F Catwalk toward the East Drydock Gantry Crane & wet tarmac!
   cargo_yard: {
-    pos: [-16.8, 2.05, -0.2],
-    target: [2.5, 2.1, 0.4],
-    sway: [0.18, 0.08, 0.12],
+    pos: [-11.4, 3.8, -4.4],
+    target: [18.5, 1.8, 4.5],
+    sway: [0.24, 0.09, 0.15],
   },
-  // Looking across the skylit Marble Vault Atrium past the Pass-Through Gold Vault Core toward the circular Bank Vault Door & East 2F Mezzanine!
+  // Looking across the Skylit Grand Marble Rotunda past the Swung-Open Circular Bank Vault Door toward the Gold Vault & 2F Executive Glass Skybridge!
   helios_vault: {
-    pos: [-7.4, 2.2, 5.2],
-    target: [-1.0, 1.85, -3.5],
-    sway: [0.20, 0.08, 0.14],
+    pos: [-12.8, 3.6, 8.6],
+    target: [3.2, 2.2, -10.5],
+    sway: [0.22, 0.08, 0.14],
   },
-  // Looking across the golden-hour Central Fountain Oasis past the Neoclassical Fountain toward the West 2F Kasbah Rooftop Terrace & sandstone arches!
+  // Looking across the golden-hour Grand Fountain Cloister past the Neoclassical Marble Fountain toward the 2F Kasbah Rooftop Terrace & golden sunbeams!
   sandstorm_souk: {
-    pos: [7.6, 2.2, 5.4],
-    target: [-3.5, 1.9, -1.2],
-    sway: [0.20, 0.08, 0.14],
+    pos: [11.0, 3.4, 15.0],
+    target: [-8.5, 2.2, -3.5],
+    sway: [0.22, 0.08, 0.14],
   },
 };
 
@@ -953,6 +963,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       entry.savedMeshEnabled.set(m, m.isEnabled(false));
       m.setEnabled(false);
       parkedMapMeshes.add(m);
+      if (m.name.endsWith('_vol_shafts')) {
+        const prev = m.metadata && typeof m.metadata === 'object' ? (m.metadata as Record<string, unknown>) : {};
+        m.metadata = { ...prev, parkedByMapCache: true };
+      }
     }
     entry.savedNodeEnabled.clear();
     for (let i = 0; i < aliveNodes.length; i++) {
@@ -961,6 +975,20 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       n.setEnabled(false);
     }
     entry.parked = true;
+  };
+
+  const applyWorldMistForMap = (mapId: MapId): void => {
+    if (mapId === 'killbox_maze') {
+      setGlobalWorldMist(new Color3(0.28, 0.38, 0.50), 0.0085, 0.36);
+    } else if (mapId === 'cargo_yard') {
+      setGlobalWorldMist(new Color3(0.54, 0.65, 0.78), 0.0068, 0.28);
+    } else if (mapId === 'helios_vault') {
+      setGlobalWorldMist(new Color3(0.38, 0.45, 0.54), 0.0062, 0.42);
+    } else if (mapId === 'sandstorm_souk') {
+      setGlobalWorldMist(new Color3(0.76, 0.59, 0.40), 0.0082, 0.30);
+    } else {
+      setGlobalWorldMist(new Color3(0.42, 0.52, 0.62), 0.0055, 0.35);
+    }
   };
 
   const unparkMapWorld = (entry: CachedMapWorldEntry): void => {
@@ -974,8 +1002,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const m = entry.ownedMeshes[i];
       if (!m || m.isDisposed()) continue;
       parkedMapMeshes.delete(m);
+      if (m.name.endsWith('_vol_shafts')) {
+        const prev = m.metadata && typeof m.metadata === 'object' ? (m.metadata as Record<string, unknown>) : {};
+        m.metadata = { ...prev, parkedByMapCache: false };
+      }
       m.setEnabled(entry.savedMeshEnabled.get(m) ?? true);
     }
+    setGlobalVolumetricShaftsEnabled(settings.graphicsPreset !== 'laptop_performance');
     const plugin = scene.getPhysicsEngine()?.getPhysicsPlugin() as HavokInternalPluginRef | undefined;
     const hknp = plugin?._hknp;
     const pluginBodies = plugin?._bodies;
@@ -1464,6 +1497,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     getAvatarHudMeshes: () => hudAvatarPaperDoll.getMeshes(),
     clearColor: skyColor,
   });
+  fg.setQualityTier(settings.graphicsPreset);
+  applyWorldMistForMap(range.mapId);
 
   const isModalMatchPhase = (): boolean => {
     const p = roundManager?.getPhase();
@@ -2983,12 +3018,15 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         ambientGrayscale?: boolean;
         twoSided?: boolean;
         alphaTest?: boolean;
+        alphaBlend?: boolean;
+        gltfNoOverAlpha?: boolean;
         thin?: boolean;
         instanced?: boolean;
         receiveShadows?: boolean;
         stripUv?: boolean;
         forceIrradiance?: boolean;
         nonUniformScale?: boolean;
+        worldSurface?: boolean;
         layerMask?: number;
       },
     ): AbstractMesh[] => {
@@ -3049,6 +3087,22 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         pm.useAlphaFromAlbedoTexture = true;
         pm.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
         pm.alphaCutOff = 0.42;
+      } else if (opts.alphaBlend) {
+        pm.useAlphaFromAlbedoTexture = true;
+        pm.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      }
+      if (opts.gltfNoOverAlpha) {
+        pm.useSpecularOverAlpha = false;
+        pm.useRadianceOverAlpha = false;
+      }
+      if (opts.worldSurface) {
+        new SuperstrikeWorldSurfacePlugin(pm, {
+          macroBreakup: 0.65,
+          creviceGrime: 0.54,
+          wetPuddles: 0.35,
+          topDust: 0.24,
+          aerialMist: true,
+        });
       }
       q.material = pm;
       if (opts.thin) {
@@ -3232,7 +3286,33 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     });
     addPermProxy('albedo_gamma', { albedoTex: permAlbedoGammaOpaque });
     addPermProxy('forged_uv1', { albedoTex: permAlbedoGammaOpaque, bump: true, forgedOrm: true });
+    addPermProxy('forged_uv1_surf', {
+      albedoTex: permAlbedoGammaOpaque,
+      bump: true,
+      forgedOrm: true,
+      worldSurface: true,
+    });
+    addPermProxy('forged_uv1_surf_noshadow', {
+      albedoTex: permAlbedoGammaOpaque,
+      bump: true,
+      forgedOrm: true,
+      worldSurface: true,
+      receiveShadows: false,
+    });
+    const volShaftPrewarm = buildVolumetricShaftBatch(
+      scene,
+      '__boot_perm_vol_shaft',
+      [{ topPos: new Vector3(0, -17, 0), bottomPos: new Vector3(0, -19, 0), topRadius: 0.1, bottomRadius: 0.2 }],
+      new Color3(1, 0.96, 0.9),
+      0.12,
+    );
+    if (volShaftPrewarm) {
+      volShaftPrewarm.mesh.alwaysSelectAsActiveMesh = true;
+      volShaftPrewarm.mesh.isVisible = true;
+      prewarmPermMeshes.push(volShaftPrewarm.mesh);
+    }
     addPermProxy('thin_2s_bump', { albedoTex: permAlbedoLinearOpaque, bump: true, twoSided: true, thin: true });
+    addPermProxy('thin_2s_bump_fi', { albedoTex: permAlbedoLinearOpaque, bump: true, twoSided: true, thin: true, forceIrradiance: true });
     addPermProxy('thin_2s_emissive', { albedoTex: permAlbedoLinearOpaque, emissive: true, twoSided: true, thin: true });
     addPermProxy('thin_2s_gltf_orm', {
       albedoTex: permAlbedoLinearOpaque,
@@ -3279,6 +3359,41 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       twoSided: true,
       alphaTest: true,
       thin: true,
+    });
+    addPermProxy('thin_2s_alpha_fi', {
+      albedoTex: permAlbedoLinearAlpha,
+      bump: true,
+      twoSided: true,
+      alphaTest: true,
+      thin: true,
+      forceIrradiance: true,
+    });
+    addPermProxy('world_albedo_bump_nonunif', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      receiveShadows: true,
+      nonUniformScale: true,
+      gltfNoOverAlpha: true,
+    });
+    addPermProxy('world_albedo_alphablend_bump_2s', {
+      albedoTex: permAlbedoLinearAlpha,
+      bump: true,
+      gltfOrm: true,
+      twoSided: true,
+      alphaBlend: true,
+      receiveShadows: true,
+      gltfNoOverAlpha: true,
+    });
+    addPermProxy('world_albedo_alphablend_bump_2s_nonunif', {
+      albedoTex: permAlbedoLinearAlpha,
+      bump: true,
+      gltfOrm: true,
+      twoSided: true,
+      alphaBlend: true,
+      receiveShadows: true,
+      nonUniformScale: true,
+      gltfNoOverAlpha: true,
     });
     addPermProxy('inst_noshadow', {
       albedoTex: permAlbedoLinearOpaque,
@@ -3361,11 +3476,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     if (thinShadowPrewarm) lightingRig.shadowCasters.push(thinShadowPrewarm);
 
     applyLobbyHeroCamera(range.mapId, 0);
+    fg.setQualityTier('macbook_air_balanced');
     fg.setWorldCamera(fps.camera);
     fg.setViewmodelCamera(fps.viewmodelCamera);
     fg.setShadowTaskDisabled(false);
     fg.refreshObjectLists();
     scene.render();
+    fg.setQualityTier(settings.graphicsPreset);
 
     if (thinShadowPrewarm) lightingRig.shadowCasters.pop();
 
@@ -3455,10 +3572,15 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     audio.setVolumes(settings.masterVolume, settings.sfxVolume);
     portalAudio.setVolumes(settings.masterVolume, settings.sfxVolume);
     engineCtx.scaleSettings.maxEffectiveDpr =
-      settings.graphicsPreset === 'high_fidelity' ? 1.5 : 1.25;
+      settings.graphicsPreset === 'high_fidelity'
+        ? 1.5
+        : settings.graphicsPreset === 'laptop_performance'
+          ? 1.0
+          : 1.25;
     engineCtx.scaleSettings.renderScale = settings.renderScale;
     engineCtx.scaleSettings.dynamicResolution = settings.dynamicResolution;
     engineCtx.applyHardwareScaling();
+    fg.setQualityTier(settings.graphicsPreset);
     hud?.syncSettings(settings);
     return settings;
   };
@@ -4147,6 +4269,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
           }
         }
         telemetry.setClusteredLightsCount(lightingRig.interiorLights.size);
+        applyWorldMistForMap(range.mapId);
 
         portalAudio.setGraph(range.acousticGraph);
         refreshCombinedBlastTargets();

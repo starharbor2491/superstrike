@@ -6,6 +6,10 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Constants } from '@babylonjs/core/Engines/constants';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector4 } from '@babylonjs/core/Maths/math.vector';
+import {
+  SuperstrikeWorldSurfacePlugin,
+  type WorldSurfacePluginOptions,
+} from './worldSurfacePlugin';
 
 export type ForgeMaterialKind =
   | 'wet_concrete_floor'
@@ -16,7 +20,13 @@ export type ForgeMaterialKind =
   | 'tactical_brick'
   | 'acoustic_ceiling'
   | 'hazard_stripe'
-  | 'plywood_softwall';
+  | 'plywood_softwall'
+  | 'marble_veined'
+  | 'kasbah_sandstone'
+  | 'terracotta_brick'
+  | 'wood_timber_slat'
+  | 'painted_steel_panel'
+  | 'vent_louver_grate';
 
 export interface ForgedPbrBundle {
   material: PBRMaterial;
@@ -195,6 +205,8 @@ export function forgeMultiChannelPbrMaterial(
     roughnessScale?: number;
     metallicBase?: number;
     uvScale?: number;
+    /** Attach SuperstrikeWorldSurfacePlugin (macro anti-tiling, crevice AO, wet puddles, mist). Set false to opt out. */
+    worldSurface?: WorldSurfacePluginOptions | false;
   },
 ): ForgedPbrBundle {
   // Clamp procedural CPU forge resolution to <= 128px (4x faster CPU forge + 4x smaller GPU upload,
@@ -206,10 +218,16 @@ export function forgeMultiChannelPbrMaterial(
   const roughScale = options.roughnessScale ?? 1.0;
   const metalBase = options.metallicBase ?? 0.06;
   const uvScale = options.uvScale ?? 1.0;
+  const wsKey =
+    options.worldSurface === false
+      ? 'nows'
+      : options.worldSurface
+        ? `ws:${options.worldSurface.macroBreakup ?? 0.65}:${options.worldSurface.creviceGrime ?? 0.55}:${options.worldSurface.wetPuddles ?? 0}:${options.worldSurface.topDust ?? 0.25}:${options.worldSurface.aerialMist === false ? 0 : 1}`
+        : 'nows';
 
   const cacheKey = `${kind}|${options.baseHex}|${accentHex}|${seed}|${size}|${normalStrength}|${roughScale}|${metalBase}`;
   const texCacheKey = `${cacheKey}|${uvScale}`;
-  const matCacheKey = `${name}|${texCacheKey}`;
+  const matCacheKey = `${name}|${texCacheKey}|${wsKey}`;
 
   const gpuCache = getSceneForgedGpuCache(scene);
   const cachedMatBundle = gpuCache.materials.get(matCacheKey);
@@ -287,8 +305,8 @@ export function forgeMultiChannelPbrMaterial(
         const brushedSeam = v < 0.035 || v > 0.965 ? 0.16 : 0;
         const brushedAoEdge = v < 0.02 || v > 0.98 ? 0.14 : 0;
         const pyQuarter = (py * 0.25) | 0;
-        const dpGy = (v * 28) % 1;
-        const dpFloorV = (v * 28) | 0;
+        const dpGy = (v * 12) % 1;
+        const dpFloorV = (v * 12) | 0;
         const brickRow = (v * 8) | 0;
         const brickRowFrac = (v * 8) % 1;
         const brickRowShift = (brickRow & 1) * 0.125;
@@ -405,20 +423,22 @@ export function forgeMultiChannelPbrMaterial(
             rough = (0.54 + (1 - streak) * 0.14 - brushedSeam * 0.12) * roughScale;
             metal = Math.min(0.76, 0.58 + brushedSeam * 0.12);
           } else if (kind === 'diamond_plate') {
-            // Fine industrial tread-plate steel (~4cm raised diamond lugs for realistic catwalks & stairs)
-            const gx = (u * 28) % 1;
-            const alt = ((((u * 28) | 0) + dpFloorV) & 1) === 0;
+            // Smooth anti-aliased industrial tread-plate steel (12x frequency stays well below 128px Nyquist limit!)
+            const gx = (u * 12) % 1;
+            const alt = ((((u * 12) | 0) + dpFloorV) & 1) === 0;
             const dx = alt ? Math.abs(gx - dpGy) : Math.abs(gx + dpGy - 1);
             const dy = alt ? Math.abs(gx + dpGy - 1) : Math.abs(gx - dpGy);
-            const tread = dx < 0.12 && dy < 0.42 ? 1 : 0;
-            const shade = 0.78 + tread * 0.26 + (fbmCoarse - 0.5) * 0.14;
+            const tx = Math.max(0, 1 - dx / 0.22);
+            const ty = Math.max(0, 1 - dy / 0.42);
+            const tread = tx * ty;
+            const shade = 0.80 + tread * 0.20 + (fbmCoarse - 0.5) * 0.14;
             r = br * shade;
             g = bg * shade;
             b = bb * shade;
-            h = 0.42 + tread * 0.44 + (fbmFine - 0.5) * 0.06;
-            ao = 0.78 + tread * 0.20;
-            rough = (0.48 - tread * 0.16 + (fbmCoarse - 0.5) * 0.12) * roughScale;
-            metal = 0.68 + tread * 0.18;
+            h = 0.46 + tread * 0.22 + (fbmFine - 0.5) * 0.05;
+            ao = 0.84 + tread * 0.14;
+            rough = (0.52 - tread * 0.12 + (fbmCoarse - 0.5) * 0.10) * roughScale;
+            metal = 0.64 + tread * 0.16;
           } else if (kind === 'tactical_brick') {
             // Gritty weathered industrial dark brick with deeply recessed mortar joints
             const shiftU = (u + brickRowShift) % 1;
@@ -472,6 +492,105 @@ export function forgeMultiChannelPbrMaterial(
             ao = 0.90;
             rough = (0.48 + scuff * 0.38) * roughScale;
             metal = 0.18 + scuff * 0.35;
+          } else if (kind === 'marble_veined') {
+            // Polished architectural marble / slate tiles with organic veining & subtle recessed grout
+            const tx = (u * 2) % 1;
+            const ty = (v * 2) % 1;
+            const grout = tx < 0.018 || ty < 0.018 ? 1 : 0;
+            const veinWarp = Math.sin((u * 6.2831 + fbmCoarse * 4.2) * 2.0 + v * 3.1415);
+            const vein = Math.pow(Math.max(0, 1.0 - Math.abs(veinWarp)), 6.0);
+            const tileId = (((u * 2) | 0) + ((v * 2) | 0) * 3) & 7;
+            const tileVar = 0.94 + hash2D(tileId, 9, seed) * 0.12;
+            const mixVein = vein * 0.42;
+            r = (br * (1 - mixVein) + ar * mixVein) * tileVar * (1 - grout * 0.35);
+            g = (bg * (1 - mixVein) + ag * mixVein) * tileVar * (1 - grout * 0.35);
+            b = (bb * (1 - mixVein) + ab * mixVein) * tileVar * (1 - grout * 0.35);
+            h = 0.72 - grout * 0.55 - vein * 0.06 + (fbmFine - 0.5) * 0.06;
+            ao = 0.96 - grout * 0.46;
+            rough = (0.20 + vein * 0.14 + grout * 0.52 + (fbmFine - 0.5) * 0.08) * roughScale;
+            metal = metalBase;
+          } else if (kind === 'kasbah_sandstone') {
+            // Weathered limestone / plaster masonry blocks with porous pitting & warm mortar seams
+            const row = (v * 5) | 0;
+            const colOff = (row & 1) * 0.5;
+            const bx = (u * 3 + colOff) % 1;
+            const by = (v * 5) % 1;
+            const mortar = bx < 0.032 || by < 0.045 ? 1 : 0;
+            const blkShade = 0.88 + hash2D((u * 3 + colOff) | 0, row, seed) * 0.22;
+            const pits = fbmFine < 0.32 ? (0.32 - fbmFine) * 1.4 : 0;
+            const surf = blkShade * (0.86 + fbmCoarse * 0.26) - pits * 0.22;
+            r = mortar ? ar * 0.92 : br * surf;
+            g = mortar ? ag * 0.92 : bg * surf;
+            b = mortar ? ab * 0.92 : bb * surf;
+            h = mortar ? 0.24 : 0.68 + (fbmCoarse - 0.5) * 0.22 - pits * 0.35;
+            ao = mortar ? 0.52 : 0.94 - pits * 0.28;
+            rough = (0.82 + (1 - fbmFine) * 0.14 + mortar * 0.10) * roughScale;
+            metal = 0.02;
+          } else if (kind === 'terracotta_brick') {
+            // Rich fired-clay Kasbah / industrial masonry with deep mortar crevices & inverted-AO soot
+            const row = (v * 8) | 0;
+            const offset = (row & 1) * 0.5;
+            const bx = (u * 4 + offset) % 1;
+            const by = (v * 8) % 1;
+            const mortar = bx < 0.055 || by < 0.095 ? 1 : 0;
+            const bid = hash2D((u * 4 + offset) | 0, row, seed);
+            const warm = 0.80 + bid * 0.36;
+            const soot = Math.max(0, 0.42 - fbmCoarse) * 0.55;
+            r = mortar ? ar * (0.88 + fbmFine * 0.18) : br * warm * (1 - soot);
+            g = mortar ? ag * (0.88 + fbmFine * 0.18) : bg * (0.76 + bid * 0.34) * (1 - soot);
+            b = mortar ? ab * (0.88 + fbmFine * 0.18) : bb * (0.72 + bid * 0.30) * (1 - soot);
+            h = mortar ? 0.18 : 0.70 + (fbmFine - 0.5) * 0.18;
+            ao = mortar ? 0.44 : 0.95 - soot * 0.30;
+            rough = (0.80 + (1 - fbmFine) * 0.16 + mortar * 0.12) * roughScale;
+            metal = 0.03;
+          } else if (kind === 'wood_timber_slat') {
+            // Architectural acoustic walnut slats / Kasbah timber beams with recessed shadow reveals
+            const slatCount = 6;
+            const sx = (u * slatCount) % 1;
+            const sid = (u * slatCount) | 0;
+            const reveal = sx < 0.14 ? 1 : 0;
+            const grain = tileableFbmGeneral(u * 2.0, v * 8.0, 6, 3, seed + 59);
+            const tint = 0.84 + hash2D(sid, 11, seed) * 0.28;
+            const shade = tint * (0.82 + grain * 0.30);
+            r = reveal ? ar * 0.55 : br * shade;
+            g = reveal ? ag * 0.55 : bg * shade;
+            b = reveal ? ab * 0.55 : bb * shade;
+            h = reveal ? 0.12 : 0.76 + (grain - 0.5) * 0.16;
+            ao = reveal ? 0.34 : 0.96;
+            rough = (reveal ? 0.88 : 0.52 + (1 - grain) * 0.24) * roughScale;
+            metal = 0.04;
+          } else if (kind === 'painted_steel_panel') {
+            // TTK modular bolted steel cladding with recessed panel seams, corner rivets & worn metal edges
+            const px2 = (u * 2) % 1;
+            const py2 = (v * 2) % 1;
+            const seam = px2 < 0.025 || py2 < 0.025 ? 1 : 0;
+            const edgeDist = Math.min(Math.min(px2, 1 - px2), Math.min(py2, 1 - py2));
+            const edgeWear = edgeDist < 0.065 && fbmFine > 0.54 ? 1 : 0;
+            const rvx = Math.min(Math.abs(px2 - 0.08), Math.abs(px2 - 0.92));
+            const rvy = Math.min(Math.abs(py2 - 0.08), Math.abs(py2 - 0.92));
+            const rivet = rvx * rvx + rvy * rvy < 0.00055 ? 1 : 0;
+            const smudge = 0.88 + fbmCoarse * 0.22;
+            r = seam ? ar * 0.65 : edgeWear ? 172 : rivet ? 138 : br * smudge;
+            g = seam ? ag * 0.65 : edgeWear ? 178 : rivet ? 142 : bg * smudge;
+            b = seam ? ab * 0.65 : edgeWear ? 186 : rivet ? 148 : bb * smudge;
+            h = seam ? 0.16 : rivet ? 0.92 : 0.64 + (fbmFine - 0.5) * 0.08;
+            ao = seam ? 0.42 : rivet ? 0.80 : 0.94;
+            rough = (edgeWear ? 0.26 : seam ? 0.82 : 0.46 + (1 - fbmFine) * 0.22) * roughScale;
+            metal = edgeWear ? 0.88 : rivet ? 0.80 : Math.max(0.28, metalBase);
+          } else if (kind === 'vent_louver_grate') {
+            // Industrial HVAC louver vents / catwalk drainage grates with deep recessed horizontal slats
+            const slat = (v * 10) % 1;
+            const frame = u < 0.06 || u > 0.94 || v < 0.06 || v > 0.94 ? 1 : 0;
+            const openGap = !frame && slat < 0.36 ? 1 : 0;
+            const rib = !frame && slat >= 0.36 && slat < 0.52 ? 1 : 0;
+            const shade = 0.86 + fbmCoarse * 0.22;
+            r = openGap ? ar * 0.38 : rib ? br * 1.15 : br * shade;
+            g = openGap ? ag * 0.38 : rib ? bg * 1.15 : bg * shade;
+            b = openGap ? ab * 0.38 : rib ? bb * 1.15 : bb * shade;
+            h = openGap ? 0.08 : frame ? 0.82 : 0.66 + (slat - 0.5) * 0.24;
+            ao = openGap ? 0.24 : frame ? 0.94 : 0.88;
+            rough = (openGap ? 0.90 : 0.38 + (1 - fbmFine) * 0.18) * roughScale;
+            metal = openGap ? 0.22 : Math.max(0.68, metalBase);
           } else {
             // plywood_softwall: rich warm tactical timber/OSB breach panel with framed cleats & grain
             const grain = tileableFbmGeneral(u * 6.0, v * 0.7, 6, 3, seed + 41);
@@ -504,6 +623,8 @@ export function forgeMultiChannelPbrMaterial(
       }
 
       // Sobel 3x3 tangent-space normal map computed directly from tileable heightfield (hoisted rows, zero closures)
+      // Apply Blender 5.2 empirical midpoint seam correction (0.99609375 = 1 - 1/256) to eliminate UV-seam normal tilt!
+      const NEUTRAL_SEAM_FIX = 0.99609375;
       normalData = new Uint8Array(size * size * 4);
       const isPow2Size = (size & (size - 1)) === 0;
       const sizeMask = size - 1;
@@ -534,8 +655,8 @@ export function forgeMultiChannelPbrMaterial(
           const invLen = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
 
           const p4 = (row0 + px) * 4;
-          normalData[p4] = clampByte((nx * invLen * 0.5 + 0.5) * 255);
-          normalData[p4 + 1] = clampByte((ny * invLen * 0.5 + 0.5) * 255);
+          normalData[p4] = clampByte((nx * invLen * 0.5 + 0.5) * NEUTRAL_SEAM_FIX * 255);
+          normalData[p4 + 1] = clampByte((ny * invLen * 0.5 + 0.5) * NEUTRAL_SEAM_FIX * 255);
           normalData[p4 + 2] = clampByte((invLen * 0.5 + 0.5) * 255);
           normalData[p4 + 3] = 255;
         }
@@ -639,6 +760,20 @@ export function forgeMultiChannelPbrMaterial(
   mat.metallic = 1.0;
   mat.environmentIntensity = 0.85;
   mat.usePhysicalLightFalloff = false;
+  // Babylon 9 native Oren-Nayar rough diffuse (Blender 4.3 Diffuse Roughness equivalent!) on porous matte stone/concrete/brick
+  if (
+    kind === 'formwork_concrete' ||
+    kind === 'wet_concrete_floor' ||
+    kind === 'tactical_brick' ||
+    kind === 'kasbah_sandstone' ||
+    kind === 'terracotta_brick' ||
+    kind === 'acoustic_ceiling'
+  ) {
+    mat.baseDiffuseRoughness = 0.54;
+  }
+  if (options.worldSurface) {
+    new SuperstrikeWorldSurfacePlugin(mat, options.worldSurface);
+  }
   tagSharedCachedResource(mat);
 
   const bundle: ForgedPbrBundle = {

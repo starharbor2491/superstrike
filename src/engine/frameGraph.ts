@@ -6,17 +6,19 @@ import type { IShadowLight } from '@babylonjs/core/Lights/shadowLight';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Constants } from '@babylonjs/core/Engines/constants';
-import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
-import { ThinImageProcessingPostProcess } from '@babylonjs/core/PostProcesses/thinImageProcessingPostProcess';
 import { FrameGraph } from '@babylonjs/core/FrameGraph/frameGraph';
 import { FrameGraphClearTextureTask } from '@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask';
 import { FrameGraphObjectRendererTask } from '@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask';
 import { FrameGraphShadowGeneratorTask } from '@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask';
 import { FrameGraphBloomTask } from '@babylonjs/core/FrameGraph/Tasks/PostProcesses/bloomTask';
-import { FrameGraphImageProcessingTask } from '@babylonjs/core/FrameGraph/Tasks/PostProcesses/imageProcessingTask';
 import { FrameGraphFXAATask } from '@babylonjs/core/FrameGraph/Tasks/PostProcesses/fxaaTask';
 import { FrameGraphCopyToBackbufferColorTask } from '@babylonjs/core/FrameGraph/Tasks/Texture/copyToBackbufferColorTask';
 import type { FrameGraphObjectList } from '@babylonjs/core/FrameGraph/frameGraphObjectList';
+import type { FrameGraphCustomPostProcessTask } from '@babylonjs/core/FrameGraph/Tasks/PostProcesses/customPostProcessTask';
+import type { GraphicsPreset } from '../player/inputSettings';
+import { createCinematicAgxPostTask, type CinematicPostState } from './cinematicPostPass';
+import { setGlobalWorldSurfaceQuality } from './worldSurfacePlugin';
+import { setGlobalVolumetricShaftsEnabled } from './volumetricShafts';
 
 export interface TacticalFrameGraphOptions {
   scene: Scene;
@@ -44,6 +46,7 @@ export interface TacticalFrameGraphHandle {
   setClearColor: (color: Color4) => void;
   setDamageVignette: (intensity01: number) => void;
   setShadowTaskDisabled: (disabled: boolean) => void;
+  setQualityTier: (preset: GraphicsPreset) => void;
   getShadowGenerator: () => ShadowGenerator | null;
   refreshObjectLists: () => void;
   rebuildAsync: () => Promise<void>;
@@ -51,14 +54,14 @@ export interface TacticalFrameGraphHandle {
 }
 
 /**
- * Builds a studio-grade Babylon.js 9 HDR Frame Graph pipeline:
- *   1. PCF Directional Shadow Map (`2048px`)
- *   2. Linear HDR World Pass (`HALF_FLOAT` when supported) + Clustered Indoor Lights
+ * Builds a studio-grade Babylon.js 9 HDR Frame Graph pipeline adapted from the Blender 5.2 lookdev corpus:
+ *   1. PCF Directional Shadow Map (`2048px` Balanced/High, auto-scaled quality for low-spec laptops)
+ *   2. Linear HDR World Pass (`HALF_FLOAT` when supported) + Clustered Indoor Lights (24 pooled lights)
  *   3. Depth-Isolated First-Person Viewmodel Pass (dedicated `viewmodelDepth` RTT — zero wall clipping)
  *   4. Depth-Isolated Live 3D Corner Operator Avatar HUD Pass (dedicated `avatarHudDepth` + corner viewport)
- *   5. True Linear HDR Bloom (`FrameGraphBloomTask` — emissive fluorescents, optics, tracers, muzzle flash)
- *   6. ACES Filmic Tone Mapping + Contrast + Subtle Vignette + Dithering (`FrameGraphImageProcessingTask`)
- *   7. Edge Anti-Aliasing (`FrameGraphFXAATask`) -> Backbuffer presentation
+ *   5. True Linear HDR Bloom (`FrameGraphBloomTask` — automatically bypassed on `laptop_performance`)
+ *   6. Fused Single-Pass Blender 5.2 `AgX - Punchy` + Dual-Stage Kodak Halation + Lateral CA + Luminance-Weighted Film Grain + Vignette
+ *   7. Edge Anti-Aliasing (`FrameGraphFXAATask` — bypassed on `laptop_performance`) -> Backbuffer presentation
  */
 export async function createTacticalFrameGraph(
   options: TacticalFrameGraphOptions,
@@ -82,6 +85,7 @@ export async function createTacticalFrameGraph(
   let currentWorldCamera: Camera = worldCamera;
   let currentViewmodelCamera: Camera | undefined = viewmodelCamera;
   let shadowTaskDisabled = false;
+  let currentQualityTier: GraphicsPreset = 'macbook_air_balanced';
   const currentClearColor = clearColor.clone();
 
   const caps = scene.getEngine().getCaps();
@@ -90,22 +94,28 @@ export async function createTacticalFrameGraph(
     ? Constants.TEXTURETYPE_HALF_FLOAT
     : Constants.TEXTURETYPE_UNSIGNED_BYTE;
 
-  // Configure scene-level ACES Filmic image processing applied ONCE in the post-process pass!
+  // Keep PBR materials outputting unbounded scene-referred linear HDR into mainColor
+  // so Bloom + our fused Blender 5.2 AgX - Punchy post pass handle all display formation once!
   const imgCfg = scene.imageProcessingConfiguration;
   imgCfg.isEnabled = true;
   imgCfg.applyByPostProcess = true;
   imgCfg.skipFinalColorClamp = useHalfFloat;
-  imgCfg.toneMappingEnabled = true;
-  imgCfg.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-  imgCfg.exposure = 1.24;
-  imgCfg.contrast = 1.12;
-  imgCfg.ditheringEnabled = true;
-  imgCfg.ditheringIntensity = 1.0 / 255.0;
-  imgCfg.vignetteEnabled = true;
-  imgCfg.vignetteWeight = 1.2;
-  imgCfg.vignetteStretch = 0.48;
-  imgCfg.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
-  imgCfg.vignetteColor = new Color4(0.015, 0.02, 0.032, 0);
+  imgCfg.toneMappingEnabled = false;
+  imgCfg.ditheringEnabled = false;
+  imgCfg.vignetteEnabled = false;
+
+  const postState: CinematicPostState = {
+    exposure: 1.18,
+    halationStrength: 0.14,
+    caStrength: 0.00045,
+    grainStrength: 0.018,
+    damageVignette: 0.0,
+    contrastBoost: 1.05,
+    vignetteStrength: 0.14,
+    saturation: 1.08,
+    punchyPower: 1.0912,
+    timeSec: 0,
+  };
 
   const filterAlive = (meshes: AbstractMesh[]): AbstractMesh[] => {
     const out: AbstractMesh[] = [];
@@ -147,6 +157,9 @@ export async function createTacticalFrameGraph(
     clearViewmodelDepthTask: FrameGraphClearTextureTask | null;
     renderAvatarHudTask: FrameGraphObjectRendererTask | null;
     clearAvatarHudDepthTask: FrameGraphClearTextureTask | null;
+    bloomTask: FrameGraphBloomTask;
+    agxTask: FrameGraphCustomPostProcessTask;
+    fxaaTask: FrameGraphFXAATask;
   }
 
   const buildFreshGraph = async (): Promise<BuiltGraphState> => {
@@ -318,15 +331,10 @@ export async function createTacticalFrameGraph(
         labels: ['gradedColor'],
       },
     });
-    const imgProcEffect = new ThinImageProcessingPostProcess('acesGrade', fg.engine, {
-      scene,
-      imageProcessingConfiguration: imgCfg,
-    });
-    imgProcEffect.fromLinearSpace = true;
-    const imageProcTask = new FrameGraphImageProcessingTask('acesToneMap', fg, imgProcEffect);
-    imageProcTask.sourceTexture = bloomTask.outputTexture;
-    imageProcTask.targetTexture = gradedTexture;
-    fg.addTask(imageProcTask);
+    const agxTask = createCinematicAgxPostTask(fg, fg.engine, postState);
+    agxTask.sourceTexture = bloomTask.outputTexture;
+    agxTask.targetTexture = gradedTexture;
+    fg.addTask(agxTask);
 
     // Smooth FXAA anti-aliasing before backbuffer blit
     const fxaaTexture = fg.textureManager.createRenderTargetTexture('fxaaColor', {
@@ -342,7 +350,7 @@ export async function createTacticalFrameGraph(
       },
     });
     const fxaaTask = new FrameGraphFXAATask('fxaa', fg);
-    fxaaTask.sourceTexture = imageProcTask.outputTexture;
+    fxaaTask.sourceTexture = agxTask.outputTexture;
     fxaaTask.targetTexture = fxaaTexture;
     fg.addTask(fxaaTask);
 
@@ -352,7 +360,7 @@ export async function createTacticalFrameGraph(
 
     await fg.buildAsync(false);
     await fg.whenReadyAsync(16, 45000);
-    return {
+    const built: BuiltGraphState = {
       frameGraph: fg,
       shadowTask,
       clearWorldTask,
@@ -361,10 +369,57 @@ export async function createTacticalFrameGraph(
       clearViewmodelDepthTask,
       renderAvatarHudTask,
       clearAvatarHudDepthTask,
+      bloomTask,
+      agxTask,
+      fxaaTask,
     };
+    return built;
+  };
+
+  const applyQualityTierToState = (st: BuiltGraphState, tier: GraphicsPreset): void => {
+    currentQualityTier = tier;
+    const shadowMap = st.shadowTask?.shadowGenerator?.getShadowMap() ?? null;
+    if (tier === 'laptop_performance') {
+      // Slower-laptop turbo path: skip Bloom (4 RTTs), skip FXAA, skip halation/CA taps & surface noise ALU,
+      // and throttle sun shadow RTT updates to every 6th frame (83% lower shadow GPU cost, ZERO shader recompiles!)
+      st.bloomTask.disabled = true;
+      st.fxaaTask.disabled = true;
+      postState.halationStrength = 0.0;
+      postState.caStrength = 0.0;
+      postState.grainStrength = 0.010;
+      postState.contrastBoost = 1.04;
+      postState.vignetteStrength = 0.12;
+      setGlobalWorldSurfaceQuality(0.0);
+      setGlobalVolumetricShaftsEnabled(false);
+      if (shadowMap) shadowMap.refreshRate = 6;
+    } else if (tier === 'high_fidelity') {
+      st.bloomTask.disabled = false;
+      st.fxaaTask.disabled = false;
+      postState.halationStrength = 0.22;
+      postState.caStrength = 0.00075;
+      postState.grainStrength = 0.022;
+      postState.contrastBoost = 1.07;
+      postState.vignetteStrength = 0.16;
+      setGlobalWorldSurfaceQuality(1.0);
+      setGlobalVolumetricShaftsEnabled(true);
+      if (shadowMap) shadowMap.refreshRate = 1;
+    } else {
+      // macbook_air_balanced (Default): full Blender 5.2 AgX + subtle Kodak halation + wet puddles + god rays at 60 FPS!
+      st.bloomTask.disabled = false;
+      st.fxaaTask.disabled = false;
+      postState.halationStrength = 0.14;
+      postState.caStrength = 0.00045;
+      postState.grainStrength = 0.018;
+      postState.contrastBoost = 1.05;
+      postState.vignetteStrength = 0.14;
+      setGlobalWorldSurfaceQuality(1.0);
+      setGlobalVolumetricShaftsEnabled(true);
+      if (shadowMap) shadowMap.refreshRate = 1;
+    }
   };
 
   let state = await buildFreshGraph();
+  applyQualityTierToState(state, currentQualityTier);
   scene.frameGraph = state.frameGraph;
   scene.activeCamera = currentWorldCamera;
   scene.cameraToUseForPointers = currentWorldCamera;
@@ -384,16 +439,12 @@ export async function createTacticalFrameGraph(
     try {
       do {
         rebuildQueued = false;
-        const nextState = await buildFreshGraph();
-        if (disposed) {
-          nextState.frameGraph.dispose();
-          return;
-        }
-        const prevGraph = state.frameGraph;
-        state = nextState;
-        handle.frameGraph = state.frameGraph;
-        scene.frameGraph = state.frameGraph;
-        prevGraph.dispose();
+        // Re-record & re-allocate percentage RTTs IN PLACE on the existing FrameGraph so
+        // FrameGraphBloomTask / AgX / FXAA keep their compiled WebGL/WebGPU shader programs (0 shader re-links!)
+        await state.frameGraph.buildAsync(false);
+        await state.frameGraph.whenReadyAsync(16, 45000);
+        if (disposed) return;
+        applyQualityTierToState(state, currentQualityTier);
       } while (rebuildQueued && !disposed);
     } finally {
       rebuildInFlight = false;
@@ -434,8 +485,10 @@ export async function createTacticalFrameGraph(
   const removedMeshObserver = scene.onMeshRemovedObservable.add(() => {
     listsDirty = true;
   });
+  const startClockMs = performance.now();
   const beforeRenderObserver = scene.onBeforeRenderObservable.add(() => {
     scene.getEngine().setDepthWrite(true);
+    postState.timeSec = (performance.now() - startClockMs) * 0.001;
     if (listsDirty && !disposed) {
       listsDirty = false;
       refreshObjectLists();
@@ -475,11 +528,7 @@ export async function createTacticalFrameGraph(
       state.clearWorldTask.color.copyFrom(color);
     },
     setDamageVignette: (intensity01: number) => {
-      const t = Math.max(0, Math.min(1, intensity01));
-      imgCfg.vignetteWeight = 1.45 + t * 2.6;
-      imgCfg.vignetteColor.r = 0.015 + t * 0.42;
-      imgCfg.vignetteColor.g = 0.02 * (1 - t);
-      imgCfg.vignetteColor.b = 0.032 * (1 - t);
+      postState.damageVignette = Math.max(0, Math.min(1, intensity01));
     },
     setShadowTaskDisabled: (disabled: boolean) => {
       if (shadowTaskDisabled === disabled) return;
@@ -487,6 +536,10 @@ export async function createTacticalFrameGraph(
       if (state.shadowTask) {
         state.shadowTask.disabled = disabled;
       }
+    },
+    setQualityTier: (preset: GraphicsPreset) => {
+      applyQualityTierToState(state, preset);
+      handle.bloomEnabled = !state.bloomTask.disabled;
     },
     getShadowGenerator: () => state.shadowTask?.shadowGenerator ?? null,
     refreshObjectLists,

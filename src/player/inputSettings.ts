@@ -1,4 +1,4 @@
-export type GraphicsPreset = 'macbook_air_balanced' | 'high_fidelity';
+export type GraphicsPreset = 'laptop_performance' | 'macbook_air_balanced' | 'high_fidelity';
 
 export type KeybindAction =
   | 'moveForward'
@@ -205,7 +205,11 @@ export function loadPlayerSettings(): PlayerSettings {
       }
     }
     const preset: GraphicsPreset =
-      parsed.graphicsPreset === 'high_fidelity' ? 'high_fidelity' : 'macbook_air_balanced';
+      parsed.graphicsPreset === 'high_fidelity'
+        ? 'high_fidelity'
+        : parsed.graphicsPreset === 'laptop_performance'
+          ? 'laptop_performance'
+          : 'macbook_air_balanced';
     // Migrate older v1/v2 profiles cleanly to the new Hold-to-Lean default unless saved in v2.1+
     const toggleLean = rawV21 !== null ? Boolean(parsed.toggleLean ?? false) : false;
     return {

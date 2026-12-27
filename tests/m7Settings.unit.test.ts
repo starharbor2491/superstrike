@@ -85,6 +85,11 @@ describe('Milestone 7 — Persistent Settings, Per-Optic ADS, Keybinds & Asset C
     expect(loaded.keybinds.reload).toBe('KeyT');
     expect(loaded.keybinds.scoreboard).toBe('KeyN');
 
+    // Verify laptop_performance low-spec preset persists cleanly
+    custom.graphicsPreset = 'laptop_performance';
+    savePlayerSettings(custom);
+    expect(loadPlayerSettings().graphicsPreset).toBe('laptop_performance');
+
     // Verify out-of-range values are clamped cleanly
     storage.setItem(
       'superstrike_settings_v2_1',
