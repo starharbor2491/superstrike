@@ -464,12 +464,11 @@ export function buildKillboxMazeMap(
   b.addSketchfabPalletCrates('kb_cr_cros_e', 8.2, 0, -1.4, -0.15);
 
   // =========================================================================
-  // 7. DYNAMIC HAVOK CLUTTER PROPS (12 GROUNDED PROPS)
+  // 7. DYNAMIC HAVOK CLUTTER PROPS (10 GROUNDED PROPS)
   // =========================================================================
   b.addClutter('kb_ext_pit_n', 'extinguisher', new Vector3(-2.6, 0, -8.2), 0.3);
   b.addClutter('kb_ext_pad_c', 'extinguisher', new Vector3(-4.6, 0, -24.4), -0.2);
   b.addClutter('kb_ext_e_br', 'extinguisher', new Vector3(19.6, 0, -3.4), 0.5);
-  b.addClutter('kb_ext_s_byp', 'extinguisher', new Vector3(-13.2, 0, 24.4), 0.1);
 
   b.addTacticalDeskOrTable('kb_desk_pad', 3.7, 0, -25.0, 5.3, 0.78, -24.2, woodTimber, steelDark);
   b.addClutter('kb_mon_pad', 'monitor', new Vector3(4.5, 0.78, -24.6), 0);
@@ -482,7 +481,6 @@ export function buildKillboxMazeMap(
   b.addClutter('kb_crate_dyn_w', 'crate', new Vector3(-23.2, 0, -10.8), 0.3);
   b.addClutter('kb_crate_dyn_e', 'crate', new Vector3(16.8, 0, -16.4), -0.2);
   b.addClutter('kb_crate_dyn_s', 'crate', new Vector3(-13.8, 0, 17.8), 0.4);
-  b.addClutter('kb_crate_dyn_b', 'crate', new Vector3(20.6, BRIDGE_Y, 2.8), 0.15);
 
   // =========================================================================
   // 8. WALL SIGNS (ALL BOLTED FLUSH 2CM OFF SOLID UNINTERRUPTED WALLS)

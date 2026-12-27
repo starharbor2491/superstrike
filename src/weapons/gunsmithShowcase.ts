@@ -21,6 +21,7 @@ import { getNeutralOrmTexture } from '../engine/pbrMaterialForge';
 import {
   BARRELS,
   getAfg2MountOffset,
+  getMuzzleMountOffset,
   OPTICS,
   WEAPON_CAMOS,
   WEAPONS,
@@ -1211,6 +1212,12 @@ export class GunsmithShowcaseRig {
         const gasBlock = MeshBuilder.CreateBox('gs_m4_gas_block', { width: 0.018, height: 0.020, depth: 0.022 }, this.scene);
         gasBlock.position.set(0, bY - 0.002, -0.335);
         addPart(gasBlock, glbRoot, polymerMat);
+      }
+
+      if (!isMelee && muzzleSocket) {
+        const mOff = getMuzzleMountOffset(loadout.weaponId);
+        muzzleSocket.position.y += mOff.y;
+        muzzleSocket.position.z += mOff.z;
       }
     } else {
       const body = MeshBuilder.CreateBox('gs_fallback_body', { width: 0.06, height: 0.11, depth: spec.modelDimensions.receiverLen }, this.scene);

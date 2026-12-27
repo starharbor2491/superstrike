@@ -3331,12 +3331,17 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       instanced: true,
     });
 
+    const thinShadowPrewarm = prewarmPermMeshes.find((m) => m instanceof Mesh && m.hasThinInstances);
+    if (thinShadowPrewarm) lightingRig.shadowCasters.push(thinShadowPrewarm);
+
     applyLobbyHeroCamera(range.mapId, 0);
     fg.setWorldCamera(fps.camera);
     fg.setViewmodelCamera(fps.viewmodelCamera);
     fg.setShadowTaskDisabled(false);
     fg.refreshObjectLists();
     scene.render();
+
+    if (thinShadowPrewarm) lightingRig.shadowCasters.pop();
 
     // Keep the tiny prewarm materials alive (disabled, 0 DC, 0 CPU) so Babylon 9's ref-counted effect cache
     // NEVER evicts their compiled WebGLPrograms before cold map switches, Gunsmith weapon switches, or Deploy!

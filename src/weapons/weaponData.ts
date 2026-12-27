@@ -529,6 +529,28 @@ export function getAfg2MountOffset(weaponId: WeaponId): { y: number; z: number }
   return AFG2_WEAPON_OFFSETS[weaponId] ?? { y: 0.014, z: 0.046 };
 }
 
+/**
+ * Exact per-weapon muzzle_socket corrections (in local weapon GLB meters):
+ * - +Z shifts the muzzle collar back onto the barrel crown (all GLB sockets sit 4mm ahead of minZ),
+ *   creating positive thread engagement with ZERO floating air gap.
+ * - Y centers muzzle devices coaxially on the true barrel crown bore (correcting front-sight centroid bias).
+ */
+const MUZZLE_MOUNT_OFFSETS: Partial<Record<WeaponId, { y: number; z: number }>> = {
+  ak_tac: { y: -0.0084, z: 0.0072 },
+  scar_h: { y: 0.0024, z: 0.0072 },
+  m4_cqb: { y: 0.0, z: 0.0068 },
+  mp5_k: { y: -0.0133, z: 0.0068 },
+  sasg_auto: { y: -0.0065, z: 0.0068 },
+  deagle_50: { y: 0.0055, z: 0.0068 },
+  p226_tac: { y: 0.0035, z: 0.0068 },
+  m249_saw: { y: -0.0030, z: 0.0068 },
+};
+
+/** Returns per-weapon local (Y, Z) correction to seat muzzle attachments flush & coaxial with the barrel crown. */
+export function getMuzzleMountOffset(weaponId: WeaponId): { y: number; z: number } {
+  return MUZZLE_MOUNT_OFFSETS[weaponId] ?? { y: 0.0, z: 0.0068 };
+}
+
 const ALL_RIFLE_OPTICS: readonly OpticId[] = [
   'iron',
   'red_dot',

@@ -13,6 +13,7 @@ import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
 import {
   BARRELS,
   getAfg2MountOffset,
+  getMuzzleMountOffset,
   OPTICS,
   RETICLE_COLORS,
   WEAPON_CAMOS,
@@ -552,6 +553,12 @@ export class FirstPersonViewmodel {
         barrelShroud.position.set(0, bY, -0.39);
         barrelShroud.material = opticBodyMat;
         addPart(barrelShroud, glbRoot);
+      }
+
+      if (!isMelee && this.muzzleSocket) {
+        const mOff = getMuzzleMountOffset(loadout.weaponId);
+        this.muzzleSocket.position.y += mOff.y;
+        this.muzzleSocket.position.z += mOff.z;
       }
     } else {
       this.usingEditedGlb = false;

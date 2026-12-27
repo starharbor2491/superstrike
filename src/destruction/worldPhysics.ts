@@ -300,10 +300,10 @@ export class DynamicClutterProp {
     if (!this.propVisual) return true;
     const maxDist =
       this.kind === 'crate'
-        ? 30
+        ? 26
         : this.kind === 'office_chair'
-          ? 26
-          : 22;
+          ? 22
+          : 19;
     const p = this.mesh.position;
     const dx = p.x - cameraPos.x;
     const dy = p.y - cameraPos.y;
