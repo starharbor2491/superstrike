@@ -326,19 +326,19 @@ export function buildCargoYardMap(
     b.addCylinder({ name: `cy_${tag}_rim`, x: tx, y: 8.45, z: tz, height: 0.35, diameter: 6.1, mat: steelFrame, grounded: true, tessellation: 16 });
   }
   // Elevated Steel Pipe Rack Bridges linking the 4 Silos (grounded on steel H-frame stanchions) & Wall-Mounted Perimeter Pipelines!
-  b.addOverheadPipeBundle({ name: 'cy_tank_p1', x0: -39.5, z0: -22.5, x1: -39.5, z1: 22.5, y: 4.5, pipeMat: tankSteel, bracketMat: steelFrame, count: 3, diameter: 0.30, spacing: 0.48 });
+  b.addOverheadPipeBundle({ name: 'cy_tank_p1', x0: -39.5, z0: -22.5, x1: -39.5, z1: 22.5, y: 4.5, pipeMat: tankSteel, bracketMat: steelFrame, count: 3, diameter: 0.30, spacing: 0.48, ceilingHangers: false });
   for (const sz of [-9.0, 0.0, 9.0]) {
     b.addSolid(`cy_tp1_l_${sz}`, -40.35, 0, sz - 0.16, -40.05, 4.55, sz + 0.16, steelFrame, 'thin_metal');
     b.addSolid(`cy_tp1_r_${sz}`, -38.95, 0, sz - 0.16, -38.65, 4.55, sz + 0.16, steelFrame, 'thin_metal');
     b.addDeco(`cy_tp1_c_${sz}`, -40.35, 4.15, sz - 0.16, -38.65, 4.45, sz + 0.16, steelFrame, true);
   }
-  b.addOverheadPipeBundle({ name: 'cy_tank_p2', x0: -34.5, z0: -7.2, x1: -34.5, z1: 7.2, y: 4.5, pipeMat: contRust, bracketMat: steelFrame, count: 2, diameter: 0.28, spacing: 0.46 });
+  b.addOverheadPipeBundle({ name: 'cy_tank_p2', x0: -34.5, z0: -7.2, x1: -34.5, z1: 7.2, y: 4.5, pipeMat: contRust, bracketMat: steelFrame, count: 2, diameter: 0.28, spacing: 0.46, ceilingHangers: false });
   b.addSolid('cy_tp2_l', -35.12, 0, -0.16, -34.84, 4.55, 0.16, steelFrame, 'thin_metal');
   b.addSolid('cy_tp2_r', -34.16, 0, -0.16, -33.88, 4.55, 0.16, steelFrame, 'thin_metal');
   b.addDeco('cy_tp2_c', -35.12, 4.15, -0.16, -33.88, 4.45, 0.16, steelFrame, true);
   // Wall-mounted perimeter pipelines spanning wall-to-wall flush along South & North Sea-Walls (x=-51.8..+51.8)
-  b.addOverheadPipeBundle({ name: 'cy_south_pipe', x0: -51.8, z0: 37.35, x1: 51.8, z1: 37.35, y: 3.65, pipeMat: contRust, bracketMat: steelFrame, count: 3, diameter: 0.24, spacing: 0.34 });
-  b.addOverheadPipeBundle({ name: 'cy_north_pipe', x0: -51.8, z0: -37.35, x1: 51.8, z1: -37.35, y: 3.65, pipeMat: tankSteel, bracketMat: steelFrame, count: 2, diameter: 0.24, spacing: 0.34 });
+  b.addOverheadPipeBundle({ name: 'cy_south_pipe', x0: -51.8, z0: 37.35, x1: 51.8, z1: 37.35, y: 3.65, pipeMat: contRust, bracketMat: steelFrame, count: 3, diameter: 0.24, spacing: 0.34, ceilingHangers: false });
+  b.addOverheadPipeBundle({ name: 'cy_north_pipe', x0: -51.8, z0: -37.35, x1: 51.8, z1: -37.35, y: 3.65, pipeMat: tankSteel, bracketMat: steelFrame, count: 2, diameter: 0.24, spacing: 0.34, ceilingHangers: false });
   for (let bx = -46.0; bx <= 46.0; bx += 11.5) {
     b.addDeco(`cy_sp_br_${bx}`, bx - 0.12, 3.30, 36.85, bx + 0.12, 3.55, 37.85, steelFrame, false);
     b.addDeco(`cy_np_br_${bx}`, bx - 0.12, 3.30, -37.85, bx + 0.12, 3.55, -36.85, steelFrame, false);

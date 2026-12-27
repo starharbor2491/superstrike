@@ -576,7 +576,7 @@ export function buildKillboxMazeMap(
   b.addWallSign({ name: 'kb_sg_hall_s', x: 0.0, y: 5.5, z: 15.96, yawRad: Math.PI, title: 'SOUTH AIRLOCK', subtitle: 'SUBWAY & LOADING BAY', width: 4.2, height: 0.88, accentHex: '#38bdf8' });
   b.addWallSign({ name: 'kb_sg_w_loop', x: -47.76, y: 3.4, z: -11.5, yawRad: Math.PI * 0.5, title: 'WEST FOUNDRY', subtitle: 'COMPRESSOR · LOADING DOCK', width: 3.6, height: 0.78, accentHex: '#f97316' });
   b.addWallSign({ name: 'kb_sg_e_loop', x: 47.76, y: 3.4, z: 11.5, yawRad: -Math.PI * 0.5, title: 'EAST ASSEMBLY', subtitle: 'COOLANT · SUBSTATION', width: 3.6, height: 0.78, accentHex: '#38bdf8' });
-  b.addWallSign({ name: 'kb_sg_sw_bay', x: -33.5, y: 3.4, z: 24.54, yawRad: 0, title: 'LOADING DOCK', subtitle: 'ARMORED TRANSPORT BAY', width: 3.4, height: 0.72, accentHex: '#ef4444' });
+  b.addWallSign({ name: 'kb_sg_sw_bay', x: -33.5, y: 4.15, z: 24.54, yawRad: 0, title: 'LOADING DOCK', subtitle: 'ARMORED TRANSPORT BAY', width: 3.4, height: 0.72, accentHex: '#ef4444' });
   b.addWallSign({ name: 'kb_sg_ne_bay', x: 33.5, y: 3.4, z: -25.54, yawRad: Math.PI, title: 'COOLANT GALLERY', subtitle: 'HIGH PRESSURE MANIFOLD', width: 3.4, height: 0.72, accentHex: '#06b6d4' });
 
   // =========================================================================

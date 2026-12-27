@@ -535,6 +535,7 @@ export class CqbMapBuilder {
     count?: number;
     diameter?: number;
     spacing?: number;
+    ceilingHangers?: boolean;
   }): void {
     const alongX = Math.abs(opts.x1 - opts.x0) >= Math.abs(opts.z1 - opts.z0);
     const len = alongX ? Math.abs(opts.x1 - opts.x0) : Math.abs(opts.z1 - opts.z0);
@@ -566,13 +567,14 @@ export class CqbMapBuilder {
     const numBrackets = Math.max(2, Math.floor(len / 5.5) + 1);
     const start = alongX ? Math.min(opts.x0, opts.x1) : Math.min(opts.z0, opts.z1);
     const bSpan = halfSpan + dia * 0.9;
+    const topExtra = opts.ceilingHangers === false ? 0 : 0.26;
     for (let b = 0; b < numBrackets; b++) {
       const t = numBrackets === 1 ? 0.5 : (b + 0.5) / numBrackets;
       const pos = start + t * len;
       if (alongX) {
-        this.addDeco(`${opts.name}_br_${b}`, pos - 0.06, opts.y - dia * 0.75, cz - bSpan, pos + 0.06, opts.y + dia * 0.75 + 0.26, cz + bSpan, opts.bracketMat, false);
+        this.addDeco(`${opts.name}_br_${b}`, pos - 0.06, opts.y - dia * 0.75, cz - bSpan, pos + 0.06, opts.y + dia * 0.75 + topExtra, cz + bSpan, opts.bracketMat, false);
       } else {
-        this.addDeco(`${opts.name}_br_${b}`, cx - bSpan, opts.y - dia * 0.75, pos - 0.06, cx + bSpan, opts.y + dia * 0.75 + 0.26, pos + 0.06, opts.bracketMat, false);
+        this.addDeco(`${opts.name}_br_${b}`, cx - bSpan, opts.y - dia * 0.75, pos - 0.06, cx + bSpan, opts.y + dia * 0.75 + topExtra, pos + 0.06, opts.bracketMat, false);
       }
     }
   }

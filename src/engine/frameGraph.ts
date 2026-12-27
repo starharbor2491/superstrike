@@ -439,19 +439,43 @@ export async function createTacticalFrameGraph(
     try {
       do {
         rebuildQueued = false;
-        // Always rebuild FrameGraph in-place with shadowTask enabled so sunLight's ShadowGenerator
-        // stays bound in the compiled graph (prevents +8 un-warmed no-shadow PBR / SS_WORLD_SURF
-        // shader re-links if viewport resizes while menus/Gunsmith/Settings have shadowTask disabled).
+        // Always rebuild FrameGraph in-place with shadowLight enabled + primary worldCamera (fps.camera)
+        // and shadowTask enabled: Babylon 9's FrameGraphObjectRendererTask._setLightsForShadow() checks
+        // `light.isEnabled() && light.shadowEnabled` during buildAsync() and caches `lightsForShadow`.
+        // Resizing while Gunsmith has sunLight disabled would otherwise empty `lightsForShadow`, forcing
+        // sunLight.shadowEnabled = false forever and triggering +8 un-warmed no-shadow shader re-links!
+        const savedCameraAtStart = currentWorldCamera;
+        const savedLightEnabled = shadowLight ? shadowLight.isEnabled() : true;
+        const savedLightShadowEnabled = shadowLight ? shadowLight.shadowEnabled : true;
+        if (getShadowCasters) {
+          const freshCasters = filterAlive(getShadowCasters());
+          if (freshCasters.length > 0) {
+            shadowList.meshes = freshCasters;
+          }
+        }
+        if (shadowLight) {
+          shadowLight.setEnabled(true);
+          shadowLight.shadowEnabled = true;
+        }
+        state.renderWorldTask.camera = worldCamera;
         if (state.shadowTask) {
           state.shadowTask.disabled = false;
         }
         await state.frameGraph.buildAsync(false);
-        await state.frameGraph.whenReadyAsync(16, 45000);
         if (disposed) return;
+        if (shadowLight && currentWorldCamera === savedCameraAtStart) {
+          shadowLight.setEnabled(savedLightEnabled);
+          shadowLight.shadowEnabled = savedLightShadowEnabled;
+        }
+        state.renderWorldTask.camera = currentWorldCamera;
+        scene.activeCamera = currentWorldCamera;
+        scene.cameraToUseForPointers = currentWorldCamera;
         applyQualityTierToState(state, currentQualityTier);
         if (state.shadowTask) {
           state.shadowTask.disabled = shadowTaskDisabled;
         }
+        await state.frameGraph.whenReadyAsync(16, 45000);
+        if (disposed) return;
       } while (rebuildQueued && !disposed);
     } finally {
       rebuildInFlight = false;
@@ -478,6 +502,10 @@ export async function createTacticalFrameGraph(
     }
     if (getShadowCasters) {
       shadowList.meshes = filterAlive(getShadowCasters());
+      const sm = state.shadowTask?.shadowGenerator?.getShadowMap();
+      if (sm && shadowList.meshes.length > 0) {
+        sm.renderList = shadowList.meshes;
+      }
     }
   };
 

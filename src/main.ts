@@ -1479,7 +1479,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     viewmodelCamera: fps.viewmodelCamera,
     avatarHudCamera: hudAvatarPaperDoll.camera,
     shadowLight: lightingRig.sunLight,
-    getShadowCasters: () => (gunsmithShowcase.isActive() ? [] : lightingRig.shadowCasters),
+    // Always supply real world shadow casters even while Gunsmith/menus have shadowTask.disabled = true:
+    // Babylon 9's FrameGraphShadowGeneratorTask.record() copies objectList.meshes into shadowMap.renderList
+    // on every resize buildAsync(), and MaterialHelper.PrepareDefinesForLight drops #define SHADOW0 whenever
+    // shadowMap.renderList.length === 0, which would force 8 un-warmed no-shadow world shader re-links on exit!
+    getShadowCasters: () => lightingRig.shadowCasters,
     getWorldMeshes: () =>
       gunsmithShowcase.isActive()
         ? activeBootPrewarmGsMeshes.length > 0
