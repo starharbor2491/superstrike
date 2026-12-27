@@ -864,6 +864,9 @@ export class GunsmithShowcaseRig {
 
   public setLoadout(loadout: WeaponLoadout): void {
     this.rebuildPreview(loadout);
+    if (loadout.weaponId === 'awm_338' || loadout.weaponId === 'barrett_50') {
+      this.targetDist = Math.max(this.targetDist, 1.44);
+    }
   }
 
   public orbitBy(dx: number, dy: number): void {
@@ -903,22 +906,24 @@ export class GunsmithShowcaseRig {
 
   public focusSlot(slot: GunsmithFocusSlot, immediate = false): void {
     this.pulseTimer = immediate ? 0 : 0.35;
+    const longSniperExtra =
+      this.currentWeaponId === 'awm_338' || this.currentWeaponId === 'barrett_50' ? 0.24 : 0;
     if (slot === 'optic') {
       this.targetYaw = 0.16;
       this.targetPitch = 0.14;
-      this.targetDist = 1.18;
+      this.targetDist = 1.18 + longSniperExtra;
     } else if (slot === 'barrel') {
       this.targetYaw = 0.40;
       this.targetPitch = 0.09;
-      this.targetDist = 1.24;
+      this.targetDist = 1.24 + longSniperExtra;
     } else if (slot === 'grip') {
       this.targetYaw = -0.24;
       this.targetPitch = -0.04;
-      this.targetDist = 1.22;
+      this.targetDist = 1.22 + longSniperExtra;
     } else {
       this.targetYaw = 0.24;
       this.targetPitch = 0.11;
-      this.targetDist = 1.28;
+      this.targetDist = 1.28 + longSniperExtra;
     }
     if (immediate) {
       this.orbitYaw = this.targetYaw;

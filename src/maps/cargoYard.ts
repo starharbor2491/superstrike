@@ -346,7 +346,7 @@ export function buildCargoYardMap(
 
   // West Tank Farm Security Pump House (x=-51.8..-45.0, z=-22.0..-12.0, open south doorway + roof!)
   b.addDetailedWall({ name: 'cy_ph_n', x0: -51.8, y0: 0, z0: -22.0, x1: -45.0, y1: 4.2, z1: -21.5, wallMat: wallConcrete, trimMat: steelFrame, pilasterSpacing: 4.0 });
-  b.addDetailedWall({ name: 'cy_ph_e', x0: -45.5, y0: 0, z0: -21.5, x1: -45.0, y1: 4.2, z1: -12.0, wallMat: wallConcrete, trimMat: steelFrame, pilasterSpacing: 4.0 });
+  b.addDetailedWall({ name: 'cy_ph_e', x0: -45.5, y0: 0, z0: -21.5, x1: -45.0, y1: 4.2, z1: -12.0, wallMat: wallConcrete, trimMat: steelFrame, pilasterSpacing: 0 });
   b.addSolid('cy_ph_roof', -51.8, 4.2, -22.1, -44.8, 4.55, -11.9, steelFrame, 'thin_metal', false, true);
 
   // =========================================================================
@@ -403,16 +403,17 @@ export function buildCargoYardMap(
   // =========================================================================
   // 5. Z-SHAPED 2F ELEVATED CONTAINER CATWALK BRIDGE (SW -> MID -> NE, y=3.2m)
   // =========================================================================
-  // East-West Span connecting SW 1-High Container (-13, 8.2..14.2) -> Mid East (+16.5, 4.0..8.2)
-  b.addSolid('cy_cat_ew', -13.0, CAT_Y - 0.24, 4.0, 16.5, CAT_Y, 8.2, deckGrate, 'thin_metal');
+  // East-West Span overlapping 4.5m along the North edge of SW 1-High Container (-17.5..-13, z=8.2) -> Mid East (+16.5, z=4.0..8.2)
+  b.addSolid('cy_cat_ew', -17.5, CAT_Y - 0.24, 4.0, 16.5, CAT_Y, 8.2, deckGrate, 'thin_metal');
   // North-South Span connecting Mid East (+12..+16.5, +4.0) -> NE 1-High Container (+12..+23, -9.5)
   b.addSolid('cy_cat_ns', 12.0, CAT_Y - 0.24, -9.5, 16.5, CAT_Y, 4.0, deckGrate, 'thin_metal');
   // Slim steel support columns under the catwalk spans (never blocking vehicle lanes!)
-  for (const [cx, cz] of [[-12.6, 4.3], [-12.6, 7.9], [0.5, 4.3], [0.5, 7.9], [12.3, 4.3], [16.2, 4.3], [16.2, -3.0]] as const) {
+  for (const [cx, cz] of [[-17.2, 4.3], [-17.2, 7.9], [-12.6, 4.3], [-12.6, 7.9], [0.5, 4.3], [0.5, 7.9], [12.3, 4.3], [16.2, 4.3], [16.2, -3.0]] as const) {
     b.addSolid(`cy_cat_col_${cx}_${cz}`, cx - 0.20, 0, cz - 0.20, cx + 0.20, CAT_Y - 0.24, cz + 0.20, steelFrame, 'thin_metal');
   }
-  // Waist-high split ballistic guardrails on catwalk edges (clear of all 4 stair landings!)
-  b.addSolid('cy_cat_rn1', -13.0, CAT_Y, 4.0, -3.5, CAT_Y + 0.98, 4.22, steelFrame, 'thin_metal');
+  // Waist-high split ballistic guardrails on catwalk edges (clear of SW container throat x=-17.5..-13.0 & all 4 stair landings!)
+  b.addSolid('cy_cat_w_end', -17.5, CAT_Y, 4.0, -17.28, CAT_Y + 0.98, 8.2, steelFrame, 'thin_metal');
+  b.addSolid('cy_cat_rn1', -17.5, CAT_Y, 4.0, -3.5, CAT_Y + 0.98, 4.22, steelFrame, 'thin_metal');
   b.addSolid('cy_cat_rn2', -0.5, CAT_Y, 4.0, 12.0, CAT_Y + 0.98, 4.22, steelFrame, 'thin_metal');
   b.addSolid('cy_cat_rs1', -13.0, CAT_Y, 7.98, 3.5, CAT_Y + 0.98, 8.2, steelFrame, 'thin_metal');
   b.addSolid('cy_cat_rs2', 6.5, CAT_Y, 7.98, 16.5, CAT_Y + 0.98, 8.2, steelFrame, 'thin_metal');
@@ -530,7 +531,7 @@ export function buildCargoYardMap(
   // =========================================================================
   // 8. 6 FLUSH HARBOR WAYFINDING SIGNS & 20 POOLED CLUSTERED LIGHTS
   // =========================================================================
-  b.addWallSign({ name: 'cy_sg_cust', x: -2.0, y: 4.1, z: -6.96, yawRad: 0, title: 'CUSTOMS X-RAY', subtitle: 'CARGO INSPECTION BAY', width: 3.8, height: 0.78, accentHex: '#f59e0b' });
+  b.addWallSign({ name: 'cy_sg_cust', x: -2.0, y: 4.28, z: -6.96, yawRad: 0, title: 'CUSTOMS X-RAY', subtitle: 'CARGO INSPECTION BAY', width: 3.8, height: 0.78, accentHex: '#f59e0b' });
   b.addWallSign({ name: 'cy_sg_tank', x: -44.96, y: 3.2, z: -16.8, yawRad: Math.PI * 0.5, title: 'TANK FARM', subtitle: 'WEST REFINERY SILOS', width: 3.4, height: 0.72, accentHex: '#ef4444' });
   b.addWallSign({ name: 'cy_sg_pit', x: 51.76, y: 3.8, z: 0.0, yawRad: -Math.PI * 0.5, title: 'DRYDOCK BASIN', subtitle: 'B1 SUMP · RAMPS N/W/S', width: 4.0, height: 0.82, accentHex: '#38bdf8' });
   b.addWallSign({ name: 'cy_sg_n', x: -2.0, y: 4.4, z: -22.96, yawRad: 0, title: 'NORTH PIER', subtitle: 'UNDERPASS SECTOR 01', width: 3.4, height: 0.72, accentHex: '#38bdf8' });

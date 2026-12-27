@@ -414,12 +414,12 @@ export class CqbMapBuilder {
     if (bbH > 0.02 && h > bbH + 0.4) {
       this.addDeco(
         `${opts.name}_bb`,
-        x0 - (alongX ? 0 : lip),
-        y0,
-        z0 - (alongX ? lip : 0),
-        x1 + (alongX ? 0 : lip),
+        x0 - lip,
+        y0 + 0.006,
+        z0 - lip,
+        x1 + lip,
         y0 + bbH,
-        z1 + (alongX ? lip : 0),
+        z1 + lip,
         opts.trimMat,
         false,
       );
@@ -427,12 +427,12 @@ export class CqbMapBuilder {
     if (crH > 0.02 && h > crH + 0.8) {
       this.addDeco(
         `${opts.name}_cr`,
-        x0 - (alongX ? 0 : lip),
-        y1 - crH,
-        z0 - (alongX ? lip : 0),
-        x1 + (alongX ? 0 : lip),
-        y1,
-        z1 + (alongX ? lip : 0),
+        x0 - lip,
+        y1 - crH - 0.04,
+        z0 - lip,
+        x1 + lip,
+        y1 - 0.04,
+        z1 + lip,
         opts.trimMat,
         false,
       );
@@ -450,10 +450,10 @@ export class CqbMapBuilder {
           this.addDeco(
             `${opts.name}_pil_${i}`,
             px - pHalf,
-            y0,
+            y0 + 0.006,
             z0 - pOut,
             px + pHalf,
-            y1,
+            y1 - 0.04,
             z1 + pOut,
             opts.trimMat,
             false,
@@ -463,10 +463,10 @@ export class CqbMapBuilder {
           this.addDeco(
             `${opts.name}_pil_${i}`,
             x0 - pOut,
-            y0,
+            y0 + 0.006,
             pz - pHalf,
             x1 + pOut,
-            y1,
+            y1 - 0.04,
             pz + pHalf,
             opts.trimMat,
             false,
@@ -496,22 +496,23 @@ export class CqbMapBuilder {
     const hw = width * 0.5;
     const ht = wallThickness * 0.5 + 0.055;
     const jamb = 0.16;
+    const wrap = 0.035;
     const lintelH = 0.24;
     if (alongX) {
       // Opening runs along X (players walk through along Z)
-      this.addDeco(`${name}_jl`, cx - hw - jamb, floorY, cz - ht, cx - hw, floorY + height + lintelH, cz + ht, frameMat, false);
-      this.addDeco(`${name}_jr`, cx + hw, floorY, cz - ht, cx + hw + jamb, floorY + height + lintelH, cz + ht, frameMat, false);
-      this.addDeco(`${name}_top`, cx - hw - jamb, floorY + height, cz - ht, cx + hw + jamb, floorY + height + lintelH, cz + ht, frameMat, false);
-      this.addDeco(`${name}_thr`, cx - hw, floorY, cz - ht * 0.85, cx + hw, floorY + 0.018, cz + ht * 0.85, frameMat, false);
+      this.addDeco(`${name}_jl`, cx - hw - jamb, floorY + 0.004, cz - ht, cx - hw + wrap, floorY + height + lintelH, cz + ht, frameMat, false);
+      this.addDeco(`${name}_jr`, cx + hw - wrap, floorY + 0.004, cz - ht, cx + hw + jamb, floorY + height + lintelH, cz + ht, frameMat, false);
+      this.addDeco(`${name}_top`, cx - hw - jamb, floorY + height - wrap, cz - ht, cx + hw + jamb, floorY + height + lintelH, cz + ht, frameMat, false);
+      this.addDeco(`${name}_thr`, cx - hw + wrap, floorY + 0.004, cz - ht * 0.85, cx + hw - wrap, floorY + 0.020, cz + ht * 0.85, frameMat, false);
       if (accentMat) {
         this.addDeco(`${name}_acc`, cx - hw + 0.06, floorY + height + lintelH - 0.07, cz - ht - 0.015, cx + hw - 0.06, floorY + height + lintelH - 0.01, cz + ht + 0.015, accentMat, false);
       }
     } else {
       // Opening runs along Z (players walk through along X)
-      this.addDeco(`${name}_jl`, cx - ht, floorY, cz - hw - jamb, cx + ht, floorY + height + lintelH, cz - hw, frameMat, false);
-      this.addDeco(`${name}_jr`, cx - ht, floorY, cz + hw, cx + ht, floorY + height + lintelH, cz + hw + jamb, frameMat, false);
-      this.addDeco(`${name}_top`, cx - ht, floorY + height, cz - hw - jamb, cx + ht, floorY + height + lintelH, cz + hw + jamb, frameMat, false);
-      this.addDeco(`${name}_thr`, cx - ht * 0.85, floorY, cz - hw, cx + ht * 0.85, floorY + 0.018, cz + hw, frameMat, false);
+      this.addDeco(`${name}_jl`, cx - ht, floorY + 0.004, cz - hw - jamb, cx + ht, floorY + height + lintelH, cz - hw + wrap, frameMat, false);
+      this.addDeco(`${name}_jr`, cx - ht, floorY + 0.004, cz + hw - wrap, cx + ht, floorY + height + lintelH, cz + hw + jamb, frameMat, false);
+      this.addDeco(`${name}_top`, cx - ht, floorY + height - wrap, cz - hw - jamb, cx + ht, floorY + height + lintelH, cz + hw + jamb, frameMat, false);
+      this.addDeco(`${name}_thr`, cx - ht * 0.85, floorY + 0.004, cz - hw + wrap, cx + ht * 0.85, floorY + 0.020, cz + hw - wrap, frameMat, false);
       if (accentMat) {
         this.addDeco(`${name}_acc`, cx - ht - 0.015, floorY + height + lintelH - 0.07, cz - hw + 0.06, cx + ht + 0.015, floorY + height + lintelH - 0.01, cz + hw - 0.06, accentMat, false);
       }

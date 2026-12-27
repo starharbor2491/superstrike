@@ -308,7 +308,7 @@ export function buildHeliosVaultMap(
   // Concourse Divider Wall separating Metro Station (z > 12) from North Complex (z < 12) with 4 Grand Ticket Portals!
   b.addDetailedWall({ name: 'hv_conc_w1', x0: -47.8, y0: 0, z0: 11.4, x1: -38.0, y1: WING_H, z1: 12.2, wallMat: marbleWall, trimMat: darkSteel });
   b.addDetailedWall({ name: 'hv_conc_w2', x0: -31.5, y0: 0, z0: 11.4, x1: -11.0, y1: WING_H, z1: 12.2, wallMat: marbleWall, trimMat: darkSteel });
-  b.addDetailedWall({ name: 'hv_conc_c', x0: -4.5, y0: 0, z0: 11.4, x1: 4.5, y1: WING_H, z1: 12.2, wallMat: marbleWall, trimMat: brushedBrass });
+  b.addDetailedWall({ name: 'hv_conc_c', x0: -4.5, y0: 0, z0: 11.4, x1: 4.5, y1: WING_H, z1: 12.2, wallMat: marbleWall, trimMat: brushedBrass, pilasterSpacing: 0 });
   b.addDetailedWall({ name: 'hv_conc_e1', x0: 11.0, y0: 0, z0: 11.4, x1: 31.5, y1: WING_H, z1: 12.2, wallMat: marbleWall, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_conc_e2', x0: 38.0, y0: 0, z0: 11.4, x1: 47.8, y1: WING_H, z1: 12.2, wallMat: walnutTimber, trimMat: brushedBrass });
   // Recessed Grand Ticket Archways linking Metro North Platform <-> Data Center / Rotunda / Executive Wing!

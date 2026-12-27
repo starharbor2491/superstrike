@@ -5742,7 +5742,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     if (isStaticModal !== lastStaticModalActive) {
       lastStaticModalActive = isStaticModal;
       if (isStaticModal) {
-        const needsBaseFrame = !hasRenderedOnce || lastRenderedMenuMapId !== range.mapId ? 1 : 0;
+        const needsBaseFrame = !hasRenderedOnce || lastRenderedMenuMapId !== range.mapId || !mainMenuOpen ? 2 : 0;
         staticModalSettleFrames = Math.max(staticModalSettleFrames, needsBaseFrame);
       } else {
         staticModalSettleFrames = 0;
