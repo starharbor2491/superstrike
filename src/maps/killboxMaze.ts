@@ -374,7 +374,7 @@ export function buildKillboxMazeMap(
   addWallCctv('kb_cam_s', 'CAM 04 SOUTH SUBWAY', 18.0, 3.3, 19.0, 'z', -1, new Vector3(4.0, 1.2, 16.4));
 
   const rooms: Array<[string, string, '1F' | '2F', number, number, number, number, number, number]> = [
-    ['kb_catwalk_2f', '2F BOILER CATWALK', '2F', -4.2, 2.5, -7.2, 4.2, HALL_H, -4.6],
+    ['kb_catwalk_2f', 'BOILER CATWALK', '2F', -4.2, 2.5, -7.2, 4.2, HALL_H, -4.6],
     ['kb_hall', 'CENTRAL BOILER HALL', '1F', -9.6, 0, -7.2, 9.6, HALL_H, 7.2],
     ['kb_n_tun', 'NORTH PIPE TUNNEL', '1F', -24.0, 0, -19.0, 24.0, TUN_H, -14.2],
     ['kb_s_tun', 'SOUTH SUBWAY TUNNEL', '1F', -24.0, 0, 14.2, 24.0, TUN_H, 19.0],

@@ -350,7 +350,7 @@ export function buildCargoYardMap(
   addWallCctv('cy_cam_s', 'CAM 04 SOUTH DOCK TUNNEL', 19.0, 3.1, 18.8, 'z', -1, new Vector3(6.0, 1.2, 16.2));
 
   const rooms: Array<[string, string, '1F' | '2F', number, number, number, number, number, number]> = [
-    ['cy_gantry_2f', '2F GANTRY OVERPASS', '2F', -4.2, 2.5, 4.6, 4.2, STACK_H, 7.2],
+    ['cy_gantry_2f', 'GANTRY OVERPASS', '2F', -4.2, 2.5, 4.6, 4.2, STACK_H, 7.2],
     ['cy_yard', 'CENTRAL REFINERY YARD', '1F', -9.6, 0, -7.2, 9.6, STACK_H, 7.2],
     ['cy_n_tun', 'NORTH CONTAINER TUNNEL', '1F', -24.0, 0, -19.0, 24.0, UNDER_H, -14.0],
     ['cy_s_tun', 'SOUTH DOCK TUNNEL', '1F', -24.0, 0, 14.0, 24.0, UNDER_H, 19.0],

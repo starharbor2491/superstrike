@@ -2988,6 +2988,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         receiveShadows?: boolean;
         stripUv?: boolean;
         forceIrradiance?: boolean;
+        nonUniformScale?: boolean;
         layerMask?: number;
       },
     ): AbstractMesh[] => {
@@ -3000,6 +3001,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         q.layerMask = opts.layerMask;
       }
       q.position.set(0, -18, 0);
+      if (opts.nonUniformScale) {
+        q.scaling.set(1.15, 1.15, 0.42);
+      }
       q.isPickable = false;
       q.checkCollisions = false;
       q.receiveShadows = opts.receiveShadows ?? true;
@@ -3308,6 +3312,25 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       gltfOrm: true,
       ambientGrayscale: true,
       receiveShadows: false,
+    });
+    addPermProxy('vm_gltf_noao_nonunif', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      receiveShadows: false,
+      nonUniformScale: true,
+    });
+    addPermProxy('vm_gltf_ao_nonunif', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      ambientGrayscale: true,
+      receiveShadows: false,
+      nonUniformScale: true,
+    });
+    addPermProxy('untex_noshadow_nonunif', {
+      receiveShadows: false,
+      nonUniformScale: true,
     });
     addPermProxy('thin_gltf_ao', {
       albedoTex: permAlbedoLinearOpaque,

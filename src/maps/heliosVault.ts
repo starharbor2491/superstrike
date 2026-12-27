@@ -352,7 +352,7 @@ export function buildHeliosVaultMap(
   addWallCctv('hv_cam_s', 'CAM 04 METRO TRANSIT', 18.0, 3.3, 18.8, 'z', -1, new Vector3(4.0, 1.2, 16.2));
 
   const rooms: Array<[string, string, '1F' | '2F', number, number, number, number, number, number]> = [
-    ['hv_mezz_2f', '2F EXECUTIVE MEZZANINE', '2F', 6.4, 2.5, -2.6, 9.2, ATRIUM_H, 2.6],
+    ['hv_mezz_2f', 'EXECUTIVE MEZZANINE', '2F', 6.4, 2.5, -2.6, 9.2, ATRIUM_H, 2.6],
     ['hv_vault_core', 'ARMORED GOLD VAULT', '1F', -2.6, 0, -2.6, 2.6, 3.6, 2.6],
     ['hv_atrium', 'CENTRAL VAULT ATRIUM', '1F', -9.2, 0, -7.2, 9.2, ATRIUM_H, 7.2],
     ['hv_n_conc', 'NORTH SECURITY CONCOURSE', '1F', -23.0, 0, -19.0, 23.0, TUN_H, -14.0],

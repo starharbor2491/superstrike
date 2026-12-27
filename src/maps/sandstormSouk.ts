@@ -344,7 +344,7 @@ export function buildSandstormSoukMap(
   addWallCctv('ss_cam_s', 'CAM 04 SOUTH CANYON', 18.0, 3.3, 18.8, 'z', -1, new Vector3(4.0, 1.2, 16.2));
 
   const rooms: Array<[string, string, '1F' | '2F', number, number, number, number, number, number]> = [
-    ['ss_terr_2f', '2F KASBAH TERRACE', '2F', -9.0, 2.5, -2.6, -6.4, WALL_H, 2.6],
+    ['ss_terr_2f', 'KASBAH TERRACE', '2F', -9.0, 2.5, -2.6, -6.4, WALL_H, 2.6],
     ['ss_oasis', 'CENTRAL FOUNTAIN OASIS', '1F', -9.0, 0, -7.2, 9.0, WALL_H, 7.2],
     ['ss_n_arc', 'NORTH BAZAAR ARCADE', '1F', -23.0, 0, -19.0, 23.0, TUN_H, -14.0],
     ['ss_s_can', 'SOUTH CANYON ALLEY', '1F', -23.0, 0, 14.0, 23.0, WALL_H, 19.0],
