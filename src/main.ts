@@ -3117,8 +3117,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
     gunsmithShowcase.setActive(false);
 
-    // Pass 2: Full combat + ALL world meshes + bots + thin weapons + viewmodel + avatar HUD + idle FX pools real FrameGraph frame
+    // Pass 2: Full combat + ALL world meshes + bots + thin weapons + viewmodel + avatar HUD + idle FX & destruction pools real FrameGraph frame
     const prewarmMeshes: AbstractMesh[] = [...botManager.getPrewarmableMeshes()];
+    let sawRebar = false;
+    let sawStuds = false;
+    let sawReinf = false;
     for (let i = 0; i < scene.meshes.length; i++) {
       const m = scene.meshes[i];
       if (!m || m.isDisposed()) continue;
@@ -3128,7 +3131,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         m.name === 'tracer_beam_0' ||
         m.name === 'blast_flash_pool_0' ||
         m.metadata?.isDebrisPool === true ||
-        m.metadata?.isSmokePlume === true
+        m.metadata?.isSmokePlume === true ||
+        (!sawRebar && m.name.endsWith('_concrete_rebar') && m.getTotalVertices() > 0 && (sawRebar = true)) ||
+        (!sawStuds && m.name.endsWith('_wood_studs') && m.getTotalVertices() > 0 && (sawStuds = true)) ||
+        (!sawReinf && m.name.endsWith('_hard_reinforcement') && m.getTotalVertices() > 0 && (sawReinf = true))
       ) {
         prewarmMeshes.push(m);
       }
@@ -3209,6 +3215,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     // Prewarm the remaining cold-map, 1P viewmodel, and 3P bot-weapon PBR permutations during Boot Pass 2
     // so cold map switches, Gunsmith weapon/finish switches, and Deploy trigger ZERO shader links!
     addPermProxy('untex', {});
+    addPermProxy('untex_noshadow', { receiveShadows: false });
     addPermProxy('untex_nouv', { stripUv: true });
     addPermProxy('untex_nouv_noshadow', { stripUv: true, receiveShadows: false, forceIrradiance: true });
     addPermProxy('albedo_nouv_noshadow', {
