@@ -298,7 +298,7 @@ export class WeaponController {
     tracerMat.alpha = 0.48;
     tracerMat.alphaMode = Constants.ALPHA_ADD;
     tracerMat.disableLighting = true;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 4; i++) {
       const m = MeshBuilder.CreateBox(
         `tracer_beam_${i}`,
         { width: 0.006, height: 0.006, depth: 1.0 },

@@ -207,14 +207,14 @@ export function buildKillboxMazeMap(
   ): void => {
     const hw = alongX ? 0.84 : 0.17;
     const hd = alongX ? 0.17 : 0.84;
-    b.addDeco(`${id}_hous`, cx - hw, ceilingBottomY - 0.06, cz - hd, cx + hw, ceilingBottomY, cz + hd, steelDark, false);
+    b.addDeco(`${id}_hous`, cx - hw, ceilingBottomY - 0.05, cz - hd, cx + hw, ceilingBottomY, cz + hd, steelDark, false);
     if (!shootable) {
       const glow = color[2] > color[0] + 0.12 ? glowCyan : color[0] > color[2] + 0.12 ? glowAmber : glowWhite;
-      b.addDeco(`${id}_tube`, cx - hw + 0.08, ceilingBottomY - 0.10, cz - hd + 0.05, cx + hw - 0.08, ceilingBottomY - 0.06, cz + hd - 0.05, glow, false);
+      b.addDeco(`${id}_tube`, cx - hw + 0.06, ceilingBottomY - 0.08, cz - hd + 0.04, cx + hw - 0.06, ceilingBottomY - 0.045, cz + hd - 0.04, glow, false);
     }
     b.addRoomLight({
       id,
-      position: new Vector3(cx, ceilingBottomY - 0.04, cz),
+      position: new Vector3(cx, ceilingBottomY - 0.42, cz),
       color,
       intensity,
       range,
@@ -490,7 +490,7 @@ export function buildKillboxMazeMap(
   b.addWallSign({ name: 'kb_sign_pit_n', x: 0.0, y: 4.75, z: -9.64, yawRad: Math.PI, title: 'PIT LANE', subtitle: 'SECTOR 01 · CUT-THROUGH', width: 3.4, height: 0.76, accentHex: '#f59e0b' });
   b.addWallSign({ name: 'kb_sign_pit_s', x: 0.0, y: 4.75, z: 9.64, yawRad: 0, title: 'PIT LANE', subtitle: 'SOUTH ENTRY · BREACH', width: 3.4, height: 0.76, accentHex: '#38bdf8' });
   b.addWallSign({ name: 'kb_sign_chic_w', x: -31.98, y: 4.1, z: 0.0, yawRad: Math.PI * 0.5, title: 'WEST CHICANE', subtitle: 'TURN 1-2 · CIRCUIT', width: 3.6, height: 0.78, accentHex: '#ef4444' });
-  b.addWallSign({ name: 'kb_sign_overpass_e', x: 31.98, y: 5.45, z: 0.0, yawRad: -Math.PI * 0.5, title: 'SPOTTER BRIDGE', subtitle: 'TURN 3-4 · 2F OVERPASS', width: 3.6, height: 0.78, accentHex: '#38bdf8' });
+  b.addWallSign({ name: 'kb_sign_overpass_e', x: 31.98, y: 4.85, z: -10.8, yawRad: -Math.PI * 0.5, title: 'SPOTTER BRIDGE', subtitle: 'TURN 3-4 · 2F OVERPASS', width: 3.6, height: 0.78, accentHex: '#38bdf8' });
   b.addWallSign({ name: 'kb_sign_paddock', x: 0.0, y: 3.65, z: -20.58, yawRad: 0, title: 'PADDOCK GARAGE', subtitle: 'NORTH BYPASS', width: 3.4, height: 0.72, accentHex: '#f59e0b' });
 
   // =========================================================================

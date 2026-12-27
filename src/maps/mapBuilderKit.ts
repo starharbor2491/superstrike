@@ -3294,10 +3294,9 @@ export class CqbMapBuilder {
           cm.computeWorldMatrix(true);
           cm.freezeWorldMatrix();
           cm.doNotSyncBoundingInfo = true;
-          // Keep shadow-map pass lean: cast shadows only from tall outdoor hero props (AO grounds waist-high pallets/sandbags & indoor server racks!)
+          // Keep shadow-map pass lean: cast shadows only from tall outdoor hero props (AO grounds waist-high pallets/sandbags, indoor BearCat & server racks!)
           if (
             (isTree && !isAlphaFoliage) ||
-            (assetId === 'prop_swat_bearcat' && !cm.name.includes('Glass')) ||
             (assetId === 'prop_embassy_fountain' && cm.name.includes('Marble')) ||
             assetId === 'prop_cargo_container'
           ) {
