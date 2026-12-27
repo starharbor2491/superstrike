@@ -1,171 +1,88 @@
-import { Scene } from '@babylonjs/core/scene';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
-import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { Scene } from '@babylonjs/core/scene';
 
 import type { TacticalAssetRegistry } from '../engine/assetLoader';
-import { forgeMultiChannelPbrMaterial } from '../engine/pbrMaterialForge';
 import { CqbMapBuilder } from './mapBuilderKit';
 import type { SpawnPointSpec, TacticalMapWorld } from './mapTypes';
 
 /**
- * CARGO PORTWAY — Continuous Maritime Container-Terminal Raceway (66m x 48m)
+ * CARGO REFINERY — Container Canyon Tunnels & Industrial Pipe Alleys (48m x 38m)
+ *
+ * Inspired by Deadshot.io Refinery + maritime container labyrinth:
+ *  - Bright coastal daylight slicing between tall 5.4m stacked shipping-container canyons,
+ *    overhead steel container bridge tunnels (real roofed underpasses!), horizontal refinery
+ *    pipe-racks, and twin massive vertical steel oil tanks anchoring the Central Refinery Yard!
+ *  - Every route is a tight 4.2m-4.6m branching corridor with staggered exits, offset baffles,
+ *    3 framed breachable customs soft walls, shatterable observation windows, and a 2F Refinery
+ *    Gantry Catwalk spanning above the south oil-tank bay!
  */
 export function buildCargoYardMap(
   scene: Scene,
-  assetRegistry?: TacticalAssetRegistry,
+  assetRegistry: TacticalAssetRegistry | undefined,
   initialSitePairIndex = 0,
 ): TacticalMapWorld {
   const b = new CqbMapBuilder(scene, 'cargo_yard', assetRegistry);
 
   scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogDensity = 0.0034;
-  scene.fogColor = new Color3(0.42, 0.56, 0.68);
+  scene.fogDensity = 0.0018;
+  scene.fogColor = new Color3(0.54, 0.68, 0.80);
 
-  const registerForged = (
-    name: string,
-    kind: Parameters<typeof forgeMultiChannelPbrMaterial>[2],
-    opts: Parameters<typeof forgeMultiChannelPbrMaterial>[3],
-    castShadow = false,
-  ): PBRMaterial => {
-    const bundle = forgeMultiChannelPbrMaterial(scene, `cy_${name}`, kind, opts);
-    b.registerMaterial(bundle.material, bundle.textures, castShadow);
-    return bundle.material;
-  };
+  // Crisp bright maritime daylight sky
+  b.addSkyBackdrop('#4272a0', '#84b0d4', '#cfe0ec');
 
-  const floorAsphalt = registerForged(
-    'floor_asphalt',
-    'wet_concrete_floor',
-    { baseHex: '#4b5561', accentHex: '#252c34', seed: 211, size: 256, normalStrength: 1.45, uvScale: 0.72 },
-    false,
-  );
-  floorAsphalt.roughness = 0.84;
-  floorAsphalt.specularIntensity = 0.26;
+  // Tight 8-material maritime refinery PBR palette (merges all containers, pipes & trusses cleanly!)
+  const floorConcrete = b.makeMaterial('cy_floor', 'concrete', '#7e8690', '#58606a', 0.82, 0.08, 3.6);
+  const floorDock = b.makeMaterial('cy_floor_dock', 'asphalt', '#48505a', '#313840', 0.86, 0.08, 3.8);
+  const contBlue = b.makeMaterial('cy_cont_blue', 'metal_trim', '#1f527a', '#133552', 0.56, 0.48, 2.6, true);
+  const contOrange = b.makeMaterial('cy_cont_orange', 'metal_trim', '#c85c1e', '#863c12', 0.56, 0.44, 2.6, true);
+  const contRed = b.makeMaterial('cy_cont_red', 'metal_trim', '#9c2d28', '#661c18', 0.58, 0.44, 2.6, true);
+  const contTeal = b.makeMaterial('cy_cont_teal', 'metal_trim', '#266862', '#17423e', 0.58, 0.46, 2.6, true);
+  const steelDark = b.makeMaterial('cy_steel_dark', 'metal_trim', '#2a323b', '#191f26', 0.44, 0.68, 2.2, true);
+  const steelPipe = b.makeMaterial('cy_steel_pipe', 'metal_trim', '#909aa6', '#626c78', 0.34, 0.80, 2.0, true);
+  const hazardYellow = b.makeMaterial('cy_hazard', 'metal_trim', '#df9b1c', '#9d6a10', 0.48, 0.44, 2.2, true);
+  const woodCrate = b.makeMaterial('cy_wood', 'wood_plank', '#8a6946', '#5e442a', 0.84, 0.05, 2.2);
 
-  const floorApron = registerForged(
-    'floor_apron',
-    'wet_concrete_floor',
-    { baseHex: '#687380', accentHex: '#353e48', seed: 223, size: 256, normalStrength: 1.25, uvScale: 0.78 },
-    false,
-  );
-  floorApron.roughness = 0.80;
+  const glowAmber = b.makeFlatMaterial('cy_glow_amber', [1.0, 0.80, 0.46], 0.16, 0.04);
+  glowAmber.emissiveColor = new Color3(1.0, 0.72, 0.32);
+  const glowCyan = b.makeFlatMaterial('cy_glow_cyan', [0.58, 0.90, 1.0], 0.16, 0.04);
+  glowCyan.emissiveColor = new Color3(0.36, 0.82, 1.0);
+  const glowWhite = b.makeFlatMaterial('cy_glow_white', [0.96, 0.98, 1.0], 0.14, 0.04);
+  glowWhite.emissiveColor = new Color3(0.92, 0.96, 1.0);
 
-  const containerRed = registerForged(
-    'cont_red',
-    'corrugated_steel',
-    { baseHex: '#a83c32', accentHex: '#3a1410', seed: 229, size: 256, normalStrength: 3.1, uvScale: 1.15 },
-    true,
-  );
-  containerRed.roughness = 0.48;
-  containerRed.metallic = 0.52;
+  const STACK_H = 5.4;
+  const UNDER_H = 3.5;
+  const CAT_Y = 2.8;
 
-  const containerBlue = registerForged(
-    'cont_blue',
-    'corrugated_steel',
-    { baseHex: '#2d5c8c', accentHex: '#10243a', seed: 233, size: 256, normalStrength: 3.1, uvScale: 1.15 },
-    true,
-  );
-  containerBlue.roughness = 0.48;
-  containerBlue.metallic = 0.52;
-
-  const containerAmber = registerForged(
-    'cont_amber',
-    'corrugated_steel',
-    { baseHex: '#c6822d', accentHex: '#462a0e', seed: 239, size: 256, normalStrength: 3.1, uvScale: 1.15 },
-    true,
-  );
-  containerAmber.roughness = 0.46;
-  containerAmber.metallic = 0.50;
-
-  const gantryYellow = registerForged(
-    'gantry_yellow',
-    'brushed_metal_trim',
-    { baseHex: '#d89d22', accentHex: '#4a350a', seed: 241, size: 256, normalStrength: 1.2, uvScale: 0.95 },
-    true,
-  );
-  gantryYellow.roughness = 0.44;
-  gantryYellow.metallic = 0.58;
-
-  const wallConcrete = registerForged(
-    'wall_concrete',
-    'formwork_concrete',
-    { baseHex: '#76818e', accentHex: '#343c46', seed: 251, size: 256, normalStrength: 2.6, uvScale: 0.65 },
-    true,
-  );
-
-  const steelDark = registerForged(
-    'steel_dark',
-    'brushed_metal_trim',
-    { baseHex: '#2c3642', accentHex: '#121820', seed: 257, size: 256, normalStrength: 0.75, uvScale: 0.92 },
-    true,
-  );
-
-  const steelDeck = registerForged(
-    'steel_deck',
-    'diamond_plate',
-    { baseHex: '#566575', accentHex: '#222a34', seed: 263, size: 256, normalStrength: 2.3, uvScale: 1.25 },
-    true,
-  );
-
-  const woodCrate = registerForged(
-    'wood_crate',
-    'plywood_softwall',
-    { baseHex: '#b28452', accentHex: '#4a321a', seed: 269, size: 256, normalStrength: 2.4, uvScale: 0.95 },
-    true,
-  );
-
-  const tankSteel = registerForged(
-    'tank_steel',
-    'corrugated_steel',
-    { baseHex: '#7d8e9e', accentHex: '#333d47', seed: 271, size: 256, normalStrength: 1.8, uvScale: 1.0 },
-    true,
-  );
-  tankSteel.metallic = 0.64;
-  tankSteel.roughness = 0.40;
-
-  const hazardTrim = registerForged(
-    'hazard_trim',
-    'hazard_stripe',
-    { baseHex: '#e6a822', accentHex: '#1c2026', seed: 277, size: 256, normalStrength: 1.5, uvScale: 1.4 },
-    false,
-  );
-  hazardTrim.roughness = 0.80;
-
-  const ceilingDark = registerForged(
-    'ceiling_baffle',
-    'acoustic_ceiling',
-    { baseHex: '#2c3542', accentHex: '#161c24', seed: 281, size: 256, normalStrength: 2.2, uvScale: 0.72 },
-    false,
-  );
-
-  const makeHdrGlowMat = (name: string, r: number, g: number, bl: number): StandardMaterial => {
-    const m = new StandardMaterial(`cy_glow_${name}`, scene);
-    m.emissiveColor = new Color3(r, g, bl);
-    m.diffuseColor = Color3.Black();
-    m.specularColor = Color3.Black();
-    m.disableLighting = true;
-    b.registerMaterial(m);
-    return m;
-  };
-  const glowWarm = makeHdrGlowMat('warm', 2.65, 2.05, 1.15);
-  const glowCool = makeHdrGlowMat('cool', 1.85, 2.25, 2.65);
-
-  b.addSkyBackdrop('#32679c', '#74a8cf', '#b8d2e6');
-
-  const addContainerBlock = (
+  // Stacked 2-tier shipping container wall block (distinct lower/upper container colors + steel corner posts!)
+  const addContainerStack = (
     name: string,
     x0: number,
-    y0: number,
     z0: number,
     x1: number,
-    y1: number,
     z1: number,
-    mat: PBRMaterial,
+    botMat = contBlue,
+    topMat = contOrange,
   ): void => {
-    b.addSolid(name, x0, y0, z0, x1, y1, z1, mat, 'thin_metal');
-    b.addDeco(`${name}_top`, x0 - 0.03, y1 - 0.12, z0 - 0.03, x1 + 0.03, y1 + 0.02, z1 + 0.03, steelDark, false);
-    b.addDeco(`${name}_bot`, x0 - 0.02, y0, z0 - 0.02, x1 + 0.02, y0 + 0.12, z1 + 0.02, steelDark, false);
+    const midY = 2.7;
+    b.addSolid(`${name}_bot`, x0, 0, z0, x1, midY, z1, botMat, 'thin_metal', true, true);
+    b.addSolid(`${name}_top`, x0, midY, z0, x1, STACK_H, z1, topMat, 'thin_metal', false, true);
+    b.addDeco(`${name}_seam`, x0 - 0.04, midY - 0.08, z0 - 0.04, x1 + 0.04, midY + 0.08, z1 + 0.04, steelDark, false);
+    b.addDeco(`${name}_cap`, x0 - 0.04, STACK_H - 0.12, z0 - 0.04, x1 + 0.04, STACK_H + 0.04, z1 + 0.04, steelDark, false);
+  };
+
+  // Overhead spanning container bridge forming a true roofed steel shipping-container tunnel!
+  const addContainerRoof = (
+    name: string,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    mat = contRed,
+    bottomY = UNDER_H,
+  ): void => {
+    b.addSolid(`${name}_belly`, x0, bottomY, z0, x1, bottomY + 0.28, z1, steelDark, 'thin_metal', false, true);
+    b.addSolid(`${name}_box`, x0, bottomY + 0.28, z0, x1, STACK_H, z1, mat, 'thin_metal', false, true);
   };
 
   const addCeilingLightBar = (
@@ -179,15 +96,16 @@ export function buildCargoYardMap(
     range: number,
     shootable = false,
   ): void => {
-    const hw = alongX ? 0.84 : 0.17;
-    const hd = alongX ? 0.17 : 0.84;
-    b.addDeco(`${id}_hous`, cx - hw, ceilingBottomY - 0.06, cz - hd, cx + hw, ceilingBottomY, cz + hd, steelDark, false);
+    const hw = alongX ? 0.84 : 0.16;
+    const hd = alongX ? 0.16 : 0.84;
+    b.addDeco(`${id}_hous`, cx - hw, ceilingBottomY - 0.05, cz - hd, cx + hw, ceilingBottomY, cz + hd, steelDark, false);
     if (!shootable) {
-      b.addDeco(`${id}_tube`, cx - hw + 0.08, ceilingBottomY - 0.10, cz - hd + 0.05, cx + hw - 0.08, ceilingBottomY - 0.06, cz + hd - 0.05, color[0] > color[2] ? glowWarm : glowCool, false);
+      const glow = color[2] > color[0] + 0.12 ? glowCyan : color[0] > color[2] + 0.12 ? glowAmber : glowWhite;
+      b.addDeco(`${id}_tube`, cx - hw + 0.06, ceilingBottomY - 0.08, cz - hd + 0.04, cx + hw - 0.06, ceilingBottomY - 0.045, cz + hd - 0.04, glow, false);
     }
     b.addRoomLight({
       id,
-      position: new Vector3(cx, ceilingBottomY - 0.04, cz),
+      position: new Vector3(cx, ceilingBottomY - 0.42, cz),
       color,
       intensity,
       range,
@@ -201,346 +119,346 @@ export function buildCargoYardMap(
   const addWallCctv = (
     id: string,
     label: string,
-    wallFaceX: number,
-    wallFaceY: number,
-    wallFaceZ: number,
+    wx: number,
+    wy: number,
+    wz: number,
     axis: 'x' | 'z',
     outSign: 1 | -1,
     lookTarget: Vector3,
   ): void => {
     if (axis === 'x') {
-      const px0 = outSign > 0 ? wallFaceX - 0.06 : wallFaceX - 0.08;
-      const px1 = outSign > 0 ? wallFaceX + 0.08 : wallFaceX + 0.06;
-      const ax0 = outSign > 0 ? wallFaceX - 0.02 : wallFaceX - 0.22;
-      const ax1 = outSign > 0 ? wallFaceX + 0.22 : wallFaceX + 0.02;
-      b.addDeco(`${id}_plate`, px0, wallFaceY - 0.16, wallFaceZ - 0.16, px1, wallFaceY + 0.16, wallFaceZ + 0.16, steelDark, false);
-      b.addDeco(`${id}_arm`, ax0, wallFaceY - 0.07, wallFaceZ - 0.07, ax1, wallFaceY + 0.07, wallFaceZ + 0.07, steelDark, false);
-      b.addMapCctv({ id, label, position: new Vector3(wallFaceX + outSign * 0.16, wallFaceY, wallFaceZ), lookTarget });
+      const px0 = outSign > 0 ? wx - 0.05 : wx - 0.07;
+      const px1 = outSign > 0 ? wx + 0.07 : wx + 0.05;
+      const ax0 = outSign > 0 ? wx - 0.02 : wx - 0.20;
+      const ax1 = outSign > 0 ? wx + 0.20 : wx + 0.02;
+      b.addDeco(`${id}_pl`, px0, wy - 0.14, wz - 0.14, px1, wy + 0.14, wz + 0.14, steelDark, false);
+      b.addDeco(`${id}_ar`, ax0, wy - 0.06, wz - 0.06, ax1, wy + 0.06, wz + 0.06, steelDark, false);
+      b.addMapCctv({ id, label, position: new Vector3(wx + outSign * 0.15, wy, wz), lookTarget });
     } else {
-      const pz0 = outSign > 0 ? wallFaceZ - 0.06 : wallFaceZ - 0.08;
-      const pz1 = outSign > 0 ? wallFaceZ + 0.08 : wallFaceZ + 0.06;
-      const az0 = outSign > 0 ? wallFaceZ - 0.02 : wallFaceZ - 0.22;
-      const az1 = outSign > 0 ? wallFaceZ + 0.22 : wallFaceZ + 0.02;
-      b.addDeco(`${id}_plate`, wallFaceX - 0.16, wallFaceY - 0.16, pz0, wallFaceX + 0.16, wallFaceY + 0.16, pz1, steelDark, false);
-      b.addDeco(`${id}_arm`, wallFaceX - 0.07, wallFaceY - 0.07, az0, wallFaceX + 0.07, wallFaceY + 0.07, az1, steelDark, false);
-      b.addMapCctv({ id, label, position: new Vector3(wallFaceX, wallFaceY, wallFaceZ + outSign * 0.16), lookTarget });
+      const pz0 = outSign > 0 ? wz - 0.05 : wz - 0.07;
+      const pz1 = outSign > 0 ? wz + 0.07 : wz + 0.05;
+      const az0 = outSign > 0 ? wz - 0.02 : wz - 0.20;
+      const az1 = outSign > 0 ? wz + 0.20 : wz + 0.02;
+      b.addDeco(`${id}_pl`, wx - 0.14, wy - 0.14, pz0, wx + 0.14, wy + 0.14, pz1, steelDark, false);
+      b.addDeco(`${id}_ar`, wx - 0.06, wy - 0.06, az0, wx + 0.06, wy + 0.06, az1, steelDark, false);
+      b.addMapCctv({ id, label, position: new Vector3(wx, wy, wz + outSign * 0.15), lookTarget });
     }
   };
 
-  const WALL_H = 6.2;
-  const CORE_H = 5.4;
-  const BRIDGE_Y = 3.3;
+  // =========================================================================
+  // 1. PORT CONCRETE SLAB & STACKED CONTAINER PERIMETER (48m x 38m)
+  // =========================================================================
+  b.addSolid('cy_floor_main', -24.4, -0.4, -19.4, 24.4, 0.0, 19.4, floorConcrete, 'concrete', true, false);
+  b.addDeco('cy_fl_n', -23.6, 0.004, -18.8, 23.6, 0.012, -14.0, floorDock, false);
+  b.addDeco('cy_fl_s', -23.6, 0.004, 14.0, 23.6, 0.012, 18.8, floorDock, false);
+  b.addDeco('cy_fl_w', -23.6, 0.004, -14.0, -19.0, 0.012, 14.0, floorDock, false);
+  b.addDeco('cy_fl_e', 19.0, 0.004, -14.0, 23.6, 0.012, 14.0, floorDock, false);
+  b.addDeco('cy_stripe_n', -9.4, 0.006, -7.25, 9.4, 0.014, -7.05, hazardYellow, false);
+  b.addDeco('cy_stripe_s', -9.4, 0.006, 7.05, 9.4, 0.014, 7.25, hazardYellow, false);
 
-  b.addSolid('cy_floor_main', -33.2, -0.4, -24.2, 33.2, 0.0, 24.2, floorAsphalt, 'concrete', true, false);
-  b.addDeco('cy_customs_pad', -4.2, 0.004, -9.6, 4.2, 0.012, 9.6, floorApron, false);
-  b.addDeco('cy_alley_pad', -14.4, 0.004, -3.4, 14.4, 0.012, 3.4, floorApron, false);
-  b.addDeco('cy_pier_pad', -21.0, 0.004, -23.8, 21.0, 0.012, -18.6, floorApron, false);
+  addContainerStack('cy_perim_n', -24.5, -19.5, 24.5, -19.0, contBlue, contTeal);
+  addContainerStack('cy_perim_s', -24.5, 19.0, 24.5, 19.5, contTeal, contOrange);
+  addContainerStack('cy_perim_w', -24.5, -19.0, -24.0, 19.0, contOrange, contBlue);
+  addContainerStack('cy_perim_e', 24.0, -19.0, 24.5, 19.0, contRed, contBlue);
 
-  b.addSolid('perim_north', -33.6, 0, -24.6, 33.6, WALL_H, -24.0, containerBlue, 'thin_metal');
-  b.addSolid('perim_south', -33.6, 0, 24.0, 33.6, WALL_H, 24.6, wallConcrete, 'concrete');
-  b.addSolid('perim_west', -33.6, 0, -24.0, -33.0, WALL_H, 24.0, containerRed, 'thin_metal');
-  b.addSolid('perim_east', 33.0, 0, -24.0, 33.6, WALL_H, 24.0, containerBlue, 'thin_metal');
-  addContainerBlock('corner_nw', -33.0, 0, -24.0, -28.8, 5.2, -20.2, containerAmber);
-  addContainerBlock('corner_ne', 28.8, 0, -24.0, 33.0, 5.2, -20.2, containerRed);
-  addContainerBlock('corner_sw', -33.0, 0, 20.2, -28.8, 5.2, 24.0, containerBlue);
-  addContainerBlock('corner_se', 28.8, 0, 20.2, 33.0, 5.2, 24.0, containerAmber);
+  // Offset perimeter baffles breaking end-to-end canyon sightlines cleanly
+  addContainerStack('cy_baf_n', -1.8, -19.0, 1.8, -16.8, contOrange, contBlue);
+  addContainerStack('cy_baf_s', -1.8, 16.8, 1.8, 19.0, contRed, contTeal);
+  addContainerStack('cy_baf_w', -24.0, 4.4, -22.2, 6.8, contTeal, contOrange);
+  addContainerStack('cy_baf_e', 22.2, -6.8, 24.0, -4.4, contOrange, contBlue);
 
-  b.addDeco('curb_n_in', -14.2, 0.0, -9.6, -4.0, 0.06, -9.0, hazardTrim, false);
-  b.addDeco('curb_ne_in', 4.0, 0.0, -9.6, 14.2, 0.06, -9.0, hazardTrim, false);
-  b.addDeco('curb_s_in', -14.2, 0.0, 9.0, -4.0, 0.06, 9.6, hazardTrim, false);
-  b.addDeco('curb_se_in', 4.0, 0.0, 9.0, 14.2, 0.06, 9.6, hazardTrim, false);
+  // =========================================================================
+  // 2. STACKED CONTAINER BLOCKS CARVING TIGHT BRANCHING CANYONS & TUNNELS
+  // =========================================================================
+  // NW outer stack (separates West Pipe Alley from NW Customs Alley; West Manifold Tunnel runs z=-2.4..2.0)
+  addContainerStack('cy_blk_nw_out', -19.0, -14.0, -14.2, -2.4, contRed, contBlue);
+  // NW inner stack (opens NW Customs Alley into Central Yard at z=-7.2..-2.4)
+  // North mid stacks (split at x=-1.6..1.6 by North Customs Breach Cut!)
+  addContainerStack('cy_blk_n_w', -9.6, -14.0, -1.6, -7.2, contBlue, contOrange);
+  addContainerStack('cy_blk_n_e', 1.6, -14.0, 5.2, -7.2, contTeal, contRed);
+  // NE outer stack (split at z=-9.5..-6.5 by East Side Breach Cut!)
+  addContainerStack('cy_blk_ne_n', 9.6, -14.0, 19.0, -9.5, contOrange, contBlue);
+  addContainerStack('cy_blk_ne_s', 9.6, -6.5, 19.0, 2.2, contBlue, contTeal);
+  // West lower blocks (split at z=6.5..9.5 by SW Side Breach Cut!)
+  addContainerStack('cy_blk_w_mid', -19.0, 2.0, -9.6, 6.5, contTeal, contOrange);
+  addContainerStack('cy_blk_sw_out', -19.0, 9.5, -14.2, 14.0, contBlue, contRed);
+  addContainerStack('cy_blk_sw_in', -14.2, 10.2, -9.6, 14.0, contOrange, contBlue);
+  // South center blocks (split at x=-1.7..1.7 by South Glass Customs Corridor!)
+  addContainerStack('cy_blk_s_w', -5.2, 7.2, -1.7, 14.0, contRed, contOrange);
+  addContainerStack('cy_blk_s_e', 1.7, 7.2, 9.6, 14.0, contBlue, contTeal);
+  // SE outer stack (separates East Silo Canyon from SE Crane Alley; East Loading Tunnel runs z=2.2..6.6)
+  addContainerStack('cy_blk_se_out', 14.2, 6.6, 19.0, 14.0, contOrange, contRed);
 
-  // CENTRAL INFIELD CORE
-  addContainerBlock('core_nw_bot', -14.0, 0, -9.0, -4.4, 2.7, -3.0, containerBlue);
-  addContainerBlock('core_nw_top', -13.8, 2.7, -8.8, -4.4, CORE_H, -3.2, containerAmber);
-  b.addSolid('core_nw_e_low', -4.4, 0, -9.0, -3.8, 1.15, -3.0, wallConcrete);
-  b.addSolid('core_nw_e_hi', -4.4, 2.85, -9.0, -3.8, CORE_H, -3.0, wallConcrete);
-  b.addSolid('core_nw_p1', -4.4, 1.15, -9.0, -3.8, 2.85, -7.8, steelDark, 'thin_metal');
-  b.addSolid('core_nw_p2', -4.4, 1.15, -4.2, -3.8, 2.85, -3.0, steelDark, 'thin_metal');
-  b.addGlassPartition({ id: 'cy_glass_customs_nw', position: new Vector3(-4.1, 2.0, -6.0), width: 3.5, height: 1.65, yawRad: Math.PI * 0.5 });
+  // =========================================================================
+  // 3. ROOFED CONTAINER BRIDGE TUNNELS & INDUSTRIAL REFINERY PIPELINES
+  // =========================================================================
+  // North & South Container Underpass Tunnels (actual stacked shipping containers bridging overhead!)
+  addContainerRoof('cy_roof_n_w', -19.0, -19.0, -3.4, -14.0, contRed, UNDER_H);
+  addContainerRoof('cy_roof_n_e', 3.4, -19.0, 19.0, -14.0, contOrange, UNDER_H);
+  addContainerRoof('cy_roof_s_w', -19.0, 14.0, -3.4, 19.0, contBlue, UNDER_H);
+  addContainerRoof('cy_roof_s_e', 3.4, 14.0, 19.0, 19.0, contTeal, UNDER_H);
+  // Roofed West Manifold & East Loading Underpass Tunnels + North/South Cut roofs
+  addContainerRoof('cy_roof_w_man', -19.0, -2.4, -9.6, 2.0, contOrange, UNDER_H);
+  addContainerRoof('cy_roof_e_load', 9.6, 2.2, 19.0, 6.6, contRed, UNDER_H);
+  addContainerRoof('cy_roof_n_cut', -1.8, -14.0, 1.8, -7.2, contTeal, UNDER_H);
+  addContainerRoof('cy_roof_s_cut', -1.8, 7.2, 1.8, 14.0, contBlue, UNDER_H);
+  addContainerRoof('cy_roof_w_br', -19.0, 6.5, -14.2, 9.5, contTeal, UNDER_H);
+  addContainerRoof('cy_roof_e_br', 14.2, -9.5, 19.0, -6.5, contOrange, UNDER_H);
 
-  addContainerBlock('core_ne_bot', 3.8, 0, -9.0, 14.0, 2.7, -3.0, containerRed);
-  addContainerBlock('core_ne_top', 4.0, 2.7, -8.8, 13.8, CORE_H, -3.2, containerBlue);
+  // Overhead steel pipe-rack crossbars & twin refinery pipelines running down West & East canyons!
+  for (const rz of [-12.0, -6.0, 0.0, 6.0, 12.0]) {
+    b.addDeco(`cy_rack_w_${rz}`, -24.0, 3.6, rz - 0.14, -19.0, 3.82, rz + 0.14, steelDark, false);
+    b.addDeco(`cy_rack_e_${rz}`, 19.0, 3.6, rz - 0.14, 24.0, 3.82, rz + 0.14, steelDark, false);
+  }
+  b.addCylinder({ name: 'cy_pipe_w1', x: -23.4, y: 3.32, z: 0, height: 36.8, diameter: 0.34, rotX: Math.PI * 0.5, mat: steelPipe, tessellation: 10 });
+  b.addCylinder({ name: 'cy_pipe_w2', x: -22.7, y: 3.32, z: 0, height: 36.8, diameter: 0.26, rotX: Math.PI * 0.5, mat: hazardYellow, tessellation: 10 });
+  b.addCylinder({ name: 'cy_pipe_e1', x: 23.4, y: 3.32, z: 0, height: 36.8, diameter: 0.34, rotX: Math.PI * 0.5, mat: steelPipe, tessellation: 10 });
+  b.addCylinder({ name: 'cy_pipe_e2', x: 22.7, y: 3.32, z: 0, height: 36.8, diameter: 0.26, rotX: Math.PI * 0.5, mat: hazardYellow, tessellation: 10 });
+  b.addCylinder({ name: 'cy_pipe_n1', x: 0, y: 3.24, z: -14.45, height: 46.4, diameter: 0.26, rotZ: Math.PI * 0.5, mat: steelPipe, tessellation: 10 });
+  b.addCylinder({ name: 'cy_pipe_s1', x: 0, y: 3.24, z: 14.45, height: 46.4, diameter: 0.26, rotZ: Math.PI * 0.5, mat: steelPipe, tessellation: 10 });
 
-  addContainerBlock('core_sw_bot', -14.0, 0, 3.0, -3.8, 2.7, 9.0, containerAmber);
-  addContainerBlock('core_sw_top', -13.8, 2.7, 3.2, -4.0, CORE_H, 8.8, containerRed);
+  // =========================================================================
+  // 4. CENTRAL REFINERY YARD: TWIN VERTICAL OIL TANKS & 2F GANTRY CATWALK
+  // =========================================================================
+  // Twin iconic Deadshot.io Refinery vertical steel storage tanks (break long angles cleanly!)
+  b.addCylinder({ name: 'cy_tank_nw', x: -3.5, y: 0, z: -1.6, height: 5.2, diameter: 3.1, mat: steelPipe, grounded: true, collider: true, castShadow: true, tessellation: 16, includeInNav: true });
+  b.addCylinder({ name: 'cy_tank_nw_ring', x: -3.5, y: 2.6, z: -1.6, height: 0.30, diameter: 3.24, mat: hazardYellow, tessellation: 16 });
+  b.addCylinder({ name: 'cy_tank_se', x: 3.5, y: 0, z: 1.4, height: 5.2, diameter: 3.1, mat: steelPipe, grounded: true, collider: true, castShadow: true, tessellation: 16, includeInNav: true });
+  b.addCylinder({ name: 'cy_tank_se_ring', x: 3.5, y: 2.6, z: 1.4, height: 0.30, diameter: 3.24, mat: contOrange, tessellation: 16 });
+  // Overhead steel manifold pipes joining the twin tanks
+  b.addCylinder({ name: 'cy_tank_join1', x: 0, y: 4.3, z: -0.1, height: 7.4, diameter: 0.36, rotZ: Math.PI * 0.5, rotY: -0.40, mat: steelPipe, tessellation: 10 });
+  b.addCylinder({ name: 'cy_tank_join2', x: 0, y: 3.85, z: -0.1, height: 7.4, diameter: 0.26, rotZ: Math.PI * 0.5, rotY: -0.40, mat: hazardYellow, tessellation: 10 });
 
-  addContainerBlock('core_se_bot', 4.4, 0, 3.0, 14.0, 2.7, 9.0, containerBlue);
-  addContainerBlock('core_se_top', 4.4, 2.7, 3.2, 13.8, CORE_H, 8.8, containerAmber);
-  b.addSolid('core_se_w_low', 3.8, 0, 3.0, 4.4, 1.15, 9.0, wallConcrete);
-  b.addSolid('core_se_w_hi', 3.8, 2.85, 3.0, 4.4, CORE_H, 9.0, wallConcrete);
-  b.addSolid('core_se_p1', 3.8, 1.15, 3.0, 4.4, 2.85, 4.2, steelDark, 'thin_metal');
-  b.addSolid('core_se_p2', 3.8, 1.15, 7.8, 4.4, 2.85, 9.0, steelDark, 'thin_metal');
-  b.addGlassPartition({ id: 'cy_glass_customs_se', position: new Vector3(4.1, 2.0, 6.0), width: 3.5, height: 1.65, yawRad: Math.PI * 0.5 });
-
-  b.addSolid('cy_cust_roof_ns', -4.2, 4.35, -9.0, 4.2, 4.65, 9.0, ceilingDark, 'concrete', false, false);
-  b.addSolid('cy_alley_roof_w', -14.0, 4.35, -3.2, -4.2, 4.65, 3.2, ceilingDark, 'concrete', false, false);
-  b.addSolid('cy_alley_roof_e', 4.2, 4.35, -3.2, 14.0, 4.65, 3.2, ceilingDark, 'concrete', false, false);
-  b.addDeco('cy_arch_n', -4.2, 4.25, -9.18, 4.2, 5.40, -8.92, gantryYellow, false);
-  b.addDeco('cy_arch_s', -4.2, 4.25, 8.92, 4.2, 5.40, 9.18, gantryYellow, false);
-  b.addDeco('cy_arch_w', -14.18, 4.25, -3.2, -13.92, 5.40, 3.2, gantryYellow, false);
-  b.addDeco('cy_arch_e', 13.92, 4.25, -3.2, 14.18, 5.40, 3.2, gantryYellow, false);
-
-  // OUTER CIRCUIT BRANCHES
-  addContainerBlock('pier_div_w', -19.5, 0, -18.8, -12.0, 2.8, -16.8, containerRed);
-  addContainerBlock('pier_div_c', -5.2, 0, -18.8, 5.2, 2.8, -16.8, containerAmber);
-  addContainerBlock('pier_div_e', 12.0, 0, -18.8, 19.5, 2.8, -16.8, containerBlue);
-  b.addDeco('pier_beam_n', -20.0, 5.2, -18.1, 20.0, 5.65, -17.5, gantryYellow, false);
-  b.addSolid('pier_leg_w', -19.5, 2.8, -18.2, -18.9, 5.2, -17.4, gantryYellow, 'thin_metal', false);
-  b.addSolid('pier_leg_e', 18.9, 2.8, -18.2, 19.5, 5.2, -17.4, gantryYellow, 'thin_metal', false);
-
-  addContainerBlock('w_hairpin_bot', -25.5, 0, -5.5, -20.5, 2.7, 5.5, containerRed);
-  addContainerBlock('w_hairpin_top', -25.3, 2.7, -4.5, -20.7, 5.2, 4.5, containerBlue);
-
-  b.addSolid('s_gantry_deck', -7.5, BRIDGE_Y - 0.25, 12.5, 7.5, BRIDGE_Y, 18.5, steelDeck, 'thin_metal');
-  b.addSolid('s_crane_nw', -7.5, 0, 12.5, -6.7, BRIDGE_Y - 0.25, 13.3, gantryYellow, 'thin_metal');
-  b.addSolid('s_crane_sw', -7.5, 0, 17.7, -6.7, BRIDGE_Y - 0.25, 18.5, gantryYellow, 'thin_metal');
-  b.addSolid('s_crane_ne', 6.7, 0, 12.5, 7.5, BRIDGE_Y - 0.25, 13.3, gantryYellow, 'thin_metal');
-  b.addSolid('s_crane_se', 6.7, 0, 17.7, 7.5, BRIDGE_Y - 0.25, 18.5, gantryYellow, 'thin_metal');
-  b.addSolid('s_rail_n1', -7.5, BRIDGE_Y, 12.5, -2.0, BRIDGE_Y + 1.05, 12.8, gantryYellow, 'thin_metal');
-  b.addSolid('s_rail_n2', 2.0, BRIDGE_Y, 12.5, 7.5, BRIDGE_Y + 1.05, 12.8, gantryYellow, 'thin_metal');
-  b.addSolid('s_rail_s1', -7.5, BRIDGE_Y, 18.2, -2.0, BRIDGE_Y + 1.05, 18.5, gantryYellow, 'thin_metal');
-  b.addSolid('s_rail_s2', 2.0, BRIDGE_Y, 18.2, 7.5, BRIDGE_Y + 1.05, 18.5, gantryYellow, 'thin_metal');
+  // 2F South Gantry Catwalk Overpass (y = 2.8m) spanning x=-3.6..+3.6, z=4.8..7.2 (clear of South Glass Corridor & Tanks!)
+  b.addSolid('cy_cat_deck', -3.6, CAT_Y - 0.22, 4.8, 3.6, CAT_Y, 7.2, steelDark, 'thin_metal');
+  b.addSolid('cy_cat_post_w', -3.6, 0, 4.8, -3.28, CAT_Y - 0.22, 5.18, steelDark, 'thin_metal');
+  b.addSolid('cy_cat_post_e', 3.28, 0, 4.8, 3.6, CAT_Y - 0.22, 5.18, steelDark, 'thin_metal');
+  b.addSolid('cy_cat_rail_w', -3.6, CAT_Y, 4.8, -1.2, CAT_Y + 0.96, 5.0, steelDark, 'thin_metal');
+  b.addSolid('cy_cat_rail_e', 1.2, CAT_Y, 4.8, 3.6, CAT_Y + 0.96, 5.0, steelDark, 'thin_metal');
+  b.addDeco('cy_cat_bar_mid', -1.2, CAT_Y + 0.92, 4.82, 1.2, CAT_Y + 1.00, 4.96, hazardYellow, false);
 
   b.addStaircase({
-    name: 'cy_stair_s_west',
-    x0: -14.0,
-    z0: 15.5,
-    x1: -7.5,
-    z1: 18.5,
+    name: 'cy_stair_cat_w',
+    x0: -8.6,
+    z0: 4.8,
+    x1: -3.6,
+    z1: 7.0,
     yLow: 0,
-    yHigh: BRIDGE_Y,
+    yHigh: CAT_Y,
     riseAxis: '+x',
-    treadMat: steelDeck,
-    railMat: gantryYellow,
+    treadMat: steelDark,
+    railMat: hazardYellow,
+    railSides: 'min',
   });
   b.addStaircase({
-    name: 'cy_stair_s_east',
-    x0: 7.5,
-    z0: 15.5,
-    x1: 14.0,
-    z1: 18.5,
+    name: 'cy_stair_cat_e',
+    x0: 3.6,
+    z0: 4.8,
+    x1: 8.6,
+    z1: 7.0,
     yLow: 0,
-    yHigh: BRIDGE_Y,
+    yHigh: CAT_Y,
     riseAxis: '-x',
-    treadMat: steelDeck,
-    railMat: gantryYellow,
+    treadMat: steelDark,
+    railMat: hazardYellow,
+    railSides: 'min',
   });
 
-  b.addCylinder({ name: 'cy_tank_ne', x: 23.5, y: 0, z: -7.2, diameter: 4.6, height: 4.8, tessellation: 18, mat: tankSteel, grounded: true, collider: true, surfaceMaterial: 'thin_metal' });
-  b.addCylinder({ name: 'cy_tank_se', x: 26.2, y: 0, z: 6.2, diameter: 4.6, height: 4.8, tessellation: 18, mat: tankSteel, grounded: true, collider: true, surfaceMaterial: 'thin_metal' });
-  b.addDeco('cy_pipe_bridge', 23.2, 4.35, -7.2, 26.5, 4.75, 6.2, gantryYellow, false);
+  // =========================================================================
+  // 5. 3 FRAMED BREACHABLE SOFT WALLS, GLASS CUSTOMS PANE & 7 VOXEL COVERS
+  // =========================================================================
+  b.addSoftWall({ id: 'cy_soft_n_mid', position: new Vector3(0, 0, -10.6), width: 3.2, height: 2.8, yawRad: 0 });
+  b.addSolid('cy_soft_n_hdr', -1.6, 2.8, -10.85, 1.6, UNDER_H, -10.35, steelDark, 'thin_metal', false);
 
-  // SOFT WALLS & DESTRUCTIBLE VOXEL COVER
-  b.addSoftWall({ id: 'cy_soft_alley_w', position: new Vector3(-13.7, 0, -1.50), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSolid('cy_alley_w_jamb', -14.00, 0, 0.00, -13.40, 4.35, 0.28, steelDark, 'thin_metal');
-  b.addSolid('cy_alley_w_hdr', -14.00, 2.80, -3.00, -13.40, 4.35, 0.00, steelDark, 'thin_metal', false);
-  b.addSoftWall({ id: 'cy_soft_alley_e', position: new Vector3(13.7, 0, 1.50), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSolid('cy_alley_e_jamb', 13.40, 0, -0.28, 14.00, 4.35, 0.00, steelDark, 'thin_metal');
-  b.addSolid('cy_alley_e_hdr', 13.40, 2.80, 0.00, 14.00, 4.35, 3.00, steelDark, 'thin_metal', false);
-  b.addSoftWall({ id: 'cy_soft_customs_c', position: new Vector3(-2.5, 0, -3.30), width: 2.6, height: 2.8, yawRad: 0 });
-  b.addSolid('cy_cust_jamb', -1.20, 0, -3.48, -0.96, 4.35, -3.12, steelDark, 'thin_metal');
-  b.addSolid('cy_cust_header', -3.80, 2.80, -3.48, -1.20, 4.35, -3.12, steelDark, 'thin_metal', false);
+  b.addSoftWall({ id: 'cy_soft_w_s', position: new Vector3(-16.6, 0, 8.0), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('cy_soft_w_hdr', -16.85, 2.8, 6.5, -16.35, UNDER_H, 9.5, steelDark, 'thin_metal', false);
 
-  b.addDestructibleConcrete({ id: 'cy_vox_n_w', x0: -10.8, y0: 0, z0: -13.26, x1: -8.2, y1: 1.44, z1: -12.74, material: wallConcrete });
-  b.addDestructibleConcrete({ id: 'cy_vox_n_e', x0: 8.2, y0: 0, z0: -13.26, x1: 10.8, y1: 1.44, z1: -12.74, material: wallConcrete });
-  b.addDestructibleMaterial({ id: 'cy_vox_w_wood1', x0: -29.8, y0: 0, z0: -8.22, x1: -27.4, y1: 1.64, z1: -7.78, materialKind: 'wood', material: woodCrate });
-  b.addDestructibleConcrete({ id: 'cy_vox_w_conc', x0: -17.66, y0: 0, z0: 5.3, x1: -17.14, y1: 1.44, z1: 7.7, material: wallConcrete });
-  b.addDestructibleMaterial({ id: 'cy_vox_s_metal', x0: -20.8, y0: 0, z0: 16.28, x1: -18.2, y1: 1.64, z1: 16.72, materialKind: 'metal', material: containerRed });
-  b.addDestructibleConcrete({ id: 'cy_vox_s_e', x0: 18.2, y0: 0, z0: 16.24, x1: 20.8, y1: 1.44, z1: 16.76, material: wallConcrete });
-  b.addDestructibleMaterial({ id: 'cy_vox_e_metal', x0: 17.58, y0: 0, z0: -2.7, x1: 18.02, y1: 1.64, z1: -0.3, materialKind: 'metal', material: containerBlue });
-  b.addDestructibleMaterial({ id: 'cy_vox_e_wood', x0: 28.1, y0: 0, z0: -1.42, x1: 30.3, y1: 1.64, z1: -0.98, materialKind: 'wood', material: woodCrate });
-  b.addDestructibleConcrete({ id: 'cy_vox_cust', x0: -2.7, y0: 0, z0: 4.96, x1: -0.9, y1: 1.30, z1: 5.44, material: wallConcrete });
-  b.addDestructibleMaterial({ id: 'cy_vox_bridge', x0: -1.1, y0: BRIDGE_Y, z0: 15.28, x1: 1.1, y1: BRIDGE_Y + 1.24, z1: 15.72, materialKind: 'wood', material: woodCrate });
+  b.addSoftWall({ id: 'cy_soft_e_n', position: new Vector3(16.6, 0, -8.0), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('cy_soft_e_hdr', 16.35, 2.8, -9.5, 16.85, UNDER_H, -6.5, steelDark, 'thin_metal', false);
 
-  // ABUNDANT CONTAINER-TERMINAL COVER
-  b.addEditedJerseyBarrier('cy_jb_n1', new Vector3(-22.0, 0, -12.6), 0.25);
-  b.addSketchfabPalletCrates('cy_cr_n1', -2.5, 0, -12.8, 0.2);
-  b.addEditedJerseyBarrier('cy_jb_n2', new Vector3(3.4, 0, -13.2), -0.18);
-  b.addSketchfabOilDrum('cy_dr_n1', 15.6, 0, -12.5, 0.4);
-  b.addEditedJerseyBarrier('cy_jb_n3', new Vector3(22.6, 0, -14.8), -0.35);
-  b.addSketchfabPalletCrates('cy_cr_pier_w', -8.8, 0, -21.4, 0.12);
-  b.addSketchfabSandbags('cy_sb_pier_e', 8.8, 0, -21.4, -0.1);
-  b.addSketchfabOilDrum('cy_dr_pier_c', 0.0, 0, -21.8, 0.3);
+  b.addGlassPartition({ id: 'cy_glass_s_mid', position: new Vector3(0, 1.4, 10.6), width: 3.4, height: 2.8, yawRad: 0, frameMat: steelDark, floorY: 0, ceilingY: UNDER_H });
+  b.addSolid('cy_glass_s_hdr', -1.7, 2.8, 10.45, 1.7, UNDER_H, 10.75, steelDark, 'thin_metal', false);
 
-  b.addSketchfabSandbags('cy_sb_w1', -29.2, 0, -14.0, Math.PI * 0.45);
-  b.addSketchfabOilDrum('cy_dr_w1', -29.2, 0, 1.5, 0.2);
-  b.addEditedJerseyBarrier('cy_jb_w1', new Vector3(-17.4, 0, -5.8), Math.PI * 0.5);
-  b.addSketchfabPalletCrates('cy_cr_w1', -28.8, 0, 11.4, 0.25);
-  b.addEditedJerseyBarrier('cy_jb_w2', new Vector3(-22.8, 0, 14.5), 0.35);
+  // 7 All-Material Destructible Voxel Covers (wood crates, metal bulkheads, concrete blocks)
+  b.addDestructibleMaterial({ id: 'cy_vox_n_w', x0: -9.8, y0: 0, z0: -16.7, x1: -7.6, y1: 1.44, z1: -16.24, materialKind: 'wood', material: woodCrate });
+  b.addDestructibleMaterial({ id: 'cy_vox_n_e', x0: 7.6, y0: 0, z0: -16.7, x1: 9.8, y1: 1.42, z1: -16.26, materialKind: 'metal', material: steelPipe });
+  b.addDestructibleConcrete({ id: 'cy_vox_w_mid', x0: -22.2, y0: 0, z0: -6.8, x1: -20.2, y1: 1.38, z1: -6.3, material: floorConcrete });
+  b.addDestructibleMaterial({ id: 'cy_vox_e_mid', x0: 20.2, y0: 0, z0: 7.2, x1: 22.2, y1: 1.44, z1: 7.66, materialKind: 'wood', material: woodCrate });
+  b.addDestructibleConcrete({ id: 'cy_vox_yard_n', x0: 0.4, y0: 0, z0: -5.4, x1: 2.6, y1: 1.36, z1: -4.9, material: floorConcrete });
+  b.addDestructibleMaterial({ id: 'cy_vox_yard_w', x0: -7.2, y0: 0, z0: 1.4, x1: -6.74, y1: 1.44, z1: 3.6, materialKind: 'wood', material: woodCrate });
+  b.addDestructibleMaterial({ id: 'cy_vox_s_e', x0: 10.2, y0: 0, z0: 16.2, x1: 12.4, y1: 1.42, z1: 16.64, materialKind: 'metal', material: steelPipe });
 
-  b.addSketchfabSandbags('cy_sb_s1', -11.8, 0, 12.2, 0.18);
-  b.addEditedJerseyBarrier('cy_jb_s1', new Vector3(-2.4, 0, 15.2), 0.12);
-  b.addSketchfabPalletCrates('cy_cr_s1', 3.2, 0, 15.6, -0.2);
-  b.addSketchfabSandbags('cy_sb_s2', 11.8, 0, 12.2, -0.18);
-  b.addEditedJerseyBarrier('cy_jb_s2', new Vector3(25.2, 0, 15.4), -0.4);
-  b.addSketchfabOilDrum('cy_dr_s1', 0.2, 0, 21.4, 0.5);
+  // =========================================================================
+  // 6. TACTICAL COVER PROPS (BARRELS, PALLETS, SANDBAGS, BARRIERS & TERMINALS)
+  // =========================================================================
+  b.addSketchfabOilDrum('cy_dr_nw', -20.4, 0, -17.4, 0.3);
+  b.addSketchfabPalletCrates('cy_cr_ne', 21.4, 0, -17.2, -0.2);
+  b.addSketchfabOilDrum('cy_dr_w_man', -14.8, 0, -1.5, 0.5);
+  b.addSketchfabSandbags('cy_sb_e_load', 14.6, 0, 5.6, 0.15);
+  b.addSketchfabPalletCrates('cy_cr_yard_c', 0.0, 0, -0.2, 0.42);
+  b.addSketchfabOilDrum('cy_dr_yard_e', 6.8, 0, -3.8, 0.15);
+  b.addEditedJerseyBarrier('cy_jb_sw', new Vector3(-20.4, 0, 14.8), 0.32);
+  b.addEditedJerseyBarrier('cy_jb_se', new Vector3(20.4, 0, 14.8), -0.32);
+  b.addSketchfabSandbags('cy_sb_n_e', 14.8, 0, -17.4, -0.18);
+  b.addSketchfabSecurityTerminal('cy_term_nw', -13.4, 0, -11.4, Math.PI * 0.5);
+  b.addSketchfabSecurityTerminal('cy_term_se', 13.4, 0, 11.4, -Math.PI * 0.5);
 
-  b.addSketchfabPalletCrates('cy_cr_e1', 29.0, 0, -11.2, 0.3);
-  b.addEditedJerseyBarrier('cy_jb_e1', new Vector3(18.0, 0, -9.2), Math.PI * 0.42);
-  b.addSketchfabOilDrum('cy_dr_e1', 21.4, 0, 0.8, 0.4);
-  b.addSketchfabSandbags('cy_sb_e1', 18.4, 0, 8.6, Math.PI * 0.55);
-  b.addSketchfabPalletCrates('cy_cr_e2', 29.2, 0, 11.8, -0.2);
+  // =========================================================================
+  // 7. 8 DYNAMIC HAVOK CLUTTER PROPS
+  // =========================================================================
+  b.addClutter('cy_ext_n', 'extinguisher', new Vector3(-4.2, 0, -18.2), 0.2);
+  b.addClutter('cy_ext_yard', 'extinguisher', new Vector3(-1.6, 0, -3.4), 0.5);
+  b.addClutter('cy_ext_s', 'extinguisher', new Vector3(4.2, 0, 18.2), -0.3);
 
-  b.addSketchfabPalletCrates('cy_cr_cust_n', 1.8, 0, -5.0, 0.15);
-  b.addSketchfabOilDrum('cy_dr_alley_w', -8.8, 0, 1.4, 0.25);
-  b.addSketchfabOilDrum('cy_dr_alley_e', 8.8, 0, -1.4, 0.55);
+  b.addTacticalDeskOrTable('cy_desk_e', 16.6, 0, 2.6, 18.0, 0.78, 3.3, woodCrate, steelDark);
+  b.addClutter('cy_mon_e', 'monitor', new Vector3(17.3, 0.78, 2.95), 0);
+  b.addClutter('cy_chair_e', 'office_chair', new Vector3(17.3, 0, 3.9), Math.PI);
 
-  // DYNAMIC HAVOK CLUTTER PROPS (12 GROUNDED)
-  b.addClutter('cy_ext_cust_n', 'extinguisher', new Vector3(-3.0, 0, -7.8), 0.2);
-  b.addClutter('cy_ext_tank_e', 'extinguisher', new Vector3(20.6, 0, -6.8), -0.3);
-  b.addClutter('cy_ext_gantry', 'extinguisher', new Vector3(-5.8, 0, 13.6), 0.4);
-  b.addClutter('cy_ext_pier', 'extinguisher', new Vector3(-15.5, 0, -22.2), 0.1);
+  b.addClutter('cy_crate_w', 'crate', new Vector3(-20.6, 0, -11.4), 0.3);
+  b.addClutter('cy_crate_e', 'crate', new Vector3(20.6, 0, 11.4), -0.25);
+  b.addClutter('cy_crate_s', 'crate', new Vector3(-6.4, 0, 17.6), 0.4);
 
-  b.addTacticalDeskOrTable('cy_desk_cust', -9.15, 0, -2.18, -7.65, 0.78, -1.42, woodCrate, steelDark);
-  b.addClutter('cy_mon_cust', 'monitor', new Vector3(-8.4, 0.78, -1.8), 0);
-  b.addClutter('cy_chair_cust', 'office_chair', new Vector3(-8.4, 0, -0.7), Math.PI);
+  // =========================================================================
+  // 8. 4 FLUSH ARCHITECTURAL WALL SIGNS (CLEAR SIGHTLINES)
+  // =========================================================================
+  b.addWallSign({ name: 'cy_sign_yard_n', x: -5.6, y: 4.35, z: -7.18, yawRad: 0, title: 'REFINERY YARD', subtitle: 'SILO MANIFOLD · ZONE A', width: 3.4, height: 0.74, accentHex: '#f59e0b' });
+  b.addWallSign({ name: 'cy_sign_yard_s', x: 5.6, y: 4.35, z: 7.18, yawRad: Math.PI, title: 'GANTRY BRIDGE', subtitle: '2F OVERPASS · SOUTH DOCK', width: 3.4, height: 0.74, accentHex: '#38bdf8' });
+  b.addWallSign({ name: 'cy_sign_w_alley', x: -23.98, y: 2.95, z: -0.2, yawRad: Math.PI * 0.5, title: 'PIPE CANYON', subtitle: 'WEST MANIFOLD TUNNEL', width: 3.0, height: 0.66, accentHex: '#f97316' });
+  b.addWallSign({ name: 'cy_sign_e_alley', x: 23.98, y: 2.95, z: 4.4, yawRad: -Math.PI * 0.5, title: 'EAST SILO PASS', subtitle: 'LOADING UNDERPASS', width: 3.0, height: 0.66, accentHex: '#38bdf8' });
 
-  b.addTacticalDeskOrTable('cy_desk_e', 7.65, 0, 1.42, 9.15, 0.78, 2.18, woodCrate, steelDark);
-  b.addClutter('cy_mon_e', 'monitor', new Vector3(8.4, 0.78, 1.8), Math.PI);
-  b.addClutter('cy_chair_e', 'office_chair', new Vector3(8.4, 0, 0.7), 0);
+  // =========================================================================
+  // 9. PRACTICAL UNDERPASS & YARD LIGHTING (3 SHOOTABLE + CRISP DAYLIGHT FILL)
+  // =========================================================================
+  addCeilingLightBar('cy_l_n_w', -11.2, UNDER_H, -16.5, true, [1.0, 0.88, 0.68], 2.5, 16.0, true);
+  addCeilingLightBar('cy_l_s_e', 11.2, UNDER_H, 16.5, true, [0.82, 0.94, 1.0], 2.5, 16.0, true);
+  addCeilingLightBar('cy_l_w_man', -14.2, UNDER_H, -0.2, true, [1.0, 0.88, 0.68], 2.4, 14.0, true);
 
-  b.addClutter('cy_crate_dyn_n', 'crate', new Vector3(-15.6, 0, -13.6), 0.25);
-  b.addClutter('cy_crate_dyn_s', 'crate', new Vector3(-16.0, 0, 21.6), -0.2);
-  b.addClutter('cy_crate_dyn_w', 'crate', new Vector3(-28.4, 0, -2.5), 0.4);
-  b.addClutter('cy_crate_dyn_br', 'crate', new Vector3(4.2, BRIDGE_Y, 14.0), 0.15);
+  addCeilingLightBar('cy_l_n_e', 11.2, UNDER_H, -16.5, true, [0.84, 0.95, 1.0], 2.2, 16.0, false);
+  addCeilingLightBar('cy_l_s_w', -11.2, UNDER_H, 16.5, true, [1.0, 0.88, 0.68], 2.2, 16.0, false);
+  addCeilingLightBar('cy_l_e_load', 14.2, UNDER_H, 4.4, true, [0.84, 0.95, 1.0], 2.2, 14.0, false);
 
-  // WALL SIGNS (FLUSH 2CM OFF SOLID WALLS)
-  b.addWallSign({ name: 'cy_sign_cust_n', x: 0.0, y: 4.85, z: -9.20, yawRad: Math.PI, title: 'CUSTOMS BAY', subtitle: 'SECTOR 01 · PIT CUT', width: 3.6, height: 0.76, accentHex: '#f59e0b' });
-  b.addWallSign({ name: 'cy_sign_cust_s', x: 0.0, y: 4.85, z: 9.20, yawRad: 0, title: 'CUSTOMS BAY', subtitle: 'QUAY ENTRY · BREACH', width: 3.6, height: 0.76, accentHex: '#38bdf8' });
-  b.addWallSign({ name: 'cy_sign_west', x: -32.98, y: 4.2, z: 0.0, yawRad: Math.PI * 0.5, title: 'WEST HAIRPIN', subtitle: 'CONTAINER CIRCUIT', width: 3.6, height: 0.78, accentHex: '#ef4444' });
-  b.addWallSign({ name: 'cy_sign_east', x: 32.98, y: 4.2, z: 0.0, yawRad: -Math.PI * 0.5, title: 'TANK FARM CHICANE', subtitle: 'EAST CIRCUIT', width: 3.8, height: 0.78, accentHex: '#f59e0b' });
-  b.addWallSign({ name: 'cy_sign_gantry', x: 0.0, y: 5.45, z: 23.98, yawRad: Math.PI, title: 'GANTRY OVERPASS', subtitle: 'SOUTH QUAY · 2F', width: 3.6, height: 0.76, accentHex: '#38bdf8' });
+  b.addRoomLight({ id: 'cy_sky_yard', position: new Vector3(0.0, 5.2, -0.5), color: [1.0, 0.96, 0.90], intensity: 2.6, range: 24.0, shootableFixture: false });
+  b.addRoomLight({ id: 'cy_sky_w', position: new Vector3(-21.4, 4.8, -1.0), color: [0.94, 0.97, 1.0], intensity: 2.2, range: 22.0, shootableFixture: false });
+  b.addRoomLight({ id: 'cy_sky_e', position: new Vector3(21.4, 4.8, 1.0), color: [0.94, 0.97, 1.0], intensity: 2.2, range: 22.0, shootableFixture: false });
 
-  // PRACTICAL LIGHTING (3 FLUSH SHOOTABLE LIGHTS UNDER SOLID ROOFS)
-  addCeilingLightBar('cy_l_cust_c', 0.0, 4.35, 0.0, false, [1.0, 0.94, 0.84], 2.5, 16.0, true);
-  addCeilingLightBar('cy_l_alley_w', -9.0, 4.35, 0.0, true, [0.92, 0.96, 1.0], 2.3, 15.0, true);
-  addCeilingLightBar('cy_l_under_br', 0.0, BRIDGE_Y - 0.25, 15.5, true, [1.0, 0.90, 0.72], 2.5, 16.0, true);
-
-  addCeilingLightBar('cy_l_cust_n', 0.0, 4.35, -6.0, false, [0.96, 0.96, 0.98], 2.0, 14.0, false);
-  addCeilingLightBar('cy_l_cust_s', 0.0, 4.35, 6.0, false, [0.96, 0.96, 0.98], 2.0, 14.0, false);
-  addCeilingLightBar('cy_l_alley_e', 9.0, 4.35, 0.0, true, [0.90, 0.96, 1.0], 2.0, 14.0, false);
-
-  b.addRoomLight({ id: 'cy_sky_n', position: new Vector3(0.0, 6.0, -13.5), color: [1.0, 0.97, 0.92], intensity: 2.2, range: 26.0, shootableFixture: false });
-  b.addRoomLight({ id: 'cy_sky_w', position: new Vector3(-27.0, 6.0, 0.0), color: [0.95, 0.98, 1.0], intensity: 2.2, range: 24.0, shootableFixture: false });
-  b.addRoomLight({ id: 'cy_sky_e', position: new Vector3(24.0, 6.0, 0.0), color: [1.0, 0.96, 0.90], intensity: 2.2, range: 24.0, shootableFixture: false });
-  b.addRoomLight({ id: 'cy_sky_s', position: new Vector3(0.0, 6.0, 21.0), color: [0.96, 0.98, 1.0], intensity: 2.1, range: 24.0, shootableFixture: false });
-
-  // 4 FLUSH WALL-MOUNTED CCTVS, ACOUSTIC ROOMS, 16 SPAWNS & 28 WAYPOINTS
-  addWallCctv('cy_cam_north', 'CAM 01 NORTH BERTH', -9.0, 4.2, -9.0, 'z', -1, new Vector3(-6.0, 1.2, -16.0));
-  addWallCctv('cy_cam_west', 'CAM 02 WEST HAIRPIN', -33.0, 4.4, -3.5, 'x', 1, new Vector3(-23.0, 1.2, 4.0));
-  addWallCctv('cy_cam_south', 'CAM 03 SOUTH QUAY', 9.0, 4.2, 9.0, 'z', 1, new Vector3(4.0, 1.4, 17.0));
-  addWallCctv('cy_cam_east', 'CAM 04 TANK CHICANE', 33.0, 4.4, -4.5, 'x', -1, new Vector3(22.0, 1.2, 2.0));
+  // =========================================================================
+  // 10. 4 FLUSH CCTVS, ACOUSTIC ROOMS, 16 SPAWNS & 28 CORRIDOR WAYPOINTS
+  // =========================================================================
+  addWallCctv('cy_cam_n', 'CAM 01 NORTH UNDERPASS', -19.0, 3.1, -18.8, 'z', 1, new Vector3(-6.0, 1.2, -16.2));
+  addWallCctv('cy_cam_yard', 'CAM 02 REFINERY TANKS', 9.6, 4.1, -5.6, 'x', -1, new Vector3(0.0, 1.4, 0.0));
+  addWallCctv('cy_cam_w', 'CAM 03 PIPE CANYON', -24.0, 3.2, -11.0, 'x', 1, new Vector3(-21.2, 1.2, 0.0));
+  addWallCctv('cy_cam_s', 'CAM 04 SOUTH DOCK TUNNEL', 19.0, 3.1, 18.8, 'z', -1, new Vector3(6.0, 1.2, 16.2));
 
   const rooms: Array<[string, string, '1F' | '2F', number, number, number, number, number, number]> = [
-    ['cy_gantry_2f', 'GANTRY OVERPASS', '2F', -8.0, 3.0, 12.0, 8.0, WALL_H, 19.0],
-    ['cy_customs', 'CUSTOMS BAY', '1F', -4.2, 0, -9.0, 4.2, 4.6, 9.0],
-    ['cy_alley', 'FREIGHT ALLEY', '1F', -14.0, 0, -3.2, 14.0, 4.6, 3.2],
-    ['cy_pier', 'NORTH PIER BYPASS', '1F', -21.0, 0, -24.0, 21.0, WALL_H, -18.6],
-    ['cy_n_berth', 'NORTH BERTH', '1F', -28.0, 0, -18.6, 28.0, WALL_H, -9.0],
-    ['cy_w_hairpin', 'WEST HAIRPIN', '1F', -33.0, 0, -19.0, -14.0, WALL_H, 19.0],
-    ['cy_s_quay', 'SOUTH QUAY', '1F', -28.0, 0, 9.0, 28.0, WALL_H, 24.0],
-    ['cy_e_tanks', 'TANK CHICANE', '1F', 14.0, 0, -19.0, 33.0, WALL_H, 19.0],
+    ['cy_gantry_2f', '2F GANTRY OVERPASS', '2F', -4.2, 2.5, 4.6, 4.2, STACK_H, 7.2],
+    ['cy_yard', 'CENTRAL REFINERY YARD', '1F', -9.6, 0, -7.2, 9.6, STACK_H, 7.2],
+    ['cy_n_tun', 'NORTH CONTAINER TUNNEL', '1F', -24.0, 0, -19.0, 24.0, UNDER_H, -14.0],
+    ['cy_s_tun', 'SOUTH DOCK TUNNEL', '1F', -24.0, 0, 14.0, 24.0, UNDER_H, 19.0],
+    ['cy_w_alley', 'WEST PIPE CANYON', '1F', -24.0, 0, -14.0, -19.0, STACK_H, 14.0],
+    ['cy_e_alley', 'EAST SILO CANYON', '1F', 19.0, 0, -14.0, 24.0, STACK_H, 14.0],
+    ['cy_w_man', 'WEST MANIFOLD TUNNEL', '1F', -19.0, 0, -2.4, -9.6, UNDER_H, 2.0],
+    ['cy_e_load', 'EAST LOADING TUNNEL', '1F', 9.6, 0, 2.2, 19.0, UNDER_H, 6.6],
   ];
   for (const [id, calloutName, floor, x0, y0, z0, x1, y1, z1] of rooms) {
     b.addRoom({ id, calloutName, floor, min: [x0, y0, z0], max: [x1, y1, z1], surface: floor === '2F' ? 'metal' : 'concrete' });
   }
 
-  const openPortals: Array<[string, string, string, [number, number, number]]> = [
-    ['p_n_w', 'cy_n_berth', 'cy_w_hairpin', [-24.0, 1.5, -13.5]],
-    ['p_n_e', 'cy_n_berth', 'cy_e_tanks', [24.0, 1.5, -13.5]],
-    ['p_s_w', 'cy_s_quay', 'cy_w_hairpin', [-24.0, 1.5, 13.5]],
-    ['p_s_e', 'cy_s_quay', 'cy_e_tanks', [24.0, 1.5, 13.5]],
-    ['p_n_cust', 'cy_n_berth', 'cy_customs', [0.0, 1.5, -9.0]],
-    ['p_s_cust', 'cy_s_quay', 'cy_customs', [0.0, 1.5, 9.0]],
-    ['p_w_all', 'cy_w_hairpin', 'cy_alley', [-14.0, 1.5, 0.0]],
-    ['p_e_all', 'cy_e_tanks', 'cy_alley', [14.0, 1.5, 0.0]],
-    ['p_cust_all', 'cy_customs', 'cy_alley', [0.0, 1.5, 0.0]],
-    ['p_n_pier', 'cy_n_berth', 'cy_pier', [-8.5, 1.5, -18.2]],
-    ['p_s_br_w', 'cy_s_quay', 'cy_gantry_2f', [-11.0, 1.8, 17.0]],
-    ['p_s_br_e', 'cy_s_quay', 'cy_gantry_2f', [11.0, 1.8, 17.0]],
+  const portals: Array<[string, string, string, [number, number, number]]> = [
+    ['p_n_w', 'cy_n_tun', 'cy_w_alley', [-21.4, 1.5, -14.0]],
+    ['p_n_e', 'cy_n_tun', 'cy_e_alley', [21.4, 1.5, -14.0]],
+    ['p_s_w', 'cy_s_tun', 'cy_w_alley', [-21.4, 1.5, 14.0]],
+    ['p_s_e', 'cy_s_tun', 'cy_e_alley', [21.4, 1.5, 14.0]],
+    ['p_nw_cut', 'cy_n_tun', 'cy_yard', [-11.8, 1.5, -10.6]],
+    ['p_ne_cut', 'cy_n_tun', 'cy_yard', [7.4, 1.5, -10.6]],
+    ['p_w_man', 'cy_w_alley', 'cy_w_man', [-19.0, 1.5, -0.2]],
+    ['p_wman_y', 'cy_w_man', 'cy_yard', [-9.6, 1.5, -0.2]],
+    ['p_e_load', 'cy_e_alley', 'cy_e_load', [19.0, 1.5, 4.4]],
+    ['p_eload_y', 'cy_e_load', 'cy_yard', [9.6, 1.5, 4.4]],
+    ['p_sw_cut', 'cy_s_tun', 'cy_yard', [-7.4, 1.5, 10.6]],
+    ['p_se_cut', 'cy_s_tun', 'cy_yard', [11.8, 1.5, 10.6]],
+    ['p_y_gant', 'cy_yard', 'cy_gantry_2f', [0.0, 2.8, 5.9]],
   ];
-  for (const [id, roomA, roomB, pos] of openPortals) {
+  for (const [id, roomA, roomB, pos] of portals) {
     b.addPortal({ id, roomA, roomB, position: pos, kind: 'open', openness: 1.0 });
   }
 
   const attackerSpawns: SpawnPointSpec[] = [
-    { id: 'cy_sp_atk_nw', label: 'NORTHWEST BERTH', team: 'attacker', position: new Vector3(-25.8, 0.05, -16.2), yawRad: -Math.PI * 0.5 },
-    { id: 'cy_sp_atk_n_w', label: 'NORTH STRAIGHT W', team: 'attacker', position: new Vector3(-6.2, 0.05, -11.4), yawRad: -Math.PI * 0.5 },
-    { id: 'cy_sp_atk_pier_w', label: 'NORTH PIER W', team: 'attacker', position: new Vector3(-18.0, 0.05, -21.4), yawRad: -Math.PI * 0.5 },
-    { id: 'cy_sp_atk_w_out', label: 'WEST HAIRPIN OUTER', team: 'attacker', position: new Vector3(-29.2, 0.05, -5.2), yawRad: Math.PI },
-    { id: 'cy_sp_atk_w_in', label: 'WEST HAIRPIN INNER', team: 'attacker', position: new Vector3(-17.4, 0.05, 1.8), yawRad: Math.PI },
-    { id: 'cy_sp_atk_sw', label: 'SOUTHWEST QUAY', team: 'attacker', position: new Vector3(-25.8, 0.05, 18.8), yawRad: -Math.PI * 0.5 },
-    { id: 'cy_sp_atk_s_w', label: 'SOUTH QUAY W', team: 'attacker', position: new Vector3(-11.5, 0.05, 21.4), yawRad: -Math.PI * 0.5 },
-    { id: 'cy_sp_atk_cust', label: 'CUSTOMS BAY N', team: 'attacker', position: new Vector3(-1.2, 0.05, -6.8), yawRad: Math.PI },
+    { id: 'cy_sp_atk_nw', label: 'NW UNDERPASS', team: 'attacker', position: new Vector3(-21.4, 0.02, -15.4), yawRad: -Math.PI * 0.5 },
+    { id: 'cy_sp_atk_n_w', label: 'NORTH TUNNEL W', team: 'attacker', position: new Vector3(-13.8, 0.02, -16.4), yawRad: -Math.PI * 0.5 },
+    { id: 'cy_sp_atk_w_n', label: 'PIPE CANYON N', team: 'attacker', position: new Vector3(-21.2, 0.02, -9.2), yawRad: Math.PI },
+    { id: 'cy_sp_atk_w_s', label: 'PIPE CANYON S', team: 'attacker', position: new Vector3(-21.2, 0.02, 1.8), yawRad: 0 },
+    { id: 'cy_sp_atk_sw', label: 'SW DOCK TURN', team: 'attacker', position: new Vector3(-21.4, 0.02, 16.8), yawRad: -Math.PI * 0.5 },
+    { id: 'cy_sp_atk_s_w', label: 'SOUTH DOCK W', team: 'attacker', position: new Vector3(-15.2, 0.02, 16.2), yawRad: -Math.PI * 0.5 },
+    { id: 'cy_sp_atk_nw_cut', label: 'NW CUSTOMS ALLEY', team: 'attacker', position: new Vector3(-11.4, 0.02, -9.2), yawRad: Math.PI },
+    { id: 'cy_sp_atk_sw_cut', label: 'SW FORKLIFT CUT', team: 'attacker', position: new Vector3(-7.4, 0.02, 11.4), yawRad: 0 },
   ];
   const defenderSpawns: SpawnPointSpec[] = [
-    { id: 'cy_sp_def_ne', label: 'NORTHEAST BERTH', team: 'defender', position: new Vector3(25.8, 0.05, -16.8), yawRad: Math.PI * 0.5 },
-    { id: 'cy_sp_def_n_e', label: 'NORTH STRAIGHT E', team: 'defender', position: new Vector3(6.8, 0.05, -11.2), yawRad: Math.PI * 0.5 },
-    { id: 'cy_sp_def_pier_e', label: 'NORTH PIER E', team: 'defender', position: new Vector3(17.6, 0.05, -21.4), yawRad: Math.PI * 0.5 },
-    { id: 'cy_sp_def_e_n', label: 'TANK CHICANE N', team: 'defender', position: new Vector3(29.0, 0.05, -6.2), yawRad: Math.PI },
-    { id: 'cy_sp_def_e_s', label: 'TANK CHICANE S', team: 'defender', position: new Vector3(20.6, 0.05, 5.2), yawRad: 0 },
-    { id: 'cy_sp_def_se', label: 'SOUTHEAST QUAY', team: 'defender', position: new Vector3(25.8, 0.05, 20.0), yawRad: Math.PI * 0.5 },
-    { id: 'cy_sp_def_s_e', label: 'SOUTH QUAY E', team: 'defender', position: new Vector3(11.5, 0.05, 21.4), yawRad: Math.PI * 0.5 },
-    { id: 'cy_sp_def_br_2f', label: 'GANTRY OVERPASS', team: 'defender', position: new Vector3(-3.2, BRIDGE_Y + 0.05, 15.5), yawRad: Math.PI },
+    { id: 'cy_sp_def_ne', label: 'NE UNDERPASS', team: 'defender', position: new Vector3(21.4, 0.02, -15.2), yawRad: Math.PI * 0.5 },
+    { id: 'cy_sp_def_n_e', label: 'NORTH TUNNEL E', team: 'defender', position: new Vector3(13.8, 0.02, -16.4), yawRad: Math.PI * 0.5 },
+    { id: 'cy_sp_def_e_n', label: 'EAST SILO PASS N', team: 'defender', position: new Vector3(21.2, 0.02, -10.8), yawRad: Math.PI },
+    { id: 'cy_sp_def_e_s', label: 'EAST SILO PASS S', team: 'defender', position: new Vector3(21.2, 0.02, 2.0), yawRad: 0 },
+    { id: 'cy_sp_def_se', label: 'SE DOCK TURN', team: 'defender', position: new Vector3(21.4, 0.02, 16.8), yawRad: Math.PI * 0.5 },
+    { id: 'cy_sp_def_s_e', label: 'SOUTH DOCK E', team: 'defender', position: new Vector3(15.2, 0.02, 16.2), yawRad: Math.PI * 0.5 },
+    { id: 'cy_sp_def_ne_cut', label: 'NE PIPE CUT', team: 'defender', position: new Vector3(7.4, 0.02, -11.4), yawRad: Math.PI },
+    { id: 'cy_sp_def_cat', label: '2F GANTRY OVERPASS', team: 'defender', position: new Vector3(0.0, CAT_Y + 0.02, 5.9), yawRad: 0 },
   ];
   for (const sp of attackerSpawns) b.attackerSpawns.push(sp);
 
   b.droneSpawns.push(
-    { pos: new Vector3(-26.0, 0.14, -14.0), yawRad: -Math.PI * 0.5 },
-    { pos: new Vector3(26.0, 0.14, 14.0), yawRad: Math.PI * 0.5 },
-    { pos: new Vector3(0.0, 0.14, 21.0), yawRad: 0 },
+    { pos: new Vector3(-21.4, 0.14, -15.4), yawRad: -Math.PI * 0.5 },
+    { pos: new Vector3(21.4, 0.14, 16.4), yawRad: Math.PI * 0.5 },
+    { pos: new Vector3(7.4, 0.14, -16.2), yawRad: Math.PI },
   );
 
   b.addSitePair(
     {
       id: 'cy_circuit_core',
-      label: 'Customs Bay & Gantry Quay',
+      label: 'Refinery Tanks & Container Tunnels',
       floorLabel: '1F',
-      siteA: { callout: '1F CUSTOMS BAY', floor: '1F', center: new Vector3(0.0, 0, -2.5), radiusM: 3.0 },
-      siteB: { callout: '1F SOUTH QUAY', floor: '1F', center: new Vector3(0.0, 0, 15.5), radiusM: 3.0 },
+      siteA: { callout: '1F CENTRAL REFINERY YARD', floor: '1F', center: new Vector3(0.0, 0, 2.2), radiusM: 3.0 },
+      siteB: { callout: '1F WEST MANIFOLD TUNNEL', floor: '1F', center: new Vector3(-14.2, 0, -0.2), radiusM: 2.8 },
       defenderSpawns,
     },
     false,
   );
 
-  const loopWaypoints: Array<[string, '1F' | '2F', 'roam' | 'approach' | 'anchor', number, number, number]> = [
-    ['wp_cy_n1', '1F', 'roam', -24.0, 0, -15.5],
-    ['wp_cy_n2', '1F', 'roam', -13.0, 0, -12.0],
-    ['wp_cy_n3', '1F', 'roam', 0.0, 0, -12.0],
-    ['wp_cy_n4', '1F', 'roam', 13.0, 0, -12.0],
-    ['wp_cy_ne', '1F', 'roam', 25.0, 0, -15.5],
-    ['wp_cy_e1', '1F', 'roam', 29.0, 0, -6.5],
-    ['wp_cy_e2', '1F', 'roam', 23.0, 0, 0.0],
-    ['wp_cy_e3', '1F', 'roam', 20.5, 0, 6.5],
-    ['wp_cy_se', '1F', 'roam', 25.0, 0, 18.5],
-    ['wp_cy_s1', '1F', 'roam', 14.0, 0, 21.2],
-    ['wp_cy_s2', '1F', 'roam', 0.0, 0, 15.2],
-    ['wp_cy_s3', '1F', 'roam', -14.0, 0, 21.2],
-    ['wp_cy_sw', '1F', 'roam', -25.0, 0, 18.5],
-    ['wp_cy_w1', '1F', 'roam', -29.0, 0, 6.5],
-    ['wp_cy_w2', '1F', 'roam', -29.0, 0, -5.0],
-    ['wp_cy_w_in', '1F', 'approach', -17.4, 0, 0.0],
-    ['wp_cy_cust_n', '1F', 'approach', -1.2, 0, -6.8],
-    ['wp_cy_cust_c', '1F', 'anchor', 1.4, 0, 0.0],
-    ['wp_cy_cust_s', '1F', 'approach', 1.4, 0, 6.8],
-    ['wp_cy_all_w', '1F', 'approach', -8.5, 0, 0.0],
-    ['wp_cy_all_e', '1F', 'approach', 8.5, 0, 0.0],
-    ['wp_cy_pier_w', '1F', 'roam', -15.0, 0, -21.4],
-    ['wp_cy_pier_c', '1F', 'roam', 0.0, 0, -21.4],
-    ['wp_cy_pier_e', '1F', 'roam', 15.0, 0, -21.4],
-    ['wp_cy_br_w', '2F', 'anchor', -4.2, BRIDGE_Y, 15.5],
-    ['wp_cy_br_e', '2F', 'anchor', 4.2, BRIDGE_Y, 15.5],
-    ['wp_cy_s_in_w', '1F', 'roam', -10.5, 0, 11.2],
-    ['wp_cy_s_in_e', '1F', 'roam', 10.5, 0, 11.2],
+  const waypoints: Array<[string, '1F' | '2F', 'roam' | 'approach' | 'anchor', number, number, number]> = [
+    ['wp_cy_nw', '1F', 'roam', -21.4, 0, -15.4],
+    ['wp_cy_n1', '1F', 'roam', -12.0, 0, -15.6],
+    ['wp_cy_n2', '1F', 'roam', -4.2, 0, -15.4],
+    ['wp_cy_n3', '1F', 'roam', 4.2, 0, -15.4],
+    ['wp_cy_n4', '1F', 'roam', 12.0, 0, -15.6],
+    ['wp_cy_ne', '1F', 'roam', 21.4, 0, -15.4],
+    ['wp_cy_e1', '1F', 'roam', 21.2, 0, -10.0],
+    ['wp_cy_e2', '1F', 'roam', 21.2, 0, -0.5],
+    ['wp_cy_e3', '1F', 'roam', 21.2, 0, 10.6],
+    ['wp_cy_se', '1F', 'roam', 21.4, 0, 16.6],
+    ['wp_cy_s1', '1F', 'roam', 13.8, 0, 16.0],
+    ['wp_cy_s2', '1F', 'roam', 4.2, 0, 15.4],
+    ['wp_cy_s3', '1F', 'roam', -4.2, 0, 15.4],
+    ['wp_cy_s4', '1F', 'roam', -13.8, 0, 16.0],
+    ['wp_cy_sw', '1F', 'roam', -21.4, 0, 16.6],
+    ['wp_cy_w1', '1F', 'roam', -21.2, 0, 10.4],
+    ['wp_cy_w2', '1F', 'roam', -21.2, 0, 0.0],
+    ['wp_cy_w3', '1F', 'roam', -21.2, 0, -10.2],
+    ['wp_cy_nw_cut', '1F', 'approach', -11.4, 0, -9.2],
+    ['wp_cy_ne_cut', '1F', 'approach', 7.4, 0, -10.4],
+    ['wp_cy_w_man', '1F', 'approach', -14.2, 0, -0.2],
+    ['wp_cy_e_load', '1F', 'approach', 14.2, 0, 4.2],
+    ['wp_cy_sw_cut', '1F', 'approach', -7.4, 0, 10.6],
+    ['wp_cy_se_cut', '1F', 'approach', 11.4, 0, 10.4],
+    ['wp_cy_y_nw', '1F', 'anchor', -6.6, 0, -4.4],
+    ['wp_cy_y_ne', '1F', 'anchor', 4.6, 0, -3.4],
+    ['wp_cy_y_sw', '1F', 'anchor', -3.6, 0, 2.8],
+    ['wp_cy_cat_c', '2F', 'anchor', 0.0, CAT_Y, 5.9],
   ];
-  for (const [id, floor, role, x, y, z] of loopWaypoints) {
+  for (const [id, floor, role, x, y, z] of waypoints) {
     b.tacticalWaypoints.push({ id, floor, role, position: new Vector3(x, y, z) });
   }
 
   return b.finalize({
     defaultSpawn: attackerSpawns[0],
-    calibFocalPoint: new Vector3(0.0, 1.5, -13.0),
+    calibFocalPoint: new Vector3(-4.0, 1.5, -15.4),
     initialSitePairIndex,
   });
 }

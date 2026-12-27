@@ -670,31 +670,31 @@ interface LobbyHeroVistaSpec {
   readonly sway: readonly [number, number, number];
 }
 
-// Geometry-verified unobstructed dramatic Lobby hero camera vistas for all 4 racetrack circuit maps
+// Geometry-verified unobstructed corridor/tunnel Lobby hero camera vistas for all 4 Deadshot/TTK branching tunnel maps
 const LOBBY_HERO_VISTAS: Partial<Record<MapId, LobbyHeroVistaSpec>> = {
-  // Turn 1 racing-line vista sweeping ESE down North Straight past red/white kerbs, jersey barriers & Central Pit Core
+  // Looking straight down the roofed West Conveyor Tunnel (overhead pipe + cyan light bar) into the skylit Central Boiler Hall & twin steel boilers!
   killbox_maze: {
-    pos: [-24.5, 3.6, -15.8],
-    target: [2.5, 1.8, -14.2],
-    sway: [0.30, 0.14, 0.18],
+    pos: [-16.2, 2.05, 4.4],
+    target: [0.5, 1.95, 0.2],
+    sway: [0.18, 0.08, 0.12],
   },
-  // Portside circuit overlook sweeping ESE down North Container Straight past stacked containers & Customs Bay arch
+  // Looking straight out of the roofed West Manifold Container Underpass into the sunlit Refinery Yard, twin vertical oil tanks & 2F Gantry Bridge!
   cargo_yard: {
-    pos: [-24.0, 4.2, -13.5],
-    target: [4.0, 2.0, -12.5],
-    sway: [0.28, 0.14, 0.18],
+    pos: [-16.8, 2.05, -0.2],
+    target: [2.5, 2.1, 0.4],
+    sway: [0.18, 0.08, 0.12],
   },
-  // Marble concourse vista sweeping ESE along gold racing line toward Executive Mezzanine & Vault Monolith cyan portal
+  // Looking across the skylit Marble Vault Atrium past the Pass-Through Gold Vault Core toward the circular Bank Vault Door & East 2F Mezzanine!
   helios_vault: {
-    pos: [-21.5, 4.0, -15.6],
-    target: [4.5, 1.8, -14.5],
-    sway: [0.28, 0.12, 0.16],
+    pos: [-7.4, 2.2, 5.2],
+    target: [-1.0, 1.85, -3.5],
+    sway: [0.20, 0.08, 0.14],
   },
-  // Golden-hour desert rally overlook sweeping ESE down North Bazaar Straight past terracotta arches, awnings & Kasbah Citadel
+  // Looking across the golden-hour Central Fountain Oasis past the Neoclassical Fountain toward the West 2F Kasbah Rooftop Terrace & sandstone arches!
   sandstorm_souk: {
-    pos: [-23.5, 4.0, -15.4],
-    target: [4.5, 1.9, -14.2],
-    sway: [0.28, 0.14, 0.18],
+    pos: [7.6, 2.2, 5.4],
+    target: [-3.5, 1.9, -1.2],
+    sway: [0.20, 0.08, 0.14],
   },
 };
 
@@ -2976,6 +2976,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       tag: string,
       opts: {
         albedoTex?: RawTexture;
+        emissive?: boolean;
         bump?: boolean;
         forgedOrm?: boolean;
         gltfOrm?: boolean;
@@ -3010,6 +3011,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       pm.roughness = opts.forgedOrm || opts.gltfOrm ? 1.0 : 0.8;
       pm.metallic = opts.forgedOrm || opts.gltfOrm ? 1.0 : 0.0;
       if (opts.albedoTex) pm.albedoTexture = opts.albedoTex;
+      if (opts.emissive) pm.emissiveTexture = permAlbedoLinearOpaque;
       if (opts.bump) pm.bumpTexture = permNormal;
       if (opts.forgedOrm) {
         pm.metallicTexture = permOrm;
@@ -3227,6 +3229,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     addPermProxy('albedo_gamma', { albedoTex: permAlbedoGammaOpaque });
     addPermProxy('forged_uv1', { albedoTex: permAlbedoGammaOpaque, bump: true, forgedOrm: true });
     addPermProxy('thin_2s_bump', { albedoTex: permAlbedoLinearOpaque, bump: true, twoSided: true, thin: true });
+    addPermProxy('thin_2s_emissive', { albedoTex: permAlbedoLinearOpaque, emissive: true, twoSided: true, thin: true });
     addPermProxy('thin_2s_gltf_orm', {
       albedoTex: permAlbedoLinearOpaque,
       bump: true,

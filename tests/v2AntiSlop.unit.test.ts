@@ -256,8 +256,8 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     const cssSrc = readFileSync(resolve(ROOT, 'src/styles/main.css'), 'utf8');
     expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_alpha', -13.4, 0, -9.2, 2.0");
     expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_delta', 13.4, 0, 9.2, 2.0");
-    expect(mazeSrc).toContain('core_nw_n');
-    expect(mazeSrc).toContain('kb_sign_pit_n');
+    expect(mazeSrc).toContain('blk_nw_out_n');
+    expect(mazeSrc).toContain('kb_sign_hall_n');
     expect(mazeSrc).not.toContain('kb_mote_');
     expect(readFileSync(resolve(ROOT, 'src/weapons/viewmodel.ts'), 'utf8')).toContain('optics/grip_angled.glb');
     expect(readFileSync(resolve(ROOT, 'src/weapons/gunsmithShowcase.ts'), 'utf8')).toContain('optics/grip_angled.glb');
@@ -337,10 +337,10 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(hudSrc).toContain('id="lobby-map-desc"');
     expect(hudSrc).toContain('id="p2p-map-strip"');
     expect(hudSrc).toContain('onSelectLobbyMap');
-    expect(hudSrc).toContain('INDUSTRIAL');
-    expect(hudSrc).toContain('DOCKYARD');
-    expect(hudSrc).toContain('VAULT');
-    expect(hudSrc).toContain('DESERT');
+    expect(hudSrc).toContain('FACTORY');
+    expect(hudSrc).toContain('REFINERY');
+    expect(hudSrc).toContain('METRO');
+    expect(hudSrc).toContain('KASBAH');
 
     // 3. Per-map rotating tactical radar blueprints for all 4 maps
     expect(hudSrc).toContain('RADAR_BLUEPRINTS');
