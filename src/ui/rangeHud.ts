@@ -4598,6 +4598,14 @@ export class RangeHud {
     this.renderVictoryOverlay(match, matchStats);
   }
 
+  public hideVictoryOverlayNow(): void {
+    this.victoryEl.classList.remove('open');
+    this.lastVictoryHash = '';
+    if (!this.isMainMenuOpen() && !this.pauseMenuOpen) {
+      this.hudLayerEl.style.display = '';
+    }
+  }
+
   private renderVictoryOverlay(match: MatchHudSnapshot, matchStats?: MatchStatsSnapshot): void {
     const hash = [
       match.mode,

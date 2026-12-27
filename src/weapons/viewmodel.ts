@@ -12,6 +12,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { InstantiatedEntries } from '@babylonjs/core/assetContainer';
 import {
   BARRELS,
+  getAfg2MountOffset,
   OPTICS,
   RETICLE_COLORS,
   WEAPON_CAMOS,
@@ -432,7 +433,7 @@ export class FirstPersonViewmodel {
               mat.roughness = Math.max(0.32, Math.min(0.62, mat.roughness ?? 0.46));
               mat.metallic = Math.max(0.24, Math.min(0.76, mat.metallic ?? 0.54));
             }
-            if (!mat.albedoTexture && !mLow.includes('chrome') && this.gunmetalTex) {
+            if (hasUv && !mat.albedoTexture && !mLow.includes('chrome') && this.gunmetalTex) {
               mat.albedoTexture = this.gunmetalTex;
             }
             if (isDarkTactical) {
@@ -775,7 +776,8 @@ export class FirstPersonViewmodel {
         this.activeInstantiations.push(agInst);
         const agRoot = agInst.rootNodes[0] as TransformNode;
         agRoot.parent = this.underbarrelSocket;
-        agRoot.position.set(0, 0.012, 0.034);
+        const afgOff = getAfg2MountOffset(loadout.weaponId);
+        agRoot.position.set(0, afgOff.y - 0.003, afgOff.z);
         agRoot.rotationQuaternion = null;
         agRoot.rotation.set(0, 0, 0);
         agRoot.scaling.set(1, 1, 1);
@@ -794,7 +796,7 @@ export class FirstPersonViewmodel {
             this.viewmodelMeshes.push(gm);
           }
         }
-        leftHandGripPos = new Vector3(0.0, underPos.y - 0.014, underPos.z + 0.034);
+        leftHandGripPos = new Vector3(0.0, underPos.y - 0.014, underPos.z + afgOff.z);
       } else {
         const agrip = MeshBuilder.CreateBox(
           'vm_angled_grip',

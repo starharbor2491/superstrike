@@ -322,7 +322,9 @@ export function buildSandstormSoukMap(
   // SOFT WALLS & DESTRUCTIBLE VOXEL COVER
   b.addSoftWall({ id: 'ss_soft_souk_w', position: new Vector3(-12.7, 0, -1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
   b.addSoftWall({ id: 'ss_soft_souk_e', position: new Vector3(12.7, 0, 1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSoftWall({ id: 'ss_soft_courtyard_n', position: new Vector3(-1.4, 0, -8.6), width: 3.0, height: 2.8, yawRad: 0 });
+  b.addSoftWall({ id: 'ss_soft_courtyard_n', position: new Vector3(-3.0, 0, -9.15), width: 3.0, height: 2.8, yawRad: 0 });
+  b.addSolid('ss_court_jamb', -1.50, 0, -9.50, -1.18, 4.25, -8.80, wallTerracotta);
+  b.addSolid('ss_court_header', -4.50, 2.80, -9.50, -1.18, 4.25, -8.80, wallSandstone, 'concrete', false);
 
   b.addDestructibleMaterial({ id: 'ss_vox_n_w', x0: -11.5, y0: 0, z0: -15.06, x1: -8.9, y1: 1.44, z1: -14.54, materialKind: 'sandstone', material: wallSandstone });
   b.addDestructibleMaterial({ id: 'ss_vox_n_e', x0: 8.9, y0: 0, z0: -15.06, x1: 11.5, y1: 1.44, z1: -14.54, materialKind: 'sandstone', material: wallSandstone });

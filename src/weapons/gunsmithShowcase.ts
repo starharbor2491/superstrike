@@ -20,6 +20,7 @@ import { GUNSMITH_LAYER_MASK } from '../engine/lighting';
 import { getNeutralOrmTexture } from '../engine/pbrMaterialForge';
 import {
   BARRELS,
+  getAfg2MountOffset,
   OPTICS,
   WEAPON_CAMOS,
   WEAPONS,
@@ -1347,8 +1348,9 @@ export class GunsmithShowcaseRig {
           entryInsts.push(agGlbInst);
           const agRoot = agGlbInst.rootNodes[0] as TransformNode;
           agRoot.parent = gripSocket;
-          // Seat AFG-2 Picatinny rail flush underneath the handguard with zero forward overhang or air gap
-          agRoot.position.set(0, 0.015, 0.036);
+          // Seat AFG-2 Picatinny rail flush underneath each rifle's handguard with zero forward overhang or air gap
+          const afgOff = getAfg2MountOffset(loadout.weaponId);
+          agRoot.position.set(0, afgOff.y, afgOff.z);
           agRoot.rotationQuaternion = null;
           agRoot.rotation.set(0, 0, 0);
           agRoot.scaling.set(1, 1, 1);

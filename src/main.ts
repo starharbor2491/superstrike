@@ -9,6 +9,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Constants } from '@babylonjs/core/Engines/constants';
@@ -2985,6 +2986,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         instanced?: boolean;
         receiveShadows?: boolean;
         stripUv?: boolean;
+        forceIrradiance?: boolean;
         layerMask?: number;
       },
     ): AbstractMesh[] => {
@@ -3023,6 +3025,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         pm.useRoughnessFromMetallicTextureGreen = true;
         pm.useMetallnessFromMetallicTextureBlue = true;
         pm.useAmbientOcclusionFromMetallicTextureRed = false;
+        pm.forceIrradianceInFragment = true;
+      }
+      if (opts.forceIrradiance) {
         pm.forceIrradianceInFragment = true;
       }
       if (opts.ambientGrayscale) {
@@ -3191,6 +3196,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     // so cold map switches, Gunsmith weapon/finish switches, and Deploy trigger ZERO shader links!
     addPermProxy('untex', {});
     addPermProxy('untex_nouv', { stripUv: true });
+    addPermProxy('untex_nouv_noshadow', { stripUv: true, receiveShadows: false, forceIrradiance: true });
+    addPermProxy('albedo_nouv_noshadow', {
+      albedoTex: permAlbedoGammaOpaque,
+      stripUv: true,
+      receiveShadows: false,
+      forceIrradiance: true,
+    });
     addPermProxy('albedo_gamma', { albedoTex: permAlbedoGammaOpaque });
     addPermProxy('forged_uv1', { albedoTex: permAlbedoGammaOpaque, bump: true, forgedOrm: true });
     addPermProxy('thin_2s_bump', { albedoTex: permAlbedoLinearOpaque, bump: true, twoSided: true, thin: true });
@@ -3201,6 +3213,28 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       twoSided: true,
       thin: true,
     });
+    addPermProxy('thin_2s_gltf_orm_nobump', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: false,
+      gltfOrm: true,
+      twoSided: true,
+      thin: true,
+    });
+    // Prewarm untextured StandardMaterial (unlit + lit) with FOG so combat tracers/muzzles/FX incur 0 runtime shader links!
+    for (const unlit of [true, false]) {
+      const sq = MeshBuilder.CreateBox(`__boot_perm_std_${unlit ? 'unlit' : 'lit'}`, { size: 0.04 }, scene);
+      sq.position.set(0, -18, 0);
+      sq.isPickable = false;
+      sq.checkCollisions = false;
+      sq.receiveShadows = false;
+      sq.alwaysSelectAsActiveMesh = true;
+      const sm = new StandardMaterial(`__boot_perm_std_mat_${unlit ? 'unlit' : 'lit'}`, scene);
+      sm.emissiveColor = new Color3(1, 0.9, 0.6);
+      sm.diffuseColor = Color3.Black();
+      sm.disableLighting = unlit;
+      sq.material = sm;
+      prewarmPermMeshes.push(sq);
+    }
     addPermProxy('thin_2s_alpha', {
       albedoTex: permAlbedoLinearAlpha,
       bump: true,
@@ -4877,22 +4911,28 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       options?: { localTeam?: TeamSide; roundsToWin?: number; sideSwapAfterRound?: number; mapId?: MapId },
     ) => {
       dismissMainMenuForApi();
+      const wakeAfterStart = (): MatchHudSnapshot => {
+        hud.hideVictoryOverlayNow();
+        staticModalSettleFrames = Math.max(staticModalSettleFrames, 1);
+        wakeMenuRenderNow(true);
+        return roundManager.getSnapshot(fps.getState().footPosition);
+      };
       if (options?.mapId && options.mapId !== range.mapId) {
         return loadMap(options.mapId, 0).then(() => {
           roundManager.startMatch(mode, options);
           fps.syncCameraNow();
-          return roundManager.getSnapshot(fps.getState().footPosition);
+          return wakeAfterStart();
         });
       }
       if (options?.mapId) {
         return ensureActiveNavMeshReady().then(() => {
           roundManager.startMatch(mode, options);
           fps.syncCameraNow();
-          return roundManager.getSnapshot(fps.getState().footPosition);
+          return wakeAfterStart();
         });
       }
       roundManager.startMatch(mode, options);
-      return roundManager.getSnapshot(fps.getState().footPosition);
+      return wakeAfterStart();
     }) as SuperstrikeDebugHandle['startMatch'],
     confirmOperatorReady: () => {
       dismissMainMenuForApi();

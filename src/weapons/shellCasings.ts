@@ -74,6 +74,7 @@ export class ShellCasingSystem {
     }
 
     mesh.thinInstanceSetBuffer('matrix', this.matrixBuffer, 16, false);
+    mesh.isVisible = false;
     this.mesh = mesh;
   }
 
@@ -95,6 +96,7 @@ export class ShellCasingSystem {
     if (!slot.active) {
       this.activeCount += 1;
     }
+    this.mesh.isVisible = true;
 
     slot.active = true;
     slot.settled = false;
@@ -216,6 +218,9 @@ export class ShellCasingSystem {
 
     if (anyMoved) {
       this.dirty = true;
+    }
+    if (this.activeCount <= 0 && this.mesh.isVisible) {
+      this.mesh.isVisible = false;
     }
   }
 

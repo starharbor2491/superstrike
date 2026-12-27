@@ -296,6 +296,25 @@ export class DynamicClutterProp {
     return this.propVisual?.lodCount ?? 0;
   }
 
+  public updateCameraLod(cameraPos: Vector3): boolean {
+    if (!this.propVisual) return true;
+    const maxDist =
+      this.kind === 'crate'
+        ? 36
+        : this.kind === 'office_chair'
+          ? 32
+          : 26;
+    const p = this.mesh.position;
+    const dx = p.x - cameraPos.x;
+    const dy = p.y - cameraPos.y;
+    const dz = p.z - cameraPos.z;
+    const vis = dx * dx + dy * dy + dz * dz <= maxDist * maxDist;
+    if (this.propVisual.root.isEnabled(false) !== vis) {
+      this.propVisual.root.setEnabled(vis);
+    }
+    return vis;
+  }
+
   private static getSpec(kind: ClutterKind): {
     size: [number, number, number];
     mass: number;
@@ -936,7 +955,10 @@ export class ShootableCctvProp {
     const dz = p.z - cameraPos.z;
     const horizSq = dx * dx + dz * dz;
     const occludedOffFloor =
-      hideForLobbyVista || dy > 8.2 || (dy > 6.8 && horizSq > 18.0 * 18.0);
+      hideForLobbyVista ||
+      horizSq > 34.0 * 34.0 ||
+      dy > 8.2 ||
+      (dy > 6.8 && horizSq > 18.0 * 18.0);
     const vis = !occludedOffFloor;
     if (this.propVisual) {
       // Toggle root enabled so native Babylon LOD1/LOD2 levels on lod0Mesh never draw while hidden in Lobby Vista

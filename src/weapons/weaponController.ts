@@ -288,6 +288,7 @@ export class WeaponController {
       this.hiddenMatrix.copyToArray(this.impactMatrices, i * 16);
     }
     impact.thinInstanceSetBuffer('matrix', this.impactMatrices, 16, false);
+    impact.isVisible = false;
     this.impactMesh = impact;
 
     // Hairline translucent additive tracer pool (never obscures ADS sightlines)
@@ -1766,6 +1767,7 @@ export class WeaponController {
     this.impactPositions[idx * 3 + 1] = this.scratchImpactPos.y;
     this.impactPositions[idx * 3 + 2] = this.scratchImpactPos.z;
     this.impactActive[idx] = 1;
+    this.impactMesh.isVisible = true;
     this.impactDirty = true;
   }
 
@@ -1806,6 +1808,7 @@ export class WeaponController {
       }
     }
     this.impactIndex = 0;
+    this.impactMesh.isVisible = false;
     if (cleared) {
       this.impactDirty = true;
     }

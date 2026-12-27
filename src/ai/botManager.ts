@@ -253,7 +253,7 @@ export class TacticalBotManager {
     this.tracerMat.alpha = 0.42;
     this.tracerMat.alphaMode = Constants.ALPHA_ADD;
     this.tracerMat.disableLighting = true;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 2; i++) {
       const m = MeshBuilder.CreateBox(
         `ai_tracer_${i}`,
         { width: 0.0055, height: 0.0055, depth: 1.0 },
@@ -284,7 +284,7 @@ export class TacticalBotManager {
     this.muzzleFlashMat.alpha = 0.92;
     this.muzzleFlashMat.alphaMode = Constants.ALPHA_ADD;
     this.muzzleFlashMat.disableLighting = true;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 2; i++) {
       const star = MeshBuilder.CreatePolyhedron(
         `ai_muzzle_flash_${i}`,
         { type: 1, size: 0.075 },

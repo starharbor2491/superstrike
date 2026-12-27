@@ -403,6 +403,9 @@ export function buildKillboxMazeMap(
   b.addSoftWall({ id: 'kb_soft_branch_w', position: new Vector3(-12.7, 0, -1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
   b.addSoftWall({ id: 'kb_soft_branch_e', position: new Vector3(12.7, 0, 1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
   b.addSoftWall({ id: 'kb_soft_chic_n', position: new Vector3(-15.3, 0, -6.5), width: 3.4, height: 2.8, yawRad: 0 });
+  b.addSolid('kb_chic_jamb_w', -17.50, 0, -6.70, -17.00, 4.0, -6.30, steelDark, 'thin_metal');
+  b.addSolid('kb_chic_jamb_e', -13.60, 0, -6.70, -13.00, 4.0, -6.30, steelDark, 'thin_metal');
+  b.addSolid('kb_chic_header', -17.50, 2.80, -6.70, -13.00, 4.0, -6.30, steelDark, 'thin_metal', false);
   b.addSoftWall({ id: 'kb_soft_pit_mid', position: new Vector3(-1.9, 0, -3.30), width: 2.6, height: 2.8, yawRad: 0 });
   b.addSolid('kb_pit_jamb', -0.60, 0, -3.48, -0.36, 4.2, -3.12, steelDark, 'thin_metal');
   b.addSolid('kb_pit_header', -3.20, 2.8, -3.48, -0.36, 4.2, -3.12, steelDark, 'thin_metal', false);

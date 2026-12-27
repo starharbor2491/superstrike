@@ -510,6 +510,25 @@ export const GRIPS: Record<GripId, GripSpec> = {
   },
 };
 
+const AFG2_WEAPON_OFFSETS: Partial<Record<WeaponId, { y: number; z: number }>> = {
+  scar_h: { y: 0.015, z: 0.082 },
+  hk417_dmr: { y: 0.015, z: 0.072 },
+  m4_cqb: { y: 0.015, z: 0.062 },
+  m249_saw: { y: 0.014, z: 0.052 },
+  mp7_sd: { y: 0.014, z: 0.048 },
+  barrett_50: { y: 0.014, z: 0.048 },
+  ak_tac: { y: 0.014, z: 0.044 },
+  sasg_auto: { y: 0.014, z: 0.044 },
+  awm_338: { y: 0.014, z: 0.042 },
+  mp5_k: { y: 0.014, z: 0.036 },
+  vector_45: { y: 0.014, z: 0.030 },
+};
+
+/** Returns per-weapon local (Y, Z) rail seat offset for `optics/grip_angled.glb` (zero forward overhang). */
+export function getAfg2MountOffset(weaponId: WeaponId): { y: number; z: number } {
+  return AFG2_WEAPON_OFFSETS[weaponId] ?? { y: 0.014, z: 0.046 };
+}
+
 const ALL_RIFLE_OPTICS: readonly OpticId[] = [
   'iron',
   'red_dot',
