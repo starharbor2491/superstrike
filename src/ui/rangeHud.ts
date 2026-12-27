@@ -2946,7 +2946,7 @@ export class RangeHud {
         if (!preset) return;
         const nextScale =
           preset === 'laptop_performance' ? 0.85 : preset === 'high_fidelity' ? 1.15 : 1.0;
-        const nextDyn = preset === 'laptop_performance' ? true : this.settings.dynamicResolution;
+        const nextDyn = preset === 'laptop_performance';
         this.settings = {
           ...this.settings,
           graphicsPreset: preset,

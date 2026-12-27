@@ -299,13 +299,13 @@ export function buildSandstormSoukMap(
   // 4 Wide Stone Kasbah Staircases climbing cleanly to the 2F Rooftop Circuit!
   b.addStaircase({ name: 'ss_st_nw', x0: -37.5, z0: -37.8, x1: -34.5, z1: -32.0, yLow: 0, yHigh: ROOF_Y, riseAxis: '+z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
   b.addStaircase({ name: 'ss_st_sw', x0: -37.5, z0: 32.0, x1: -34.5, z1: 37.8, yLow: 0, yHigh: ROOF_Y, riseAxis: '-z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
-  b.addStaircase({ name: 'ss_st_cl_n', x0: -17.6, z0: -20.2, x1: -14.4, z1: -14.0, yLow: 0, yHigh: ROOF_Y, riseAxis: '+z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
-  b.addStaircase({ name: 'ss_st_cl_s', x0: -17.6, z0: 14.0, x1: -14.4, z1: 20.2, yLow: 0, yHigh: ROOF_Y, riseAxis: '-z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_st_cl_n', x0: -17.9, z0: -20.2, x1: -14.9, z1: -14.0, yLow: 0, yHigh: ROOF_Y, riseAxis: '+z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
+  b.addStaircase({ name: 'ss_st_cl_s', x0: -17.9, z0: 14.0, x1: -14.9, z1: 20.2, yLow: 0, yHigh: ROOF_Y, riseAxis: '-z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
 
   // Overhead Timber Pergola Shade Beams & Crimson/Indigo Market Fabric Awnings — 100% wall-anchored & post-supported!
-  // West Perimeter <-> NW/SW Kasbah Parapets (seated inside 5.4m perimeter wall & 4.16m rooftop parapet coping, zero overhang!)
-  addTimberPergola('ss_perg_w1', -47.85, -31.6, -40.75, -18.4, 3.88, false);
-  addTimberPergola('ss_perg_w2', -47.85, 18.4, -40.75, 31.6, 3.88, false);
+  // West Perimeter <-> NW/SW Kasbah Parapets (seated 26cm below 4.16m rooftop parapet coping, zero overhang!)
+  addTimberPergola('ss_perg_w1', -47.85, -31.6, -40.75, -18.4, 3.68, false);
+  addTimberPergola('ss_perg_w2', -47.85, 18.4, -40.75, 31.6, 3.68, false);
   // North & South Souk Arcades: anchored into North/South Fortress Curtain Walls & supported on grounded Cedar Arcade Posts + Carrier Beams!
   addTimberPergola('ss_perg_n', -29.0, -39.75, 14.0, -32.0, 3.92, true);
   b.addDeco('ss_perg_n_beam', -29.1, 3.70, -32.22, 14.1, 3.94, -31.94, timberCedar, true);
@@ -344,16 +344,28 @@ export function buildSandstormSoukMap(
   // 4. CENTER HUB: GRAND SUN-DRENCHED CLOISTER FOUNTAIN COURTYARD
   // =========================================================================
   // 4-Sided Vaulted Sandstone Colonnade Arcade enclosing the Fountain Plaza (x=-14..+14, z=-22..+22)
-  for (const cz of [-18.0, -10.0, -2.5, 2.5, 10.0, 18.0]) {
-    b.addSolid(`ss_col_w_${cz}`, -14.8, 0, cz - 0.52, -13.8, 4.2, cz + 0.52, wallSandstone, 'concrete', true, true);
-    b.addSolid(`ss_col_e_${cz}`, 13.8, 0, cz - 0.52, 14.8, 4.2, cz + 0.52, wallSandstone, 'concrete', true, true);
+  // West columns under the 2F Terrace (|z| < 14) terminate cleanly beneath the 2F deck; corner (±22) & terrace-junction (±14) piers carry full-height frieze beams!
+  for (const cz of [-22.0, -18.0, -14.0, -10.0, -2.5, 2.5, 10.0, 14.0, 18.0, 22.0]) {
+    const westColH = Math.abs(cz) < 13.5 ? ROOF_Y - 0.24 : 4.35;
+    b.addSolid(`ss_col_w_${cz}`, -14.8, 0, cz - 0.52, -13.8, westColH, cz + 0.52, wallSandstone, 'concrete', true, true);
+    if (Math.abs(cz) !== 14.0) {
+      b.addSolid(`ss_col_e_${cz}`, 13.8, 0, cz - 0.52, 14.8, 4.2, cz + 0.52, wallSandstone, 'concrete', true, true);
+    }
   }
   for (const cx of [-9.0, -3.5, 3.5, 9.0]) {
     b.addSolid(`ss_col_n_${cx}`, cx - 0.52, 0, -22.5, cx + 0.52, 4.2, -21.5, wallSandstone, 'concrete', true, true);
     b.addSolid(`ss_col_s_${cx}`, cx - 0.52, 0, 21.5, cx + 0.52, 4.2, 22.5, wallSandstone, 'concrete', true, true);
   }
+  // Outer North & South Cloister Arcade Columns grounding the exterior edge (z=±27.0) of ss_cl_roof_n & ss_cl_roof_s!
+  for (const cx of [-14.3, -9.0, -3.5, 3.5, 9.0, 14.3]) {
+    b.addSolid(`ss_col_no_${cx}`, cx - 0.48, 0, -27.45, cx + 0.48, 4.2, -26.55, wallSandstone, 'concrete', true, true);
+    b.addSolid(`ss_col_so_${cx}`, cx - 0.48, 0, 26.55, cx + 0.48, 4.2, 27.45, wallSandstone, 'concrete', true, true);
+  }
   // Cloister Colonnade Upper Frieze Beams & North/South Shaded Arcade Roofs!
-  b.addDeco('ss_cl_beam_w', -14.9, 3.5, -22.5, -13.7, 4.35, 22.5, wallTerracotta, true);
+  // West frieze spans cleanly pier-to-pier (-22..-14 & +14..+22, clear of stairs x<=-14.9 & terrace parapet), with under-deck soffit architrave beneath the balcony!
+  b.addDeco('ss_cl_beam_wn', -14.78, 3.5, -22.5, -13.82, 4.35, -14.0, wallTerracotta, true);
+  b.addDeco('ss_cl_beam_ws', -14.78, 3.5, 14.0, -13.82, 4.35, 22.5, wallTerracotta, true);
+  b.addDeco('ss_cl_beam_w_sub', -14.78, 2.58, -14.0, -13.82, ROOF_Y - 0.24, 14.0, wallTerracotta, true);
   b.addDeco('ss_cl_beam_e', 13.7, 3.5, -22.5, 14.9, 4.35, 22.5, wallTerracotta, true);
   b.addDeco('ss_cl_beam_n', -14.9, 3.5, -22.6, 14.9, 4.35, -21.4, wallTerracotta, true);
   b.addDeco('ss_cl_beam_s', -14.9, 3.5, 21.4, 14.9, 4.35, 22.6, wallTerracotta, true);
@@ -402,13 +414,13 @@ export function buildSandstormSoukMap(
   for (const cx of [24.0, 30.0, 36.0]) {
     b.addDeco(`ss_vrib_ns_${cx}`, cx - 0.38, CIST_H - 0.65, -39.6, cx + 0.38, CIST_H, 39.6, wallSandstone, false);
   }
-  // Overhead Stone Aqueduct Conduit Pipe Runs along North & South Cistern Galleries
-  b.addOverheadPipeBundle({ name: 'ss_aq_p1', x0: 16.0, z0: -33.0, x1: 46.0, z1: -33.0, y: 5.2, pipeMat: wallCisternStone, bracketMat: ironDark, count: 2, diameter: 0.36, spacing: 0.58 });
-  b.addOverheadPipeBundle({ name: 'ss_aq_p2', x0: 16.0, z0: 33.0, x1: 46.0, z1: 33.0, y: 5.2, pipeMat: wallCisternStone, bracketMat: ironDark, count: 2, diameter: 0.36, spacing: 0.58 });
-  // Decorative hanging market festoon cables across the West Kasbah Alleys
-  b.addHangingCable({ name: 'ss_cab_1', start: new Vector3(-47.6, 5.2, -15.0), end: new Vector3(-41.0, 4.8, -15.0), sag: 0.55, mat: ironDark });
-  b.addHangingCable({ name: 'ss_cab_2', start: new Vector3(-29.0, 4.6, 0.0), end: new Vector3(-23.5, 4.6, 0.0), sag: 0.45, mat: ironDark });
-  b.addHangingCable({ name: 'ss_cab_3', start: new Vector3(-14.0, 4.4, -5.0), end: new Vector3(14.0, 4.4, -5.0), sag: 0.95, mat: ironDark });
+  // Overhead Stone Aqueduct Conduit Pipe Runs anchored wall-to-wall along North & South Cistern Galleries
+  b.addOverheadPipeBundle({ name: 'ss_aq_p1', x0: 15.5, z0: -33.0, x1: 47.9, z1: -33.0, y: 5.2, pipeMat: wallCisternStone, bracketMat: ironDark, count: 2, diameter: 0.36, spacing: 0.58 });
+  b.addOverheadPipeBundle({ name: 'ss_aq_p2', x0: 15.5, z0: 33.0, x1: 47.9, z1: 33.0, y: 5.2, pipeMat: wallCisternStone, bracketMat: ironDark, count: 2, diameter: 0.36, spacing: 0.58 });
+  // Decorative hanging market festoon cables — every endpoint firmly embedded inside flanking masonry walls/parapets & clear of signage!
+  b.addHangingCable({ name: 'ss_cab_1', start: new Vector3(-47.85, 4.55, -24.0), end: new Vector3(-40.95, 3.98, -24.0), sag: 0.32, mat: ironDark });
+  b.addHangingCable({ name: 'ss_cab_2', start: new Vector3(-29.05, 4.00, -1.5), end: new Vector3(-23.45, 4.00, -1.5), sag: 0.28, mat: ironDark });
+  b.addHangingCable({ name: 'ss_cab_3', start: new Vector3(-13.8, 4.15, 16.8), end: new Vector3(13.8, 4.15, 16.8), sag: 0.72, mat: ironDark });
 
   // =========================================================================
   // 6. 6 FRAMED BREACHABLE PLASTER/TIMBER PARTITIONS & 12 VOXEL COVERS
@@ -530,10 +542,10 @@ export function buildSandstormSoukMap(
   // =========================================================================
   addWallCctv('ss_cam_nw', 'CAM 01 KASBAH WEST N', -47.8, 4.4, -34.0, 'x', 1, new Vector3(-30.0, 1.5, -34.0));
   addWallCctv('ss_cam_sw', 'CAM 02 KASBAH WEST S', -47.8, 4.4, 34.0, 'x', 1, new Vector3(-30.0, 1.5, 34.0));
-  addWallCctv('ss_cam_cl', 'CAM 03 FOUNTAIN CLOISTER', -13.8, 4.6, 16.0, 'x', 1, new Vector3(0.0, 1.4, 0.0));
+  addWallCctv('ss_cam_cl', 'CAM 03 FOUNTAIN CLOISTER', -13.8, 3.95, 16.0, 'x', 1, new Vector3(0.0, 1.4, 0.0));
   addWallCctv('ss_cam_cis_n', 'CAM 04 CISTERN NORTH', 47.8, 4.8, -18.0, 'x', -1, new Vector3(30.0, -0.4, -4.0));
   addWallCctv('ss_cam_cis_s', 'CAM 05 CISTERN SOUTH', 47.8, 4.8, 18.0, 'x', -1, new Vector3(30.0, -0.4, 4.0));
-  addWallCctv('ss_cam_mid', 'CAM 06 SOUK ALLEY', -23.5, 4.2, -16.0, 'x', -1, new Vector3(-26.5, 1.5, 0.0));
+  addWallCctv('ss_cam_mid', 'CAM 06 SOUK ALLEY', -23.5, 4.2, -22.5, 'x', -1, new Vector3(-26.5, 1.5, -14.0));
 
   const rooms: Array<[string, string, 'B1' | '1F' | '2F', number, number, number, number, number, number]> = [
     ['ss_roof_2f', 'KASBAH ROOFTOPS', '2F', -41.0, 2.9, -32.0, -14.0, 7.2, 32.0],

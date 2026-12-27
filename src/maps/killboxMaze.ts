@@ -349,21 +349,21 @@ export function buildKillboxMazeMap(
   b.addSolid('roof_n_mid', -14.2, TUN_H, -32.2, 14.2, TUN_H + 0.36, -15.8, ceilingSlab, 'concrete', false, true);
   b.addSolid('roof_s_mid', -14.2, TUN_H, 15.8, 14.2, TUN_H + 0.36, 32.2, ceilingSlab, 'concrete', false, true);
 
-  // Overhead TTK Pipe Bundles & Galvanized HVAC Ducts (0 extra draw calls!)
-  b.addOverheadPipeBundle({ name: 'kb_pb_n', x0: -46.0, z0: -33.2, x1: 46.0, z1: -33.2, y: 4.18, pipeMat: steelPipe, bracketMat: steelDark, count: 3, diameter: 0.17, spacing: 0.28 });
-  b.addOverheadPipeBundle({ name: 'kb_pb_s', x0: -46.0, z0: 33.2, x1: 46.0, z1: 33.2, y: 4.18, pipeMat: steelPipe, bracketMat: steelDark, count: 3, diameter: 0.17, spacing: 0.28 });
-  b.addOverheadPipeBundle({ name: 'kb_pb_w', x0: -42.0, z0: -34.0, x1: -42.0, z1: 34.0, y: 4.16, pipeMat: hazardSteel, bracketMat: steelDark, count: 2, diameter: 0.20, spacing: 0.32 });
-  b.addOverheadPipeBundle({ name: 'kb_pb_e', x0: 42.0, z0: -34.0, x1: 42.0, z1: 34.0, y: 4.16, pipeMat: steelPipe, bracketMat: steelDark, count: 2, diameter: 0.20, spacing: 0.32 });
+  // Overhead TTK Pipe Bundles & Galvanized HVAC Ducts (wall-to-wall anchored, 0 extra draw calls!)
+  b.addOverheadPipeBundle({ name: 'kb_pb_n', x0: -47.9, z0: -33.2, x1: 47.9, z1: -33.2, y: 4.18, pipeMat: steelPipe, bracketMat: steelDark, count: 3, diameter: 0.17, spacing: 0.28 });
+  b.addOverheadPipeBundle({ name: 'kb_pb_s', x0: -47.9, z0: 33.2, x1: 47.9, z1: 33.2, y: 4.18, pipeMat: steelPipe, bracketMat: steelDark, count: 3, diameter: 0.17, spacing: 0.28 });
+  b.addOverheadPipeBundle({ name: 'kb_pb_w', x0: -42.0, z0: -38.9, x1: -42.0, z1: 38.9, y: 4.16, pipeMat: hazardSteel, bracketMat: steelDark, count: 2, diameter: 0.20, spacing: 0.32 });
+  b.addOverheadPipeBundle({ name: 'kb_pb_e', x0: 42.0, z0: -38.9, x1: 42.0, z1: 38.9, y: 4.16, pipeMat: steelPipe, bracketMat: steelDark, count: 2, diameter: 0.20, spacing: 0.32 });
   b.addOverheadHvacDuct({ name: 'kb_hvac_win', x0: -23.0, z0: -31.0, x1: -23.0, z1: 31.0, y: 4.12, ceilingY: TUN_H, width: 0.78, height: 0.42, ductMat: steelPipe, flangeMat: steelDark });
   b.addOverheadHvacDuct({ name: 'kb_hvac_ein', x0: 23.0, z0: -31.0, x1: 23.0, z1: 31.0, y: 4.12, ceilingY: TUN_H, width: 0.78, height: 0.42, ductMat: steelPipe, flangeMat: steelDark });
   b.addOverheadHvacDuct({ name: 'kb_hvac_nw', x0: -40.0, z0: -11.5, x1: -14.5, z1: -11.5, y: 4.15, ceilingY: TUN_H, width: 0.68, height: 0.36, ductMat: steelPipe, flangeMat: steelDark });
   b.addOverheadHvacDuct({ name: 'kb_hvac_se', x0: 14.5, z0: 11.5, x1: 40.0, z1: 11.5, y: 4.15, ceilingY: TUN_H, width: 0.68, height: 0.36, ductMat: steelPipe, flangeMat: steelDark });
 
-  // Catenary power conduits strung across the soaring Central Turbine Hall & bays
+  // Catenary power conduits strung across the soaring Central Turbine Hall & bays (anchored flush into parapets/fascia beams!)
   b.addHangingCable({ name: 'kb_cab_1', start: new Vector3(-13.8, 6.2, -9.0), end: new Vector3(13.8, 6.2, -9.0), sag: 0.85, mat: steelDark });
   b.addHangingCable({ name: 'kb_cab_2', start: new Vector3(-13.8, 6.2, 9.0), end: new Vector3(13.8, 6.2, 9.0), sag: 0.85, mat: steelDark });
-  b.addHangingCable({ name: 'kb_cab_sw', start: new Vector3(-40.8, 4.4, 28.0), end: new Vector3(-26.2, 4.4, 28.0), sag: 0.42, mat: steelDark });
-  b.addHangingCable({ name: 'kb_cab_ne', start: new Vector3(26.2, 4.4, -28.5), end: new Vector3(40.8, 4.4, -28.5), sag: 0.42, mat: steelDark });
+  b.addHangingCable({ name: 'kb_cab_sw', start: new Vector3(-40.9, 4.78, 28.0), end: new Vector3(-26.1, 4.78, 28.0), sag: 0.42, mat: steelDark });
+  b.addHangingCable({ name: 'kb_cab_ne', start: new Vector3(26.1, 4.78, -28.5), end: new Vector3(40.9, 4.78, -28.5), sag: 0.42, mat: steelDark });
 
   // Central Turbine Hall Raised Clerestory Parapet, Steel Roof Trusses & Yellow Overhead Crane Beam!
   b.addDeco('hall_par_n', -14.4, WALL_H, -16.4, 14.4, HALL_H, -15.8, steelDark, false);

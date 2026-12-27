@@ -325,11 +325,24 @@ export function buildCargoYardMap(
     b.addCylinder({ name: `cy_${tag}_band`, x: tx, y: 5.2, z: tz, height: 0.45, diameter: 6.08, mat: hazardMat, tessellation: 16 });
     b.addCylinder({ name: `cy_${tag}_rim`, x: tx, y: 8.45, z: tz, height: 0.35, diameter: 6.1, mat: steelFrame, grounded: true, tessellation: 16 });
   }
-  // Elevated Steel Pipe Rack Bridges linking the 4 Silos & running South along Pipeline Alley!
+  // Elevated Steel Pipe Rack Bridges linking the 4 Silos (grounded on steel H-frame stanchions) & Wall-Mounted Perimeter Pipelines!
   b.addOverheadPipeBundle({ name: 'cy_tank_p1', x0: -39.5, z0: -22.5, x1: -39.5, z1: 22.5, y: 4.5, pipeMat: tankSteel, bracketMat: steelFrame, count: 3, diameter: 0.30, spacing: 0.48 });
-  b.addOverheadPipeBundle({ name: 'cy_tank_p2', x0: -34.5, z0: -28.0, x1: -34.5, z1: 28.0, y: 4.5, pipeMat: contRust, bracketMat: steelFrame, count: 2, diameter: 0.28, spacing: 0.46 });
-  b.addOverheadPipeBundle({ name: 'cy_south_pipe', x0: -48.0, z0: 36.2, x1: 48.0, z1: 36.2, y: 3.4, pipeMat: contRust, bracketMat: steelFrame, count: 3, diameter: 0.26, spacing: 0.42 });
-  b.addOverheadPipeBundle({ name: 'cy_north_pipe', x0: -48.0, z0: -36.2, x1: 48.0, z1: -36.2, y: 3.6, pipeMat: tankSteel, bracketMat: steelFrame, count: 2, diameter: 0.24, spacing: 0.40 });
+  for (const sz of [-9.0, 0.0, 9.0]) {
+    b.addSolid(`cy_tp1_l_${sz}`, -40.35, 0, sz - 0.16, -40.05, 4.55, sz + 0.16, steelFrame, 'thin_metal');
+    b.addSolid(`cy_tp1_r_${sz}`, -38.95, 0, sz - 0.16, -38.65, 4.55, sz + 0.16, steelFrame, 'thin_metal');
+    b.addDeco(`cy_tp1_c_${sz}`, -40.35, 4.15, sz - 0.16, -38.65, 4.45, sz + 0.16, steelFrame, true);
+  }
+  b.addOverheadPipeBundle({ name: 'cy_tank_p2', x0: -34.5, z0: -7.2, x1: -34.5, z1: 7.2, y: 4.5, pipeMat: contRust, bracketMat: steelFrame, count: 2, diameter: 0.28, spacing: 0.46 });
+  b.addSolid('cy_tp2_l', -35.12, 0, -0.16, -34.84, 4.55, 0.16, steelFrame, 'thin_metal');
+  b.addSolid('cy_tp2_r', -34.16, 0, -0.16, -33.88, 4.55, 0.16, steelFrame, 'thin_metal');
+  b.addDeco('cy_tp2_c', -35.12, 4.15, -0.16, -33.88, 4.45, 0.16, steelFrame, true);
+  // Wall-mounted perimeter pipelines spanning wall-to-wall flush along South & North Sea-Walls (x=-51.8..+51.8)
+  b.addOverheadPipeBundle({ name: 'cy_south_pipe', x0: -51.8, z0: 37.35, x1: 51.8, z1: 37.35, y: 3.65, pipeMat: contRust, bracketMat: steelFrame, count: 3, diameter: 0.24, spacing: 0.34 });
+  b.addOverheadPipeBundle({ name: 'cy_north_pipe', x0: -51.8, z0: -37.35, x1: 51.8, z1: -37.35, y: 3.65, pipeMat: tankSteel, bracketMat: steelFrame, count: 2, diameter: 0.24, spacing: 0.34 });
+  for (let bx = -46.0; bx <= 46.0; bx += 11.5) {
+    b.addDeco(`cy_sp_br_${bx}`, bx - 0.12, 3.30, 36.85, bx + 0.12, 3.55, 37.85, steelFrame, false);
+    b.addDeco(`cy_np_br_${bx}`, bx - 0.12, 3.30, -37.85, bx + 0.12, 3.55, -36.85, steelFrame, false);
+  }
 
   // West Tank Farm Security Pump House (x=-51.8..-45.0, z=-22.0..-12.0, open south doorway + roof!)
   b.addDetailedWall({ name: 'cy_ph_n', x0: -51.8, y0: 0, z0: -22.0, x1: -45.0, y1: 4.2, z1: -21.5, wallMat: wallConcrete, trimMat: steelFrame, pilasterSpacing: 4.0 });
@@ -354,8 +367,10 @@ export function buildCargoYardMap(
   // Customs X-Ray Warehouse (x=-10..+6, z=-17..-7, roof y=4.8m, wide pass-through East/West & North/South doorways!)
   b.addDetailedWall({ name: 'cy_cust_nw', x0: -10.0, y0: 0, z0: -17.0, x1: -4.2, y1: 4.8, z1: -16.4, wallMat: wallConcrete, trimMat: steelFrame });
   b.addDetailedWall({ name: 'cy_cust_ne', x0: 0.2, y0: 0, z0: -17.0, x1: 6.0, y1: 4.8, z1: -16.4, wallMat: wallConcrete, trimMat: steelFrame });
+  b.addSolid('cy_cust_trans_n', -4.2, 3.6, -17.0, 0.2, 4.8, -16.4, wallConcrete, 'concrete', false);
   b.addDetailedWall({ name: 'cy_cust_sw', x0: -10.0, y0: 0, z0: -7.6, x1: -4.2, y1: 4.8, z1: -7.0, wallMat: wallConcrete, trimMat: steelFrame });
   b.addDetailedWall({ name: 'cy_cust_se', x0: 0.2, y0: 0, z0: -7.6, x1: 6.0, y1: 4.8, z1: -7.0, wallMat: wallConcrete, trimMat: steelFrame });
+  b.addSolid('cy_cust_trans_s', -4.2, 3.6, -7.6, 0.2, 4.8, -7.0, wallConcrete, 'concrete', false);
   b.addSolid('cy_cust_roof', -10.2, 4.8, -17.2, 6.2, 5.18, -6.8, steelFrame, 'thin_metal', false, true);
   b.addRecessedDoorway({ name: 'cy_cust_dn', cx: -2.0, floorY: 0, cz: -16.7, width: 4.4, height: 3.6, wallThickness: 0.6, alongX: true, frameMat: steelFrame, accentMat: hazardMat });
   b.addRecessedDoorway({ name: 'cy_cust_ds', cx: -2.0, floorY: 0, cz: -7.3, width: 4.4, height: 3.6, wallThickness: 0.6, alongX: true, frameMat: steelFrame, accentMat: hazardMat });
@@ -413,10 +428,10 @@ export function buildCargoYardMap(
   b.addStaircase({ name: 'cy_st_mid_n', x0: -3.5, z0: -2.2, x1: -0.5, z1: 4.0, yLow: 0, yHigh: CAT_Y, riseAxis: '+z', treadMat: deckGrate, railMat: hazardMat, railSides: 'both' });
   b.addStaircase({ name: 'cy_st_mid_s', x0: 3.5, z0: 8.2, x1: 6.5, z1: 14.4, yLow: 0, yHigh: CAT_Y, riseAxis: '-z', treadMat: deckGrate, railMat: hazardMat, railSides: 'both' });
 
-  // Overhead marine power cables & volumetric coastal sunbeams
-  b.addHangingCable({ name: 'cy_cab_1', start: new Vector3(-24.0, 5.8, -14.0), end: new Vector3(-10.0, 5.2, -14.0), sag: 0.65, mat: steelFrame });
-  b.addHangingCable({ name: 'cy_cab_2', start: new Vector3(6.0, 5.2, -12.0), end: new Vector3(12.0, 5.6, -12.0), sag: 0.45, mat: steelFrame });
-  b.addHangingCable({ name: 'cy_cab_3', start: new Vector3(29.0, 8.0, 0.0), end: new Vector3(49.0, 8.0, 0.0), sag: 1.1, mat: steelFrame });
+  // Overhead marine power cables (every endpoint firmly anchored into container walls, Customs roof, or Drydock crane rails!) & volumetric coastal sunbeams
+  b.addHangingCable({ name: 'cy_cab_1', start: new Vector3(-15.5, 5.5, -14.0), end: new Vector3(-10.0, 4.95, -14.0), sag: 0.35, mat: steelFrame });
+  b.addHangingCable({ name: 'cy_cab_2', start: new Vector3(6.0, 4.95, -12.0), end: new Vector3(12.0, 3.05, -12.0), sag: 0.25, mat: steelFrame });
+  b.addHangingCable({ name: 'cy_cab_3', start: new Vector3(35.6, 7.3, 0.0), end: new Vector3(42.6, 7.3, 0.0), sag: 0.38, mat: steelFrame });
   b.addVolumetricShaft(new Vector3(-18.0, 9.5, -6.5), new Vector3(-12.0, 0.0, -1.5), 1.8, 4.4);
   b.addVolumetricShaft(new Vector3(4.0, 9.5, -2.5), new Vector3(10.0, 0.0, 2.5), 1.8, 4.4);
   b.addVolumetricShaft(new Vector3(34.0, 9.5, -6.0), new Vector3(40.5, PIT_Y, 0.5), 2.0, 4.8);
@@ -492,7 +507,7 @@ export function buildCargoYardMap(
 
   for (const [gx, gz, ax] of [
     [-51.8, -28.0, '+x'], [-51.8, 16.0, '+x'], [51.8, -26.0, '-x'], [51.8, 26.0, '-x'],
-    [-10.0, -14.0, '-x'], [6.0, -10.0, '+x'],
+    [-7.5, -17.0, '-z'], [3.5, -7.0, '+z'],
   ] as Array<[number, number, '+x' | '-x' | '+z' | '-z']>) {
     b.addWallGreeble({ name: `cy_grb_${gx}_${gz}`, x: gx, y: 1.75, z: gz, normalAxis: ax, bodyMat: steelFrame, accentMat: hazardMat });
   }
@@ -552,8 +567,8 @@ export function buildCargoYardMap(
   // =========================================================================
   addWallCctv('cy_cam_nw', 'CAM 01 TANK FARM N', -51.8, 4.2, -31.0, 'x', 1, new Vector3(-35.0, 1.5, -20.0));
   addWallCctv('cy_cam_sw', 'CAM 02 TANK FARM S', -51.8, 4.2, 29.0, 'x', 1, new Vector3(-35.0, 1.5, 18.0));
-  addWallCctv('cy_cam_cust', 'CAM 03 CUSTOMS X-RAY', -9.8, 3.9, -7.8, 'x', 1, new Vector3(0.0, 1.4, -12.0));
-  addWallCctv('cy_cam_mid', 'CAM 04 MID SWITCHBACK', -13.0, 4.8, 3.0, 'x', 1, new Vector3(6.0, 1.8, 4.0));
+  addWallCctv('cy_cam_cust', 'CAM 03 CUSTOMS X-RAY', -7.5, 3.9, -7.6, 'z', -1, new Vector3(0.0, 1.4, -12.0));
+  addWallCctv('cy_cam_mid', 'CAM 04 MID SWITCHBACK', -13.0, 4.8, 2.2, 'x', 1, new Vector3(6.0, 1.8, 4.0));
   addWallCctv('cy_cam_pit_n', 'CAM 05 DRYDOCK NORTH', 51.8, 4.4, -15.0, 'x', -1, new Vector3(39.0, -0.5, 0.0));
   addWallCctv('cy_cam_pit_s', 'CAM 06 DRYDOCK SOUTH', 51.8, 4.4, 15.0, 'x', -1, new Vector3(39.0, -0.5, 0.0));
 

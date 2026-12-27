@@ -312,6 +312,10 @@ export function buildHeliosVaultMap(
   b.addDetailedWall({ name: 'hv_conc_e1', x0: 11.0, y0: 0, z0: 11.4, x1: 31.5, y1: WING_H, z1: 12.2, wallMat: marbleWall, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_conc_e2', x0: 38.0, y0: 0, z0: 11.4, x1: 47.8, y1: WING_H, z1: 12.2, wallMat: walnutTimber, trimMat: brushedBrass });
   // Recessed Grand Ticket Archways linking Metro North Platform <-> Data Center / Rotunda / Executive Wing!
+  b.addSolid('hv_gate_w_tr', -38.0, 4.2, 11.4, -31.5, WING_H, 12.2, marbleWall, 'concrete', false);
+  b.addSolid('hv_gate_mw_tr', -11.0, 4.4, 11.4, -4.5, WING_H, 12.2, marbleWall, 'concrete', false);
+  b.addSolid('hv_gate_me_tr', 4.5, 4.4, 11.4, 11.0, WING_H, 12.2, marbleWall, 'concrete', false);
+  b.addSolid('hv_gate_e_tr', 31.5, 4.2, 11.4, 38.0, WING_H, 12.2, walnutTimber, 'concrete', false);
   b.addRecessedDoorway({ name: 'hv_gate_w', cx: -34.75, floorY: 0, cz: 11.8, width: 6.5, height: 4.2, wallThickness: 0.8, alongX: true, frameMat: darkSteel, accentMat: glowCyan });
   b.addRecessedDoorway({ name: 'hv_gate_mw', cx: -7.75, floorY: 0, cz: 11.8, width: 6.5, height: 4.4, wallThickness: 0.8, alongX: true, frameMat: brushedBrass, accentMat: glowAmber });
   b.addRecessedDoorway({ name: 'hv_gate_me', cx: 7.75, floorY: 0, cz: 11.8, width: 6.5, height: 4.4, wallThickness: 0.8, alongX: true, frameMat: brushedBrass, accentMat: glowAmber });
@@ -338,8 +342,10 @@ export function buildHeliosVaultMap(
   // 2-Chamber Pass-Through Armored Gold Vault Core (x=-7.5..+7.5, z=-15.5..-2.5, y=0..4.6, open N/S/E/W pass-throughs!)
   b.addDetailedWall({ name: 'hv_v_nw', x0: -7.5, y0: 0, z0: -15.5, x1: -2.2, y1: 4.6, z1: -14.7, wallMat: titaniumVault, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_v_ne', x0: 2.2, y0: 0, z0: -15.5, x1: 7.5, y1: 4.6, z1: -14.7, wallMat: titaniumVault, trimMat: brushedBrass });
+  b.addSolid('hv_v_trans_n', -2.2, 3.6, -15.5, 2.2, 4.6, -14.7, titaniumVault, 'thin_metal', false);
   b.addDetailedWall({ name: 'hv_v_sw', x0: -7.5, y0: 0, z0: -3.3, x1: -2.2, y1: 4.6, z1: -2.5, wallMat: titaniumVault, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_v_se', x0: 2.2, y0: 0, z0: -3.3, x1: 7.5, y1: 4.6, z1: -2.5, wallMat: titaniumVault, trimMat: brushedBrass });
+  b.addSolid('hv_v_trans_s', -2.2, 3.6, -3.3, 2.2, 4.6, -2.5, titaniumVault, 'thin_metal', false);
   b.addDetailedWall({ name: 'hv_v_wn', x0: -7.5, y0: 0, z0: -14.7, x1: -6.7, y1: 4.6, z1: -11.2, wallMat: titaniumVault, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_v_ws', x0: -7.5, y0: 0, z0: -6.8, x1: -6.7, y1: 4.6, z1: -3.3, wallMat: titaniumVault, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_v_en', x0: 6.7, y0: 0, z0: -14.7, x1: 7.5, y1: 4.6, z1: -11.2, wallMat: titaniumVault, trimMat: brushedBrass });
@@ -378,7 +384,7 @@ export function buildHeliosVaultMap(
   b.addGlassPartition({ id: 'hv_dc_glass_1', position: new Vector3(-31.0, 1.5, -16.5), width: 5.6, height: 3.0, yawRad: 0, frameMat: darkSteel, floorY: 0, ceilingY: WING_H });
   b.addGlassPartition({ id: 'hv_dc_glass_2', position: new Vector3(-16.2, 1.5, -10.0), width: 4.8, height: 3.0, yawRad: Math.PI * 0.5, frameMat: darkSteel, floorY: 0, ceilingY: WING_H });
 
-  b.addOverheadPipeBundle({ name: 'hv_dc_pipes', x0: -44.0, z0: -36.0, x1: 44.0, z1: -36.0, y: 4.85, pipeMat: titaniumVault, bracketMat: darkSteel, count: 3, diameter: 0.16, spacing: 0.26 });
+  b.addOverheadPipeBundle({ name: 'hv_dc_pipes', x0: -47.9, z0: -36.0, x1: 47.9, z1: -36.0, y: 4.85, pipeMat: titaniumVault, bracketMat: darkSteel, count: 3, diameter: 0.16, spacing: 0.26 });
   b.addOverheadHvacDuct({ name: 'hv_dc_hvac', x0: -44.0, z0: -30.0, x1: -44.0, z1: 10.0, y: 4.8, ceilingY: WING_H, width: 0.76, height: 0.38, ductMat: titaniumVault, flangeMat: darkSteel });
 
   // =========================================================================
@@ -537,7 +543,7 @@ export function buildHeliosVaultMap(
   // =========================================================================
   addWallCctv('hv_cam_sub_w', 'CAM 01 METRO WEST', -47.8, 4.8, 26.5, 'x', 1, new Vector3(-20.0, 0.2, 26.5));
   addWallCctv('hv_cam_sub_e', 'CAM 02 METRO EAST', 47.8, 4.8, 26.5, 'x', -1, new Vector3(20.0, 0.2, 26.5));
-  addWallCctv('hv_cam_rot', 'CAM 03 MARBLE ROTUNDA', -15.8, 5.8, 8.0, 'x', 1, new Vector3(0.0, 1.6, -6.0));
+  addWallCctv('hv_cam_rot', 'CAM 03 MARBLE ROTUNDA', -15.8, 5.8, 4.0, 'x', 1, new Vector3(0.0, 1.6, -6.0));
   addWallCctv('hv_cam_dc', 'CAM 04 DATA CENTER', -47.8, 4.2, -36.0, 'x', 1, new Vector3(-32.0, 1.4, -22.0));
   addWallCctv('hv_cam_exec', 'CAM 05 EXECUTIVE 2F', 47.8, 5.6, -24.0, 'x', -1, new Vector3(26.0, 3.6, -22.0));
   addWallCctv('hv_cam_nc', 'CAM 06 NORTH CONCOURSE', 14.0, 4.4, -39.6, 'z', 1, new Vector3(-6.0, 1.4, -35.5));
