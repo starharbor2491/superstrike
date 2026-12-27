@@ -511,6 +511,7 @@ const CORE_BOOT_ASSETS: string[] = [
   'weapons/mp5_k.glb',
   'weapons/knife_karambit.glb',
   'optics/optic_holo.glb',
+  'optics/grip_angled.glb',
   'viewmodel/fp_gloves.glb',
   'operators/op_attacker_base.glb',
   'operators/op_defender_base.glb',
@@ -572,6 +573,7 @@ function getRequiredAssetsForMap(
     set.add('props/prop_crate.glb');
     set.add('props/prop_ceiling_light.glb');
     set.add('props/prop_cargo_container.glb');
+    set.add('props/prop_jersey_barrier.glb');
     set.add('props/prop_server_rack.glb');
     set.add('props/prop_oil_drum.glb');
     set.add('props/prop_pallet_crates.glb');
@@ -587,6 +589,7 @@ function getRequiredAssetsForMap(
     set.add('props/prop_oil_drum.glb');
     set.add('props/prop_pallet_crates.glb');
     set.add('props/prop_jersey_barrier.glb');
+    set.add('props/prop_sandbags.glb');
     set.add('props/prop_security_terminal.glb');
     set.add('props/prop_swat_bearcat.glb');
     set.add('props/prop_crate.glb');
@@ -599,6 +602,9 @@ function getRequiredAssetsForMap(
     set.add('props/prop_security_terminal.glb');
     set.add('props/prop_tactical_sofa.glb');
     set.add('props/prop_pallet_crates.glb');
+    set.add('props/prop_jersey_barrier.glb');
+    set.add('props/prop_oil_drum.glb');
+    set.add('props/prop_hedge_bush.glb');
     set.add('props/prop_office_chair.glb');
     set.add('props/prop_monitor.glb');
     set.add('props/prop_ceiling_light.glb');
@@ -613,6 +619,7 @@ function getRequiredAssetsForMap(
     set.add('props/prop_cargo_container.glb');
     set.add('props/prop_jersey_barrier.glb');
     set.add('props/prop_embassy_fountain.glb');
+    set.add('props/prop_monitor.glb');
     set.add('props/prop_crate.glb');
     set.add('props/prop_cctv.glb');
     set.add('props/prop_swat_bearcat.glb');
@@ -662,31 +669,31 @@ interface LobbyHeroVistaSpec {
   readonly sway: readonly [number, number, number];
 }
 
-// Geometry-verified unobstructed dramatic Lobby hero camera vistas for all 4 continuous-loop arenas
+// Geometry-verified unobstructed dramatic Lobby hero camera vistas for all 4 racetrack circuit maps
 const LOBBY_HERO_VISTAS: Partial<Record<MapId, LobbyHeroVistaSpec>> = {
-  // Open-sky Atrium vista looking NNW past amber container toward 2F Control Tower & Breach Wing
+  // Turn 1 racing-line vista sweeping ESE down North Straight past red/white kerbs, jersey barriers & Central Pit Core
   killbox_maze: {
-    pos: [4.6, 2.85, 7.6],
-    target: [-1.2, 2.15, -8.2],
-    sway: [0.32, 0.16, 0.18],
+    pos: [-24.5, 3.6, -15.8],
+    target: [2.5, 1.8, -14.2],
+    sway: [0.30, 0.14, 0.18],
   },
-  // Elevated portside overlook looking NE across Central Gantry Crane Bridge & staggered container alleys
+  // Portside circuit overlook sweeping ESE down North Container Straight past stacked containers & Customs Bay arch
   cargo_yard: {
-    pos: [-7.8, 5.8, 10.4],
-    target: [4.2, 4.2, -5.8],
-    sway: [0.30, 0.14, 0.22],
+    pos: [-24.0, 4.2, -13.5],
+    target: [4.0, 2.0, -12.5],
+    sway: [0.28, 0.14, 0.18],
   },
-  // North Grand Banking Atrium mezzanine vista overlooking marble rotunda, blast vault arches & twin staircases
+  // Marble concourse vista sweeping ESE along gold racing line toward Executive Mezzanine & Vault Monolith cyan portal
   helios_vault: {
-    pos: [9.8, 5.1, -21.2],
-    target: [-1.8, 1.85, -3.5],
-    sway: [0.30, 0.12, 0.16],
+    pos: [-21.5, 4.0, -15.6],
+    target: [4.5, 1.8, -14.5],
+    sway: [0.28, 0.12, 0.16],
   },
-  // Sunlit NW Fountain Plaza upper overlook looking SE across carved bronze fountain, Kasbah arches & bazaar lanes
+  // Golden-hour desert rally overlook sweeping ESE down North Bazaar Straight past terracotta arches, awnings & Kasbah Citadel
   sandstorm_souk: {
-    pos: [-8.4, 5.1, -7.8],
-    target: [0.6, 1.65, 0.6],
-    sway: [0.30, 0.14, 0.22],
+    pos: [-23.5, 4.0, -15.4],
+    target: [4.5, 1.9, -14.2],
+    sway: [0.28, 0.14, 0.18],
   },
 };
 
@@ -3187,6 +3194,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     addPermProxy('albedo_gamma', { albedoTex: permAlbedoGammaOpaque });
     addPermProxy('forged_uv1', { albedoTex: permAlbedoGammaOpaque, bump: true, forgedOrm: true });
     addPermProxy('thin_2s_bump', { albedoTex: permAlbedoLinearOpaque, bump: true, twoSided: true, thin: true });
+    addPermProxy('thin_2s_gltf_orm', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      twoSided: true,
+      thin: true,
+    });
     addPermProxy('thin_2s_alpha', {
       albedoTex: permAlbedoLinearAlpha,
       bump: true,
@@ -3207,6 +3221,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       gltfOrm: true,
       receiveShadows: false,
       thin: true,
+    });
+    addPermProxy('vm_gltf_noao', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      receiveShadows: false,
+    });
+    addPermProxy('world_gltf_noao', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      receiveShadows: true,
     });
     addPermProxy('vm_gltf_ao', {
       albedoTex: permAlbedoLinearOpaque,

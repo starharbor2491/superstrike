@@ -1338,6 +1338,41 @@ export class GunsmithShowcaseRig {
         peqCap.rotation.x = Math.PI * 0.5;
         peqCap.position.set(0.024, 0.034, -0.045);
         addPart(peqCap, gripSocket, attMat);
+      } else if (safeGripId === 'angled_grip') {
+        const agGlbInst =
+          this.assetRegistry?.hasContainer('optics/grip_angled.glb')
+            ? this.assetRegistry.instantiate('optics/grip_angled.glb', 'gs_afg2_grip', false, true)
+            : null;
+        if (agGlbInst && agGlbInst.rootNodes.length > 0) {
+          entryInsts.push(agGlbInst);
+          const agRoot = agGlbInst.rootNodes[0] as TransformNode;
+          agRoot.parent = gripSocket;
+          // Seat AFG-2 Picatinny rail flush underneath the handguard with zero forward overhang or air gap
+          agRoot.position.set(0, 0.015, 0.036);
+          agRoot.rotationQuaternion = null;
+          agRoot.rotation.set(0, 0, 0);
+          agRoot.scaling.set(1, 1, 1);
+          for (const gm of agRoot.getChildMeshes(false)) {
+            gm.layerMask = GUNSMITH_LAYER_MASK;
+            gm.isPickable = false;
+            gm.checkCollisions = false;
+            if (gm.material instanceof PBRMaterial) {
+              gm.material.usePhysicalLightFalloff = false;
+              if (gm.material.sheen.isEnabled) gm.material.sheen.isEnabled = false;
+              if (gm.material.anisotropy.isEnabled) gm.material.anisotropy.isEnabled = false;
+              gm.material.environmentIntensity = 0.78;
+              gm.material.directIntensity = 1.12;
+            }
+            if (gm.isEnabled(false) && gm.isVisible && gm.getTotalVertices() > 0) {
+              entryMeshes.push(gm);
+            }
+          }
+        } else {
+          const angled = MeshBuilder.CreateBox('gs_agrip_body', { width: 0.022, height: 0.018, depth: 0.092 }, this.scene);
+          angled.rotation.x = 0.24;
+          angled.position.set(0, 0.001, 0);
+          addPart(angled, gripSocket, polymerMat);
+        }
       } else {
         const clamp = MeshBuilder.CreateBox('gs_grip_clamp', { width: 0.022, height: 0.012, depth: 0.044 }, this.scene);
         clamp.position.set(0, 0.014, 0);
@@ -1360,15 +1395,6 @@ export class GunsmithShowcaseRig {
           const cap = MeshBuilder.CreateCylinder('gs_vgrip_cap', { diameterTop: 0.020, diameterBottom: 0.017, height: 0.008, tessellation: 16 }, this.scene);
           cap.position.set(0, -0.056, 0);
           addPart(cap, gripSocket, attMat);
-        } else {
-          // Magpul AFG ergonomic sloped wedge + front hand-stop lip
-          const angled = MeshBuilder.CreateBox('gs_agrip_body', { width: 0.022, height: 0.018, depth: 0.092 }, this.scene);
-          angled.rotation.x = 0.24;
-          angled.position.set(0, 0.001, 0);
-          addPart(angled, gripSocket, polymerMat);
-          const stopLip = MeshBuilder.CreateBox('gs_agrip_stop', { width: 0.022, height: 0.022, depth: 0.012 }, this.scene);
-          stopLip.position.set(0, -0.008, -0.044);
-          addPart(stopLip, gripSocket, attMat);
         }
       }
     }

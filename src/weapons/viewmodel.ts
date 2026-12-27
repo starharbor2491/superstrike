@@ -767,16 +767,46 @@ export class FirstPersonViewmodel {
         leftHandGripPos = new Vector3(0.0, underPos.y - 0.020, underPos.z + 0.004);
       }
     } else if (!isMelee && safeGripId === 'angled_grip' && !isPumpShotgun) {
-      const agrip = MeshBuilder.CreateBox(
-        'vm_angled_grip',
-        { width: 0.022, height: 0.016, depth: 0.078 },
-        this.scene,
-      );
-      agrip.position.set(0, -0.005, 0);
-      agrip.rotation.x = 0.22;
-      agrip.material = gripMat;
-      addPart(agrip, this.underbarrelSocket);
-      leftHandGripPos = new Vector3(0.0, underPos.y - 0.010, underPos.z + 0.004);
+      const agInst =
+        this.assetRegistry?.hasContainer('optics/grip_angled.glb')
+          ? this.assetRegistry.instantiate('optics/grip_angled.glb', 'vm_afg2_grip', false, true)
+          : null;
+      if (agInst && agInst.rootNodes.length > 0) {
+        this.activeInstantiations.push(agInst);
+        const agRoot = agInst.rootNodes[0] as TransformNode;
+        agRoot.parent = this.underbarrelSocket;
+        agRoot.position.set(0, 0.012, 0.034);
+        agRoot.rotationQuaternion = null;
+        agRoot.rotation.set(0, 0, 0);
+        agRoot.scaling.set(1, 1, 1);
+        for (const gm of agRoot.getChildMeshes(false)) {
+          gm.isPickable = false;
+          gm.checkCollisions = false;
+          gm.metadata = { isViewmodel: true, isWorldCollider: false };
+          if (gm.material instanceof PBRMaterial) {
+            gm.material.usePhysicalLightFalloff = false;
+            if (gm.material.sheen.isEnabled) gm.material.sheen.isEnabled = false;
+            if (gm.material.anisotropy.isEnabled) gm.material.anisotropy.isEnabled = false;
+            gm.material.environmentIntensity = 0.72;
+            gm.material.directIntensity = 1.15;
+          }
+          if (gm.getTotalVertices() > 0) {
+            this.viewmodelMeshes.push(gm);
+          }
+        }
+        leftHandGripPos = new Vector3(0.0, underPos.y - 0.014, underPos.z + 0.034);
+      } else {
+        const agrip = MeshBuilder.CreateBox(
+          'vm_angled_grip',
+          { width: 0.022, height: 0.016, depth: 0.078 },
+          this.scene,
+        );
+        agrip.position.set(0, -0.005, 0);
+        agrip.rotation.x = 0.22;
+        agrip.material = gripMat;
+        addPart(agrip, this.underbarrelSocket);
+        leftHandGripPos = new Vector3(0.0, underPos.y - 0.010, underPos.z + 0.004);
+      }
     }
 
     // Mount sculpted Blender-edited Sketchfab 1P tactical gloves via QUANTIZE-SAFE arm pivots!

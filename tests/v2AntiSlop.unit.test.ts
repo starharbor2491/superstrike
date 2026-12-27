@@ -256,8 +256,11 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     const cssSrc = readFileSync(resolve(ROOT, 'src/styles/main.css'), 'utf8');
     expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_alpha', -13.4, 0, -9.2, 2.0");
     expect(mazeSrc).not.toContain("addTacticalDeskOrTable('kb_desk_delta', 13.4, 0, 9.2, 2.0");
-    expect(mazeSrc).toContain("addShippingContainer('atrium_center_box', -2.1, 0, -1.25, 2.1, 2.15, 1.25");
+    expect(mazeSrc).toContain('core_nw_n');
+    expect(mazeSrc).toContain('kb_sign_pit_n');
     expect(mazeSrc).not.toContain('kb_mote_');
+    expect(readFileSync(resolve(ROOT, 'src/weapons/viewmodel.ts'), 'utf8')).toContain('optics/grip_angled.glb');
+    expect(readFileSync(resolve(ROOT, 'src/weapons/gunsmithShowcase.ts'), 'utf8')).toContain('optics/grip_angled.glb');
     expect(cssSrc).not.toContain('.hud-radar-north');
 
     // Pass 1 Re-Audit #2 guards (staircase stringers, valid scope vignette CSS, per-weapon Gunsmith filtering, scoreboard isolation)

@@ -245,6 +245,8 @@ export class TacticalRoundManager {
   public static readonly SIDE_SWAP_SEC = 3.5;
   /** Player takes 70% less incoming combat damage (0.30x multiplier). */
   public static readonly LOCAL_PLAYER_DAMAGE_TAKEN_MULT = 0.30;
+  /** Endless mode halves enemy damage to the local player again (0.30 * 0.50 = 0.15x). */
+  public static readonly ENDLESS_DAMAGE_TAKEN_MULT = 0.50;
 
   private mode: GameMode = 'sandbox';
   private phase: MatchPhase = 'sandbox';
@@ -1261,12 +1263,17 @@ export class TacticalRoundManager {
   ): { hp: number; alive: boolean } {
     const slot = this.getLocalSlot();
     if (!slot || !slot.alive) return { hp: 0, alive: false };
+    const damageMult =
+      this.mode === 'endless'
+        ? TacticalRoundManager.LOCAL_PLAYER_DAMAGE_TAKEN_MULT *
+          TacticalRoundManager.ENDLESS_DAMAGE_TAKEN_MULT
+        : TacticalRoundManager.LOCAL_PLAYER_DAMAGE_TAKEN_MULT;
     const effectiveAmount =
       source?.bypassDamageReduction === true
         ? Math.max(0, amount)
         : amount <= 0
           ? 0
-          : Math.max(1, Math.round(amount * TacticalRoundManager.LOCAL_PLAYER_DAMAGE_TAKEN_MULT));
+          : Math.max(1, Math.round(amount * damageMult));
     this.localDamageCooldownSec =
       this.mode === 'endless'
         ? TacticalRoundManager.ENDLESS_REGEN_DELAY_SEC

@@ -107,16 +107,21 @@ export function mountEditedPropVisual(
     }
 
     // Wire native Babylon.js distance LOD levels onto LOD0 mesh!
+    // NOTE: Do NOT call setEnabled(false) on lod1Mesh/lod2Mesh! Babylon's addLODLevel() sets
+    // mesh._masterMesh = lod0Mesh which marks mesh.isBlocked = true (preventing standalone draws),
+    // while Mesh._getInstancesRenderList requires lodMesh.isEnabled() === true to render when active.
     let lodCount = lod0Mesh ? 1 : 0;
     if (lod0Mesh && lod1Mesh) {
       lod1Mesh.parent = null;
-      lod1Mesh.setEnabled(false);
+      lod1Mesh.setEnabled(true);
+      lod1Mesh.isVisible = true;
       lod0Mesh.addLODLevel(opts.lod1Distance ?? 9, lod1Mesh);
       lodCount++;
     }
     if (lod0Mesh && lod2Mesh) {
       lod2Mesh.parent = null;
-      lod2Mesh.setEnabled(false);
+      lod2Mesh.setEnabled(true);
+      lod2Mesh.isVisible = true;
       lod0Mesh.addLODLevel(opts.lod2Distance ?? 18, lod2Mesh);
       lodCount++;
     }
@@ -170,6 +175,12 @@ export function mountEditedPropVisual(
           if (m.material instanceof PBRMaterial) {
             m.material.environmentIntensity = intensity;
           }
+        }
+        if (lod1Mesh?.material instanceof PBRMaterial) {
+          lod1Mesh.material.environmentIntensity = intensity;
+        }
+        if (lod2Mesh?.material instanceof PBRMaterial) {
+          lod2Mesh.material.environmentIntensity = intensity;
         }
       },
       dispose: () => {

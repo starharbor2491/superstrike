@@ -431,6 +431,36 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
     expect(rmFfa.endEndlessRunEarly()).toBe(false);
     expect(rmFfa.getSnapshot().phase).toBe('action_phase');
   });
+
+  it('halves incoming enemy damage again in Endless mode (0.15x vs standard 0.30x)', () => {
+    const rmFfa = new TacticalRoundManager({});
+    rmFfa.startMatch('ffa');
+    const ffaHit = rmFfa.applyDamageToLocalPlayer(100, {
+      killerSlotId: 'ffa_1',
+      killerCallsign: 'VOLT',
+      killerTeam: 'defender',
+      weaponName: 'MP7A2',
+    });
+    expect(100 - ffaHit.hp).toBe(30);
+
+    const rmEndless = new TacticalRoundManager({});
+    rmEndless.startMatch('endless');
+    const endlessHit = rmEndless.applyDamageToLocalPlayer(100, {
+      killerSlotId: 'endless_def_0',
+      killerCallsign: 'VOLT',
+      killerTeam: 'defender',
+      weaponName: 'MP7A2',
+    });
+    expect(200 - endlessHit.hp).toBe(15);
+
+    const endlessSmall = rmEndless.applyDamageToLocalPlayer(20, {
+      killerSlotId: 'endless_def_0',
+      killerCallsign: 'VOLT',
+      killerTeam: 'defender',
+      weaponName: 'MP7A2',
+    });
+    expect(endlessHit.hp - endlessSmall.hp).toBe(3);
+  });
 });
 
 describe('MatchStatsTracker (Post-Match Combat Analytics)', () => {
