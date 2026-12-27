@@ -439,12 +439,19 @@ export async function createTacticalFrameGraph(
     try {
       do {
         rebuildQueued = false;
-        // Re-record & re-allocate percentage RTTs IN PLACE on the existing FrameGraph so
-        // FrameGraphBloomTask / AgX / FXAA keep their compiled WebGL/WebGPU shader programs (0 shader re-links!)
+        // Always rebuild FrameGraph in-place with shadowTask enabled so sunLight's ShadowGenerator
+        // stays bound in the compiled graph (prevents +8 un-warmed no-shadow PBR / SS_WORLD_SURF
+        // shader re-links if viewport resizes while menus/Gunsmith/Settings have shadowTask disabled).
+        if (state.shadowTask) {
+          state.shadowTask.disabled = false;
+        }
         await state.frameGraph.buildAsync(false);
         await state.frameGraph.whenReadyAsync(16, 45000);
         if (disposed) return;
         applyQualityTierToState(state, currentQualityTier);
+        if (state.shadowTask) {
+          state.shadowTask.disabled = shadowTaskDisabled;
+        }
       } while (rebuildQueued && !disposed);
     } finally {
       rebuildInFlight = false;

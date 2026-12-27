@@ -344,8 +344,17 @@ export function buildKillboxMazeMap(
   b.addSolid('roof_e_xc', 13.8, TUN_H, -2.0, 41.0, TUN_H + 0.36, 2.0, ceilingSlab, 'concrete', false, true);
   b.addSolid('roof_nw_cut', -35.8, TUN_H, -32.2, -31.2, TUN_H + 0.36, -14.5, ceilingSlab, 'concrete', false, true);
   b.addSolid('roof_sw_bay', -41.0, TUN_H + 1.2, 24.3, -26.0, TUN_H + 1.56, 32.2, ceilingSlab, 'concrete', false, true);
+  b.addDeco('roof_sw_fk_w', -41.0, TUN_H, 24.5, -40.65, TUN_H + 1.2, 32.2, steelDark, false);
+  b.addDeco('roof_sw_fk_e', -26.35, TUN_H, 24.5, -26.0, TUN_H + 1.2, 32.2, steelDark, false);
+  b.addDeco('roof_sw_fk_s', -41.0, TUN_H, 31.85, -26.0, TUN_H + 1.2, 32.2, steelDark, false);
   b.addSolid('roof_ne_bay', 26.0, TUN_H + 1.0, -32.2, 41.0, TUN_H + 1.36, -25.3, ceilingSlab, 'concrete', false, true);
+  b.addDeco('roof_ne_fk_w', 26.0, TUN_H, -32.2, 26.35, TUN_H + 1.0, -25.5, steelDark, false);
+  b.addDeco('roof_ne_fk_e', 40.65, TUN_H, -32.2, 41.0, TUN_H + 1.0, -25.5, steelDark, false);
+  b.addDeco('roof_ne_fk_n', 26.0, TUN_H, -32.2, 41.0, TUN_H + 1.0, -31.85, steelDark, false);
   b.addSolid('roof_se_bay', 26.0, TUN_H + 1.0, 25.3, 41.0, TUN_H + 1.36, 32.2, ceilingSlab, 'concrete', false, true);
+  b.addDeco('roof_se_fk_w', 26.0, TUN_H, 25.5, 26.35, TUN_H + 1.0, 32.2, steelDark, false);
+  b.addDeco('roof_se_fk_e', 40.65, TUN_H, 25.5, 41.0, TUN_H + 1.0, 32.2, steelDark, false);
+  b.addDeco('roof_se_fk_s', 26.0, TUN_H, 31.85, 41.0, TUN_H + 1.0, 32.2, steelDark, false);
   b.addSolid('roof_n_mid', -14.2, TUN_H, -32.2, 14.2, TUN_H + 0.36, -15.8, ceilingSlab, 'concrete', false, true);
   b.addSolid('roof_s_mid', -14.2, TUN_H, 15.8, 14.2, TUN_H + 0.36, 32.2, ceilingSlab, 'concrete', false, true);
 

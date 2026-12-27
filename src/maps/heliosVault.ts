@@ -271,8 +271,10 @@ export function buildHeliosVaultMap(
       b.addSolid(`${name}_${side}1`, x0, flY, sz0, d1a, topY - 0.24, sz1, metroCarPaint, 'thin_metal');
       b.addSolid(`${name}_${side}2`, d1b, flY, sz0, d2a, topY - 0.24, sz1, metroCarPaint, 'thin_metal');
       b.addSolid(`${name}_${side}3`, d2b, flY, sz0, x1, topY - 0.24, sz1, metroCarPaint, 'thin_metal');
-      // Crisp brushed brass/amber transit stripe + dark recessed commuter window band along coach flank
-      b.addDeco(`${name}_${side}_st`, x0, flY + 1.05, sz0 - 0.02, x1, flY + 1.24, sz1 + 0.02, brushedBrass, false);
+      // Crisp brushed brass/amber transit stripe (split cleanly around both open doorways!) + dark recessed window band
+      b.addDeco(`${name}_${side}_st1`, x0, flY + 1.05, sz0 - 0.02, d1a, flY + 1.24, sz1 + 0.02, brushedBrass, false);
+      b.addDeco(`${name}_${side}_st2`, d1b, flY + 1.05, sz0 - 0.02, d2a, flY + 1.24, sz1 + 0.02, brushedBrass, false);
+      b.addDeco(`${name}_${side}_st3`, d2b, flY + 1.05, sz0 - 0.02, x1, flY + 1.24, sz1 + 0.02, brushedBrass, false);
       b.addDeco(`${name}_${side}_w1`, x0 + 0.45, flY + 1.38, sz0 - 0.025, d1a - 0.3, flY + 2.24, sz1 + 0.025, darkSteel, false);
       b.addDeco(`${name}_${side}_w2`, d1b + 0.3, flY + 1.38, sz0 - 0.025, d2a - 0.3, flY + 2.24, sz1 + 0.025, darkSteel, false);
       b.addDeco(`${name}_${side}_w3`, d2b + 0.3, flY + 1.38, sz0 - 0.025, x1 - 0.45, flY + 2.24, sz1 + 0.025, darkSteel, false);
@@ -351,9 +353,12 @@ export function buildHeliosVaultMap(
   b.addDetailedWall({ name: 'hv_v_en', x0: 6.7, y0: 0, z0: -14.7, x1: 7.5, y1: 4.6, z1: -11.2, wallMat: titaniumVault, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_v_es', x0: 6.7, y0: 0, z0: -6.8, x1: 7.5, y1: 4.6, z1: -3.3, wallMat: titaniumVault, trimMat: brushedBrass });
   b.addSolid('hv_v_roof', -7.7, 4.6, -15.7, 7.7, 5.05, -2.3, titaniumVault, 'thin_metal', false, true);
-  // Iconic Swung-Open Circular Bank Vault Door anchored at South Vault Mouth (x=-2.2, z=-2.5 -> swung open into SW!)
+  // Iconic Swung-Open Circular Bank Vault Door anchored at South Vault Mouth (x=-2.2, z=-2.5 -> swung open into SW with heavy hinge arms!)
   b.addCylinder({ name: 'hv_vdoor_disc', x: -3.55, y: 2.0, z: -0.95, height: 0.42, diameter: 3.3, rotX: Math.PI * 0.5, rotY: 0.72, mat: titaniumVault, collider: true, castShadow: true, tessellation: 18, includeInNav: true });
   b.addCylinder({ name: 'hv_vdoor_wheel', x: -3.35, y: 2.0, z: -0.75, height: 0.52, diameter: 1.5, rotX: Math.PI * 0.5, rotY: 0.72, mat: brushedBrass, tessellation: 14 });
+  b.addCylinder({ name: 'hv_vdoor_knuckle', x: -2.32, y: 0.65, z: -2.38, height: 2.70, diameter: 0.34, mat: brushedBrass, grounded: true, tessellation: 12 });
+  b.addDeco('hv_vdoor_arm_lo', -2.72, 1.16, -2.52, -2.18, 1.44, -1.75, darkSteel, false);
+  b.addDeco('hv_vdoor_arm_hi', -2.72, 2.56, -2.52, -2.18, 2.84, -1.75, darkSteel, false);
   // Gleaming Stacked Gold Bullion Reserve Pallets inside the Armored Vault!
   b.addSolid('hv_gold_1', -5.4, 0, -13.4, -3.4, 1.24, -11.6, brushedBrass, 'thin_metal');
   b.addSolid('hv_gold_2', 3.4, 0, -13.4, 5.4, 1.24, -11.6, brushedBrass, 'thin_metal');

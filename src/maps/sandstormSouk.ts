@@ -276,8 +276,8 @@ export function buildSandstormSoukMap(
   // Connected 2F Kasbah Rooftop Bridges & Cloister West Balcony Terrace (y = 3.2m!)
   b.addSolid('ss_rf_br_n', -37.2, ROOF_Y - 0.26, -18.0, -32.2, ROOF_Y, -11.5, floorSandstone, 'concrete', true, true);
   b.addSolid('ss_rf_br_s', -37.2, ROOF_Y - 0.26, 11.5, -32.2, ROOF_Y, 18.0, floorSandstone, 'concrete', true, true);
-  b.addSolid('ss_rf_cl_n', -29.0, ROOF_Y - 0.26, -14.0, -14.0, ROOF_Y, -9.4, floorSandstone, 'concrete', true, true);
-  b.addSolid('ss_rf_cl_s', -29.0, ROOF_Y - 0.26, 9.4, -14.0, ROOF_Y, 14.0, floorSandstone, 'concrete', true, true);
+  b.addSolid('ss_rf_cl_n', -29.0, ROOF_Y - 0.26, -14.0, -18.0, ROOF_Y, -9.4, floorSandstone, 'concrete', true, true);
+  b.addSolid('ss_rf_cl_s', -29.0, ROOF_Y - 0.26, 9.4, -18.0, ROOF_Y, 14.0, floorSandstone, 'concrete', true, true);
   b.addSolid('ss_rf_terrace', -18.0, ROOF_Y - 0.26, -14.0, -14.0, ROOF_Y, 14.0, floorSandstone, 'concrete', true, true);
   // Grounded sandstone corner piers supporting ss_rf_cl_n & ss_rf_cl_s overhangs (clear of Mid Souk Lane & Cloister Stairs!)
   b.addSolid('ss_rf_cl_pnw', -29.0, 0, -14.0, -28.1, ROOF_Y - 0.24, -13.1, wallSandstone, 'concrete', true, true);
@@ -355,7 +355,7 @@ export function buildSandstormSoukMap(
   for (const cz of [-22.0, -18.0, -14.0, -10.0, -2.5, 2.5, 10.0, 14.0, 18.0, 22.0]) {
     const westColH = Math.abs(cz) < 13.5 ? ROOF_Y - 0.24 : 4.35;
     b.addSolid(`ss_col_w_${cz}`, -14.8, 0, cz - 0.52, -13.8, westColH, cz + 0.52, wallSandstone, 'concrete', true, true);
-    if (Math.abs(cz) !== 14.0) {
+    if (Math.abs(cz) !== 14.0 && Math.abs(cz) !== 10.0) {
       b.addSolid(`ss_col_e_${cz}`, 13.8, 0, cz - 0.52, 14.8, 4.2, cz + 0.52, wallSandstone, 'concrete', true, true);
     }
   }
@@ -437,9 +437,9 @@ export function buildSandstormSoukMap(
   // 3 in Kasbah Bazaar Alleys + 3 in Cistern & Cloister Cut-Throughs!
   b.addSoftWall({ id: 'ss_soft_w1', position: new Vector3(-20.8, 0, -16.2), width: 3.6, height: 3.0, yawRad: Math.PI * 0.5 });
   b.addSolid('ss_soft_w1_p1', -21.1, 0, -21.0, -20.5, 4.6, -18.0, wallSandstone, 'concrete');
-  b.addSolid('ss_soft_w1_p2', -21.1, 0, -14.4, -20.5, 4.6, -13.6, wallSandstone, 'concrete');
+  b.addSolid('ss_soft_w1_p2', -21.1, 0, -14.4, -20.5, ROOF_Y - 0.26, -13.6, wallSandstone, 'concrete');
   b.addSoftWall({ id: 'ss_soft_w2', position: new Vector3(-20.8, 0, 16.2), width: 3.6, height: 3.0, yawRad: Math.PI * 0.5 });
-  b.addSolid('ss_soft_w2_p1', -21.1, 0, 13.6, -20.5, 4.6, 14.4, wallSandstone, 'concrete');
+  b.addSolid('ss_soft_w2_p1', -21.1, 0, 13.6, -20.5, ROOF_Y - 0.26, 14.4, wallSandstone, 'concrete');
   b.addSolid('ss_soft_w2_p2', -21.1, 0, 18.0, -20.5, 4.6, 21.0, wallSandstone, 'concrete');
   b.addSoftWall({ id: 'ss_soft_n', position: new Vector3(-44.4, 0, -14.5), width: 3.8, height: 3.0, yawRad: 0 });
   b.addSolid('ss_soft_n_p1', -47.8, 0, -14.8, -46.3, 4.4, -14.2, wallTerracotta, 'concrete');
@@ -512,7 +512,7 @@ export function buildSandstormSoukMap(
   // 8. 6 ARCHITECTURAL SIGNS & 22 POOLED CLUSTERED LIGHTS
   // =========================================================================
   b.addWallSign({ name: 'ss_sg_cl', x: 0.0, y: 4.0, z: -21.38, yawRad: 0, title: 'FOUNTAIN CLOISTER', subtitle: 'GRAND COURTYARD · 2F TERRACE', width: 4.4, height: 0.84, accentHex: '#f59e0b', bgHex: '#2b1e14', textHex: '#fef3c7' });
-  b.addWallSign({ name: 'ss_sg_cis', x: 14.46, y: 4.9, z: -12.0, yawRad: -Math.PI * 0.5, title: 'AQUEDUCT CISTERN', subtitle: 'B1 SUBTERRANEAN BASILICA', width: 4.2, height: 0.82, accentHex: '#22d3ee', bgHex: '#13242c', textHex: '#e0f2fe' });
+  b.addWallSign({ name: 'ss_sg_cis', x: 14.46, y: 5.20, z: -12.0, yawRad: -Math.PI * 0.5, title: 'AQUEDUCT CISTERN', subtitle: 'B1 SUBTERRANEAN BASILICA', width: 4.2, height: 0.82, accentHex: '#22d3ee', bgHex: '#13242c', textHex: '#e0f2fe' });
   b.addWallSign({ name: 'ss_sg_souk', x: -47.76, y: 3.6, z: 0.0, yawRad: Math.PI * 0.5, title: 'KASBAH BAZAAR', subtitle: 'CARPET TUNNEL · 2F ROOFTOPS', width: 4.0, height: 0.80, accentHex: '#ef4444', bgHex: '#2c1714', textHex: '#fef2f2' });
   b.addWallSign({ name: 'ss_sg_n', x: 0.0, y: 3.15, z: -39.54, yawRad: 0, title: 'CARPET MARKET', subtitle: 'NORTH BAZAAR PASSAGE', width: 3.8, height: 0.76, accentHex: '#f59e0b', bgHex: '#2b1e14', textHex: '#fef3c7' });
   b.addWallSign({ name: 'ss_sg_s', x: 0.0, y: 3.15, z: 39.54, yawRad: Math.PI, title: 'CARAVAN GATE', subtitle: 'SOUTH ARCHWAY CORRIDOR', width: 3.8, height: 0.76, accentHex: '#f59e0b', bgHex: '#2b1e14', textHex: '#fef3c7' });

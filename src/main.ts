@@ -47,9 +47,12 @@ import {
   type WeaponHudSnapshot,
 } from './weapons/weaponController';
 import {
+  BARRELS,
   FIREARM_WEAPON_IDS,
+  GRIPS,
   OPTICS,
   WEAPONS,
+  WEAPON_CAMOS,
   WEAPON_IDS,
   computeGunsmithStats,
   isMeleeWeapon,
@@ -5010,16 +5013,25 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       })),
     setLoadout: (l) => {
       dismissMainMenuForApi();
-      const wClass = WEAPONS[l.weaponId]?.weaponClass;
+      const safeWeaponId: WeaponId = l?.weaponId && WEAPONS[l.weaponId] ? l.weaponId : 'm4_cqb';
+      const safeLoadout: WeaponLoadout = {
+        weaponId: safeWeaponId,
+        optic: l?.optic && OPTICS[l.optic] ? l.optic : 'holo',
+        barrel: l?.barrel && BARRELS[l.barrel] ? l.barrel : 'flash_hider',
+        grip: l?.grip && GRIPS[l.grip] ? l.grip : 'none',
+        camo: l?.camo && WEAPON_CAMOS[l.camo] ? l.camo : 'matte_black',
+        reticleColor: l?.reticleColor ?? 'red',
+      };
+      const wClass = WEAPONS[safeWeaponId].weaponClass;
       operatorSelection.activeSlot =
         wClass === 'melee'
           ? 'melee'
           : wClass === 'sidearm' || wClass === 'machine_pistol'
             ? 'secondary'
             : 'primary';
-      weapon.equipLoadout(l);
-      ensureWeaponAssetLoaded(l.weaponId);
-      hud.syncLoadout(l);
+      weapon.equipLoadout(safeLoadout);
+      ensureWeaponAssetLoaded(safeWeaponId);
+      hud.syncLoadout(safeLoadout);
       lightingRig.enforceClusteredMaterialCompatibility();
       fg.refreshObjectLists();
     },
