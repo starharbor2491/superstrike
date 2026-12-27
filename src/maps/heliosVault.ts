@@ -331,9 +331,13 @@ export function buildHeliosVaultMap(
   b.addDetailedWall({ name: 'hv_rot_sw', x0: -16.6, y0: 0, z0: -1.5, x1: -15.8, y1: ROTUNDA_H, z1: 5.5, wallMat: marbleWall, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_rot_ne', x0: 15.8, y0: 0, z0: -32.0, x1: 16.6, y1: ROTUNDA_H, z1: -26.0, wallMat: marbleWall, trimMat: brushedBrass });
   b.addDetailedWall({ name: 'hv_rot_se', x0: 15.8, y0: 0, z0: -1.5, x1: 16.6, y1: ROTUNDA_H, z1: 5.5, wallMat: marbleWall, trimMat: brushedBrass });
-  // Coffered Skylight Clerestory Frame (open to cool daylight sky + volumetric sunbeams!)
+  // Coffered Skylight Clerestory Frame (fully enclosed on all 4 sides so every skylight cross-rib anchors cleanly into marble masonry!)
   b.addDeco('hv_sky_n', -16.6, WING_H, -32.4, 16.6, ROTUNDA_H, -31.6, marbleWall, false);
   b.addDeco('hv_sky_s', -16.6, WING_H, 11.4, 16.6, ROTUNDA_H, 12.2, marbleWall, false);
+  b.addDeco('hv_sky_w1', -16.6, WING_H, -18.5, -15.8, ROTUNDA_H, -1.5, marbleWall, false);
+  b.addDeco('hv_sky_w2', -16.6, WING_H, 5.5, -15.8, ROTUNDA_H, 11.4, marbleWall, false);
+  b.addDeco('hv_sky_e1', 15.8, 6.8, -26.0, 16.6, ROTUNDA_H, -1.5, marbleWall, false);
+  b.addDeco('hv_sky_e2', 15.8, 6.8, 5.5, 16.6, ROTUNDA_H, 11.4, marbleWall, false);
   for (const sx of [-9.5, -3.2, 3.2, 9.5]) {
     b.addDeco(`hv_sky_rib_${sx}`, sx - 0.22, ROTUNDA_H - 0.48, -32.0, sx + 0.22, ROTUNDA_H, 12.0, darkSteel, true);
   }
@@ -493,10 +497,10 @@ export function buildHeliosVaultMap(
   b.addClutter('hv_ext_3', 'extinguisher', new Vector3(-46.6, 0, 4.0), 0.3);
   b.addClutter('hv_ext_4', 'extinguisher', new Vector3(46.6, 0, -6.0), -0.3);
   b.addTacticalDeskOrTable('hv_desk_dc', -20.6, 0, -4.5, -18.8, 0.78, -3.5, titaniumVault, darkSteel);
-  b.addClutter('hv_mon_dc', 'monitor', new Vector3(-19.7, 0.78, -4.0), 0);
+  b.addClutter('hv_mon_dc', 'monitor', new Vector3(-19.7, 0.78, -4.0), Math.PI);
   b.addClutter('hv_chair_dc', 'office_chair', new Vector3(-19.7, 0, -2.6), Math.PI);
   b.addTacticalDeskOrTable('hv_desk_mz', 25.0, MEZZ_Y, -28.0, 27.0, MEZZ_Y + 0.78, -26.8, walnutTimber, brushedBrass);
-  b.addClutter('hv_mon_mz', 'monitor', new Vector3(26.0, MEZZ_Y + 0.78, -27.4), 0);
+  b.addClutter('hv_mon_mz', 'monitor', new Vector3(26.0, MEZZ_Y + 0.78, -27.4), Math.PI);
   b.addClutter('hv_chair_mz', 'office_chair', new Vector3(26.0, MEZZ_Y, -26.0), Math.PI);
   b.addClutter('hv_crate_1', 'crate', new Vector3(-3.0, 0, 35.5), 0.2);
   b.addClutter('hv_crate_2', 'crate', new Vector3(28.0, 0, 15.8), -0.25);

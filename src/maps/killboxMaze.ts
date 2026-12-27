@@ -336,12 +336,12 @@ export function buildKillboxMazeMap(
   // Inner lane & bay ceilings
   b.addSolid('roof_w_in', -26.2, TUN_H, -32.0, -19.8, TUN_H + 0.36, 32.0, ceilingSlab, 'concrete', false, true);
   b.addSolid('roof_e_in', 19.8, TUN_H, -32.0, 26.2, TUN_H + 0.36, 32.0, ceilingSlab, 'concrete', false, true);
-  b.addSolid('roof_w_x1', -41.0, TUN_H, -14.7, -13.8, TUN_H + 0.36, -8.3, ceilingSlab, 'concrete', false, true);
-  b.addSolid('roof_w_x2', -41.0, TUN_H, 8.3, -13.8, TUN_H + 0.36, 14.7, ceilingSlab, 'concrete', false, true);
-  b.addSolid('roof_w_xc', -41.0, TUN_H, -2.0, -13.8, TUN_H + 0.36, 2.0, ceilingSlab, 'concrete', false, true);
-  b.addSolid('roof_e_x1', 13.8, TUN_H, -14.7, 41.0, TUN_H + 0.36, -8.3, ceilingSlab, 'concrete', false, true);
-  b.addSolid('roof_e_x2', 13.8, TUN_H, 8.3, 41.0, TUN_H + 0.36, 14.7, ceilingSlab, 'concrete', false, true);
-  b.addSolid('roof_e_xc', 13.8, TUN_H, -2.0, 41.0, TUN_H + 0.36, 2.0, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_w_x1', -41.0, TUN_H, -14.7, -14.5, TUN_H + 0.36, -8.3, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_w_x2', -41.0, TUN_H, 8.3, -14.5, TUN_H + 0.36, 14.7, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_w_xc', -41.0, TUN_H, -2.0, -14.5, TUN_H + 0.36, 2.0, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_e_x1', 14.5, TUN_H, -14.7, 41.0, TUN_H + 0.36, -8.3, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_e_x2', 14.5, TUN_H, 8.3, 41.0, TUN_H + 0.36, 14.7, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_e_xc', 14.5, TUN_H, -2.0, 41.0, TUN_H + 0.36, 2.0, ceilingSlab, 'concrete', false, true);
   b.addSolid('roof_nw_cut', -35.8, TUN_H, -32.2, -31.2, TUN_H + 0.36, -14.5, ceilingSlab, 'concrete', false, true);
   b.addSolid('roof_sw_bay', -41.0, TUN_H + 1.2, 24.3, -26.0, TUN_H + 1.56, 32.2, ceilingSlab, 'concrete', false, true);
   b.addDeco('roof_sw_fk_w', -41.0, TUN_H, 24.5, -40.65, TUN_H + 1.2, 32.2, steelDark, false);
@@ -355,8 +355,42 @@ export function buildKillboxMazeMap(
   b.addDeco('roof_se_fk_w', 26.0, TUN_H, 25.5, 26.35, TUN_H + 1.0, 32.2, steelDark, false);
   b.addDeco('roof_se_fk_e', 40.65, TUN_H, 25.5, 41.0, TUN_H + 1.0, 32.2, steelDark, false);
   b.addDeco('roof_se_fk_s', 26.0, TUN_H, 31.85, 41.0, TUN_H + 1.0, 32.2, steelDark, false);
-  b.addSolid('roof_n_mid', -14.2, TUN_H, -32.2, 14.2, TUN_H + 0.36, -15.8, ceilingSlab, 'concrete', false, true);
-  b.addSolid('roof_s_mid', -14.2, TUN_H, 15.8, 14.2, TUN_H + 0.36, 32.2, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_n_mid', -14.2, TUN_H, -32.2, 14.2, TUN_H + 0.36, -16.5, ceilingSlab, 'concrete', false, true);
+  b.addSolid('roof_s_mid', -14.2, TUN_H, 16.5, 14.2, TUN_H + 0.36, 32.2, ceilingSlab, 'concrete', false, true);
+
+  // Solid Central Turbine Hall Perimeter Transom Spandrels & Doorway Cheeks (seals y=3.9..6.8 around all 4 hall walls & backs N/S signs!)
+  // North Hall perimeter (z=-16.5..-16.0)
+  b.addSolid('hall_sp_n_w', -14.0, 4.1, -16.5, -7.5, WALL_H, -16.0, wallFormwork, 'concrete', false);
+  b.addSolid('hall_ch_nw1', -14.0, 0, -16.5, -13.55, 4.1, -16.0, wallFormwork, 'concrete');
+  b.addSolid('hall_ch_nw2', -7.95, 0, -16.5, -7.5, 4.1, -16.0, wallFormwork, 'concrete');
+  b.addSolid('hall_sp_n_mid', -1.8, TUN_H, -16.5, 1.8, WALL_H, -16.0, wallFormwork, 'concrete', false);
+  b.addSolid('hall_sp_n_e', 7.5, 4.1, -16.5, 14.0, WALL_H, -16.0, wallFormwork, 'concrete', false);
+  b.addSolid('hall_ch_ne1', 7.5, 0, -16.5, 7.95, 4.1, -16.0, wallFormwork, 'concrete');
+  b.addSolid('hall_ch_ne2', 13.55, 0, -16.5, 14.0, 4.1, -16.0, wallFormwork, 'concrete');
+  // South Hall perimeter (z=+16.0..+16.5)
+  b.addSolid('hall_sp_s_w', -14.0, 4.1, 16.0, -7.5, WALL_H, 16.5, wallFormwork, 'concrete', false);
+  b.addSolid('hall_ch_sw1', -14.0, 0, 16.0, -13.55, 4.1, 16.5, wallFormwork, 'concrete');
+  b.addSolid('hall_ch_sw2', -7.95, 0, 16.0, -7.5, 4.1, 16.5, wallFormwork, 'concrete');
+  b.addSolid('hall_sp_s_mid', -2.0, TUN_H, 16.0, 2.0, WALL_H, 16.5, wallFormwork, 'concrete', false);
+  b.addSolid('hall_sp_s_e', 7.5, 4.1, 16.0, 14.0, WALL_H, 16.5, wallFormwork, 'concrete', false);
+  b.addSolid('hall_ch_se1', 7.5, 0, 16.0, 7.95, 4.1, 16.5, wallFormwork, 'concrete');
+  b.addSolid('hall_ch_se2', 13.55, 0, 16.0, 14.0, 4.1, 16.5, wallFormwork, 'concrete');
+  // West Hall perimeter (x=-14.5..-14.0)
+  b.addSolid('hall_sp_w_n', -14.5, 3.9, -14.5, -14.0, WALL_H, -8.5, wallFormwork, 'concrete', false);
+  b.addSolid('hall_ch_wn1', -14.5, 0, -14.5, -14.0, 3.9, -14.2, wallFormwork, 'concrete');
+  b.addSolid('hall_ch_wn2', -14.5, 0, -8.8, -14.0, 3.9, -8.5, wallFormwork, 'concrete');
+  b.addSolid('hall_sp_w_mid', -14.5, TUN_H, -1.8, -14.0, WALL_H, 1.8, wallFormwork, 'concrete', false);
+  b.addSolid('hall_sp_w_s', -14.5, 3.9, 8.5, -14.0, WALL_H, 14.5, wallFormwork, 'concrete', false);
+  b.addSolid('hall_ch_ws1', -14.5, 0, 8.5, -14.0, 3.9, 8.8, wallFormwork, 'concrete');
+  b.addSolid('hall_ch_ws2', -14.5, 0, 14.2, -14.0, 3.9, 14.5, wallFormwork, 'concrete');
+  // East Hall perimeter (x=+14.0..+14.5)
+  b.addSolid('hall_sp_e_n', 14.0, 3.9, -14.5, 14.5, WALL_H, -8.5, wallAssemblySteel, 'thin_metal', false);
+  b.addSolid('hall_ch_en1', 14.0, 0, -14.5, 14.5, 3.9, -14.2, wallAssemblySteel, 'thin_metal');
+  b.addSolid('hall_ch_en2', 14.0, 0, -8.8, 14.5, 3.9, -8.5, wallAssemblySteel, 'thin_metal');
+  b.addSolid('hall_sp_e_mid', 14.0, TUN_H, -1.8, 14.5, WALL_H, 1.8, wallAssemblySteel, 'thin_metal', false);
+  b.addSolid('hall_sp_e_s', 14.0, 3.9, 8.5, 14.5, WALL_H, 14.5, wallAssemblySteel, 'thin_metal', false);
+  b.addSolid('hall_ch_es1', 14.0, 0, 8.5, 14.5, 3.9, 8.8, wallAssemblySteel, 'thin_metal');
+  b.addSolid('hall_ch_es2', 14.0, 0, 14.2, 14.5, 3.9, 14.5, wallAssemblySteel, 'thin_metal');
 
   // Overhead TTK Pipe Bundles & Galvanized HVAC Ducts (wall-to-wall anchored, 0 extra draw calls!)
   b.addOverheadPipeBundle({ name: 'kb_pb_n', x0: -47.9, z0: -33.2, x1: 47.9, z1: -33.2, y: 4.18, pipeMat: steelPipe, bracketMat: steelDark, count: 3, diameter: 0.17, spacing: 0.28 });
@@ -368,9 +402,9 @@ export function buildKillboxMazeMap(
   b.addOverheadHvacDuct({ name: 'kb_hvac_nw', x0: -40.0, z0: -11.5, x1: -14.5, z1: -11.5, y: 4.15, ceilingY: TUN_H, width: 0.68, height: 0.36, ductMat: steelPipe, flangeMat: steelDark });
   b.addOverheadHvacDuct({ name: 'kb_hvac_se', x0: 14.5, z0: 11.5, x1: 40.0, z1: 11.5, y: 4.15, ceilingY: TUN_H, width: 0.68, height: 0.36, ductMat: steelPipe, flangeMat: steelDark });
 
-  // Catenary power conduits strung across the soaring Central Turbine Hall & bays (anchored flush into parapets/fascia beams!)
-  b.addHangingCable({ name: 'kb_cab_1', start: new Vector3(-13.8, 6.2, -9.0), end: new Vector3(13.8, 6.2, -9.0), sag: 0.85, mat: steelDark });
-  b.addHangingCable({ name: 'kb_cab_2', start: new Vector3(-13.8, 6.2, 9.0), end: new Vector3(13.8, 6.2, 9.0), sag: 0.85, mat: steelDark });
+  // Catenary power conduits strung across the soaring Central Turbine Hall & bays (anchored high in parapets clear of N/S signs!)
+  b.addHangingCable({ name: 'kb_cab_1', start: new Vector3(-13.8, 7.4, -9.0), end: new Vector3(13.8, 7.4, -9.0), sag: 0.72, mat: steelDark });
+  b.addHangingCable({ name: 'kb_cab_2', start: new Vector3(-13.8, 7.4, 9.0), end: new Vector3(13.8, 7.4, 9.0), sag: 0.72, mat: steelDark });
   b.addHangingCable({ name: 'kb_cab_sw', start: new Vector3(-40.9, 4.78, 28.0), end: new Vector3(-26.1, 4.78, 28.0), sag: 0.42, mat: steelDark });
   b.addHangingCable({ name: 'kb_cab_ne', start: new Vector3(26.1, 4.78, -28.5), end: new Vector3(40.9, 4.78, -28.5), sag: 0.42, mat: steelDark });
 
@@ -524,11 +558,11 @@ export function buildKillboxMazeMap(
   b.addClutter('kb_ext_hall', 'extinguisher', new Vector3(2.4, 0, -1.2), 0.1);
 
   b.addTacticalDeskOrTable('kb_desk_booth', 5.2, CAT_Y, -2.6, 7.0, CAT_Y + 0.78, -1.6, woodCrateMat, steelDark);
-  b.addClutter('kb_mon_booth', 'monitor', new Vector3(6.1, CAT_Y + 0.78, -2.1), 0);
+  b.addClutter('kb_mon_booth', 'monitor', new Vector3(6.1, CAT_Y + 0.78, -2.1), Math.PI);
   b.addClutter('kb_chair_booth', 'office_chair', new Vector3(6.1, CAT_Y, -0.7), Math.PI);
 
   b.addTacticalDeskOrTable('kb_desk_se', 28.0, 0, 29.8, 29.6, 0.78, 30.8, woodCrateMat, steelDark);
-  b.addClutter('kb_mon_se', 'monitor', new Vector3(28.8, 0.78, 30.3), Math.PI);
+  b.addClutter('kb_mon_se', 'monitor', new Vector3(28.8, 0.78, 30.3), 0);
   b.addClutter('kb_chair_se', 'office_chair', new Vector3(28.8, 0, 28.9), 0);
 
   b.addClutter('kb_crate_1', 'crate', new Vector3(-28.0, 0, -11.6), 0.2);

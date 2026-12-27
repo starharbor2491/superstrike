@@ -500,10 +500,10 @@ export function buildSandstormSoukMap(
   b.addClutter('ss_ext_3', 'extinguisher', new Vector3(46.5, 0, 0.0), 0.4);
   b.addClutter('ss_ext_4', 'extinguisher', new Vector3(-46.5, 0, 12.0), -0.3);
   b.addTacticalDeskOrTable('ss_stall_n', -8.0, 0, -26.6, -5.8, 0.78, -25.4, timberCedar, ironDark);
-  b.addClutter('ss_mon_n', 'monitor', new Vector3(-6.9, 0.78, -26.0), 0);
+  b.addClutter('ss_mon_n', 'monitor', new Vector3(-6.9, 0.78, -26.0), Math.PI);
   b.addClutter('ss_chair_n', 'office_chair', new Vector3(-6.9, 0, -24.6), Math.PI);
   b.addTacticalDeskOrTable('ss_stall_s', 5.8, 0, 25.4, 8.0, 0.78, 26.6, timberCedar, ironDark);
-  b.addClutter('ss_mon_s', 'monitor', new Vector3(6.9, 0.78, 26.0), Math.PI);
+  b.addClutter('ss_mon_s', 'monitor', new Vector3(6.9, 0.78, 26.0), 0);
   b.addClutter('ss_chair_s', 'office_chair', new Vector3(6.9, 0, 24.6), 0);
   b.addClutter('ss_crate_1', 'crate', new Vector3(-26.2, 0, -17.5), 0.25);
   b.addClutter('ss_crate_2', 'crate', new Vector3(29.8, CIST_Y, 0.0), -0.3);

@@ -519,10 +519,10 @@ export function buildCargoYardMap(
   b.addClutter('cy_ext_3', 'extinguisher', new Vector3(26.5, 0, -5.0), -0.2);
   b.addClutter('cy_ext_4', 'extinguisher', new Vector3(46.8, PIT_Y, -5.0), 0.5);
   b.addTacticalDeskOrTable('cy_desk_cust', 0.8, 0, -15.6, 2.4, 0.78, -14.6, woodPlywood, steelFrame);
-  b.addClutter('cy_mon_cust', 'monitor', new Vector3(1.6, 0.78, -15.1), 0);
+  b.addClutter('cy_mon_cust', 'monitor', new Vector3(1.6, 0.78, -15.1), Math.PI);
   b.addClutter('cy_chair_cust', 'office_chair', new Vector3(1.6, 0, -13.7), Math.PI);
   b.addTacticalDeskOrTable('cy_desk_ph', -50.6, 0, -19.8, -49.0, 0.78, -18.8, woodPlywood, steelFrame);
-  b.addClutter('cy_mon_ph', 'monitor', new Vector3(-49.8, 0.78, -19.3), 0);
+  b.addClutter('cy_mon_ph', 'monitor', new Vector3(-49.8, 0.78, -19.3), Math.PI);
   b.addClutter('cy_chair_ph', 'office_chair', new Vector3(-49.8, 0, -17.9), Math.PI);
   b.addClutter('cy_crate_1', 'crate', new Vector3(-11.0, 0, -19.5), 0.2);
   b.addClutter('cy_crate_2', 'crate', new Vector3(11.0, 0, 11.2), -0.3);
