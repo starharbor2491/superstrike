@@ -379,9 +379,10 @@ export class DestructionDebrisPool {
       mat.opacityTexture = this.smokeTex;
       mat.emissiveTexture = this.smokeTex;
       mat.useAlphaFromDiffuseTexture = true;
-      mat.diffuseColor = new Color3(0.56, 0.64, 0.72);
-      mat.emissiveColor = new Color3(0.11, 0.14, 0.18);
+      mat.diffuseColor = Color3.White();
+      mat.emissiveColor = new Color3(0.70, 0.75, 0.80);
       mat.specularColor = Color3.Black();
+      mat.disableLighting = true;
       mat.backFaceCulling = false;
       mat.disableDepthWrite = true;
       mat.alpha = 0.44;
@@ -400,6 +401,7 @@ export class DestructionDebrisPool {
         puff.material = mat;
         puff.isPickable = false;
         puff.checkCollisions = false;
+        puff.receiveShadows = false;
         puff.metadata = { isWorldCollider: false, isSmokePlume: true };
         puff.setEnabled(false);
         meshes.push(puff);
@@ -572,8 +574,7 @@ export class DestructionDebrisPool {
     slot.maxCeilingY = Math.min(origin.y + 0.72, 1.48);
     slot.age = 0;
     slot.duration = duration;
-    slot.mat.diffuseColor.set(tint[0] * 0.76, tint[1] * 0.78, tint[2] * 0.82);
-    slot.mat.emissiveColor.set(tint[0] * 0.20, tint[1] * 0.22, tint[2] * 0.26);
+    slot.mat.emissiveColor.set(tint[0] * 0.80, tint[1] * 0.83, tint[2] * 0.86);
     slot.mat.alpha = 0.48;
 
     const r = Math.min(0.95, Math.max(0.58, radius * 0.68));
@@ -600,7 +601,7 @@ export class DestructionDebrisPool {
         origin.z + oz * 0.25,
       );
       const initS = sz * 0.32;
-      m.scaling.set(initS * slot.aspects[i], initS, 1);
+      m.scaling.setAll(initS * slot.aspects[i]);
       m.setEnabled(true);
     }
   }
@@ -615,7 +616,7 @@ export class DestructionDebrisPool {
     slot.maxRadius = Math.min(1.65, maxRadius * 0.68);
     slot.mat.alpha = 0.90;
     slot.mesh.position.copyFrom(origin);
-    slot.mesh.scaling.set(slot.maxRadius * 0.75, slot.maxRadius * 0.75, 1);
+    slot.mesh.scaling.setAll(slot.maxRadius * 0.75);
     slot.mesh.setEnabled(true);
   }
 
@@ -799,7 +800,7 @@ export class DestructionDebrisPool {
           p.rootPos.z + off.z * easedGrow + swayZ,
         );
         const s = sz * (0.34 + 0.72 * easedGrow + Math.sin(p.age * 1.7 + j) * 0.04);
-        m.scaling.set(s * p.aspects[j], s, 1);
+        m.scaling.setAll(s * p.aspects[j]);
       }
     }
 
@@ -815,7 +816,7 @@ export class DestructionDebrisPool {
       }
       const t = f.age / f.duration;
       const sz = f.maxRadius * (0.55 + Math.pow(t, 0.42) * 1.45);
-      f.mesh.scaling.set(sz, sz, 1);
+      f.mesh.scaling.setAll(sz);
       f.mat.alpha = (1 - t) * (1 - t) * 0.90;
     }
   }

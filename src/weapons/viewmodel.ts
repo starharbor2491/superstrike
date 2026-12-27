@@ -2647,7 +2647,7 @@ export class FirstPersonViewmodel {
       if (this.opticReticleMesh) {
         this.opticReticleMesh.position.y = this.opticOpticalCenterY * sXY - 0.001;
         this.opticReticleMesh.position.z = this.opticOcularZ * this.opticGlbBaseScale - 0.0035;
-        this.opticReticleMesh.scaling.set(xyMult, xyMult, 1);
+        this.opticReticleMesh.scaling.setAll(xyMult);
       }
     }
 
