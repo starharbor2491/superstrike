@@ -1425,6 +1425,7 @@ export class RangeHud {
     this.clearHoverPreview(true);
     this.shellEl.classList.add('open');
     this.shellEl.classList.toggle('gunsmith-mode', tab === 'gunsmith');
+    this.hudLayerEl.style.display = 'none';
     this.renderShell();
     this.callbacks.onDrawerToggle(true);
     const isGunsmith = tab === 'gunsmith';
@@ -1468,6 +1469,7 @@ export class RangeHud {
     if (wasMidMatch) {
       this.shellOpen = false;
       this.shellEl.classList.remove('open', 'gunsmith-mode');
+      this.hudLayerEl.style.display = this.pauseMenuOpen ? 'none' : 'block';
       this.callbacks.onGunsmithStateChanged?.(false, 'overview');
       this.callbacks.onDrawerToggle(false);
       this.callbacks.onRequestLock();
@@ -3259,6 +3261,7 @@ export class RangeHud {
       this.shellOpen = false;
       this.gunsmithOpenedMidMatch = false;
       this.shellEl.classList.remove('open', 'gunsmith-mode');
+      this.hudLayerEl.style.display = this.pauseMenuOpen ? 'none' : 'block';
       if (wasGunsmith) {
         this.callbacks.onGunsmithStateChanged?.(false, 'overview');
       }
@@ -3307,6 +3310,7 @@ export class RangeHud {
     this.scoreboardEl.classList.remove('open');
     this.hudLayerEl.classList.remove('is-scoreboard-open');
     this.victoryEl.classList.remove('open');
+    this.hudLayerEl.style.display = 'block';
     if (wasGunsmith) {
       this.callbacks.onGunsmithStateChanged?.(false, 'overview');
     }
@@ -3330,6 +3334,7 @@ export class RangeHud {
       this.pauseEndEndlessEl.style.display = showEndEndless ? 'flex' : 'none';
     }
     this.pauseEl.classList.toggle('open', open);
+    this.hudLayerEl.style.display = open || this.shellOpen ? 'none' : 'block';
     this.callbacks.onDrawerToggle(this.isAnyModalOpen());
   }
 

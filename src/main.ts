@@ -3142,6 +3142,37 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         receiveShadows: false,
         layerMask: GUNSMITH_LAYER_MASK,
       }),
+      ...addPermProxy('gs_gltf_noao_2s', {
+        albedoTex: permAlbedoLinearOpaque,
+        bump: true,
+        gltfOrm: true,
+        twoSided: true,
+        receiveShadows: false,
+        layerMask: GUNSMITH_LAYER_MASK,
+      }),
+      ...addPermProxy('gs_gltf_ao_2s', {
+        albedoTex: permAlbedoLinearOpaque,
+        bump: true,
+        gltfOrm: true,
+        ambientGrayscale: true,
+        twoSided: true,
+        receiveShadows: false,
+        layerMask: GUNSMITH_LAYER_MASK,
+      }),
+      ...addPermProxy('gs_albedo_bump', {
+        albedoTex: permAlbedoLinearOpaque,
+        bump: true,
+        forceIrradiance: true,
+        receiveShadows: false,
+        layerMask: GUNSMITH_LAYER_MASK,
+      }),
+      ...addPermProxy('gs_albedo_bump_2s', {
+        albedoTex: permAlbedoLinearOpaque,
+        bump: true,
+        twoSided: true,
+        receiveShadows: false,
+        layerMask: GUNSMITH_LAYER_MASK,
+      }),
       ...addPermProxy('gs_gltf_nouv', {
         stripUv: true,
         receiveShadows: false,
@@ -3426,6 +3457,21 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       bump: true,
       gltfOrm: true,
       ambientGrayscale: true,
+      receiveShadows: false,
+    });
+    addPermProxy('vm_gltf_noao_2s', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      twoSided: true,
+      receiveShadows: false,
+    });
+    addPermProxy('vm_gltf_ao_2s', {
+      albedoTex: permAlbedoLinearOpaque,
+      bump: true,
+      gltfOrm: true,
+      ambientGrayscale: true,
+      twoSided: true,
       receiveShadows: false,
     });
     addPermProxy('vm_gltf_noao_nonunif', {

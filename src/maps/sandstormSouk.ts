@@ -136,8 +136,8 @@ export function buildSandstormSoukMap(
 
   const glowLantern = b.makeFlatMaterial('ss_glow_lan', [1.0, 0.78, 0.40], 0.18, 0.04);
   glowLantern.emissiveColor = new Color3(1.25, 0.78, 0.30);
-  const glowAqua = b.makeFlatMaterial('ss_glow_aqua', [0.36, 0.82, 0.90], 0.18, 0.04);
-  glowAqua.emissiveColor = new Color3(0.22, 0.76, 0.88);
+  const glowAqua = b.makeFlatMaterial('ss_glow_aqua', [0.16, 0.56, 0.64], 0.22, 0.04);
+  glowAqua.emissiveColor = new Color3(0.05, 0.36, 0.46);
 
   const ROOF_Y = 3.2;
   const CIST_Y = -1.4;
@@ -302,17 +302,43 @@ export function buildSandstormSoukMap(
   b.addStaircase({ name: 'ss_st_cl_n', x0: -17.6, z0: -20.2, x1: -14.4, z1: -14.0, yLow: 0, yHigh: ROOF_Y, riseAxis: '+z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
   b.addStaircase({ name: 'ss_st_cl_s', x0: -17.6, z0: 14.0, x1: -14.4, z1: 20.2, yLow: 0, yHigh: ROOF_Y, riseAxis: '-z', treadMat: wallSandstone, railMat: wallTerracotta, railSides: 'both', surface: 'concrete' });
 
-  // Overhead Timber Pergola Shade Beams & Crimson/Indigo Market Fabric Awnings across the Bazaar Alleys!
-  addTimberPergola('ss_perg_w1', -47.8, -32.0, -41.0, -14.0, 4.4, false);
-  addTimberPergola('ss_perg_w2', -47.8, 14.0, -41.0, 32.0, 4.4, false);
-  addTimberPergola('ss_perg_n', -29.0, -39.6, 14.0, -32.5, 4.5, true);
-  addTimberPergola('ss_perg_s', -29.0, 32.5, 14.0, 39.6, 4.5, true);
-  // Colorful woven Crimson & Indigo Bazaar Shade Canopies (0 extra DC!)
-  b.addDeco('ss_awn_1', -47.4, 3.65, -10.0, -41.2, 3.82, -2.5, fabricCrimson, true);
-  b.addDeco('ss_awn_2', -47.4, 3.65, 2.5, -41.2, 3.82, 10.0, fabricIndigo, true);
-  b.addDeco('ss_awn_3', -28.8, 3.75, -18.0, -23.6, 3.92, -14.2, fabricCrimson, true);
-  b.addDeco('ss_awn_4', -28.8, 3.75, 14.2, -23.6, 3.92, 18.0, fabricIndigo, true);
-  b.addDeco('ss_awn_5', -28.8, 3.80, -4.5, -23.6, 3.96, 4.5, fabricCrimson, true);
+  // Overhead Timber Pergola Shade Beams & Crimson/Indigo Market Fabric Awnings — 100% wall-anchored & post-supported!
+  // West Perimeter <-> NW/SW Kasbah Parapets (seated inside 5.4m perimeter wall & 4.16m rooftop parapet coping, zero overhang!)
+  addTimberPergola('ss_perg_w1', -47.85, -31.6, -40.75, -18.4, 3.88, false);
+  addTimberPergola('ss_perg_w2', -47.85, 18.4, -40.75, 31.6, 3.88, false);
+  // North & South Souk Arcades: anchored into North/South Fortress Curtain Walls & supported on grounded Cedar Arcade Posts + Carrier Beams!
+  addTimberPergola('ss_perg_n', -29.0, -39.75, 14.0, -32.0, 3.92, true);
+  b.addDeco('ss_perg_n_beam', -29.1, 3.70, -32.22, 14.1, 3.94, -31.94, timberCedar, true);
+  for (const px of [-28.8, -23.5, -18.0, -10.0, -2.0, 6.0, 13.8]) {
+    b.addSolid(`ss_perg_n_post_${px}`, px - 0.14, 0, -32.22, px + 0.14, 3.72, -31.94, timberCedar, 'wood_stud');
+  }
+  addTimberPergola('ss_perg_s', -29.0, 32.0, 14.0, 39.75, 3.92, true);
+  b.addDeco('ss_perg_s_beam', -29.1, 3.70, 31.94, 14.1, 3.94, 32.22, timberCedar, true);
+  for (const px of [-28.8, -23.5, -18.0, -10.0, -2.0, 6.0, 13.8]) {
+    b.addSolid(`ss_perg_s_post_${px}`, px - 0.14, 0, 31.94, px + 0.14, 3.72, 32.22, timberCedar, 'wood_stud');
+  }
+
+  // Woven Crimson & Indigo Bazaar Shade Canopies — every awning spans wall-to-wall with solid timber end tie-beams (0 floating edges, 0 extra DC!)
+  const addAnchoredAwning = (
+    name: string,
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    y: number,
+    mat: typeof fabricCrimson,
+  ): void => {
+    b.addDeco(name, x0, y, z0, x1, y + 0.16, z1, mat, true);
+    b.addDeco(`${name}_tn`, x0, y - 0.04, z0 - 0.10, x1, y + 0.18, z0 + 0.10, timberCedar, true);
+    b.addDeco(`${name}_ts`, x0, y - 0.04, z1 - 0.10, x1, y + 0.18, z1 + 0.10, timberCedar, true);
+  };
+  // West Carpet Alley awnings: anchored directly into ss_per_w (x=-47.8) & ss_par_mid_w (x=-41.0..-40.72)
+  addAnchoredAwning('ss_awn_1', -47.86, -40.76, -10.8, -3.2, 3.56, fabricCrimson);
+  addAnchoredAwning('ss_awn_2', -47.86, -40.76, 3.2, 10.8, 3.56, fabricIndigo);
+  // Mid-West Bazaar Lane awnings: anchored directly into Kasbah East Parapets (x=-29.28..-29.0) & Shop West Walls (x=-23.5)
+  addAnchoredAwning('ss_awn_3', -29.22, -23.42, -30.5, -22.2, 3.62, fabricCrimson);
+  addAnchoredAwning('ss_awn_4', -29.22, -23.42, 22.2, 30.5, 3.62, fabricIndigo);
+  addAnchoredAwning('ss_awn_5', -29.22, -23.42, -5.4, 5.4, 3.62, fabricCrimson);
 
   // =========================================================================
   // 4. CENTER HUB: GRAND SUN-DRENCHED CLOISTER FOUNTAIN COURTYARD
@@ -414,7 +440,9 @@ export function buildSandstormSoukMap(
   b.addDestructibleConcrete({ id: 'ss_vox_s1', x0: 7.8, y0: 0, z0: 35.2, x1: 10.5, y1: 1.40, z1: 35.8, material: wallSandstone });
   b.addDestructibleConcrete({ id: 'ss_vox_cl1', x0: -10.4, y0: 0, z0: -1.4, x1: -9.8, y1: 1.38, z1: 1.4, material: wallSandstone });
   b.addDestructibleConcrete({ id: 'ss_vox_cl2', x0: 9.8, y0: 0, z0: -1.4, x1: 10.4, y1: 1.38, z1: 1.4, material: wallSandstone });
+  b.addDeco('ss_vox_cis1_base', 26.08, CIST_Y, -14.62, 28.92, CIST_Y + 0.09, -13.78, ironDark, false);
   b.addDestructibleConcrete({ id: 'ss_vox_cis1', x0: 26.2, y0: CIST_Y, z0: -14.5, x1: 28.8, y1: CIST_Y + 1.42, z1: -13.9, material: wallCisternStone });
+  b.addDeco('ss_vox_cis2_base', 31.08, CIST_Y, 13.78, 33.92, CIST_Y + 0.09, 14.62, ironDark, false);
   b.addDestructibleMaterial({ id: 'ss_vox_cis2', x0: 31.2, y0: CIST_Y, z0: 13.9, x1: 33.8, y1: CIST_Y + 1.44, z1: 14.5, materialKind: 'brick', material: wallTerracotta });
   b.addDestructibleMaterial({ id: 'ss_vox_rf1', x0: -36.0, y0: ROOF_Y, z0: -6.2, x1: -33.4, y1: ROOF_Y + 1.36, z1: -5.6, materialKind: 'wood', material: timberCedar });
   b.addDestructibleConcrete({ id: 'ss_vox_eg', x0: 43.2, y0: 0, z0: -8.5, x1: 45.8, y1: 1.40, z1: -7.9, material: wallCisternStone });
