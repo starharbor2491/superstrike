@@ -322,11 +322,15 @@ export function buildHeliosVaultMap(
   b.addSolid('hv_sbay_roof', -16.2, 4.0, 21.1, 16.2, 4.3, 28.0, ceilingDark, 'concrete', false, false);
 
   // SOFT WALLS & DESTRUCTIBLE VOXEL COVER
-  b.addSoftWall({ id: 'hv_soft_srv_w', position: new Vector3(-11.7, 0, -1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSoftWall({ id: 'hv_soft_srv_e', position: new Vector3(11.7, 0, 1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSoftWall({ id: 'hv_soft_srv_w', position: new Vector3(-11.65, 0, -1.70), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('hv_srv_w_jamb', -12.00, 0, -0.20, -11.30, 4.35, 0.08, titaniumDark, 'thin_metal');
+  b.addSolid('hv_srv_w_hdr', -12.00, 2.80, -3.20, -11.30, 4.35, -0.20, titaniumDark, 'thin_metal', false);
+  b.addSoftWall({ id: 'hv_soft_srv_e', position: new Vector3(11.65, 0, 1.70), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('hv_srv_e_jamb', 11.30, 0, -0.08, 12.00, 4.35, 0.20, titaniumDark, 'thin_metal');
+  b.addSolid('hv_srv_e_hdr', 11.30, 2.80, 0.20, 12.00, 4.35, 3.20, titaniumDark, 'thin_metal', false);
   b.addSoftWall({ id: 'hv_soft_vault_c', position: new Vector3(-2.1, 0, -3.55), width: 2.6, height: 2.8, yawRad: 0 });
   b.addSolid('hv_vault_jamb', -0.80, 0, -3.73, -0.56, 4.35, -3.37, titaniumDark, 'thin_metal');
-  b.addSolid('hv_vault_header', -3.40, 2.8, -3.73, -0.56, 4.35, -3.37, titaniumDark, 'thin_metal', false);
+  b.addSolid('hv_vault_header', -3.40, 2.80, -3.73, -0.80, 4.35, -3.37, titaniumDark, 'thin_metal', false);
 
   b.addDestructibleMaterial({ id: 'hv_vox_n_w', x0: -12.5, y0: 0, z0: -14.45, x1: -9.9, y1: 1.44, z1: -13.95, materialKind: 'marble', material: wallMarble });
   b.addDestructibleMaterial({ id: 'hv_vox_n_e', x0: 9.9, y0: 0, z0: -14.45, x1: 12.5, y1: 1.44, z1: -13.95, materialKind: 'marble', material: wallMarble });

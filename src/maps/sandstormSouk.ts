@@ -320,11 +320,15 @@ export function buildSandstormSoukMap(
   b.addGlassPartition({ id: 'ss_glass_souk_e', position: new Vector3(8.8, 1.5, 2.8), width: 2.8, height: 2.2, yawRad: 0 });
 
   // SOFT WALLS & DESTRUCTIBLE VOXEL COVER
-  b.addSoftWall({ id: 'ss_soft_souk_w', position: new Vector3(-12.7, 0, -1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSoftWall({ id: 'ss_soft_souk_e', position: new Vector3(12.7, 0, 1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSoftWall({ id: 'ss_soft_souk_w', position: new Vector3(-12.65, 0, -1.50), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('ss_souk_w_jamb', -13.00, 0, 0.00, -12.30, 4.20, 0.28, wallTerracotta);
+  b.addSolid('ss_souk_w_hdr', -13.00, 2.80, -3.00, -12.30, 4.20, 0.00, wallSandstone, 'concrete', false);
+  b.addSoftWall({ id: 'ss_soft_souk_e', position: new Vector3(12.65, 0, 1.50), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('ss_souk_e_jamb', 12.30, 0, -0.28, 13.00, 4.20, 0.00, wallTerracotta);
+  b.addSolid('ss_souk_e_hdr', 12.30, 2.80, 0.00, 13.00, 4.20, 3.00, wallSandstone, 'concrete', false);
   b.addSoftWall({ id: 'ss_soft_courtyard_n', position: new Vector3(-3.0, 0, -9.15), width: 3.0, height: 2.8, yawRad: 0 });
   b.addSolid('ss_court_jamb', -1.50, 0, -9.50, -1.18, 4.25, -8.80, wallTerracotta);
-  b.addSolid('ss_court_header', -4.50, 2.80, -9.50, -1.18, 4.25, -8.80, wallSandstone, 'concrete', false);
+  b.addSolid('ss_court_header', -4.50, 2.80, -9.50, -1.50, 4.25, -8.80, wallSandstone, 'concrete', false);
 
   b.addDestructibleMaterial({ id: 'ss_vox_n_w', x0: -11.5, y0: 0, z0: -15.06, x1: -8.9, y1: 1.44, z1: -14.54, materialKind: 'sandstone', material: wallSandstone });
   b.addDestructibleMaterial({ id: 'ss_vox_n_e', x0: 8.9, y0: 0, z0: -15.06, x1: 11.5, y1: 1.44, z1: -14.54, materialKind: 'sandstone', material: wallSandstone });
@@ -392,7 +396,7 @@ export function buildSandstormSoukMap(
   b.addWallSign({ name: 'ss_sign_court_s', x: 0.0, y: 4.88, z: 9.64, yawRad: 0, title: 'KASBAH CITADEL', subtitle: 'SOUTH ENTRY · SOUK', width: 3.6, height: 0.76, accentHex: '#38bdf8' });
   b.addWallSign({ name: 'ss_sign_west', x: -31.98, y: 4.2, z: 0.0, yawRad: Math.PI * 0.5, title: 'CANYON HAIRPIN', subtitle: 'WEST RALLY CIRCUIT', width: 3.6, height: 0.78, accentHex: '#f59e0b' });
   b.addWallSign({ name: 'ss_sign_east', x: 31.98, y: 4.2, z: 0.0, yawRad: -Math.PI * 0.5, title: 'SOUK S-BENDS', subtitle: 'EAST RALLY CIRCUIT', width: 3.6, height: 0.78, accentHex: '#ef4444' });
-  b.addWallSign({ name: 'ss_sign_ramp', x: 0.0, y: 4.5, z: 25.98, yawRad: Math.PI, title: 'RAMPART OVERPASS', subtitle: 'CONVOY BACKSTRETCH · 2F', width: 3.8, height: 0.76, accentHex: '#f59e0b' });
+  b.addWallSign({ name: 'ss_sign_ramp', x: 0.0, y: 5.55, z: 25.98, yawRad: Math.PI, title: 'RAMPART OVERPASS', subtitle: 'CONVOY BACKSTRETCH · 2F', width: 3.8, height: 0.76, accentHex: '#f59e0b' });
 
   // PRACTICAL LIGHTING (3 FLUSH SHOOTABLE LIGHTS UNDER SOLID ROOFS)
   addCeilingLightBar('ss_l_souk_w', -8.8, 4.2, 0.0, true, [1.0, 0.88, 0.68], 2.5, 16.0, true);

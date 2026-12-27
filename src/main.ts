@@ -3117,8 +3117,22 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
     gunsmithShowcase.setActive(false);
 
-    // Pass 2: Full combat + ALL world meshes + bots + thin weapons + viewmodel + avatar HUD real FrameGraph frame
-    const prewarmMeshes = botManager.getPrewarmableMeshes();
+    // Pass 2: Full combat + ALL world meshes + bots + thin weapons + viewmodel + avatar HUD + idle FX pools real FrameGraph frame
+    const prewarmMeshes: AbstractMesh[] = [...botManager.getPrewarmableMeshes()];
+    for (let i = 0; i < scene.meshes.length; i++) {
+      const m = scene.meshes[i];
+      if (!m || m.isDisposed()) continue;
+      if (
+        m.name === 'brass_shell_casings_thin' ||
+        m.name === 'bullet_impact_marks_thin' ||
+        m.name === 'tracer_beam_0' ||
+        m.name === 'blast_flash_pool_0' ||
+        m.metadata?.isDebrisPool === true ||
+        m.metadata?.isSmokePlume === true
+      ) {
+        prewarmMeshes.push(m);
+      }
+    }
     const savedMeshStates: Array<{
       mesh: AbstractMesh;
       enabled: boolean;
@@ -3220,18 +3234,28 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       twoSided: true,
       thin: true,
     });
-    // Prewarm untextured StandardMaterial (unlit + lit) with FOG so combat tracers/muzzles/FX incur 0 runtime shader links!
-    for (const unlit of [true, false]) {
-      const sq = MeshBuilder.CreateBox(`__boot_perm_std_${unlit ? 'unlit' : 'lit'}`, { size: 0.04 }, scene);
+    // Prewarm untextured StandardMaterial (unlit + lit + non-uniformly scaled ALPHABLEND tracer) with FOG
+    // so first-shot tracers, muzzles, bullet impacts, and debris incur 0 runtime shader links!
+    for (const cfg of [
+      { tag: 'unlit', unlit: true, alpha: 1.0, nonUnif: false },
+      { tag: 'lit', unlit: false, alpha: 1.0, nonUnif: false },
+      { tag: 'unlit_alpha_nonunif', unlit: true, alpha: 0.42, nonUnif: true },
+    ]) {
+      const sq = MeshBuilder.CreateBox(`__boot_perm_std_${cfg.tag}`, { size: 0.04 }, scene);
       sq.position.set(0, -18, 0);
+      if (cfg.nonUnif) sq.scaling.set(1, 1, 2.2);
       sq.isPickable = false;
       sq.checkCollisions = false;
       sq.receiveShadows = false;
       sq.alwaysSelectAsActiveMesh = true;
-      const sm = new StandardMaterial(`__boot_perm_std_mat_${unlit ? 'unlit' : 'lit'}`, scene);
+      const sm = new StandardMaterial(`__boot_perm_std_mat_${cfg.tag}`, scene);
       sm.emissiveColor = new Color3(1, 0.9, 0.6);
       sm.diffuseColor = Color3.Black();
-      sm.disableLighting = unlit;
+      sm.disableLighting = cfg.unlit;
+      if (cfg.alpha < 1.0) {
+        sm.alpha = cfg.alpha;
+        sm.alphaMode = Constants.ALPHA_ADD;
+      }
       sq.material = sm;
       prewarmPermMeshes.push(sq);
     }

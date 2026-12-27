@@ -332,11 +332,15 @@ export function buildCargoYardMap(
   b.addDeco('cy_pipe_bridge', 23.2, 4.35, -7.2, 26.5, 4.75, 6.2, gantryYellow, false);
 
   // SOFT WALLS & DESTRUCTIBLE VOXEL COVER
-  b.addSoftWall({ id: 'cy_soft_alley_w', position: new Vector3(-13.7, 0, -1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
-  b.addSoftWall({ id: 'cy_soft_alley_e', position: new Vector3(13.7, 0, 1.2), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSoftWall({ id: 'cy_soft_alley_w', position: new Vector3(-13.7, 0, -1.50), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('cy_alley_w_jamb', -14.00, 0, 0.00, -13.40, 4.35, 0.28, steelDark, 'thin_metal');
+  b.addSolid('cy_alley_w_hdr', -14.00, 2.80, -3.00, -13.40, 4.35, 0.00, steelDark, 'thin_metal', false);
+  b.addSoftWall({ id: 'cy_soft_alley_e', position: new Vector3(13.7, 0, 1.50), width: 3.0, height: 2.8, yawRad: Math.PI * 0.5 });
+  b.addSolid('cy_alley_e_jamb', 13.40, 0, -0.28, 14.00, 4.35, 0.00, steelDark, 'thin_metal');
+  b.addSolid('cy_alley_e_hdr', 13.40, 2.80, 0.00, 14.00, 4.35, 3.00, steelDark, 'thin_metal', false);
   b.addSoftWall({ id: 'cy_soft_customs_c', position: new Vector3(-2.5, 0, -3.30), width: 2.6, height: 2.8, yawRad: 0 });
-  b.addSolid('cy_cust_jamb', -1.20, 0, -3.48, -0.96, 4.3, -3.12, steelDark, 'thin_metal');
-  b.addSolid('cy_cust_header', -3.80, 2.8, -3.48, -0.96, 4.3, -3.12, steelDark, 'thin_metal', false);
+  b.addSolid('cy_cust_jamb', -1.20, 0, -3.48, -0.96, 4.35, -3.12, steelDark, 'thin_metal');
+  b.addSolid('cy_cust_header', -3.80, 2.80, -3.48, -1.20, 4.35, -3.12, steelDark, 'thin_metal', false);
 
   b.addDestructibleConcrete({ id: 'cy_vox_n_w', x0: -10.8, y0: 0, z0: -13.26, x1: -8.2, y1: 1.44, z1: -12.74, material: wallConcrete });
   b.addDestructibleConcrete({ id: 'cy_vox_n_e', x0: 8.2, y0: 0, z0: -13.26, x1: 10.8, y1: 1.44, z1: -12.74, material: wallConcrete });
@@ -406,7 +410,7 @@ export function buildCargoYardMap(
   b.addWallSign({ name: 'cy_sign_cust_s', x: 0.0, y: 4.85, z: 9.20, yawRad: 0, title: 'CUSTOMS BAY', subtitle: 'QUAY ENTRY · BREACH', width: 3.6, height: 0.76, accentHex: '#38bdf8' });
   b.addWallSign({ name: 'cy_sign_west', x: -32.98, y: 4.2, z: 0.0, yawRad: Math.PI * 0.5, title: 'WEST HAIRPIN', subtitle: 'CONTAINER CIRCUIT', width: 3.6, height: 0.78, accentHex: '#ef4444' });
   b.addWallSign({ name: 'cy_sign_east', x: 32.98, y: 4.2, z: 0.0, yawRad: -Math.PI * 0.5, title: 'TANK FARM CHICANE', subtitle: 'EAST CIRCUIT', width: 3.8, height: 0.78, accentHex: '#f59e0b' });
-  b.addWallSign({ name: 'cy_sign_gantry', x: 0.0, y: 4.4, z: 23.98, yawRad: Math.PI, title: 'GANTRY OVERPASS', subtitle: 'SOUTH QUAY · 2F', width: 3.6, height: 0.76, accentHex: '#38bdf8' });
+  b.addWallSign({ name: 'cy_sign_gantry', x: 0.0, y: 5.45, z: 23.98, yawRad: Math.PI, title: 'GANTRY OVERPASS', subtitle: 'SOUTH QUAY · 2F', width: 3.6, height: 0.76, accentHex: '#38bdf8' });
 
   // PRACTICAL LIGHTING (3 FLUSH SHOOTABLE LIGHTS UNDER SOLID ROOFS)
   addCeilingLightBar('cy_l_cust_c', 0.0, 4.35, 0.0, false, [1.0, 0.94, 0.84], 2.5, 16.0, true);
