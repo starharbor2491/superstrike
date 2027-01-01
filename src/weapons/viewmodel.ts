@@ -208,8 +208,6 @@ export class FirstPersonViewmodel {
   private sharedCuffMat!: PBRMaterial;
   private sharedGloveMat!: PBRMaterial;
   private sharedMuzzleFlashMat!: StandardMaterial;
-  private sharedTritiumRearMat!: StandardMaterial;
-  private sharedTritiumFrontMat!: StandardMaterial;
   private sharedAcogFiberMat!: StandardMaterial;
 
   // Socket rest poses bound to the active rig
@@ -285,18 +283,6 @@ export class FirstPersonViewmodel {
     this.sharedMuzzleFlashMat.backFaceCulling = false;
     this.sharedMuzzleFlashMat.alphaMode = 2; // ALPHA_ADD
 
-    this.sharedTritiumRearMat = new StandardMaterial('vm_tritium_rear_mat', this.scene);
-    this.sharedTritiumRearMat.emissiveColor = new Color3(0.32, 1.0, 0.52);
-    this.sharedTritiumRearMat.diffuseColor = Color3.Black();
-    this.sharedTritiumRearMat.specularColor = Color3.Black();
-    this.sharedTritiumRearMat.disableLighting = true;
-
-    this.sharedTritiumFrontMat = new StandardMaterial('vm_tritium_mat', this.scene);
-    this.sharedTritiumFrontMat.emissiveColor = new Color3(1.0, 0.36, 0.14);
-    this.sharedTritiumFrontMat.diffuseColor = Color3.Black();
-    this.sharedTritiumFrontMat.specularColor = Color3.Black();
-    this.sharedTritiumFrontMat.disableLighting = true;
-
     this.sharedAcogFiberMat = new StandardMaterial('vm_acog_fiber_mat', this.scene);
     this.sharedAcogFiberMat.emissiveColor = new Color3(0.46, 0.09, 0.04);
     this.sharedAcogFiberMat.disableLighting = true;
@@ -310,8 +296,6 @@ export class FirstPersonViewmodel {
       this.sharedCuffMat,
       this.sharedGloveMat,
       this.sharedMuzzleFlashMat,
-      this.sharedTritiumRearMat,
-      this.sharedTritiumFrontMat,
       this.sharedAcogFiberMat,
     );
   }
@@ -860,7 +844,7 @@ export class FirstPersonViewmodel {
         if (m.getTotalVertices() > 0) {
           // Standard AAA practice (COD/R6S): flip down M4 fixed front A-frame iron sight post in exact rigRoot space!
           // NOTE: m4_cqb.glb uses KHR_mesh_quantization (Int16 normalized), so we MUST call setVerticesData with Float32Array!
-          if (loadout.weaponId === 'm4_cqb' && optic.id !== 'iron' && m instanceof Mesh) {
+          if (loadout.weaponId === 'm4_cqb' && m instanceof Mesh) {
             rigRoot.computeWorldMatrix(true);
             m.computeWorldMatrix(true);
             const pivotInv = rigRoot.getWorldMatrix().clone().invert();
@@ -875,7 +859,7 @@ export class FirstPersonViewmodel {
               for (let vi = 0; vi < floatPos.length; vi += 3) {
                 tmpLocal.set(floatPos[vi], floatPos[vi + 1], floatPos[vi + 2]);
                 Vector3.TransformCoordinatesToRef(tmpLocal, toPivot, tmpPivot);
-                // Fold any forward sight/rail geometry ahead of optic (`z < -0.14`) down cleanly below ACOG objective rim
+                // Fold any forward sight/rail geometry ahead of optic (`z < -0.14`) down cleanly below sightline
                 if (tmpPivot.z < -0.14 && tmpPivot.y > 0.022 && Math.abs(tmpPivot.x) < 0.032) {
                   tmpPivot.y = 0.020;
                   Vector3.TransformCoordinatesToRef(tmpPivot, toLocal, tmpLocal);
@@ -989,7 +973,11 @@ export class FirstPersonViewmodel {
       adsZ = desiredOcularWorldZ - opticRailSocket.position.z - optic.ocularZ * opticScale;
       adsZ = Math.max(-0.46, Math.min(-0.04, adsZ));
     }
-    const adsPos = new Vector3(-opticXOffset, -opticOpticalY, adsZ);
+    // No Sights: keep weapon cleanly hip-braced beside center screen while main camera zooms slightly & crosshair tightens
+    const adsPos =
+      optic.id === 'iron'
+        ? new Vector3(hipPos.x - 0.022, hipPos.y + 0.010, hipPos.z - 0.018)
+        : new Vector3(-opticXOffset, -opticOpticalY, adsZ);
 
     // Mount sculpted swappable 1P muzzle devices (merged into <= 2 draw calls, matching Gunsmith hardware!)
     if (!isMelee && loadout.barrel !== 'standard') {
@@ -1605,7 +1593,7 @@ export class FirstPersonViewmodel {
     optic: OpticSpec,
     reticleColor: WeaponLoadout['reticleColor'],
     opticRailSocket: TransformNode,
-    muzzleSocket: TransformNode,
+    _muzzleSocket: TransformNode,
     bodyMat: PBRMaterial,
     steelMat: PBRMaterial,
     antiGlareMat: PBRMaterial,
@@ -1643,57 +1631,6 @@ export class FirstPersonViewmodel {
     const hh = optic.housingHeight * 0.5;
 
     if (optic.id === 'iron') {
-      const rearZ = 0.022;
-      const rearPostH = Math.max(0.011, centerY * 0.95);
-      const leftPost = MeshBuilder.CreateBox(
-        'vm_iron_rear_l',
-        { width: 0.0040, height: rearPostH, depth: 0.0085 },
-        this.scene,
-      );
-      leftPost.position.set(-0.0080, centerY - rearPostH * 0.36, rearZ);
-      leftPost.material = steelMat;
-      addPart(leftPost, opticRailSocket);
-
-      const rightPost = MeshBuilder.CreateBox(
-        'vm_iron_rear_r',
-        { width: 0.0040, height: rearPostH, depth: 0.0085 },
-        this.scene,
-      );
-      rightPost.position.set(0.0080, centerY - rearPostH * 0.36, rearZ);
-      rightPost.material = steelMat;
-      addPart(rightPost, opticRailSocket);
-
-      for (const side of [-1, 1]) {
-        const rearDot = MeshBuilder.CreateSphere(
-          side < 0 ? 'vm_iron_dot_l' : 'vm_iron_dot_r',
-          { diameter: 0.0036, segments: 8 },
-          this.scene,
-        );
-        rearDot.position.set(side * 0.0080, centerY, rearZ + 0.0044);
-        rearDot.material = this.sharedTritiumRearMat;
-        addPart(rearDot, opticRailSocket);
-      }
-
-      const localMuzzleZ = muzzleSocket.position.z - opticRailSocket.position.z;
-      const frontZ = Math.max(-0.22, Math.min(-0.075, localMuzzleZ + 0.018));
-      const frontPostH = Math.max(0.011, centerY * 0.95);
-      const frontPost = MeshBuilder.CreateBox(
-        'vm_iron_front_post',
-        { width: 0.0036, height: frontPostH, depth: 0.0050 },
-        this.scene,
-      );
-      frontPost.position.set(0, centerY - frontPostH * 0.36, frontZ);
-      frontPost.material = steelMat;
-      addPart(frontPost, opticRailSocket);
-
-      const frontTip = MeshBuilder.CreateSphere(
-        'vm_iron_front_tip',
-        { diameter: 0.0042, segments: 8 },
-        this.scene,
-      );
-      frontTip.position.set(0, centerY, frontZ + 0.0026);
-      frontTip.material = this.sharedTritiumFrontMat;
-      addPart(frontTip, opticRailSocket);
       return result;
     }
 
@@ -2747,7 +2684,9 @@ export class FirstPersonViewmodel {
     let posY = baseY + (this.sprintPos.y - baseY) * sprintBlend + tacStanceBlend * 0.014 + bobY + this.swaySmoothY;
     let posZ = baseZ + (this.sprintPos.z - baseZ) * sprintBlend + tacStanceBlend * 0.025 + input.recoilKickZ;
 
-    const hipWeight = (1 - adsAlpha) * (1 - sprintBlend);
+    const isNoSights = !isMelee && this.currentLoadout.optic === 'iron';
+    const poseAds = isNoSights ? adsAlpha * 0.28 : adsAlpha;
+    const hipWeight = (1 - poseAds) * (1 - sprintBlend);
     // Per-melee idle stance character (distinct carry angles & weight feel)
     let meleeIdleRotX = 0;
     let meleeIdleRotY = isMelee ? 0.22 : 0.036;
@@ -2786,7 +2725,7 @@ export class FirstPersonViewmodel {
       hipWeight * meleeIdleRotZ +
       sprintBlend * (isMelee && meleeKind === 'hatchet' ? -0.32 : -0.16) +
       tacStanceBlend * 0.36 +
-      this.leanSmooth * (1 - adsAlpha) * 0.09 +
+      this.leanSmooth * (1 - poseAds) * 0.09 +
       this.swaySmoothX * 1.35;
 
     const meleeProgress = input.meleeProgress ?? 0;

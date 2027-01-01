@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
-import { Scene } from '@babylonjs/core/scene';
-import { FinalBulletCutsceneController } from '../src/match/finalKillcam';
+import { describe, expect, it } from 'vitest';
+import { TacticalRoundManager } from '../src/match/roundManager';
 import {
   LanDiscoveryService,
   detectClientOs,
@@ -15,6 +13,7 @@ import {
 import {
   FIREARM_WEAPON_IDS,
   NATIVE_FOREGRIP_WEAPONS,
+  OPTICS,
   getAfg2MountOffset,
   getMuzzleMountOffset,
   getOpticMountOffset,
@@ -81,92 +80,45 @@ describe('Pillar 3 — Unified 16-Firearm Attachment Alignment Offsets', () => {
   });
 });
 
-describe('Pillar 4 — Slow-Motion Final Kill Bullet-Cam Cutscene Controller', () => {
-  it('plays Win & Loss slow-mo trajectories, fires impact & completion callbacks, and supports skip()', () => {
-    const engine = new NullEngine();
-    const scene = new Scene(engine);
-    scene.useRightHandedSystem = true;
+describe('Pass 11 — Bullet-Cam Removal, No Sights Zoom+Crosshair Shrink & Halved Endless Regen', () => {
+  it('completely removes the Final Kill Bullet-Cam module, asset, and CSS overlays', () => {
+    const root = path.resolve(__dirname, '..');
+    expect(fs.existsSync(path.join(root, 'src/match/finalKillcam.ts'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'public/assets/props/bullet_hd.glb'))).toBe(false);
 
-    const ctrl = new FinalBulletCutsceneController(scene);
-    expect(ctrl.getPrewarmableMeshes().length).toBeGreaterThanOrEqual(16);
-    expect(ctrl.isPlaying()).toBe(false);
+    const mainSrc = fs.readFileSync(path.join(root, 'src/main.ts'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(root, 'src/styles/main.css'), 'utf8');
+    const hudSrc = fs.readFileSync(path.join(root, 'src/ui/rangeHud.ts'), 'utf8');
 
-    // 1. Victory cutscene full playback
-    const onImpactWin = vi.fn();
-    const onCompleteWin = vi.fn();
-    ctrl.start(
-      {
-        isVictory: true,
-        outcomeLabel: 'VICTORY',
-        shot: {
-          muzzlePos: [0, 1.55, 0],
-          hitPos: [0, 1.62, -14],
-          shooterCallsign: 'YOU',
-          shooterTeam: 'attacker',
-          victimCallsign: 'VIPER',
-          victimTeam: 'defender',
-          weaponId: 'm4_cqb',
-          weaponName: 'M4-CQB',
-          headshot: true,
-          wallbang: false,
-          isMelee: false,
-          distanceM: 14,
-          timestampMs: 1000,
-        },
-      },
-      { onImpact: onImpactWin, onComplete: onCompleteWin },
-    );
+    expect(mainSrc).not.toContain('finalBulletCutscene');
+    expect(mainSrc).not.toContain('bullet_hd.glb');
+    expect(cssSrc).not.toContain('.fkc-overlay');
+    expect(hudSrc).not.toContain('finalKillcamActive');
+  });
 
-    expect(ctrl.isPlaying()).toBe(true);
-    const midTelemetry = ctrl.getTelemetry();
-    expect(midTelemetry.active).toBe(true);
-    expect(midTelemetry.isVictory).toBe(true);
-    expect(midTelemetry.shooterCallsign).toBe('YOU');
-    expect(midTelemetry.victimCallsign).toBe('VIPER');
+  it('replaces Iron Sights with No Sights (subtle 1.15x zoom, zero sight geometry, dynamic crosshair shrink)', () => {
+    const root = path.resolve(__dirname, '..');
+    expect(OPTICS.iron.name).toBe('No Sights');
+    expect(OPTICS.iron.magnification).toBeCloseTo(1.15, 3);
+    expect(OPTICS.iron.housingHeight).toBe(0);
+    expect(OPTICS.iron.housingWidth).toBe(0);
 
-    // Step across full 3.6s cutscene duration (80 * 0.05s = 4.0s)
-    for (let i = 0; i < 85 && ctrl.isPlaying(); i++) {
-      ctrl.update(0.05);
-    }
-    expect(ctrl.isPlaying()).toBe(false);
-    expect(onImpactWin).toHaveBeenCalledTimes(1);
-    expect(onCompleteWin).toHaveBeenCalledTimes(1);
+    const weaponDataSrc = fs.readFileSync(path.join(root, 'src/weapons/weaponData.ts'), 'utf8');
+    const hudSrc = fs.readFileSync(path.join(root, 'src/ui/rangeHud.ts'), 'utf8');
+    const vmSrc = fs.readFileSync(path.join(root, 'src/weapons/viewmodel.ts'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(root, 'src/styles/main.css'), 'utf8');
 
-    // 2. Defeat cutscene + manual skip()
-    const onCompleteLoss = vi.fn();
-    ctrl.start(
-      {
-        isVictory: false,
-        outcomeLabel: 'DEFEAT',
-        shot: {
-          muzzlePos: [6, 1.5, -8],
-          hitPos: [0, 1.58, 0],
-          shooterCallsign: 'VOLT',
-          shooterTeam: 'defender',
-          victimCallsign: 'YOU',
-          victimTeam: 'attacker',
-          weaponId: 'mp7_sd',
-          weaponName: 'MP7A2',
-          headshot: false,
-          wallbang: true,
-          isMelee: false,
-          distanceM: 10,
-          timestampMs: 2000,
-        },
-      },
-      { onComplete: onCompleteLoss },
-    );
+    expect(weaponDataSrc).not.toContain('Iron Sights');
+    expect(hudSrc).not.toContain('IRON SIGHTS');
+    expect(hudSrc).not.toContain("iron: 'IRONS'");
+    expect(hudSrc).toContain('--xh-len');
+    expect(cssSrc).toContain('var(--xh-len');
+    expect(vmSrc).not.toContain('vm_iron_front_post');
+  });
 
-    expect(ctrl.isPlaying()).toBe(true);
-    expect(ctrl.getTelemetry().isVictory).toBe(false);
-    ctrl.update(0.04);
-    ctrl.skip();
-    expect(ctrl.isPlaying()).toBe(false);
-    expect(onCompleteLoss).toHaveBeenCalledTimes(1);
-
-    ctrl.dispose();
-    scene.dispose();
-    engine.dispose();
+  it('halves Endless time-to-first-regen to 0.875s (1/4 of standard 3.5s)', () => {
+    expect(TacticalRoundManager.ENDLESS_REGEN_DELAY_SEC).toBeCloseTo(0.875, 5);
+    expect(TacticalRoundManager.STANDARD_REGEN_DELAY_SEC).toBeCloseTo(3.5, 5);
   });
 });
 
@@ -291,7 +243,6 @@ import {
   saveUserIdentityCookie,
   updatePlayerProfilePreference,
 } from '../src/storage/cookieStorage';
-import { TacticalRoundManager } from '../src/match/roundManager';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 
 describe('Cookie Persistence (Usernames, Gun Options, Profile & Career Data)', () => {

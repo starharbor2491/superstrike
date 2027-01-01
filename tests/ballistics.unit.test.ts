@@ -268,7 +268,13 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
     expect(afterSnap.endlessTotalSpawned).toBe(14 + spawnedReinforcements.length);
   });
 
-  it('regenerates local player health after 1.75s delay at +44 HP/s (2x standard +22 HP/s after 3.5s) up to 200 HP', () => {
+  it('regenerates local player health after halved 0.875s delay at +44 HP/s (2x standard +22 HP/s after 3.5s) up to 200 HP', () => {
+    expect(TacticalRoundManager.ENDLESS_REGEN_DELAY_SEC).toBeCloseTo(0.875, 5);
+    expect(TacticalRoundManager.ENDLESS_REGEN_DELAY_SEC).toBeCloseTo(
+      TacticalRoundManager.STANDARD_REGEN_DELAY_SEC / 4,
+      5,
+    );
+
     const rmEndless = new TacticalRoundManager({});
     rmEndless.startMatch('endless');
 
@@ -283,23 +289,23 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
     expect(damaged.alive).toBe(true);
     expect(damaged.hp).toBe(80);
 
-    // No regeneration before 1.75s (1.70s elapsed -> still 80 HP)
-    for (let i = 0; i < 17; i++) {
+    // No regeneration before 0.875s (0.80s elapsed -> still 80 HP)
+    for (let i = 0; i < 8; i++) {
       rmEndless.update(0.1, origin, false);
     }
     expect(rmEndless.getLocalSlot()?.hp).toBe(80);
 
-    // Crossing 1.75s starts regeneration immediately (well before standard 3.5s delay!)
-    rmEndless.update(0.05, origin, false);
-    const hpAt175 = rmEndless.getLocalSlot()!.hp;
-    expect(hpAt175).toBeGreaterThan(80);
+    // Crossing 0.875s starts regeneration immediately (0.90s elapsed -> actively healing!)
+    rmEndless.update(0.1, origin, false);
+    const hpAt090 = rmEndless.getLocalSlot()!.hp;
+    expect(hpAt090).toBeGreaterThan(80);
 
-    // Next 1.0s (1.75s -> 2.75s) heals at exact +44 HP/s
+    // Next 1.0s (0.90s -> 1.90s) heals at exact +44 HP/s
     for (let i = 0; i < 10; i++) {
       rmEndless.update(0.1, origin, false);
     }
-    const hpAt275 = rmEndless.getLocalSlot()!.hp;
-    expect(hpAt275 - hpAt175).toBeCloseTo(44, 3);
+    const hpAt190 = rmEndless.getLocalSlot()!.hp;
+    expect(hpAt190 - hpAt090).toBeCloseTo(44, 3);
 
     // Continuing regeneration caps cleanly at 200 maxHp
     for (let i = 0; i < 40; i++) {

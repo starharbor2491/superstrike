@@ -115,7 +115,6 @@ export interface RangeHudCallbacks {
   onLanConfirmUsername?: (username: string) => boolean;
   onLanChangeUsername?: () => void;
   onLanSetGroupCode?: (groupCode: string) => void;
-  onSkipFinalKillcam?: () => void;
 }
 
 export interface FriendlyIffMarker {
@@ -933,7 +932,6 @@ export class RangeHud {
   private readonly gsCalloutPins = new Map<'optic' | 'barrel' | 'grip' | 'camo', HTMLButtonElement>();
 
   /* Timers & Diffing Caches (zero DOM thrashing per frame) */
-  private finalKillcamActive = false;
   private hitmarkerTimer = 0;
   private phaseToastTimer = 0;
   private lastPhaseBannerText = '';
@@ -1651,7 +1649,7 @@ export class RangeHud {
     this.dirtyTabs.play = false;
     const primarySpec = WEAPONS[this.primaryLoadout.weaponId];
     const secondarySpec = WEAPONS[this.secondaryLoadout.weaponId];
-    const opticName = OPTICS[this.primaryLoadout.optic]?.name ?? 'IRON SIGHTS';
+    const opticName = OPTICS[this.primaryLoadout.optic]?.name ?? 'NO SIGHTS';
     const camoName = WEAPON_CAMOS[this.primaryLoadout.camo ?? 'matte_black'].name;
     const showSquadPicker = this.selectedMode === 'tdm';
     const gsKey = escapeHtml(formatKeyCodeLabel(this.settings.keybinds.gunsmith));
@@ -1934,7 +1932,7 @@ export class RangeHud {
     }
     if (slot === 'optic') {
       const map: Record<OpticId, string> = {
-        iron: 'IRONS',
+        iron: 'NO SIGHTS',
         red_dot: 'RED DOT',
         reflex: 'REFLEX',
         holo: 'HOLO 1X',
@@ -2404,16 +2402,21 @@ export class RangeHud {
       html = allowed.optics.map((oid) => {
         const o = OPTICS[oid];
         const eq = this.loadout.optic === oid;
-        const zoomTag =
-          o.minMagnification !== undefined && o.maxMagnification !== undefined
+        const isNoSightsOptic = oid === 'iron';
+        const zoomTag = isNoSightsOptic
+          ? `${o.magnification.toFixed(2)}X LIGHT ZOOM`
+          : o.minMagnification !== undefined && o.maxMagnification !== undefined
             ? `${o.minMagnification.toFixed(1)}–${o.maxMagnification.toFixed(1)}X SCROLL ZOOM`
             : `${o.magnification.toFixed(1)}X MAGNIFICATION`;
+        const descText = isNoSightsOptic
+          ? 'TIGHT CROSSHAIR · NO OPTIC'
+          : `${o.reticleStyle.replace('cross_1_5', 'cross 1.5').replace(/_/g, ' ').toUpperCase()} RETICLE`;
         return `
           <button type="button" class="gs-option-card ${eq ? 'equipped' : ''}" data-val="${oid}">
             ${GS_CARD_FRAME_SVG}
             <span class="gs-opt-kicker">${zoomTag}</span>
             <span class="gs-opt-name">${escapeHtml(o.name)}</span>
-            <span class="gs-opt-desc">${o.reticleStyle.replace('cross_1_5', 'cross 1.5').replace(/_/g, ' ').toUpperCase()} RETICLE</span>
+            <span class="gs-opt-desc">${descText}</span>
           </button>`;
       }).join('');
     } else if (slot === 'barrel') {
@@ -3317,15 +3320,6 @@ export class RangeHud {
     const activeTag = (document.activeElement?.tagName ?? '').toLowerCase();
     if (activeTag === 'input' || activeTag === 'textarea') return;
 
-    if (this.finalKillcamActive) {
-      if (!e.repeat && (e.code === 'Space' || e.code === 'Escape' || e.code === 'Enter')) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.callbacks.onSkipFinalKillcam?.();
-      }
-      return;
-    }
-
     const scoreboardKey = this.settings.keybinds.scoreboard;
     if (e.code === scoreboardKey && !this.shellOpen && !this.pauseMenuOpen) {
       e.preventDefault();
@@ -3725,19 +3719,6 @@ export class RangeHud {
     return this.victoryEl.classList.contains('open');
   }
 
-  public setFinalKillcamActive(active: boolean): void {
-    this.finalKillcamActive = active;
-    if (active) {
-      this.pauseMenuOpen = false;
-      this.scoreboardOpen = false;
-      this.pauseEl.classList.remove('open');
-      this.scoreboardEl.classList.remove('open');
-      this.hudLayerEl.classList.remove('is-scoreboard-open');
-      this.victoryEl.classList.remove('open');
-      this.hudLayerEl.style.display = 'none';
-    }
-  }
-
   public isScoreboardOpen(): boolean {
     return this.scoreboardOpen;
   }
@@ -3852,11 +3833,11 @@ export class RangeHud {
     const match = m4?.match ?? null;
     this.latestMatchSnap = match;
 
-    // Hide live HUD completely when main shell, Gunsmith, or Final Kill Bullet-Cam cutscene is active
-    const showLiveHud = !this.shellOpen && !this.finalKillcamActive && match?.phase !== 'match_victory';
+    // Hide live HUD completely when main shell or Gunsmith is active
+    const showLiveHud = !this.shellOpen && match?.phase !== 'match_victory';
     this.hudLayerEl.style.display = showLiveHud ? 'block' : 'none';
 
-    if (match?.phase === 'match_victory' && !this.shellOpen && !this.finalKillcamActive) {
+    if (match?.phase === 'match_victory' && !this.shellOpen) {
       this.renderVictoryOverlay(match, m4?.matchStats);
     } else if (this.victoryEl.classList.contains('open')) {
       this.victoryEl.classList.remove('open');
@@ -4025,15 +4006,23 @@ export class RangeHud {
     this.slotFragEl.innerHTML = `<span class="hud-keycap">${fragKey}</span>FRAG ×${fragsLeft}`;
 
     /* 7. Dynamic 4-Prong Crosshair */
-    const hideXh = weapon.adsAlpha > 0.45 || isDeadNow;
-    this.crosshairEl.style.opacity = hideXh ? '0' : (1 - weapon.adsAlpha * 2).toFixed(2);
+    const isNoSights = weapon.opticId === 'iron' && !weapon.isMeleeWeapon;
+    const hideXh = isDeadNow || (!isNoSights && weapon.adsAlpha > 0.45);
+    this.crosshairEl.style.opacity = hideXh
+      ? '0'
+      : isNoSights
+        ? '1'
+        : (1 - weapon.adsAlpha * 2).toFixed(2);
     const spreadDeg = (weapon.spreadRad * 180) / Math.PI;
-    const spreadGap = weapon.isMeleeWeapon
+    const baseGap = weapon.isMeleeWeapon
       ? 6
-      : Math.round(
-          7 + Math.min(28, spreadDeg * 3.8 + (fps.isSprinting ? 6 : 0) + (fps.isSliding ? 4 : 0)),
-        );
+      : 7 + Math.min(28, spreadDeg * 3.8 + (fps.isSprinting ? 6 : 0) + (fps.isSliding ? 4 : 0));
+    const spreadGap = isNoSights
+      ? Math.max(3, Math.round(baseGap * (1 - weapon.adsAlpha * 0.62)))
+      : Math.round(baseGap);
+    const prongLen = isNoSights ? Math.round(9 - weapon.adsAlpha * 4) : 9;
     this.crosshairEl.style.setProperty('--xh-gap', `${spreadGap}px`);
+    this.crosshairEl.style.setProperty('--xh-len', `${prongLen}px`);
 
     /* 8. Center Prompt */
     let promptText = '';

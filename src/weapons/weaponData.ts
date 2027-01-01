@@ -290,12 +290,12 @@ export interface WeaponSpec {
 export const OPTICS: Record<OpticId, OpticSpec> = {
   iron: {
     id: 'iron',
-    name: 'Iron Sights',
-    magnification: 1.0,
-    reticleColor: '#48ff78',
+    name: 'No Sights',
+    magnification: 1.15,
+    reticleColor: '#ffffff',
     reticleStyle: 'iron',
-    housingHeight: 0.024,
-    housingWidth: 0.022,
+    housingHeight: 0.0,
+    housingWidth: 0.0,
     eyeReliefOffsetZ: 0.0,
     adsYOffset: 0.053,
   },

@@ -1374,25 +1374,25 @@ body {
 
 .xh-top {
   width: 2px;
-  height: 9px;
+  height: var(--xh-len, 9px);
   left: -1px;
   bottom: var(--xh-gap, 8px);
 }
 .xh-bottom {
   width: 2px;
-  height: 9px;
+  height: var(--xh-len, 9px);
   left: -1px;
   top: var(--xh-gap, 8px);
 }
 .xh-left {
   height: 2px;
-  width: 9px;
+  width: var(--xh-len, 9px);
   top: -1px;
   right: var(--xh-gap, 8px);
 }
 .xh-right {
   height: 2px;
-  width: 9px;
+  width: var(--xh-len, 9px);
   top: -1px;
   left: var(--xh-gap, 8px);
 }
@@ -4146,186 +4146,6 @@ body {
   letter-spacing: 0.22em;
   color: var(--fps-ice-soft);
   text-transform: uppercase;
-}
-
-/* ============================================================================
- * FINAL KILL BULLET-CAM SLOW-MOTION CUTSCENE OVERLAY
- * ============================================================================ */
-
-.fkc-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 46;
-  display: none;
-  flex-direction: column;
-  justify-content: space-between;
-  pointer-events: auto;
-  user-select: none;
-  background: radial-gradient(ellipse 78% 72% at 50% 50%, rgba(0, 0, 0, 0) 56%, rgba(4, 8, 14, 0.56) 100%);
-  animation: fkc-fade-in 240ms var(--ease-ui) both;
-}
-
-@keyframes fkc-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.fkc-bar {
-  width: 100%;
-  box-sizing: border-box;
-  background: linear-gradient(180deg, rgba(6, 10, 16, 0.94) 0%, rgba(6, 10, 16, 0.88) 100%);
-  padding: 16px 34px;
-}
-
-.fkc-bar-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  border-bottom: 1px solid rgba(126, 248, 242, 0.22);
-}
-
-.fkc-badge-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.fkc-pill {
-  font-family: var(--font-display);
-  font-size: 16px;
-  font-style: italic;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  padding: 4px 16px;
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
-}
-
-.fkc-pill.win {
-  background: linear-gradient(112deg, rgba(92, 242, 234, 0.34) 0%, rgba(34, 152, 180, 0.28) 100%);
-  border: 1px solid rgba(126, 248, 242, 0.86);
-  color: #e6fffe;
-  box-shadow: 0 0 18px rgba(92, 242, 234, 0.32);
-}
-
-.fkc-pill.loss {
-  background: linear-gradient(112deg, rgba(239, 68, 68, 0.38) 0%, rgba(153, 27, 27, 0.28) 100%);
-  border: 1px solid rgba(252, 129, 129, 0.86);
-  color: #fff1f2;
-  box-shadow: 0 0 18px rgba(239, 68, 68, 0.32);
-}
-
-.fkc-tag {
-  font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  color: rgba(218, 234, 248, 0.86);
-  text-transform: uppercase;
-}
-
-.fkc-skip-btn {
-  appearance: none;
-  border: 1px solid rgba(214, 232, 248, 0.34);
-  background: linear-gradient(112deg, rgba(28, 38, 52, 0.72) 0%, rgba(12, 18, 28, 0.82) 100%);
-  color: #e8f4ff;
-  font-family: var(--font-ui);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  padding: 7px 16px;
-  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
-  cursor: pointer;
-  transition: border-color 130ms ease, background 130ms ease, color 130ms ease;
-}
-
-.fkc-skip-btn:hover {
-  border-color: rgba(126, 248, 242, 0.85);
-  background: rgba(92, 242, 234, 0.22);
-  color: #ffffff;
-}
-
-.fkc-bar-bottom {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  box-shadow: 0 -1px 0 rgba(126, 248, 242, 0.16);
-}
-
-.fkc-kill-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-style: italic;
-  font-weight: 800;
-  letter-spacing: 0.10em;
-  text-transform: uppercase;
-  color: #ffffff;
-}
-
-.fkc-shooter {
-  color: #7ef8f2;
-}
-
-.fkc-arrow {
-  color: rgba(214, 232, 248, 0.60);
-  font-size: 17px;
-}
-
-.fkc-victim {
-  color: #fca5a5;
-}
-
-.fkc-hs-tag,
-.fkc-wb-tag {
-  font-family: var(--font-ui);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  padding: 2px 8px;
-  border-radius: 2px;
-}
-
-.fkc-hs-tag {
-  background: rgba(239, 68, 68, 0.28);
-  border: 1px solid rgba(248, 113, 113, 0.78);
-  color: #fee2e2;
-}
-
-.fkc-wb-tag {
-  background: rgba(245, 158, 11, 0.26);
-  border: 1px solid rgba(251, 191, 36, 0.78);
-  color: #fef3c7;
-}
-
-.fkc-meta-line {
-  font-family: var(--font-ui);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  color: rgba(196, 218, 238, 0.80);
-  text-transform: uppercase;
-}
-
-.fkc-progress-track {
-  margin-top: 4px;
-  height: 4px;
-  width: 100%;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-
-.fkc-progress-fill {
-  height: 100%;
-  width: 0%;
-  background: linear-gradient(90deg, #5cf2ea 0%, #f59e0b 65%, #ef4444 100%);
-  box-shadow: 0 0 10px rgba(92, 242, 234, 0.65);
 }
 
 /* ============================================================================

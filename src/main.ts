@@ -115,11 +115,6 @@ import {
 } from './intel/droneAndCameras';
 import { KillcamSystem, type KillcamPlaybackSnapshot } from './match/killcam';
 import {
-  FinalBulletCutsceneController,
-  type FinalKillShotRecord,
-  type FinalKillcamTelemetry,
-} from './match/finalKillcam';
-import {
   loadGunOptionsCookie,
   loadPlayerProfileCookie,
   loadUserIdentityCookie,
@@ -420,9 +415,6 @@ export interface SuperstrikeDebugHandle {
   getDeployedGadgets: () => ReturnType<TacticalGadgetSystem['getDeployedSummary']>;
   getIntelState: () => IntelHudSnapshot;
   getKillcamState: () => KillcamPlaybackSnapshot;
-  getFinalKillcamState: () => FinalKillcamTelemetry;
-  skipFinalKillcam: () => void;
-  triggerTestFinalKillcam: (isVictory?: boolean) => FinalKillcamTelemetry;
   getViewmodelFovRad: () => number;
   getIntelCameraFovRad: () => number;
   getShieldTransformDebug: () => ReturnType<TacticalGadgetSystem['getShieldTransformDebug']>;
@@ -573,7 +565,6 @@ const CORE_BOOT_ASSETS: string[] = [
   'viewmodel/fp_gloves.glb',
   'operators/op_attacker_base.glb',
   'operators/op_defender_base.glb',
-  'props/bullet_hd.glb',
 ];
 
 const BACKGROUND_ASSETS: string[] = [
@@ -1569,190 +1560,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   // Milestone 4 — 15 Hz Ring-Buffered Killcam System
   const killcam = new KillcamSystem();
 
-  // Final Kill Slow-Motion Bullet-Cam Cutscene (Sketchfab HD copper spitzer `props/bullet_hd.glb`)
-  const finalBulletCutscene = new FinalBulletCutsceneController(scene, assets);
-  let lastLethalShot: FinalKillShotRecord | null = null;
-  let finalCutsceneOpenVictoryOnComplete = false;
-
-  const getLocalMuzzleWorldPos = (): [number, number, number] => {
-    const aim = fps.getAimRay();
-    try {
-      viewmodel.muzzleSocket.computeWorldMatrix(true);
-      const mp = viewmodel.muzzleSocket.getAbsolutePosition();
-      if (
-        Number.isFinite(mp.x) &&
-        Number.isFinite(mp.y) &&
-        Number.isFinite(mp.z) &&
-        Vector3.Distance(mp, aim.origin) < 1.85
-      ) {
-        return [mp.x, mp.y, mp.z];
-      }
-    } catch {
-      // Safe fallback below
-    }
-    return [
-      aim.origin.x + aim.direction.x * 0.62,
-      aim.origin.y + aim.direction.y * 0.62 - 0.04,
-      aim.origin.z + aim.direction.z * 0.62,
-    ];
-  };
-
-  const synthesizeFallbackFinalShot = (isVictory: boolean): FinalKillShotRecord => {
-    const aim = fps.getAimRay();
-    const muzzle = getLocalMuzzleWorldPos();
-    const startVec = new Vector3(muzzle[0], muzzle[1], muzzle[2]);
-    let dir = aim.direction.clone();
-    if (dir.lengthSquared() < 1e-4) dir.set(0, 0, -1);
-    else dir.normalize();
-
-    // Pick a clean unobstructed sightline along the active arena so the slow-mo bullet flies dramatically
-    const probeRay = new Ray(startVec, dir, 22);
-    const wallHit = scene.pickWithRay(
-      probeRay,
-      (m) => m.isEnabled() && m.isVisible && m.metadata?.isWorldCollider === true,
-    );
-    let dist = wallHit?.hit && wallHit.distance > 4.5 ? Math.min(18, wallHit.distance - 0.45) : 14.0;
-    if (wallHit?.hit && wallHit.distance <= 4.5) {
-      // Rotate horizontally to find a clear corridor sightline when facing close into a wall
-      for (const deg of [45, -45, 90, -90, 135, -135, 180]) {
-        const rad = (deg * Math.PI) / 180;
-        const c = Math.cos(rad);
-        const s = Math.sin(rad);
-        const altDir = new Vector3(dir.x * c - dir.z * s, 0, dir.x * s + dir.z * c).normalize();
-        const altHit = scene.pickWithRay(
-          new Ray(startVec, altDir, 22),
-          (m) => m.isEnabled() && m.isVisible && m.metadata?.isWorldCollider === true,
-        );
-        const altClear = altHit?.hit ? altHit.distance - 0.45 : 16.0;
-        if (altClear > dist) {
-          dist = Math.min(18, Math.max(5.5, altClear));
-          dir = altDir;
-          if (dist >= 12) break;
-        }
-      }
-    }
-
-    const endVec = startVec.add(dir.scale(dist));
-    const curWep = weapon.getHudSnapshot();
-    const myTeam = OPERATORS[operatorSelection.operatorId].team;
-    const enemyTeam: TeamSide = myTeam === 'attacker' ? 'defender' : 'attacker';
-    return {
-      muzzlePos: isVictory ? [startVec.x, startVec.y, startVec.z] : [endVec.x, endVec.y, endVec.z],
-      hitPos: isVictory ? [endVec.x, endVec.y, endVec.z] : [startVec.x, startVec.y, startVec.z],
-      shooterCallsign: isVictory ? 'YOU' : 'HOSTILE',
-      shooterTeam: isVictory ? myTeam : enemyTeam,
-      victimCallsign: isVictory ? 'HOSTILE' : 'YOU',
-      victimTeam: isVictory ? enemyTeam : myTeam,
-      weaponId: curWep.weaponId,
-      weaponName: curWep.weaponName,
-      headshot: true,
-      wallbang: false,
-      isMelee: false,
-      distanceM: dist,
-      timestampMs: performance.now(),
-    };
-  };
-
-  const computeFinalMatchOutcome = (snap: MatchHudSnapshot): { isVictory: boolean; outcomeLabel: string } => {
-    if (snap.mode === 'endless') {
-      return { isVictory: false, outcomeLabel: 'RUN ENDED' };
-    }
-    if (snap.mode === 'ffa' || snap.mode === 'gun_game') {
-      const won = snap.matchWinner === 'attacker' || snap.winnerLabel === 'YOU';
-      return { isVictory: won, outcomeLabel: won ? 'VICTORY' : 'DEFEAT' };
-    }
-    const won = snap.matchWinner === snap.localPlayerTeam;
-    return { isVictory: won, outcomeLabel: won ? 'VICTORY' : 'DEFEAT' };
-  };
-
-  const cancelFinalBulletCutscene = (): void => {
-    if (!finalBulletCutscene.isPlaying()) return;
-    finalCutsceneOpenVictoryOnComplete = false;
-    finalBulletCutscene.stop();
-    hud?.setFinalKillcamActive(false);
-    if (!hud?.isGunsmithOpen()) {
-      fg.setWorldCamera(intel.getMode() === 'fps' ? fps.camera : intel.intelCamera);
-      fg.setViewmodelCamera(intel.getMode() === 'fps' || intel.getMode() === 'killcam' ? fps.viewmodelCamera : undefined);
-    }
-  };
-
-  const startFinalBulletCutscene = (opts?: {
-    overrideIsVictory?: boolean;
-    overrideShot?: FinalKillShotRecord;
-    openVictoryOnComplete?: boolean;
-  }): FinalKillcamTelemetry => {
-    const snap = roundManager.getSnapshot(fps.getState().footPosition);
-    const computed = computeFinalMatchOutcome(snap);
-    const isVictory = opts?.overrideIsVictory ?? computed.isVictory;
-    const outcomeLabel =
-      opts?.overrideIsVictory !== undefined
-        ? opts.overrideIsVictory
-          ? 'VICTORY'
-          : 'DEFEAT'
-        : computed.outcomeLabel;
-
-    const freshLastShot =
-      lastLethalShot && performance.now() - lastLethalShot.timestampMs <= 8000 ? lastLethalShot : null;
-    const shot = opts?.overrideShot ?? freshLastShot ?? synthesizeFallbackFinalShot(isVictory);
-    finalCutsceneOpenVictoryOnComplete = opts?.openVictoryOnComplete ?? false;
-
-    if (document.pointerLockElement) {
-      try {
-        document.exitPointerLock();
-      } catch {
-        // Headless browser safe
-      }
-    }
-
-    killcam.stopPlayback();
-    hud?.setPauseMenuOpen(false);
-    hud?.setFinalKillcamActive(true);
-    viewmodel.setVisible(false);
-    gadgets.setViewmodelVisible(false);
-    hudAvatarPaperDoll.setVisible(false);
-    fg.setWorldCamera(finalBulletCutscene.camera);
-    fg.setViewmodelCamera(undefined);
-    fg.refreshWorldListOnly();
-
-    audio.playBulletCamLaunch();
-
-    finalBulletCutscene.start(
-      { isVictory, outcomeLabel, shot },
-      {
-        onImpact: () => {
-          audio.playBulletCamImpact();
-        },
-        onComplete: () => {
-          const shouldShowVictory = finalCutsceneOpenVictoryOnComplete;
-          finalCutsceneOpenVictoryOnComplete = false;
-          hud?.setFinalKillcamActive(false);
-          if (!hud?.isGunsmithOpen()) {
-            fg.setWorldCamera(intel.getMode() === 'fps' ? fps.camera : intel.intelCamera);
-            fg.setViewmodelCamera(
-              intel.getMode() === 'fps' || intel.getMode() === 'killcam' ? fps.viewmodelCamera : undefined,
-            );
-          }
-          if (shouldShowVictory && roundManager.getPhase() === 'match_victory') {
-            botManager?.clearAllBots();
-            refreshCombinedBlastTargets();
-            if (!hud?.isMainMenuOpen() && !hud?.isGunsmithOpen()) {
-              hud?.showVictoryOverlayNow(
-                roundManager.getSnapshot(fps.getState().footPosition),
-                matchStats.getSnapshot(),
-              );
-              staticModalSettleFrames = 1;
-              wakeMenuRenderNow(true);
-            }
-          }
-          syncInputLock();
-        },
-      },
-    );
-
-    syncInputLock();
-    return finalBulletCutscene.getTelemetry();
-  };
-
   lightingRig.enforceClusteredMaterialCompatibility();
 
   let activeBootPrewarmGsMeshes: AbstractMesh[] = [];
@@ -1804,8 +1611,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   const syncInputLock = (): void => {
     const menuOpen = Boolean(hud?.isMainMenuOpen());
     const gunsmithOpen = Boolean(hud?.isGunsmithOpen());
-    const finalCamOpen = finalBulletCutscene.isPlaying();
-    const modalBlocked = Boolean(hud?.isAnyModalOpen()) || isModalMatchPhase() || finalCamOpen;
+    const modalBlocked = Boolean(hud?.isAnyModalOpen()) || isModalMatchPhase();
     const deadInMatch =
       roundManager !== undefined &&
       roundManager.getMode() !== 'sandbox' &&
@@ -1814,11 +1620,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     const fpsActive = intel.getMode() === 'fps' && !modalBlocked && !deadInMatch;
     fps.setInputEnabled(fpsActive);
     weapon.setInputEnabled(fpsActive);
-    fps.setDownedCamera(deadInMatch && !inKillcamNow && !finalCamOpen);
-    const showVm = !menuOpen && !gunsmithOpen && !finalCamOpen && (inKillcamNow || !deadInMatch);
+    fps.setDownedCamera(deadInMatch && !inKillcamNow);
+    const showVm = !menuOpen && !gunsmithOpen && (inKillcamNow || !deadInMatch);
     viewmodel.setVisible(showVm);
-    gadgets.setViewmodelVisible(!menuOpen && !gunsmithOpen && !finalCamOpen && !deadInMatch && !inKillcamNow);
-    hudAvatarPaperDoll.setVisible(!menuOpen && !gunsmithOpen && !finalCamOpen && !modalBlocked && !deadInMatch && !inKillcamNow);
+    gadgets.setViewmodelVisible(!menuOpen && !gunsmithOpen && !deadInMatch && !inKillcamNow);
+    hudAvatarPaperDoll.setVisible(!menuOpen && !gunsmithOpen && !modalBlocked && !deadInMatch && !inKillcamNow);
     const hideRangeOverlays = modalBlocked || (roundManager !== undefined && roundManager.getMode() !== 'sandbox');
     if (hideRangeOverlays !== lastMenuOverlayOpen) {
       lastMenuOverlayOpen = hideRangeOverlays;
@@ -1853,10 +1659,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
     const ok = intel.setMode(nextMode);
     if (!ok) return false;
-    if (finalBulletCutscene.isPlaying()) {
-      fg.setWorldCamera(finalBulletCutscene.camera);
-      fg.setViewmodelCamera(undefined);
-    } else if (hud?.isGunsmithOpen()) {
+    if (hud?.isGunsmithOpen()) {
       fg.setWorldCamera(gunsmithShowcase.camera);
       fg.setViewmodelCamera(undefined);
     } else if (nextMode === 'fps') {
@@ -2474,7 +2277,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       ) {
         botManager?.setPhase(phase);
         if (phase === 'sandbox' || phase === 'operator_select') {
-          cancelFinalBulletCutscene();
           botManager?.clearAllBots();
           refreshCombinedBlastTargets();
         }
@@ -2528,23 +2330,14 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
               // Headless browser safe
             }
           }
-          const canPlayFinalCutscene =
-            !hud?.isMainMenuOpen() &&
-            !hud?.isGunsmithOpen() &&
-            roundManager.getMode() !== 'sandbox';
-          if (canPlayFinalCutscene) {
-            startFinalBulletCutscene({ openVictoryOnComplete: true });
-          } else {
-            cancelFinalBulletCutscene();
-            botManager?.clearAllBots();
-            refreshCombinedBlastTargets();
-            hud?.showVictoryOverlayNow(
-              roundManager.getSnapshot(fps.getState().footPosition),
-              matchStats.getSnapshot(),
-            );
-            staticModalSettleFrames = 1;
-            wakeMenuRenderNow(true);
-          }
+          botManager?.clearAllBots();
+          refreshCombinedBlastTargets();
+          hud?.showVictoryOverlayNow(
+            roundManager.getSnapshot(fps.getState().footPosition),
+            matchStats.getSnapshot(),
+          );
+          staticModalSettleFrames = 1;
+          wakeMenuRenderNow(true);
         }
         if (phase === 'side_swap' && netSync?.session.isConnected() && netSync.session.getIsHost()) {
           // Atomically flip every P2P peer's team, slotId, uniform & combat alignment across the mesh!
@@ -2557,9 +2350,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         explosives.clearStatusBanner();
         range.killhouse.setPlantedDefuserVisual(null);
         intel.setDefuserPlantedPing('A', null);
-        if (!finalBulletCutscene.isPlaying()) {
-          applyCameraFeedMode('fps');
-        }
+        applyCameraFeedMode('fps');
         if (phase === 'operator_select' || phase === 'side_swap') {
           const targetOp = roundManager.getLocalOperatorId();
           if (operatorSelection.operatorId !== targetOp) {
@@ -2570,10 +2361,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
     },
     onRoundReset: (roundNum) => {
-      cancelFinalBulletCutscene();
       const modeNow = roundManager.getMode();
       if (roundNum <= 1) {
-        lastLethalShot = null;
         matchStats.reset(modeNow, range.mapName);
       }
       weapon.setReloadSpeedMult(modeNow === 'endless' ? 0.5 : 1.0);
@@ -2760,23 +2549,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       }
       const prevHp = roundManager.getLocalSlot()?.hp ?? 0;
       const distToKiller = Vector3.Distance(st.eyePosition, ev.fromPos);
-      const myTeamNow = roundManager.getLocalSlot()?.team ?? OPERATORS[operatorSelection.operatorId].team;
-      const prevLethalShot = lastLethalShot;
-      lastLethalShot = {
-        muzzlePos: [ev.fromPos.x, ev.fromPos.y, ev.fromPos.z],
-        hitPos: [st.eyePosition.x, st.eyePosition.y, st.eyePosition.z],
-        shooterCallsign: ev.killerCallsign,
-        shooterTeam: ev.killerTeam,
-        victimCallsign: 'YOU',
-        victimTeam: myTeamNow,
-        weaponId: weapon.getLoadout().weaponId,
-        weaponName: ev.weaponName,
-        headshot: ev.headshot,
-        wallbang: false,
-        isMelee: Boolean(ev.isMelee),
-        distanceM: distToKiller,
-        timestampMs: performance.now(),
-      };
       const dmgRes = roundManager.applyDamageToLocalPlayer(ev.damage, {
         killerSlotId: ev.killerSlotId,
         killerCallsign: ev.killerCallsign,
@@ -2786,13 +2558,10 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         isMelee: ev.isMelee,
         distanceM: distToKiller,
       });
-      if (dmgRes.alive) {
-        lastLethalShot = prevLethalShot;
-      }
       const dealtToLocal = Math.max(0, prevHp - dmgRes.hp);
       if (dealtToLocal > 0) matchStats.recordDamageTaken(dealtToLocal);
       if (!dmgRes.alive) matchStats.recordDeath();
-      if (roundManager.getPhase() === 'match_victory' && !finalBulletCutscene.isPlaying()) {
+      if (roundManager.getPhase() === 'match_victory') {
         hud.showVictoryOverlayNow(
           roundManager.getSnapshot(fps.getState().footPosition),
           matchStats.getSnapshot(),
@@ -2805,31 +2574,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     onBotEliminatedTarget: (ev) => {
       const localSlotId = roundManager.getLocalSlot()?.slotId;
       const isLocalKiller = Boolean(localSlotId && ev.killerSlotId === localSlotId);
-      const killerBot = isLocalKiller ? undefined : botManager.getBotBySlotId(ev.killerSlotId);
-      const victimBot = botManager.getBotBySlotId(ev.victimSlotId);
-      const muzzlePos: [number, number, number] = isLocalKiller
-        ? getLocalMuzzleWorldPos()
-        : killerBot
-          ? [killerBot.footPos.x, killerBot.footPos.y + 1.38, killerBot.footPos.z]
-          : getLocalMuzzleWorldPos();
-      const hitPos: [number, number, number] = victimBot
-        ? [victimBot.footPos.x, victimBot.footPos.y + (ev.headshot ? 1.56 : 1.18), victimBot.footPos.z]
-        : [muzzlePos[0], muzzlePos[1], muzzlePos[2] - Math.max(6, ev.distanceM)];
-      lastLethalShot = {
-        muzzlePos,
-        hitPos,
-        shooterCallsign: isLocalKiller ? 'YOU' : ev.killerCallsign,
-        shooterTeam: ev.killerTeam,
-        victimCallsign: ev.victimCallsign,
-        victimTeam: ev.victimTeam,
-        weaponId: isLocalKiller ? weapon.getLoadout().weaponId : 'm4_cqb',
-        weaponName: ev.weaponName,
-        headshot: ev.headshot,
-        wallbang: ev.wallbang,
-        isMelee: Boolean(ev.isMelee),
-        distanceM: ev.distanceM,
-        timestampMs: performance.now(),
-      };
       if (isLocalKiller && ev.weaponName === 'EXPLOSIVE') {
         const expName = lastExplosiveWeaponName || 'FRAG GRENADE';
         matchStats.recordHit({
@@ -3649,7 +3393,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     const prewarmMeshes: AbstractMesh[] = [
       ...botManager.getPrewarmableMeshes(),
       ...viewmodel.getAllCachedMeshes(),
-      ...finalBulletCutscene.getPrewarmableMeshes(),
     ];
     let sawRebar = false;
     let sawStuds = false;
@@ -4522,9 +4265,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     onLanSetGroupCode: (code) => {
       lanDiscovery.setCustomGroupCode(code);
     },
-    onSkipFinalKillcam: () => {
-      finalBulletCutscene.skip();
-    },
   });
   applyPlayerSettings(settings);
   hud.syncMapSelection(range.mapId, 0);
@@ -4590,23 +4330,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         zone: report.zone,
       });
       if (report.killed) {
-        const myTeam = roundManager.getLocalSlot()?.team ?? OPERATORS[operatorSelection.operatorId].team;
-        const botTarget = botManager.getBotBySlotId(report.targetId);
-        lastLethalShot = {
-          muzzlePos: getLocalMuzzleWorldPos(),
-          hitPos: [report.point.x, report.point.y, report.point.z],
-          shooterCallsign: 'YOU',
-          shooterTeam: myTeam,
-          victimCallsign: botTarget?.callsign ?? report.targetId.toUpperCase(),
-          victimTeam: botTarget?.team ?? (myTeam === 'attacker' ? 'defender' : 'attacker'),
-          weaponId: activeWepId,
-          weaponName: activeSpec.name,
-          headshot: report.zone === 'head',
-          wallbang: Boolean(report.wallbang),
-          isMelee: Boolean(report.melee || isMeleeWeapon(activeWepId)),
-          distanceM: report.distance,
-          timestampMs: performance.now(),
-        };
         matchStats.recordKill({
           weaponId: activeWepId,
           weaponName: activeSpec.name,
@@ -4620,7 +4343,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       // (botManager.damageBot -> roundManager.recordElimination fires before weapon.onHitReport!)
       if (
         roundManager.getPhase() === 'match_victory' &&
-        !finalBulletCutscene.isPlaying() &&
         !hud.isMainMenuOpen() &&
         !hud.isGunsmithOpen()
       ) {
@@ -5750,25 +5472,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     disarmDefuserNow: () => roundManager.forceDisarmDefuser(),
     concludeRoundNow: (winner, reason = 'OBJECTIVE COMPLETE') =>
       roundManager.concludeRound(winner, reason),
-    recordEliminationNow: (params) => {
-      const localSlotId = roundManager.getLocalSlot()?.slotId ?? 'local_player';
-      const localIsKiller = params.killerSlotId === localSlotId;
-      const baseShot = synthesizeFallbackFinalShot(localIsKiller);
-      const distM = params.distanceM ?? baseShot.distanceM;
-      lastLethalShot = {
-        ...baseShot,
-        shooterCallsign: params.killerCallsign,
-        shooterTeam: params.killerTeam,
-        victimCallsign: params.victimCallsign,
-        victimTeam: params.victimTeam,
-        weaponName: params.weaponName,
-        headshot: Boolean(params.headshot),
-        wallbang: Boolean(params.wallbang),
-        isMelee: Boolean(params.isMelee),
-        distanceM: distM,
-        timestampMs: performance.now(),
-      };
-      return roundManager.recordElimination({
+    recordEliminationNow: (params) =>
+      roundManager.recordElimination({
         killerSlotId: params.killerSlotId,
         killerCallsign: params.killerCallsign,
         killerTeam: params.killerTeam,
@@ -5780,9 +5485,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         headshot: Boolean(params.headshot),
         wallbang: Boolean(params.wallbang),
         isMelee: params.isMelee,
-        distanceM: distM,
-      });
-    },
+        distanceM: params.distanceM,
+      }),
     getMatchState: () => roundManager.getSnapshot(fps.getState().footPosition),
     getGunGameState: () => {
       const snap = roundManager.getSnapshot(fps.getState().footPosition);
@@ -5811,15 +5515,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     getDeployedGadgets: () => gadgets.getDeployedSummary(),
     getIntelState: () => intel.getHudSnapshot(),
     getKillcamState: () => killcam.getSnapshot(),
-    getFinalKillcamState: () => finalBulletCutscene.getTelemetry(),
-    skipFinalKillcam: () => finalBulletCutscene.skip(),
-    triggerTestFinalKillcam: (isVictory = true) => {
-      dismissMainMenuForApi();
-      return startFinalBulletCutscene({
-        overrideIsVictory: isVictory,
-        openVictoryOnComplete: roundManager.getPhase() === 'match_victory',
-      });
-    },
     getViewmodelFovRad: () => Number(fps.viewmodelCamera.fov.toFixed(4)),
     getIntelCameraFovRad: () => Number(intel.intelCamera.fov.toFixed(4)),
     getShieldTransformDebug: () => gadgets.getShieldTransformDebug(),
@@ -5953,7 +5648,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       const dealt = Math.max(0, prevHp - (roundManager.getLocalSlot()?.hp ?? 0));
       if (dealt > 0) matchStats.recordDamageTaken(dealt);
       if (!res.alive) matchStats.recordDeath();
-      if (roundManager.getPhase() === 'match_victory' && !finalBulletCutscene.isPlaying()) {
+      if (roundManager.getPhase() === 'match_victory') {
         hud.showVictoryOverlayNow(
           roundManager.getSnapshot(fps.getState().footPosition),
           matchStats.getSnapshot(),
@@ -5968,12 +5663,8 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
       while (remaining > 0) {
         const batch = Math.min(20, remaining);
         for (let s = 0; s < batch; s++) {
-          if (finalBulletCutscene.isPlaying()) {
-            finalBulletCutscene.update(FIXED_DT);
-          } else {
-            scene.getPhysicsEngine()?._step(FIXED_DT);
-            stepFixedSimulation(FIXED_DT);
-          }
+          scene.getPhysicsEngine()?._step(FIXED_DT);
+          stepFixedSimulation(FIXED_DT);
         }
         if (navMeshSyncPending) {
           navMeshSyncPending = false;
@@ -6300,12 +5991,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     }
 
     const netConnected = netSync.session.isConnected();
-    const finalCutscenePlaying = finalBulletCutscene.isPlaying();
-    const gunsmithOpen = !finalCutscenePlaying && hud.isGunsmithOpen();
-    const mainMenuOpen = !finalCutscenePlaying && hud.isMainMenuOpen();
-    const anyModalOpen = !finalCutscenePlaying && (hud.isAnyModalOpen() || isModalMatchPhase());
+    const gunsmithOpen = hud.isGunsmithOpen();
+    const mainMenuOpen = hud.isMainMenuOpen();
+    const anyModalOpen = hud.isAnyModalOpen() || isModalMatchPhase();
     const anyMenuOverlayOpen = mainMenuOpen || gunsmithOpen || anyModalOpen;
-    const soloMenuPowerSave = !finalCutscenePlaying && anyMenuOverlayOpen && !netConnected;
+    const soloMenuPowerSave = anyMenuOverlayOpen && !netConnected;
     const isStaticModal =
       soloMenuPowerSave &&
       !gunsmithOpen &&
@@ -6331,12 +6021,11 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     // Menu thermal cap:
     // - Static modals (Pause / Settings / LAN): 0 renders/sec over existing canvas frame -> instant paint & silent fans!
     // - Idle Play Lobby or idle Gunsmith (not dragging/zooming/pulsing): gentle 24 FPS (~41ms) -> >60% less GPU load!
-    // - Active Gunsmith drag/zoom/equip pulse, Final Kill Bullet-Cam, or live combat: full uncapped 60+ FPS!
+    // - Active Gunsmith drag/zoom/equip pulse or live combat: full uncapped 60+ FPS!
     const nowMs = performance.now();
     // P0 Guard: Never skip hud.update() when match_victory has just triggered (e.g. Gun Game final melee,
     // Endless Pause END RUN & STATS, or initial-click winning shot) until #fps-victory-overlay is open!
     const victoryPendingPaint =
-      !finalCutscenePlaying &&
       roundManager.getPhase() === 'match_victory' &&
       !hud.isVictoryOverlayOpen();
     if (victoryPendingPaint) {
@@ -6389,16 +6078,13 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     if (anyMenuOverlayOpen && !gunsmithOpen && lastRenderedMenuMapId !== range.mapId) {
       lastRenderedMenuMapId = range.mapId;
     }
-    fg.setShadowTaskDisabled(!finalCutscenePlaying && anyMenuOverlayOpen);
+    fg.setShadowTaskDisabled(anyMenuOverlayOpen);
 
     const simStart = performance.now();
-    // Freeze Havok physics & AI stepping during solo menus or during the Final Kill Bullet-Cam slow-motion cutscene!
-    const soloSimPaused = soloMenuPowerSave || finalCutscenePlaying;
+    // Freeze Havok physics & AI stepping during solo menus!
+    const soloSimPaused = soloMenuPowerSave;
     if (soloSimPaused) {
       accumulator = 0;
-      if (finalCutscenePlaying) {
-        finalBulletCutscene.update(dtSec);
-      }
     } else {
       markActiveMapDirty(range.mapId);
       try {
@@ -6443,9 +6129,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     telemetry.recordCpuSimMs(performance.now() - simStart);
 
     // Update 3D Gunsmith smooth camera orbit/focus & projected 3D callout pins OR live 3D cinematic lobby sweep!
-    if (finalCutscenePlaying) {
-      range.update(0, finalBulletCutscene.camera.position, false);
-    } else if (gunsmithOpen) {
+    if (gunsmithOpen) {
       gunsmithShowcase.update(dtSec);
       hud.updateGunsmithCallouts(
         gunsmithShowcase.getProjectedAttachmentNodes(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight),
@@ -6464,20 +6148,18 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     // Drive HDR ACES post-process damage vignette smoothly from local operator HP
     const localHpNow = roundManager.getLocalSlot()?.hp ?? 100;
     const damageVig =
-      !anyModalOpen && !finalCutscenePlaying && localHpNow < 60
+      !anyModalOpen && localHpNow < 60
         ? Math.min(1, (60 - localHpNow) / 55)
         : 0;
     fg.setDamageVignette(damageVig);
 
     // Sync spatial audio listener & conservative bot rig occlusion culling ONCE per rendered frame
     try {
-      const activeCam = finalBulletCutscene.isPlaying()
-        ? finalBulletCutscene.camera
-        : gunsmithOpen
-          ? gunsmithShowcase.camera
-          : intel.getMode() === 'fps'
-            ? fps.camera
-            : intel.intelCamera;
+      const activeCam = gunsmithOpen
+        ? gunsmithShowcase.camera
+        : intel.getMode() === 'fps'
+          ? fps.camera
+          : intel.intelCamera;
       const camFwd = activeCam.getForwardRay().direction;
       const wantCombatHiddenForMenu = mainMenuOpen && !gunsmithOpen;
       if (wantCombatHiddenForMenu !== combatVisualsHiddenForMenu) {
@@ -6488,7 +6170,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         casings.setMenuHidden(wantCombatHiddenForMenu);
         if (wantCombatHiddenForMenu) {
           fg.setViewmodelCamera(undefined);
-        } else if (!gunsmithOpen && !finalCutscenePlaying) {
+        } else if (!gunsmithOpen) {
           fg.setViewmodelCamera(
             intel.getMode() === 'fps' || intel.getMode() === 'killcam' ? fps.viewmodelCamera : undefined,
           );
@@ -6889,7 +6571,6 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         !hud.isAnyModalOpen() &&
         !hud.isScoreboardOpen() &&
         !isModalMatchPhase() &&
-        !finalBulletCutscene.isPlaying() &&
         intel.getMode() === 'fps' &&
         !killcam.isPlaying() &&
         (matchSnap === undefined || matchSnap.mode === 'sandbox' || roundManager.isLocalPlayerAlive()) &&

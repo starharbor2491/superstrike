@@ -15,6 +15,7 @@ import {
   OPTICS,
   WEAPONS,
   type BarrelId,
+  type OpticId,
   type WeaponClass,
   type WeaponId,
   type WeaponLoadout,
@@ -80,6 +81,7 @@ export interface WeaponHudSnapshot {
   weaponClass: WeaponClass;
   isMeleeWeapon: boolean;
   caliber: string;
+  opticId: OpticId;
   opticName: string;
   opticMagnification: number;
   opticVariableRange?: [number, number];
@@ -1106,7 +1108,7 @@ export class WeaponController {
     }
 
     const easedAds = this.adsAlpha * this.adsAlpha * (3 - 2 * this.adsAlpha);
-    this.fps.setAdsState(targetAds > 0.5, easedAds, activeMag);
+    this.fps.setAdsState(targetAds > 0.5, easedAds, activeMag, optic.id === 'iron');
 
     // Reload timer (works concurrently while sprinting, leaning, sliding, or jumping!)
     if (this.isReloading) {
@@ -1889,6 +1891,7 @@ export class WeaponController {
       weaponClass: spec.weaponClass,
       isMeleeWeapon: spec.weaponClass === 'melee',
       caliber: spec.caliber,
+      opticId: optic.id,
       opticName: optic.name,
       opticMagnification: activeMag,
       opticVariableRange: hasVarZoom

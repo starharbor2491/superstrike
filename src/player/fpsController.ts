@@ -144,6 +144,7 @@ export class FpsController {
   private adsActive = false;
   private adsAlpha = 0;
   private adsMagnification = 1.0;
+  private adsNoSights = false;
 
   private recoilPitchRad = 0;
   private recoilYawRad = 0;
@@ -416,10 +417,11 @@ export class FpsController {
     this.rappelZones = zones;
   }
 
-  public setAdsState(active: boolean, alpha: number, magnification: number): void {
+  public setAdsState(active: boolean, alpha: number, magnification: number, isNoSights = false): void {
     this.adsActive = active;
     this.adsAlpha = alpha;
     this.adsMagnification = magnification;
+    this.adsNoSights = isNoSights;
   }
 
   public setRecoilOffsetDeg(pitchDeg: number, yawDeg: number): void {
@@ -1519,7 +1521,7 @@ export class FpsController {
     this.viewmodelCamera.position.copyFrom(this.camera.position);
     this.viewmodelCamera.rotationQuaternion!.copyFrom(this.qFinal);
     const vmHipFov = (56 * Math.PI) / 180;
-    const vmAdsFov = (42 * Math.PI) / 180;
+    const vmAdsFov = ((this.adsNoSights ? 52.5 : 42) * Math.PI) / 180;
     this.viewmodelCamera.fov = vmHipFov + (vmAdsFov - vmHipFov) * this.adsAlpha;
   }
 

@@ -242,7 +242,7 @@ export class TacticalRoundManager {
   public static readonly ENDLESS_SPAWN_INTERVAL_MIN_SEC = 1.8;
   public static readonly ENDLESS_LOCAL_MAX_HP = 200;
   public static readonly ENDLESS_REGEN_RATE_PER_SEC = 44;
-  public static readonly ENDLESS_REGEN_DELAY_SEC = 1.75;
+  public static readonly ENDLESS_REGEN_DELAY_SEC = 0.875;
   public static readonly STANDARD_REGEN_RATE_PER_SEC = 22;
   public static readonly STANDARD_REGEN_DELAY_SEC = 3.5;
   public static readonly POST_PLANT_SEC = 45.0;
@@ -1368,7 +1368,7 @@ export class TacticalRoundManager {
       if (this.killfeed[i].remainingSec <= 0) this.killfeed.splice(i, 1);
     }
 
-    // Overheal decay above maxHp & out-of-combat HP regeneration (FFA/TDM/Gun Game: +22 HP/s; Endless: 2x regen +44 HP/s after 1.75s)
+    // Overheal decay above maxHp & out-of-combat HP regeneration (FFA/TDM/Gun Game: +22 HP/s; Endless: 2x regen +44 HP/s after 0.875s)
     const local = this.getLocalSlot();
     if (this.localDamageCooldownSec > 0) {
       this.localDamageCooldownSec = Math.max(0, this.localDamageCooldownSec - dt);
