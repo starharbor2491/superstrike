@@ -3360,15 +3360,20 @@ body {
 
 .sb-container {
   width: min(780px, 92vw);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--fps-panel-dark);
   border: 1px solid var(--fps-border-idle);
   clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
-  padding: 20px 24px;
+  padding: 18px 22px;
   box-shadow: var(--shadow-elev);
   animation: ui-modal-in 150ms var(--ease-ui);
 }
 
 .sb-header {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3405,10 +3410,11 @@ body {
 }
 
 .sb-endless-kpi {
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .sb-endless-tile {
@@ -3440,12 +3446,27 @@ body {
   text-transform: uppercase;
 }
 
+.sb-table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(390px, calc(100vh - 260px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 179, 214, 0.36) transparent;
+}
+
 .sb-table {
   width: 100%;
   border-collapse: collapse;
 }
 
 .sb-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--fps-panel-dark);
   font-family: var(--font-ui);
   font-size: 10px;
   font-weight: 700;
@@ -3464,9 +3485,9 @@ body {
 }
 
 .sb-table td {
-  padding: 7px 10px;
+  padding: 6px 10px;
   font-family: var(--font-display);
-  font-size: 15.5px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.05em;
   color: #eef5fc;
@@ -3499,9 +3520,17 @@ body {
 }
 
 .sb-team-grid {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 20px;
+}
+
+.sb-team-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .sb-team-banner {

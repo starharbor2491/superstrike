@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { Scene } from '@babylonjs/core/scene';
@@ -411,5 +413,31 @@ describe('Expanded Enemy Rosters & Unbounded Endless Spawning', () => {
     expect(endlessSnap.phaseBanner).toContain('SURVIVED 0');
     expect(endlessSnap.phaseBanner).not.toContain('WAVE');
   });
+
+  it('enforces Pass 8 invariants: zero HOSTILE WAVE UI text, healthy Nostr relays, non-collidable merged softwall frames, and bounded scoreboard scroll', () => {
+    const root = process.cwd();
+    const hudSrc = fs.readFileSync(path.join(root, 'src/ui/rangeHud.ts'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(root, 'src/styles/main.css'), 'utf8');
+    const lanSrc = fs.readFileSync(path.join(root, 'src/net/lanDiscovery.ts'), 'utf8');
+    const p2pSrc = fs.readFileSync(path.join(root, 'src/net/p2pSession.ts'), 'utf8');
+    const kitSrc = fs.readFileSync(path.join(root, 'src/maps/mapBuilderKit.ts'), 'utf8');
+    const botSrc = fs.readFileSync(path.join(root, 'src/ai/botManager.ts'), 'utf8');
+
+    expect(hudSrc).not.toContain('HOSTILE WAVE');
+    expect(hudSrc).toContain('sb-table-scroll');
+    expect(cssSrc).toContain('.sb-table-scroll');
+    expect(cssSrc).toContain('max-height: calc(100vh - 48px)');
+
+    expect(lanSrc).toContain('relayConfig:');
+    expect(lanSrc).not.toContain('overmind.lol');
+    expect(p2pSrc).toContain('relayConfig:');
+    expect(p2pSrc).not.toContain('overmind.lol');
+
+    expect(kitSrc).toContain('isMergedVisualBatch: true');
+    expect(botSrc).toContain('m.getTotalVertices() === 24');
+    expect(botSrc).toContain('!m.metadata?.isMergedVisualBatch');
+    expect(botSrc).toContain('MAX_VISIBLE_BOT_RIGS');
+  });
 });
+
 

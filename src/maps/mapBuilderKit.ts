@@ -3915,10 +3915,11 @@ export class CqbMapBuilder {
           mergedFrames.name = `${this.mapId}_softwall_frames_batch`;
           mergedFrames.material = frameMat;
           mergedFrames.receiveShadows = true;
-          mergedFrames.isPickable = true;
-          mergedFrames.checkCollisions = true;
+          mergedFrames.isPickable = false;
+          mergedFrames.checkCollisions = false;
           mergedFrames.metadata = {
-            isWorldCollider: true,
+            isWorldCollider: false,
+            isMergedVisualBatch: true,
             surfaceMaterial: 'concrete' as SurfaceMaterialId,
           };
           mergedFrames.computeWorldMatrix(true);

@@ -699,7 +699,17 @@ export class P2pSessionManager {
     const room = joinRoom(
       {
         appId: 'superstrike-cqb-v1',
-        relayConfig: { warnOnRelayFailure: false },
+        relayConfig: {
+          urls: [
+            'wss://offchain.pub',
+            'wss://nos.lol',
+            'wss://relay.primal.net',
+            'wss://nostr.mom',
+            'wss://relay.snort.social',
+          ],
+          redundancy: 3,
+          warnOnRelayFailure: false,
+        },
         rtcConfig: {
           iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
         },

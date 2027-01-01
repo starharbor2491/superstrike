@@ -241,6 +241,8 @@ export class TacticalBotManager {
   private readonly scratchResolvedPos = new Vector3();
   private readonly scratchNavPos = new Vector3();
   private readonly scratchFinalPos = new Vector3();
+  private readonly visBotScratch: TacticalBotController[] = [];
+  private readonly visDistSqScratch: number[] = [];
   private lastLocalPlayerX = Number.NaN;
   private lastLocalPlayerZ = Number.NaN;
   private localPlayerSpeedHoriz = 0;
@@ -502,8 +504,13 @@ export class TacticalBotManager {
         }
       }
 
-      // 2. Physical bot movement wall/obstacle colliders (skip tilted walkable ramps & dynamic destructibles checked live)
-      if (!isDynamicDestructible && isLevelHorizontal && m.getTotalVertices() >= 8) {
+      // 2. Physical bot movement wall/obstacle colliders (skip tilted walkable ramps, merged visual batches, & dynamic destructibles checked live)
+      if (
+        !isDynamicDestructible &&
+        isLevelHorizontal &&
+        m.getTotalVertices() === 24 &&
+        !m.metadata?.isMergedVisualBatch
+      ) {
         const bb = m.getBoundingInfo().boundingBox;
         const bMin = bb.minimumWorld;
         const bMax = bb.maximumWorld;
@@ -1050,7 +1057,7 @@ export class TacticalBotManager {
       return fallback.clone();
     }
     // Probe concentric wall-free rings around fallback so bots NEVER spawn intersecting a wall or large container/pillar!
-    const radii = [0.55, 1.05, 1.6, 2.2, 2.9, 3.8, 4.8];
+    const radii = [0.35, 0.55, 1.05, 1.6, 2.2, 2.9, 3.8, 4.8];
     for (let ri = 0; ri < radii.length; ri++) {
       const r = radii[ri];
       for (let ai = 0; ai < 16; ai++) {
@@ -1839,6 +1846,8 @@ export class TacticalBotManager {
             bot.footPos.x,
             bot.footPos.z,
             this.scratchResolvedPos,
+            0.36,
+            bot.footPos.y,
           );
           let finalX = this.scratchResolvedPos.x;
           let finalY = bot.footPos.y;
@@ -1860,8 +1869,26 @@ export class TacticalBotManager {
                 navRes.pos.x,
                 navRes.pos.z,
                 this.scratchFinalPos,
+                0.36,
+                navRes.pos.y,
               );
-              if (
+              const endClearAtNavY = !this.isPointInsideBotWalls(
+                this.scratchFinalPos.x,
+                navRes.pos.y,
+                this.scratchFinalPos.z,
+                0.24,
+              );
+              const segClearFull = !this.isSegmentBlockedByBotWalls(
+                prevFootX,
+                prevFootZ,
+                this.scratchFinalPos.x,
+                this.scratchFinalPos.z,
+                prevFootY,
+                0.04,
+                navRes.pos.y,
+              );
+              const segClearAtPrev =
+                segClearFull ||
                 !this.isSegmentBlockedByBotWalls(
                   prevFootX,
                   prevFootZ,
@@ -1869,8 +1896,10 @@ export class TacticalBotManager {
                   this.scratchFinalPos.z,
                   prevFootY,
                   0.04,
-                )
-              ) {
+                );
+              const stepDist = Math.hypot(this.scratchFinalPos.x - prevFootX, this.scratchFinalPos.z - prevFootZ);
+              const prevStuck = this.isPointInsideBotWalls(prevFootX, prevFootY, prevFootZ, 0.16);
+              if (endClearAtNavY && (segClearFull || (segClearAtPrev && stepDist <= 0.72) || (prevStuck && stepDist <= 1.15))) {
                 finalX = this.scratchFinalPos.x;
                 finalY = navRes.pos.y;
                 finalZ = this.scratchFinalPos.z;
@@ -1891,7 +1920,13 @@ export class TacticalBotManager {
           }
 
           bot.footPos.set(finalX, finalY, finalZ);
-          const actualMoved = Math.hypot(finalX - prevFootX, finalZ - prevFootZ);
+          if (this.isPointInsideBotWalls(bot.footPos.x, bot.footPos.y, bot.footPos.z, 0.18)) {
+            const rescued = this.ensureClearBotSpawnPos(bot.footPos, bot.footPos);
+            bot.footPos.copyFrom(rescued);
+            bot.repathCooldownSec = 0.05;
+            hitBoundary = true;
+          }
+          const actualMoved = Math.hypot(bot.footPos.x - prevFootX, bot.footPos.z - prevFootZ);
           if (hitBoundary && actualMoved < 0.012 && bot.speedMps > 0.35) {
             bot.speedMps = 0;
             if (strictStrafe) {
@@ -1949,8 +1984,8 @@ export class TacticalBotManager {
             if (
               navDep.ok &&
               Math.abs(navDep.pos.y - curY) <= 0.45 &&
-              !this.isSegmentBlockedByBotWalls(curX, curZ, navDep.pos.x, navDep.pos.z, curY, 0.04) &&
-              !this.isPointInsideBotWalls(navDep.pos.x, curY, navDep.pos.z, 0.34)
+              !this.isSegmentBlockedByBotWalls(curX, curZ, navDep.pos.x, navDep.pos.z, curY, 0.04, navDep.pos.y) &&
+              !this.isPointInsideBotWalls(navDep.pos.x, navDep.pos.y, navDep.pos.z, 0.34)
             ) {
               bot.footPos.copyFrom(navDep.pos);
               bot.syncTransform();
@@ -2075,9 +2110,12 @@ export class TacticalBotManager {
     z1: number,
     footY: number,
     padRadius = 0.06,
+    footY2 = footY,
   ): boolean {
-    const botMinY = footY + 0.44;
-    const botMaxY = footY + 1.65;
+    const minFootY = footY < footY2 ? footY : footY2;
+    const maxFootY = footY > footY2 ? footY : footY2;
+    const botMinY = minFootY + 0.44;
+    const botMaxY = maxFootY + 1.65;
     const segMinX = (x0 < x1 ? x0 : x1) - padRadius;
     const segMaxX = (x0 > x1 ? x0 : x1) + padRadius;
     const segMinZ = (z0 < z1 ? z0 : z1) - padRadius;
@@ -2279,16 +2317,23 @@ export class TacticalBotManager {
     candZ: number,
     outPos: Vector3,
     radius = 0.36,
+    nextY = prevY,
   ): boolean {
     let x = candX;
     let z = candZ;
     let hitWall = false;
 
+    const minFootY = prevY < nextY ? prevY : nextY;
+    const maxFootY = prevY > nextY ? prevY : nextY;
+    const prevInsideAtPrev = this.isPointInsideBotWalls(prevX, prevY, prevZ, 0.08);
+    const prevInsideAtMin =
+      minFootY !== prevY ? this.isPointInsideBotWalls(prevX, minFootY, prevZ, 0.08) : prevInsideAtPrev;
+
     // Step 1: Anti-tunneling guard (prevents thin walls/glass from ever being stepped straight through)
-    if (this.isSegmentBlockedByBotWalls(prevX, prevZ, x, z, prevY, 0.06)) {
+    if (!prevInsideAtPrev && !prevInsideAtMin && this.isSegmentBlockedByBotWalls(prevX, prevZ, x, z, prevY, 0.06, nextY)) {
       hitWall = true;
-      const canX = !this.isSegmentBlockedByBotWalls(prevX, prevZ, candX, prevZ, prevY, 0.06);
-      const canZ = !this.isSegmentBlockedByBotWalls(prevX, prevZ, prevX, candZ, prevY, 0.06);
+      const canX = !this.isSegmentBlockedByBotWalls(prevX, prevZ, candX, prevZ, prevY, 0.06, nextY);
+      const canZ = !this.isSegmentBlockedByBotWalls(prevX, prevZ, prevX, candZ, prevY, 0.06, nextY);
       if (canX && !canZ) {
         x = candX;
         z = prevZ;
@@ -2301,8 +2346,8 @@ export class TacticalBotManager {
       }
     }
 
-    const botMinY = prevY + 0.44;
-    const botMaxY = prevY + 1.65;
+    const botMinY = minFootY + 0.44;
+    const botMaxY = maxFootY + 1.65;
     const rSq = radius * radius;
     const bounds = this.botWallAabbBounds;
     const meshes = this.botWallAabbMeshes;
@@ -2469,13 +2514,26 @@ export class TacticalBotManager {
     }
 
     // Step 3: Final anti-tunneling safety check — never permit a corner pushout to pop onto the opposite side of a wall!
-    if (this.isSegmentBlockedByBotWalls(prevX, prevZ, x, z, prevY, 0.04)) {
-      x = prevX;
-      z = prevZ;
-      hitWall = true;
+    if (!prevInsideAtPrev && !prevInsideAtMin) {
+      if (this.isSegmentBlockedByBotWalls(prevX, prevZ, x, z, prevY, 0.04, nextY)) {
+        x = prevX;
+        z = prevZ;
+        hitWall = true;
+      }
+    } else {
+      const ejectDist = Math.hypot(x - prevX, z - prevZ);
+      const stillBlocked =
+        this.isPointInsideBotWalls(x, minFootY, z, 0.08) ||
+        ejectDist > 1.25 ||
+        (!prevInsideAtPrev && this.isSegmentBlockedByBotWalls(prevX, prevZ, x, z, prevY, 0.04));
+      if (stillBlocked) {
+        x = prevX;
+        z = prevZ;
+        hitWall = true;
+      }
     }
 
-    outPos.set(x, prevY, z);
+    outPos.set(x, nextY, z);
     return hitWall;
   }
 
@@ -4019,18 +4077,24 @@ export class TacticalBotManager {
   }
 
   /**
-   * Once-per-render-frame conservative visual culling for 66-bone bot skeletal rigs:
-   * - Bots within 10.5m are ALWAYS visible & animated (zero risk of CQB pop-in).
-   * - Bots clearly behind the camera (dot < -0.35 && dist > 3.0m) pause bone animation & skip drawing.
-   * - Bots > 10.5m in front run 3 fast occlusion rays (head + left/right 0.6m shoulders) against opaque
-   *   world walls; if ALL 3 are solidly occluded, the rig pauses skinning while Havok/ballistic hitboxes
-   *   stay 100% pickable for wallbangs through drywall!
+   * Once-per-render-frame zero-GC visual culling + draw-call budget for 66-bone bot skeletal rigs:
+   * - Point-blank bots within 2.4m are ALWAYS visible & animated.
+   * - Bots outside the 147-degree front cone (dot < 0.28 beyond 5.5m) skip skinning and draw calls.
+   * - Bots > 4.0m run 3 fast static-wall occlusion rays (head + left/right 0.55m shoulders) against opaque
+   *   world walls; Havok/ballistic hitboxes stay 100% pickable for wallbangs through drywall!
+   * - Caps simultaneous visible skeletal rigs to the 6 closest unoccluded bots so 16-40+ bot modes keep
+   *   Combat Peak strictly below the 150 DC Mac/WebGPU budget without pop-in.
    */
   public updateCameraVisibility(cameraPos: Vector3, cameraFwd: Vector3): void {
     const fLen = Math.hypot(cameraFwd.x, cameraFwd.y, cameraFwd.z) || 1;
     const fx = cameraFwd.x / fLen;
     const fy = cameraFwd.y / fLen;
     const fz = cameraFwd.z / fLen;
+    const MAX_VISIBLE_BOT_RIGS = 6;
+
+    const visBots = this.visBotScratch;
+    const visDistSq = this.visDistSqScratch;
+    let visCount = 0;
 
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i];
@@ -4041,39 +4105,73 @@ export class TacticalBotManager {
       const dz = b.torsoWorldPos.z - cameraPos.z;
       const distSq = dx * dx + dy * dy + dz * dz;
 
-      // Always render close-quarters bots within 10.5m (instant pixel peeks)
-      if (distSq <= 10.5 * 10.5) {
-        if (distSq > 3.0 * 3.0) {
-          const dist = Math.sqrt(distSq);
-          const dot = (dx * fx + dy * fy + dz * fz) / dist;
-          b.rig.setVisible(dot >= -0.38);
-        } else {
-          b.rig.setVisible(true);
+      let visible = false;
+      if (distSq <= 2.4 * 2.4) {
+        visible = true;
+      } else {
+        const dist = Math.sqrt(distSq);
+        const dot = (dx * fx + dy * fy + dz * fz) / dist;
+        const minDot = dist <= 5.5 ? 0.08 : 0.28;
+        if (dot >= minDot) {
+          if (dist <= 4.0) {
+            visible = true;
+          } else {
+            // Check 3 wide silhouette points (head + left/right shoulders) against opaque static/live walls
+            visible = this.hasClearLineOfSight(cameraPos, b.headWorldPos, dist);
+            if (!visible) {
+              const horizLen = Math.hypot(dx, dz) || 1;
+              const px = (-dz / horizLen) * 0.55;
+              const pz = (dx / horizLen) * 0.55;
+              this.scratchPos.set(b.footPos.x + px, b.footPos.y + 1.25, b.footPos.z + pz);
+              visible = this.hasClearLineOfSight(cameraPos, this.scratchPos, dist);
+              if (!visible) {
+                this.scratchPos.set(b.footPos.x - px, b.footPos.y + 1.25, b.footPos.z - pz);
+                visible = this.hasClearLineOfSight(cameraPos, this.scratchPos, dist);
+              }
+            }
+          }
         }
-        continue;
       }
 
-      const dist = Math.sqrt(distSq);
-      const dot = (dx * fx + dy * fy + dz * fz) / dist;
-      if (dot < -0.25) {
+      if (!visible) {
         b.rig.setVisible(false);
         continue;
       }
 
-      // Check 3 wide silhouette points (head + left/right shoulders) with fastCheck=true
-      let visible = this.hasClearLineOfSight(cameraPos, b.headWorldPos, dist);
-      if (!visible) {
-        const horizLen = Math.hypot(dx, dz) || 1;
-        const px = (-dz / horizLen) * 0.6;
-        const pz = (dx / horizLen) * 0.6;
-        this.scratchPos.set(b.footPos.x + px, b.footPos.y + 1.25, b.footPos.z + pz);
-        visible = this.hasClearLineOfSight(cameraPos, this.scratchPos, dist);
-        if (!visible) {
-          this.scratchPos.set(b.footPos.x - px, b.footPos.y + 1.25, b.footPos.z - pz);
-          visible = this.hasClearLineOfSight(cameraPos, this.scratchPos, dist);
+      visBots[visCount] = b;
+      visDistSq[visCount] = distSq;
+      visCount++;
+    }
+
+    if (visCount <= MAX_VISIBLE_BOT_RIGS) {
+      for (let i = 0; i < visCount; i++) {
+        visBots[i].rig!.setVisible(true);
+      }
+      return;
+    }
+
+    // Zero-GC partial selection: keep the 6 closest unoccluded bots visible, cull farthest surplus rigs
+    for (let k = 0; k < MAX_VISIBLE_BOT_RIGS; k++) {
+      let bestIdx = k;
+      let bestD = visDistSq[k];
+      for (let j = k + 1; j < visCount; j++) {
+        if (visDistSq[j] < bestD) {
+          bestD = visDistSq[j];
+          bestIdx = j;
         }
       }
-      b.rig.setVisible(visible);
+      if (bestIdx !== k) {
+        const tmpB = visBots[k];
+        visBots[k] = visBots[bestIdx];
+        visBots[bestIdx] = tmpB;
+        const tmpD = visDistSq[k];
+        visDistSq[k] = visDistSq[bestIdx];
+        visDistSq[bestIdx] = tmpD;
+      }
+      visBots[k].rig!.setVisible(true);
+    }
+    for (let k = MAX_VISIBLE_BOT_RIGS; k < visCount; k++) {
+      visBots[k].rig!.setVisible(false);
     }
   }
 

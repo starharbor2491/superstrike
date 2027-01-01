@@ -2237,15 +2237,24 @@ export class RangeHud {
       const n = nodes[i];
       if (!this.gsCalloutPins.has(n.slot)) continue;
       const off = offsets[n.slot];
-      let x = Math.max(minX, Math.min(maxX, n.screenX + off[0]));
-      let y = Math.max(minY, Math.min(maxY, n.screenY + off[1]));
-      for (let j = 0; j < placed.length; j++) {
-        const prev = placed[j];
-        if (Math.abs(x - prev.x) < 146 && Math.abs(y - prev.y) < 32) {
-          y = Math.max(minY, Math.min(maxY, prev.y + (y >= prev.y ? 34 : -34)));
+      const x = Math.max(minX, Math.min(maxX, n.screenX + off[0]));
+      const y = Math.max(minY, Math.min(maxY, n.screenY + off[1]));
+      placed.push({ slot: n.slot, x, y });
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < placed.length; i++) {
+        for (let j = 0; j < i; j++) {
+          const a = placed[i];
+          const b = placed[j];
+          if (Math.abs(a.x - b.x) < 168 && Math.abs(a.y - b.y) < 34) {
+            const preferDown = a.y >= b.y;
+            let candY = preferDown ? b.y + 36 : b.y - 36;
+            if (candY > maxY) candY = Math.max(minY, b.y - 36);
+            if (candY < minY) candY = Math.min(maxY, b.y + 36);
+            a.y = Math.max(minY, Math.min(maxY, candY));
+          }
         }
       }
-      placed.push({ slot: n.slot, x, y });
     }
 
     const seen = new Set<string>();
@@ -4523,31 +4532,33 @@ export class RangeHud {
           </div>
           <div class="sb-subtitle">16-WEAPON LADDER · ${formatClock(match.phaseTimeRemainingSec)}</div>
         </div>
-        <table class="sb-table">
-          <thead>
-            <tr><th>#</th><th>COMBATANT</th><th>TIER</th><th class="num">KILLS</th><th class="num">DEATHS</th><th class="num">K/D</th></tr>
-          </thead>
-          <tbody>
-            ${sorted
-              .map((r, idx) => {
-                const tierNum = Math.min(total, Math.max(1, r.gunGameTier + 1));
-                const wepId = getGunGameWeaponForTier(
-                  r.gunGameTier,
-                  r.isLocalPlayer ? this.knifeLoadout.weaponId : undefined,
-                );
-                return `
-              <tr class="${r.isLocalPlayer ? 'is-local' : ''} ${!r.alive ? 'is-dead' : ''}">
-                <td>#${idx + 1}</td>
-                <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
-                <td class="sb-tier-cell">T${String(tierNum).padStart(2, '0')}/${total} · ${escapeHtml(shortWeaponLabel(wepId))}</td>
-                <td class="num">${r.kills}</td>
-                <td class="num">${r.deaths}</td>
-                <td class="num">${kd(r.kills, r.deaths)}</td>
-              </tr>`;
-              })
-              .join('')}
-          </tbody>
-        </table>
+        <div class="sb-table-scroll">
+          <table class="sb-table">
+            <thead>
+              <tr><th>#</th><th>COMBATANT</th><th>TIER</th><th class="num">KILLS</th><th class="num">DEATHS</th><th class="num">K/D</th></tr>
+            </thead>
+            <tbody>
+              ${sorted
+                .map((r, idx) => {
+                  const tierNum = Math.min(total, Math.max(1, r.gunGameTier + 1));
+                  const wepId = getGunGameWeaponForTier(
+                    r.gunGameTier,
+                    r.isLocalPlayer ? this.knifeLoadout.weaponId : undefined,
+                  );
+                  return `
+                <tr class="${r.isLocalPlayer ? 'is-local' : ''} ${!r.alive ? 'is-dead' : ''}">
+                  <td>#${idx + 1}</td>
+                  <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
+                  <td class="sb-tier-cell">T${String(tierNum).padStart(2, '0')}/${total} · ${escapeHtml(shortWeaponLabel(wepId))}</td>
+                  <td class="num">${r.kills}</td>
+                  <td class="num">${r.deaths}</td>
+                  <td class="num">${kd(r.kills, r.deaths)}</td>
+                </tr>`;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
       `;
     } else if (match.mode === 'endless') {
       const local = match.roster.find((r) => r.isLocalPlayer);
@@ -4581,34 +4592,36 @@ export class RangeHud {
             <span class="sb-endless-lbl">SURVIVAL TIME</span>
           </div>
         </div>
-        <table class="sb-table">
-          <thead>
-            <tr><th>UNIT</th><th>STATUS</th><th class="num">HP</th><th class="num">KILLS</th></tr>
-          </thead>
-          <tbody>
-            ${
-              local
-                ? `<tr class="is-local">
-                    <td>YOU</td>
-                    <td>OPERATOR</td>
-                    <td class="num">${Math.round(local.hp)} / ${Math.round(local.maxHp)}</td>
-                    <td class="num">${local.kills}</td>
-                  </tr>`
-                : ''
-            }
-            ${hostiles
-              .map(
-                (r) => `
-              <tr class="${!r.alive ? 'is-dead' : ''}">
-                <td>${escapeHtml(r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
-                <td>HOSTILE WAVE</td>
-                <td class="num">${r.alive ? Math.round(r.hp) : 0}</td>
-                <td class="num">${r.kills}</td>
-              </tr>`,
-              )
-              .join('')}
-          </tbody>
-        </table>
+        <div class="sb-table-scroll">
+          <table class="sb-table">
+            <thead>
+              <tr><th>UNIT</th><th>STATUS</th><th class="num">HP</th><th class="num">KILLS</th></tr>
+            </thead>
+            <tbody>
+              ${
+                local
+                  ? `<tr class="is-local">
+                      <td>YOU</td>
+                      <td>OPERATOR</td>
+                      <td class="num">${Math.round(local.hp)} / ${Math.round(local.maxHp)}</td>
+                      <td class="num">${local.kills}</td>
+                    </tr>`
+                  : ''
+              }
+              ${hostiles
+                .map(
+                  (r) => `
+                <tr class="${!r.alive ? 'is-dead' : ''}">
+                  <td>${escapeHtml(r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
+                  <td>${r.alive ? 'ACTIVE' : 'ELIMINATED'}</td>
+                  <td class="num">${r.alive ? Math.round(r.hp) : 0}</td>
+                  <td class="num">${r.kills}</td>
+                </tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
       `;
     } else if (match.mode === 'ffa') {
       const sorted = [...match.roster].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
@@ -4620,29 +4633,32 @@ export class RangeHud {
           </div>
           <div class="sb-subtitle">FIRST TO ${match.ffaTargetKills} KILLS · ${formatClock(match.phaseTimeRemainingSec)}</div>
         </div>
-        <table class="sb-table">
-          <thead>
-            <tr><th>#</th><th>COMBATANT</th><th class="num">KILLS</th><th class="num">DEATHS</th><th class="num">K/D</th></tr>
-          </thead>
-          <tbody>
-            ${sorted
-              .map(
-                (r, idx) => `
-              <tr class="${r.isLocalPlayer ? 'is-local' : ''} ${!r.alive ? 'is-dead' : ''}">
-                <td>#${idx + 1}</td>
-                <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
-                <td class="num">${r.kills}</td>
-                <td class="num">${r.deaths}</td>
-                <td class="num">${kd(r.kills, r.deaths)}</td>
-              </tr>`,
-              )
-              .join('')}
-          </tbody>
-        </table>
+        <div class="sb-table-scroll">
+          <table class="sb-table">
+            <thead>
+              <tr><th>#</th><th>COMBATANT</th><th class="num">KILLS</th><th class="num">DEATHS</th><th class="num">K/D</th></tr>
+            </thead>
+            <tbody>
+              ${sorted
+                .map(
+                  (r, idx) => `
+                <tr class="${r.isLocalPlayer ? 'is-local' : ''} ${!r.alive ? 'is-dead' : ''}">
+                  <td>#${idx + 1}</td>
+                  <td>${escapeHtml(r.isLocalPlayer ? 'YOU' : r.callsign)}${!r.alive ? '<span class="sb-kia-badge">KIA</span>' : ''}</td>
+                  <td class="num">${r.kills}</td>
+                  <td class="num">${r.deaths}</td>
+                  <td class="num">${kd(r.kills, r.deaths)}</td>
+                </tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
       `;
     } else {
       const atk = match.roster.filter((r) => r.team === 'attacker').sort((a, b) => b.kills - a.kills);
       const def = match.roster.filter((r) => r.team === 'defender').sort((a, b) => b.kills - a.kills);
+      const tdmBadge = `${Math.max(1, atk.length)}V${Math.max(1, def.length)}`;
       const renderTeamRows = (list: typeof atk) =>
         list
           .map(
@@ -4659,25 +4675,29 @@ export class RangeHud {
       this.scoreboardInnerEl.innerHTML = `
         <div class="sb-header">
           <div class="sb-title-group">
-            ${renderModeBadgePill('5V5', 'tdm')}
+            ${renderModeBadgePill(tdmBadge, 'tdm')}
             <div class="sb-title">TEAM DEATHMATCH</div>
           </div>
           <div class="sb-subtitle">FIRST TO ${match.tdmTargetKills} KILLS · ${formatClock(match.phaseTimeRemainingSec)}</div>
         </div>
         <div class="sb-team-grid">
-          <div>
+          <div class="sb-team-col">
             <div class="sb-team-banner ally"><span>BLUE SQUAD</span><span>${match.attackerScore}</span></div>
-            <table class="sb-table">
-              <thead><tr><th>PLAYER</th><th class="num">K</th><th class="num">D</th><th class="num">K/D</th></tr></thead>
-              <tbody>${renderTeamRows(atk)}</tbody>
-            </table>
+            <div class="sb-table-scroll">
+              <table class="sb-table">
+                <thead><tr><th>PLAYER</th><th class="num">K</th><th class="num">D</th><th class="num">K/D</th></tr></thead>
+                <tbody>${renderTeamRows(atk)}</tbody>
+              </table>
+            </div>
           </div>
-          <div>
+          <div class="sb-team-col">
             <div class="sb-team-banner enemy"><span>RED SQUAD</span><span>${match.defenderScore}</span></div>
-            <table class="sb-table">
-              <thead><tr><th>PLAYER</th><th class="num">K</th><th class="num">D</th><th class="num">K/D</th></tr></thead>
-              <tbody>${renderTeamRows(def)}</tbody>
-            </table>
+            <div class="sb-table-scroll">
+              <table class="sb-table">
+                <thead><tr><th>PLAYER</th><th class="num">K</th><th class="num">D</th><th class="num">K/D</th></tr></thead>
+                <tbody>${renderTeamRows(def)}</tbody>
+              </table>
+            </div>
           </div>
         </div>
       `;
