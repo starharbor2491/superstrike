@@ -1524,6 +1524,7 @@ export class RangeHud {
       this.bindHoverSound(this.topNavEl, '[data-tab]');
       this.topNavEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
+          btn.blur();
           this.playUiSound('click');
           this.openShellTab(btn.dataset.tab as ShellTabId);
         });

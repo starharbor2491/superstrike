@@ -302,14 +302,20 @@ export class DynamicClutterProp {
     return this.propVisual?.lodCount ?? 0;
   }
 
-  public updateCameraLod(cameraPos: Vector3): boolean {
-    if (!this.propVisual) return true;
+  public updateCameraLod(cameraPos: Vector3, hideForLobbyVista = false): boolean {
+    if (!this.propVisual) return !hideForLobbyVista;
+    if (hideForLobbyVista) {
+      if (this.propVisual.root.isEnabled(false)) {
+        this.propVisual.root.setEnabled(false);
+      }
+      return false;
+    }
     const maxDist =
       this.kind === 'crate'
-        ? 26
+        ? 22
         : this.kind === 'office_chair'
-          ? 22
-          : 19;
+          ? 18
+          : 16;
     const p = this.mesh.position;
     const dx = p.x - cameraPos.x;
     const dy = p.y - cameraPos.y;

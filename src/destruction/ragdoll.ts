@@ -427,7 +427,14 @@ function getSharedRagdollResources(scene: Scene): SharedRagdollResources {
  * Updates all 8 shared Thin-Instanced ragdoll master meshes from live Havok 6DoF part transforms (zero-GC).
  * Cuts active ragdoll draw calls from 9*N (36 for 4 corpses) down to <= 8 total across the entire scene!
  */
-export function flushRagdollThinInstances(scene: Scene): void {
+const BOUND_RAG_SCRATCH: HumanoidRagdoll[] = [];
+const BOUND_RAG_DISTSQ_SCRATCH: number[] = [];
+
+export function flushRagdollThinInstances(
+  scene: Scene,
+  cameraPos?: Vector3,
+  cameraFwd?: Vector3,
+): void {
   const shared = SHARED_RAGDOLL_RES.get(scene);
   if (!shared) return;
 
@@ -436,9 +443,53 @@ export function flushRagdollThinInstances(scene: Scene): void {
     allBatches[i].count = 0;
   }
 
+  let fx = 0;
+  let fy = 0;
+  let fz = 1;
+  const hasCam = Boolean(cameraPos && cameraFwd);
+  if (cameraFwd) {
+    const fLen = Math.hypot(cameraFwd.x, cameraFwd.y, cameraFwd.z) || 1;
+    fx = cameraFwd.x / fLen;
+    fy = cameraFwd.y / fLen;
+    fz = cameraFwd.z / fLen;
+  }
+
+  const MAX_VISIBLE_BOUND_RAGDOLLS = 2;
+  let boundCount = 0;
+
   for (const rag of shared.instances) {
     if (!rag.isActive()) continue;
     if (rag.hasBoundVisualRig()) {
+      if (!rag.isVisualVisible()) {
+        rag.setBoundRigMenuHidden(true);
+        continue;
+      }
+      if (hasCam && cameraPos) {
+        const torso = rag.parts[1]?.mesh.position ?? rag.parts[0]?.mesh.position;
+        if (torso) {
+          const dx = torso.x - cameraPos.x;
+          const dy = torso.y - cameraPos.y;
+          const dz = torso.z - cameraPos.z;
+          const distSq = dx * dx + dy * dy + dz * dz;
+          if (distSq > 26 * 26) {
+            rag.setBoundRigMenuHidden(true);
+            continue;
+          }
+          if (distSq > 3.5 * 3.5) {
+            const invDist = 1 / Math.sqrt(distSq);
+            const dot = (dx * fx + dy * fy + dz * fz) * invDist;
+            if (dot < 0.08) {
+              rag.setBoundRigMenuHidden(true);
+              continue;
+            }
+          }
+          BOUND_RAG_SCRATCH[boundCount] = rag;
+          BOUND_RAG_DISTSQ_SCRATCH[boundCount] = distSq;
+          boundCount++;
+          continue;
+        }
+      }
+      rag.setBoundRigMenuHidden(false);
       rag.syncBoundVisualRig();
       continue;
     }
@@ -454,6 +505,33 @@ export function flushRagdollThinInstances(scene: Scene): void {
     }
   }
 
+  if (boundCount > 0) {
+    const keep = boundCount < MAX_VISIBLE_BOUND_RAGDOLLS ? boundCount : MAX_VISIBLE_BOUND_RAGDOLLS;
+    for (let k = 0; k < keep; k++) {
+      let bestIdx = k;
+      let bestD = BOUND_RAG_DISTSQ_SCRATCH[k];
+      for (let j = k + 1; j < boundCount; j++) {
+        if (BOUND_RAG_DISTSQ_SCRATCH[j] < bestD) {
+          bestD = BOUND_RAG_DISTSQ_SCRATCH[j];
+          bestIdx = j;
+        }
+      }
+      if (bestIdx !== k) {
+        const tmpR = BOUND_RAG_SCRATCH[k];
+        BOUND_RAG_SCRATCH[k] = BOUND_RAG_SCRATCH[bestIdx];
+        BOUND_RAG_SCRATCH[bestIdx] = tmpR;
+        const tmpD = BOUND_RAG_DISTSQ_SCRATCH[k];
+        BOUND_RAG_DISTSQ_SCRATCH[k] = BOUND_RAG_DISTSQ_SCRATCH[bestIdx];
+        BOUND_RAG_DISTSQ_SCRATCH[bestIdx] = tmpD;
+      }
+      BOUND_RAG_SCRATCH[k].setBoundRigMenuHidden(false);
+      BOUND_RAG_SCRATCH[k].syncBoundVisualRig();
+    }
+    for (let k = keep; k < boundCount; k++) {
+      BOUND_RAG_SCRATCH[k].setBoundRigMenuHidden(true);
+    }
+  }
+
   for (let i = 0; i < allBatches.length; i++) {
     const b = allBatches[i];
     if (b.mesh.isDisposed()) continue;
@@ -465,6 +543,32 @@ export function flushRagdollThinInstances(scene: Scene): void {
       b.mesh.thinInstanceCount = 0;
       b.mesh.isVisible = false;
     }
+  }
+}
+
+/**
+ * Hides (or restores) all active ragdoll thin-instance batches and bound ragdoll skeletal rigs while
+ * a full-screen Main Menu overlay is open mid-match so Lobby draw calls stay <= 85 DC.
+ */
+export function setRagdollsHiddenForMenu(scene: Scene, hidden: boolean): void {
+  const shared = SHARED_RAGDOLL_RES.get(scene);
+  if (!shared) return;
+  if (hidden) {
+    for (let i = 0; i < shared.allBatches.length; i++) {
+      const b = shared.allBatches[i];
+      if (!b.mesh.isDisposed()) {
+        b.mesh.thinInstanceCount = 0;
+        b.mesh.isVisible = false;
+      }
+    }
+    for (const rag of shared.instances) {
+      rag.setBoundRigMenuHidden(true);
+    }
+  } else {
+    for (const rag of shared.instances) {
+      rag.setBoundRigMenuHidden(false);
+    }
+    flushRagdollThinInstances(scene);
   }
 }
 
@@ -856,6 +960,11 @@ export class HumanoidRagdoll {
       return;
     }
     flushRagdollThinInstances(this.scene);
+  }
+
+  public setBoundRigMenuHidden(hidden: boolean): void {
+    if (this.disposed || !this.active || !this.boundVisualRig) return;
+    this.boundVisualRig.setMenuHidden(hidden || !this.visualVisible);
   }
 
   public getHeadPosition(): Vector3 {

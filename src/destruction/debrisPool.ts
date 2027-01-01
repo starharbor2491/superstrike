@@ -831,6 +831,33 @@ export class DestructionDebrisPool {
     }
   }
 
+  public setMenuHidden(hidden: boolean): void {
+    for (let k = 0; k < this.channelList.length; k++) {
+      const ch = this.channelList[k];
+      if (hidden) {
+        ch.mesh.isVisible = false;
+      } else {
+        let anyActive = false;
+        for (let i = 0; i < POOL_SIZE; i++) {
+          if (ch.slots[i].active) {
+            anyActive = true;
+            break;
+          }
+        }
+        ch.mesh.isVisible = anyActive;
+      }
+    }
+    for (let i = 0; i < this.smokePlumes.length; i++) {
+      const p = this.smokePlumes[i];
+      const vis = !hidden && p.active;
+      for (const m of p.meshes) m.setEnabled(vis);
+    }
+    for (let i = 0; i < this.blastFlashes.length; i++) {
+      const f = this.blastFlashes[i];
+      f.mesh.setEnabled(!hidden && f.active);
+    }
+  }
+
   public dispose(): void {
     for (let k = 0; k < this.channelList.length; k++) {
       this.channelList[k].mesh.dispose(false, true);

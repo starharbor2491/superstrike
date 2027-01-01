@@ -85,7 +85,11 @@ import {
 } from './ui/rangeHud';
 import { HudAvatarPaperDoll } from './ui/hudAvatarPaperDoll';
 import { ExplosivesSystem, type BlastableTarget, type ExplosivesHudState } from './destruction/explosives';
-import { flushRagdollThinInstances, prewarmRagdollResources } from './destruction/ragdoll';
+import {
+  flushRagdollThinInstances,
+  prewarmRagdollResources,
+  setRagdollsHiddenForMenu,
+} from './destruction/ragdoll';
 import {
   TacticalOperatorRig,
   type OperatorAnimState,
@@ -1814,6 +1818,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     const showVm = !menuOpen && !gunsmithOpen && !finalCamOpen && (inKillcamNow || !deadInMatch);
     viewmodel.setVisible(showVm);
     gadgets.setViewmodelVisible(!menuOpen && !gunsmithOpen && !finalCamOpen && !deadInMatch && !inKillcamNow);
+    hudAvatarPaperDoll.setVisible(!menuOpen && !gunsmithOpen && !finalCamOpen && !modalBlocked && !deadInMatch && !inKillcamNow);
     const hideRangeOverlays = modalBlocked || (roundManager !== undefined && roundManager.getMode() !== 'sandbox');
     if (hideRangeOverlays !== lastMenuOverlayOpen) {
       lastMenuOverlayOpen = hideRangeOverlays;
@@ -5745,8 +5750,25 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
     disarmDefuserNow: () => roundManager.forceDisarmDefuser(),
     concludeRoundNow: (winner, reason = 'OBJECTIVE COMPLETE') =>
       roundManager.concludeRound(winner, reason),
-    recordEliminationNow: (params) =>
-      roundManager.recordElimination({
+    recordEliminationNow: (params) => {
+      const localSlotId = roundManager.getLocalSlot()?.slotId ?? 'local_player';
+      const localIsKiller = params.killerSlotId === localSlotId;
+      const baseShot = synthesizeFallbackFinalShot(localIsKiller);
+      const distM = params.distanceM ?? baseShot.distanceM;
+      lastLethalShot = {
+        ...baseShot,
+        shooterCallsign: params.killerCallsign,
+        shooterTeam: params.killerTeam,
+        victimCallsign: params.victimCallsign,
+        victimTeam: params.victimTeam,
+        weaponName: params.weaponName,
+        headshot: Boolean(params.headshot),
+        wallbang: Boolean(params.wallbang),
+        isMelee: Boolean(params.isMelee),
+        distanceM: distM,
+        timestampMs: performance.now(),
+      };
+      return roundManager.recordElimination({
         killerSlotId: params.killerSlotId,
         killerCallsign: params.killerCallsign,
         killerTeam: params.killerTeam,
@@ -5758,8 +5780,9 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
         headshot: Boolean(params.headshot),
         wallbang: Boolean(params.wallbang),
         isMelee: params.isMelee,
-        distanceM: params.distanceM ?? 14.0,
-      }),
+        distanceM: distM,
+      });
+    },
     getMatchState: () => roundManager.getSnapshot(fps.getState().footPosition),
     getGunGameState: () => {
       const snap = roundManager.getSnapshot(fps.getState().footPosition);
@@ -6259,6 +6282,7 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
   }
 
   let menuCameraActive = false;
+  let combatVisualsHiddenForMenu = false;
   let menuDriftSec = 0;
   let consecutiveRenderErrors = 0;
   let loggedSimError = false;
@@ -6455,16 +6479,35 @@ async function bootstrapSuperstrike(forceWebGL = false): Promise<void> {
             ? fps.camera
             : intel.intelCamera;
       const camFwd = activeCam.getForwardRay().direction;
-      if (!gunsmithOpen && (botManager.getAllBots().length > 0 || netConnected)) {
+      const wantCombatHiddenForMenu = mainMenuOpen && !gunsmithOpen;
+      if (wantCombatHiddenForMenu !== combatVisualsHiddenForMenu) {
+        combatVisualsHiddenForMenu = wantCombatHiddenForMenu;
+        setRagdollsHiddenForMenu(scene, wantCombatHiddenForMenu);
+        range.killhouse.debris.setMenuHidden(wantCombatHiddenForMenu);
+        weapon.setEffectsHiddenForMenu(wantCombatHiddenForMenu);
+        casings.setMenuHidden(wantCombatHiddenForMenu);
+        if (wantCombatHiddenForMenu) {
+          fg.setViewmodelCamera(undefined);
+        } else if (!gunsmithOpen && !finalCutscenePlaying) {
+          fg.setViewmodelCamera(
+            intel.getMode() === 'fps' || intel.getMode() === 'killcam' ? fps.viewmodelCamera : undefined,
+          );
+        }
+      }
+      if (wantCombatHiddenForMenu) {
+        botManager.hideAllRigsForMenu();
+      } else if (!gunsmithOpen && (botManager.getAllBots().length > 0 || netConnected)) {
         botManager.updateCameraVisibility(activeCam.position, camFwd);
         botManager.flushThinInstanceBatches(netSync.getExtraThinWeaponTransforms());
       }
-      if (!gunsmithOpen) {
+      if (!gunsmithOpen && !mainMenuOpen) {
         weapon.flushThinInstances();
         casings.flushThinInstances();
         range.killhouse.debris.flushThinInstances();
         range.flushThinInstances?.();
-        flushRagdollThinInstances(scene);
+        flushRagdollThinInstances(scene, activeCam.position, camFwd);
+      } else if (mainMenuOpen && !gunsmithOpen) {
+        range.flushThinInstances?.();
       }
       portalAudio.updateListener(activeCam.position, camFwd);
 

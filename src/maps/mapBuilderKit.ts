@@ -3740,12 +3740,12 @@ export class CqbMapBuilder {
       this.clutterAoEntries.length = 0;
     }
 
-    const syncClutterAo = (cameraPos?: Vector3): void => {
+    const syncClutterAo = (cameraPos?: Vector3, hideForLobbyVista = false): void => {
       if (!clutterAoMaster || !clutterAoInitBuf || !clutterAoLiveBuf || !clutterAoVisible) return;
       let dirty = false;
       for (let i = 0; i < clutterAoSnapshot.length; i++) {
         const prop = clutterAoSnapshot[i].prop;
-        const inLodRange = cameraPos ? prop.updateCameraLod(cameraPos) : true;
+        const inLodRange = cameraPos ? prop.updateCameraLod(cameraPos, hideForLobbyVista) : !hideForLobbyVista;
         const shouldShow =
           inLodRange && !prop.isRuptured() && prop.getDisplacementFromStart() <= 0.08 ? 1 : 0;
         if (shouldShow !== clutterAoVisible[i]) {
@@ -4376,7 +4376,7 @@ export class CqbMapBuilder {
         for (let i = 0; i < this.concreteVolumes.length; i++) {
           this.concreteVolumes[i].flushPendingCollider();
         }
-        syncClutterAo(cameraPos);
+        syncClutterAo(cameraPos, hideForLobbyVista);
         this.debris.update(dt, cameraPos);
         volShaftTimeSec += dt;
         if (volShaftBatch && cameraPos) {

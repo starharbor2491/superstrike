@@ -4090,7 +4090,7 @@ export class TacticalBotManager {
     const fx = cameraFwd.x / fLen;
     const fy = cameraFwd.y / fLen;
     const fz = cameraFwd.z / fLen;
-    const MAX_VISIBLE_BOT_RIGS = 6;
+    const MAX_VISIBLE_BOT_RIGS = 4;
 
     const visBots = this.visBotScratch;
     const visDistSq = this.visDistSqScratch;
@@ -4150,7 +4150,7 @@ export class TacticalBotManager {
       return;
     }
 
-    // Zero-GC partial selection: keep the 6 closest unoccluded bots visible, cull farthest surplus rigs
+    // Zero-GC partial selection: keep the closest unoccluded bots visible, cull farthest surplus rigs
     for (let k = 0; k < MAX_VISIBLE_BOT_RIGS; k++) {
       let bestIdx = k;
       let bestD = visDistSq[k];
@@ -4172,6 +4172,47 @@ export class TacticalBotManager {
     }
     for (let k = MAX_VISIBLE_BOT_RIGS; k < visCount; k++) {
       visBots[k].rig!.setVisible(false);
+    }
+  }
+
+  /**
+   * Hides all active combat bot rigs & thin-instanced bot weapons/AO while the full-screen Main Menu
+   * is open mid-match so the Lobby panorama stays strictly within the <= 85 DC budget.
+   */
+  public hideAllRigsForMenu(): void {
+    for (let i = 0; i < this.bots.length; i++) {
+      const rig = this.bots[i].rig;
+      if (!rig) continue;
+      rig.setVisible(false);
+      rig.setMenuHidden(true);
+    }
+    if (this.atkWeaponBatch) {
+      for (let m = 0; m < this.atkWeaponBatch.meshes.length; m++) {
+        this.atkWeaponBatch.meshes[m].thinInstanceCount = 0;
+        this.atkWeaponBatch.meshes[m].isVisible = false;
+      }
+    }
+    if (this.defWeaponBatch) {
+      for (let m = 0; m < this.defWeaponBatch.meshes.length; m++) {
+        this.defWeaponBatch.meshes[m].thinInstanceCount = 0;
+        this.defWeaponBatch.meshes[m].isVisible = false;
+      }
+    }
+    if (this.knifeWeaponBatch) {
+      for (let m = 0; m < this.knifeWeaponBatch.meshes.length; m++) {
+        this.knifeWeaponBatch.meshes[m].thinInstanceCount = 0;
+        this.knifeWeaponBatch.meshes[m].isVisible = false;
+      }
+    }
+    if (this.aoMasterMesh) {
+      this.aoMasterMesh.thinInstanceCount = 0;
+      this.aoMasterMesh.isVisible = false;
+    }
+    for (let i = 0; i < this.tracerPool.length; i++) {
+      this.tracerPool[i].mesh.setEnabled(false);
+    }
+    for (let i = 0; i < this.muzzleFlashPool.length; i++) {
+      this.muzzleFlashPool[i].mesh.setEnabled(false);
     }
   }
 

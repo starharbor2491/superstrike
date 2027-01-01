@@ -162,6 +162,7 @@ export class TacticalOperatorRig {
   private activeState: OperatorAnimState = 'idle';
   private visible = true;
   private ragdollMode = false;
+  private menuHidden = false;
   private ragdollSuspendedForKillcam = false;
   private ragdollUnbindCallback: (() => void) | null = null;
   private preRagdollParent: TransformNode | null = null;
@@ -1707,11 +1708,13 @@ export class TacticalOperatorRig {
   public setVisible(visible: boolean): void {
     if (this.ragdollMode) {
       if (!visible) return;
+      this.menuHidden = false;
       this.exitRagdollVisualMode(true);
       return;
     }
-    if (this.visible === visible) return;
+    if (this.visible === visible && !this.menuHidden) return;
     this.visible = visible;
+    this.menuHidden = false;
     for (const m of this.meshes) {
       m.setEnabled(visible);
     }
@@ -1721,6 +1724,19 @@ export class TacticalOperatorRig {
     if (visible) {
       this.stepProceduralSkeletonAndWeaponIK(0.016);
       this.syncManagedWeaponHolder();
+    }
+  }
+
+  /** Force-hides or restores rig meshes even while in articulated ragdoll mode (e.g. behind full-screen Main Menu). */
+  public setMenuHidden(hidden: boolean): void {
+    if (this.menuHidden === hidden) return;
+    this.menuHidden = hidden;
+    const show = !hidden && (this.ragdollMode || this.visible);
+    for (const m of this.meshes) {
+      m.setEnabled(show);
+    }
+    for (const wm of this.weaponMeshes) {
+      wm.setEnabled(show && !this.ragdollMode);
     }
   }
 

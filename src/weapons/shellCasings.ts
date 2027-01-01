@@ -231,6 +231,10 @@ export class ShellCasingSystem {
     }
   }
 
+  public setMenuHidden(hidden: boolean): void {
+    this.mesh.isVisible = !hidden && this.activeCount > 0;
+  }
+
   public getActiveCount(): number {
     return this.activeCount;
   }

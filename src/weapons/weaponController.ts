@@ -1821,6 +1821,24 @@ export class WeaponController {
     }
   }
 
+  public setEffectsHiddenForMenu(hidden: boolean): void {
+    if (hidden) {
+      this.impactMesh.isVisible = false;
+      for (let i = 0; i < this.tracers.length; i++) {
+        this.tracers[i].mesh.setEnabled(false);
+      }
+    } else {
+      let hasAny = false;
+      for (let i = 0; i < MAX_IMPACTS; i++) {
+        if (this.impactActive[i] !== 0) {
+          hasAny = true;
+          break;
+        }
+      }
+      this.impactMesh.isVisible = hasAny;
+    }
+  }
+
   private spawnTracer(from: Vector3, to: Vector3): void {
     const slot = this.tracers.find((t) => t.ttl <= 0) ?? this.tracers[0];
     const diff = to.subtract(from);
