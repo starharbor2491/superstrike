@@ -53,7 +53,10 @@ export class HudAvatarPaperDoll {
   private currentTeam: OperatorTeam = 'attacker';
   private currentWeaponId: WeaponId | null = null;
   private weaponUsingFallback = false;
-  private weaponInst: InstantiatedEntries | null = null;
+  private readonly weaponCache = new Map<
+    WeaponId,
+    { inst: InstantiatedEntries; root: TransformNode; meshes: AbstractMesh[]; isFallback: boolean }
+  >();
   private weaponMeshes: AbstractMesh[] = [];
   private activeMeshes: AbstractMesh[] = [];
   private visible = false;
@@ -172,6 +175,17 @@ export class HudAvatarPaperDoll {
   }
 
   public refreshWeaponIfFallback(loadedWeaponId?: WeaponId): boolean {
+    if (loadedWeaponId) {
+      const cached = this.weaponCache.get(loadedWeaponId);
+      if (cached && cached.isFallback && this.assets.hasContainer(`weapons/${loadedWeaponId}.glb`)) {
+        this.disposeCachedWeaponEntry(cached);
+        this.weaponCache.delete(loadedWeaponId);
+        if (this.currentWeaponId === loadedWeaponId) {
+          this.setWeapon(loadedWeaponId, true);
+          return true;
+        }
+      }
+    }
     if (!this.currentWeaponId) return false;
     if (loadedWeaponId && loadedWeaponId !== this.currentWeaponId) return false;
     if (!this.weaponUsingFallback) return false;
@@ -181,26 +195,119 @@ export class HudAvatarPaperDoll {
     return true;
   }
 
+  private disposeCachedWeaponEntry(entry: { inst: InstantiatedEntries; root: TransformNode }): void {
+    for (const n of entry.inst.rootNodes) {
+      if (!n.isDisposed()) n.dispose();
+    }
+  }
+
+  private getOrBuildCachedWeapon(
+    weaponId: WeaponId,
+    forceRebuild = false,
+  ): { inst: InstantiatedEntries; root: TransformNode; meshes: AbstractMesh[]; isFallback: boolean } | null {
+    const rel = `weapons/${weaponId}.glb`;
+    const hasReal = this.assets.hasContainer(rel);
+    const existing = this.weaponCache.get(weaponId);
+    if (existing && !forceRebuild && (!existing.isFallback || !hasReal) && !existing.root.isDisposed()) {
+      // Touch LRU order
+      this.weaponCache.delete(weaponId);
+      this.weaponCache.set(weaponId, existing);
+      return existing;
+    }
+    if (existing) {
+      this.disposeCachedWeaponEntry(existing);
+      this.weaponCache.delete(weaponId);
+    }
+
+    const targetRel = hasReal ? rel : 'weapons/m4_cqb.glb';
+    const spec = WEAPONS[weaponId];
+    const isMelee = spec?.weaponClass === 'melee';
+    const inst = this.assets.instantiate(targetRel, `hud_avatar_wep_${weaponId}`, false);
+    if (!inst || inst.rootNodes.length === 0) return null;
+
+    const wRoot = inst.rootNodes[0] as TransformNode;
+    wRoot.parent = this.weaponHolder;
+    wRoot.scaling.set(1, 1, 1);
+    wRoot.position.set(0, 0, 0);
+    wRoot.rotationQuaternion = null;
+    wRoot.rotation.set(0, 0, 0);
+
+    const meshes: AbstractMesh[] = [];
+    for (const wm of wRoot.getChildMeshes(false)) {
+      wm.layerMask = AVATAR_HUD_LAYER_MASK;
+      if (wm.getTotalVertices() <= 0) continue;
+      const low = wm.name.toLowerCase();
+      if (!isMelee && (low.includes('trigger') || low.includes('bolt') || low.includes('charging'))) {
+        wm.setEnabled(false);
+        continue;
+      }
+      wm.isPickable = false;
+      wm.checkCollisions = false;
+      wm.alwaysSelectAsActiveMesh = true;
+      wm.metadata = { isAvatarHud: true, isViewmodel: false, isWorldCollider: false };
+      if (wm instanceof Mesh) {
+        wm.receiveShadows = false;
+      }
+      if (wm.material instanceof PBRMaterial) {
+        wm.material.usePhysicalLightFalloff = false;
+      }
+      meshes.push(wm);
+    }
+    wRoot.setEnabled(false);
+    const built = { inst, root: wRoot, meshes, isFallback: !hasReal };
+    this.weaponCache.set(weaponId, built);
+
+    // Keep cache bounded to 8 weapons (never evicting active weapon)
+    while (this.weaponCache.size > 8) {
+      let evicted = false;
+      for (const [oldId, oldEntry] of this.weaponCache.entries()) {
+        if (oldId === weaponId || oldId === this.currentWeaponId) continue;
+        this.weaponCache.delete(oldId);
+        this.disposeCachedWeaponEntry(oldEntry);
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
+    }
+    return built;
+  }
+
+  /** Pre-instantiates a weapon into the hidden paper-doll cache so first [1]/[2]/[3] swap takes <0.03ms. */
+  public prewarmWeapon(weaponId: WeaponId): void {
+    if (!this.assets.hasContainer(`weapons/${weaponId}.glb`)) return;
+    const entry = this.getOrBuildCachedWeapon(weaponId, false);
+    if (entry && weaponId !== this.currentWeaponId) {
+      entry.root.setEnabled(false);
+    }
+  }
+
   public setWeapon(weaponId: WeaponId, forceRebuild = false): void {
     const rel = `weapons/${weaponId}.glb`;
     const hasReal = this.assets.hasContainer(rel);
-    if (!forceRebuild && weaponId === this.currentWeaponId && this.weaponInst && (!this.weaponUsingFallback || !hasReal)) {
+    const prevCached = this.currentWeaponId ? this.weaponCache.get(this.currentWeaponId) : undefined;
+    if (
+      !forceRebuild &&
+      weaponId === this.currentWeaponId &&
+      prevCached &&
+      (!prevCached.isFallback || !hasReal) &&
+      !prevCached.root.isDisposed()
+    ) {
       return;
     }
-    this.currentWeaponId = weaponId;
-    this.weaponUsingFallback = !hasReal;
 
-    // Dispose previous held weapon cleanly
-    if (this.weaponInst) {
-      for (const n of this.weaponInst.rootNodes) {
-        if (!n.isDisposed()) n.dispose();
+    // Hide previously active weapon cleanly (O(1) toggle, zero dispose!)
+    if (prevCached && !prevCached.root.isDisposed()) {
+      prevCached.root.setEnabled(false);
+      for (let i = 0; i < prevCached.meshes.length; i++) {
+        if (!prevCached.meshes[i].isDisposed()) prevCached.meshes[i].setEnabled(false);
       }
-      this.weaponInst = null;
     }
-    this.weaponMeshes = [];
 
-    const fallbackRel = 'weapons/m4_cqb.glb';
-    const targetRel = hasReal ? rel : fallbackRel;
+    this.currentWeaponId = weaponId;
+    const entry = this.getOrBuildCachedWeapon(weaponId, forceRebuild);
+    this.weaponUsingFallback = entry ? entry.isFallback : !hasReal;
+    this.weaponMeshes = entry ? entry.meshes : [];
+
     const spec = WEAPONS[weaponId];
     const isMelee = spec?.weaponClass === 'melee';
     const isPistol = spec?.weaponClass === 'sidearm' || spec?.weaponClass === 'machine_pistol';
@@ -209,37 +316,8 @@ export class HudAvatarPaperDoll {
       weaponHoldStyle: isMelee ? 'melee' : isPistol ? 'pistol' : isSmg ? 'smg' : 'rifle',
     });
 
-    const inst = this.assets.instantiate(targetRel, `hud_avatar_wep_${weaponId}`, false);
-    if (inst && inst.rootNodes.length > 0) {
-      this.weaponInst = inst;
-      const wRoot = inst.rootNodes[0] as TransformNode;
-      wRoot.parent = this.weaponHolder;
-      // Scale is applied cleanly onto weaponHolder directly from rig.computeWeaponWorldMatrixToRef (zero double scaling!)
-      wRoot.scaling.set(1, 1, 1);
-      wRoot.position.set(0, 0, 0);
-      wRoot.rotationQuaternion = null;
-      wRoot.rotation.set(0, 0, 0);
-
-      for (const wm of wRoot.getChildMeshes(false)) {
-        wm.layerMask = AVATAR_HUD_LAYER_MASK;
-        if (wm.getTotalVertices() <= 0) continue;
-        const low = wm.name.toLowerCase();
-        if (!isMelee && (low.includes('trigger') || low.includes('bolt') || low.includes('charging'))) {
-          wm.setEnabled(false);
-          continue;
-        }
-        wm.isPickable = false;
-        wm.checkCollisions = false;
-        wm.alwaysSelectAsActiveMesh = true;
-        wm.metadata = { isAvatarHud: true, isViewmodel: false, isWorldCollider: false };
-        if (wm instanceof Mesh) {
-          wm.receiveShadows = false;
-        }
-        if (wm.material instanceof PBRMaterial) {
-          wm.material.usePhysicalLightFalloff = false;
-        }
-        this.weaponMeshes.push(wm);
-      }
+    if (entry && !entry.root.isDisposed()) {
+      entry.root.setEnabled(this.visible);
     }
 
     this.rebuildActiveMeshList();
@@ -265,6 +343,10 @@ export class HudAvatarPaperDoll {
     this.stageRoot.setEnabled(this.visible);
     this.weaponHolder.setEnabled(this.visible);
     this.rig?.setVisible(this.visible);
+    const activeEntry = this.currentWeaponId ? this.weaponCache.get(this.currentWeaponId) : undefined;
+    if (activeEntry && !activeEntry.root.isDisposed()) {
+      activeEntry.root.setEnabled(this.visible);
+    }
     for (let i = 0; i < this.weaponMeshes.length; i++) {
       const wm = this.weaponMeshes[i];
       if (!wm.isDisposed()) wm.setEnabled(this.visible);
@@ -447,12 +529,10 @@ export class HudAvatarPaperDoll {
     this.weaponHolder.parent = null;
     this.rig?.dispose();
     this.rig = null;
-    if (this.weaponInst) {
-      for (const n of this.weaponInst.rootNodes) {
-        if (!n.isDisposed()) n.dispose();
-      }
-      this.weaponInst = null;
+    for (const entry of this.weaponCache.values()) {
+      this.disposeCachedWeaponEntry(entry);
     }
+    this.weaponCache.clear();
     this.weaponHolder.dispose();
     this.posePivot.dispose();
     this.stageRoot.dispose();

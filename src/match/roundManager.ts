@@ -178,6 +178,9 @@ export interface MatchHudSnapshot {
   localGunGameWeaponId: WeaponId;
   localGunGameNextWeaponId: WeaponId | null;
   endlessWave: number;
+  endlessSurvivedCount: number;
+  endlessActiveHostiles: number;
+  endlessTotalSpawned: number;
   endlessElapsedSec: number;
   endlessRunEnded: boolean;
   localStreak: number;
@@ -210,6 +213,7 @@ export interface RoundManagerCallbacks {
   onRoundReset?: (roundNumber: number, localTeam: TeamSide) => void;
   onLocalRespawn?: (localTeam: TeamSide) => void;
   onRemoteSlotRespawned?: (slotId: string) => void;
+  onEndlessSpawnReinforcement?: (slot: RosterSlot) => void;
   onClientRequestDefuserPlant?: (siteId: 'A' | 'B', pos: Vector3) => void;
   onClientRequestDefuserDisarm?: (pos: Vector3) => void;
   onGunGameTierChange?: (info: GunGameTierChangeInfo) => void;
@@ -217,11 +221,11 @@ export interface RoundManagerCallbacks {
 
 /**
  * Complete SUPERSTRIKE Match State Machine (`ffa`, `tdm`, `gun_game`, `endless`, plus legacy compatibility):
- * - Free-For-All (10 combatants, first to 50 kills, 2.2s / instant Space respawn, +22 HP/s regen)
- * - Team Deathmatch (5v5, first to 85 kills, 2.2s / instant Space respawn, +22 HP/s regen)
- * - Gun Game (10 combatants FFA, 16-tier weapon ladder, melee humiliation demotion, final melee finisher win)
- * - Endless Wave Survival (1 vs infinite respawning wave of 9 hostile NPCs, 200 HP, 2x regen +44 HP/s
- *   after 1.75s, 0.5x reload time, permadeath immediately ends the run to Post-Match Stats)
+ * - Free-For-All (17 combatants: player + 16 rival bots, first to 50 kills, 2.2s / instant Space respawn)
+ * - Team Deathmatch (10v10: 19 bots, first to 85 kills, 2.2s / instant Space respawn)
+ * - Gun Game (17 combatants FFA: player + 16 rival bots, 16-tier weapon ladder, melee humiliation demotion)
+ * - Endless Survival (1 vs UNBOUNDED continuously spawning hostiles — starts with 14 active and keeps spawning
+ *   more with NO limit; 200 HP, 2x regen +44 HP/s, 0.5x reload time, tracks exact hostiles survived through!)
  */
 export class TacticalRoundManager {
   public static readonly OPERATOR_SELECT_SEC = 20.0;
@@ -233,6 +237,9 @@ export class TacticalRoundManager {
   public static readonly TRAINING_DURATION_SEC = 300.0;
   public static readonly TDM_RESPAWN_SEC = 2.2;
   public static readonly ENDLESS_HOSTILE_RESPAWN_SEC = 1.5;
+  public static readonly ENDLESS_INITIAL_HOSTILES = 14;
+  public static readonly ENDLESS_SPAWN_INTERVAL_BASE_SEC = 3.4;
+  public static readonly ENDLESS_SPAWN_INTERVAL_MIN_SEC = 1.8;
   public static readonly ENDLESS_LOCAL_MAX_HP = 200;
   public static readonly ENDLESS_REGEN_RATE_PER_SEC = 44;
   public static readonly ENDLESS_REGEN_DELAY_SEC = 1.75;
@@ -260,13 +267,17 @@ export class TacticalRoundManager {
   private winnerLabel: string | null = null;
   private localPreferredKnife: WeaponId = 'knife_karambit';
   private endlessWave = 1;
+  private endlessSurvivedCount = 0;
+  private endlessTotalSpawned = 0;
+  private endlessNextSpawnSeq = 0;
+  private endlessSpawnCooldownSec = TacticalRoundManager.ENDLESS_SPAWN_INTERVAL_BASE_SEC;
   private endlessElapsedSec = 0;
   private endlessRunEnded = false;
   private localStreak = 0;
   private localBestStreak = 0;
   private localMultiKill = 0;
   private lastLocalKillTimestampMs = 0;
-  private hostilesRemaining = 8;
+  private hostilesRemaining = 14;
   private localRespawnTimerSec = 0;
   private localDamageCooldownSec = 0;
   private networkClientAuthority = false;
@@ -436,6 +447,10 @@ export class TacticalRoundManager {
       this.localPreferredKnife = options.preferredKnife;
     }
     this.endlessWave = 1;
+    this.endlessSurvivedCount = 0;
+    this.endlessTotalSpawned = 0;
+    this.endlessNextSpawnSeq = 0;
+    this.endlessSpawnCooldownSec = TacticalRoundManager.ENDLESS_SPAWN_INTERVAL_BASE_SEC;
     this.endlessElapsedSec = 0;
     this.endlessRunEnded = false;
     this.localStreak = 0;
@@ -444,7 +459,9 @@ export class TacticalRoundManager {
     this.lastLocalKillTimestampMs = 0;
     this.customTeamCounts = options?.customTeamCounts ?? null;
     this.hostilesRemaining =
-      mode === 'training_grounds' ? (this.customTeamCounts?.defenders ?? 8) : 9;
+      mode === 'training_grounds'
+        ? (this.customTeamCounts?.defenders ?? 14)
+        : TacticalRoundManager.ENDLESS_INITIAL_HOSTILES;
     this.localRespawnTimerSec = 0;
     this.localDamageCooldownSec = 0;
     this.lastLocalKillerCallsign = null;
@@ -527,7 +544,7 @@ export class TacticalRoundManager {
       this.transitionTo(
         'action_phase',
         0,
-        'ENDLESS WAVE 01 · SURVIVE',
+        `ENDLESS · SURVIVED 0 · ${this.hostilesRemaining} ACTIVE`,
       );
       return;
     }
@@ -544,7 +561,7 @@ export class TacticalRoundManager {
     this.transitionTo('operator_select', TacticalRoundManager.OPERATOR_SELECT_SEC, `ROUND ${this.roundNumber} · SELECT OPERATOR`);
   }
 
-  /** Allows the player to voluntarily conclude an Endless Wave run and inspect their post-match stats. */
+  /** Allows the player to voluntarily conclude an Endless Survival run and inspect their post-match stats. */
   public endEndlessRunEarly(): boolean {
     if (this.mode !== 'endless' || this.phase === 'match_victory') return false;
     this.endlessRunEnded = true;
@@ -553,7 +570,7 @@ export class TacticalRoundManager {
     this.transitionTo(
       'match_victory',
       0,
-      `ENDLESS ENDED · WAVE ${String(this.endlessWave).padStart(2, '0')} · ${this.attackerScore} KILLS`,
+      `ENDLESS ENDED · SURVIVED ${this.endlessSurvivedCount} HOSTILES`,
     );
     return true;
   }
@@ -705,7 +722,7 @@ export class TacticalRoundManager {
     this.lastLocalKillerCallsign = null;
 
     if (this.mode === 'endless') {
-      // Solo player (200 HP) vs infinite respawning wave of 9 hostile NPCs (100 HP)
+      // Solo player (200 HP) vs UNBOUNDED continuously spawning hostiles (starts with 14 active, NO CAP!)
       const localOp = OPERATORS[this.localOperatorId];
       const localSt = this.getOrCreateStat('endless_0');
       this.roster.push({
@@ -725,8 +742,11 @@ export class TacticalRoundManager {
       });
       void localOp;
 
-      const hostileCount = 9;
+      const hostileCount = TacticalRoundManager.ENDLESS_INITIAL_HOSTILES;
       this.hostilesRemaining = hostileCount;
+      this.endlessTotalSpawned = hostileCount;
+      this.endlessNextSpawnSeq = hostileCount;
+      this.endlessSpawnCooldownSec = TacticalRoundManager.ENDLESS_SPAWN_INTERVAL_BASE_SEC;
       const allHostileOps: OperatorId[] = [...DEFENDER_IDS, ...ATTACKER_IDS];
       for (let i = 0; i < hostileCount; i++) {
         const slotId = `endless_def_${i}`;
@@ -753,7 +773,7 @@ export class TacticalRoundManager {
     }
 
     if (this.mode === 'ffa' || this.mode === 'gun_game') {
-      const ffaCount = 10;
+      const ffaCount = 17; // Player + 16 rival combatants!
       const prefix = this.mode === 'gun_game' ? 'gg' : 'ffa';
       const targetLocalSlotId = this.localSlotId ?? `${prefix}_0`;
       const allOps: OperatorId[] = [...ATTACKER_IDS, ...DEFENDER_IDS];
@@ -768,12 +788,13 @@ export class TacticalRoundManager {
         if (this.mode === 'gun_game' && !this.gunGameTiers.has(slotId)) {
           this.gunGameTiers.set(slotId, 0);
         }
+        const suffix = i > botOps.length ? `-${Math.floor((i - 1) / botOps.length) + 1}` : '';
         this.roster.push({
           slotId,
-          squadMemberName: isLocal ? 'YOU' : op.callsign,
+          squadMemberName: isLocal ? 'YOU' : `${op.callsign}${suffix}`,
           team: isLocal ? 'attacker' : i % 2 === 0 ? 'attacker' : 'defender',
           operatorId: opId,
-          callsign: isLocal ? 'YOU' : op.callsign,
+          callsign: isLocal ? 'YOU' : `${op.callsign}${suffix}`,
           isLocalPlayer: isLocal,
           alive: true,
           hp: 100,
@@ -789,7 +810,7 @@ export class TacticalRoundManager {
 
     if (this.mode === 'training_grounds') {
       const atkCount = Math.max(1, Math.min(5, this.customTeamCounts?.attackers ?? 1));
-      const defCount = Math.max(1, Math.min(12, this.customTeamCounts?.defenders ?? 8));
+      const defCount = Math.max(1, Math.min(24, this.customTeamCounts?.defenders ?? 14));
       this.hostilesRemaining = defCount;
 
       const targetLocalSlotId = this.localSlotId ?? 'atk_0';
@@ -820,7 +841,7 @@ export class TacticalRoundManager {
         });
       }
 
-      // Exact 1-to-1 match with TacticalBotManager Training Grounds slot IDs (`th_def_0`..`th_def_7`)!
+      // Exact 1-to-1 match with TacticalBotManager Training Grounds slot IDs (`th_def_0`..`th_def_N`)!
       for (let i = 0; i < defCount; i++) {
         const opId = DEFENDER_IDS[i % DEFENDER_IDS.length];
         const op = OPERATORS[opId];
@@ -844,27 +865,33 @@ export class TacticalRoundManager {
       return;
     }
 
+    const defaultSideCount = this.mode === 'tdm' ? 10 : 5;
+    const maxSideCount = this.mode === 'tdm' ? 16 : 5;
     const atkCount =
-      this.customTeamCounts !== null ? Math.max(1, Math.min(5, this.customTeamCounts.attackers)) : 5;
+      this.customTeamCounts !== null
+        ? Math.max(1, Math.min(maxSideCount, this.customTeamCounts.attackers))
+        : defaultSideCount;
     const defCount =
-      this.customTeamCounts !== null ? Math.max(1, Math.min(5, this.customTeamCounts.defenders)) : 5;
+      this.customTeamCounts !== null
+        ? Math.max(1, Math.min(maxSideCount, this.customTeamCounts.defenders))
+        : defaultSideCount;
     const targetLocalSlotId =
       this.localSlotId ?? (this.localPlayerTeam === 'attacker' ? 'atk_0' : 'def_0');
 
-    const atkOps: OperatorId[] = [
+    const atkPool: OperatorId[] = [
       this.localPlayerTeam === 'attacker' ? this.localOperatorId : 'vulcan',
       ...ATTACKER_IDS.filter((id) => id !== (this.localPlayerTeam === 'attacker' ? this.localOperatorId : 'vulcan')),
-    ].slice(0, atkCount);
-    const defOps: OperatorId[] = [
+    ];
+    const defPool: OperatorId[] = [
       this.localPlayerTeam === 'defender' ? this.localOperatorId : 'volt',
       ...DEFENDER_IDS.filter((id) => id !== (this.localPlayerTeam === 'defender' ? this.localOperatorId : 'volt')),
-    ].slice(0, defCount);
+    ];
 
     const useUniformArenaHp = this.mode === 'tdm';
-    atkOps.forEach((opId, i) => {
+    for (let i = 0; i < atkCount; i++) {
       const slotId = `atk_${i}`;
       const isLocal = this.localPlayerTeam === 'attacker' && slotId === targetLocalSlotId;
-      const effectiveOpId = isLocal ? this.localOperatorId : opId;
+      const effectiveOpId = isLocal ? this.localOperatorId : atkPool[i % atkPool.length];
       const op = OPERATORS[effectiveOpId];
       const st = this.getOrCreateStat(this.getSquadKey('attacker', i));
       const slotMaxHp = useUniformArenaHp ? 100 : op.maxHp;
@@ -883,12 +910,12 @@ export class TacticalRoundManager {
         assists: st.assists,
         gunGameTier: 0,
       });
-    });
+    }
 
-    defOps.forEach((opId, i) => {
+    for (let i = 0; i < defCount; i++) {
       const slotId = `def_${i}`;
       const isLocal = this.localPlayerTeam === 'defender' && slotId === targetLocalSlotId;
-      const effectiveOpId = isLocal ? this.localOperatorId : opId;
+      const effectiveOpId = isLocal ? this.localOperatorId : defPool[i % defPool.length];
       const op = OPERATORS[effectiveOpId];
       const st = this.getOrCreateStat(this.getSquadKey('defender', i));
       const slotMaxHp = useUniformArenaHp ? 100 : op.maxHp;
@@ -907,7 +934,7 @@ export class TacticalRoundManager {
         assists: st.assists,
         gunGameTier: 0,
       });
-    });
+    }
   }
 
   private resetDefuserForRound(): void {
@@ -1053,20 +1080,23 @@ export class TacticalRoundManager {
           this.transitionTo(
             'match_victory',
             0,
-            `ELIMINATED ON WAVE ${String(this.endlessWave).padStart(2, '0')} · ${this.attackerScore} KILLS`,
+            `ELIMINATED · SURVIVED ${this.endlessSurvivedCount} HOSTILES`,
           );
           return;
         }
         if (victimSlot && victimSlot.team === 'defender') {
           this.attackerScore += 1;
+          this.endlessSurvivedCount += 1;
           const nextWave = 1 + Math.floor(this.attackerScore / 10);
           if (nextWave > this.endlessWave) {
             this.endlessWave = nextWave;
           }
-          this.phaseBanner = `ENDLESS WAVE ${String(this.endlessWave).padStart(2, '0')} · ${this.attackerScore} KILLS`;
           victimSlot.alive = false;
           victimSlot.hp = 0;
-          // Nonstop enemy respawn loop (1.5s)
+          const liveNow = this.roster.filter((r) => r.team === 'defender' && r.alive).length;
+          this.hostilesRemaining = liveNow;
+          this.phaseBanner = `ENDLESS · SURVIVED ${this.endlessSurvivedCount} · ${liveNow} ACTIVE`;
+          // Nonstop enemy respawn loop (1.5s) in addition to unbounded continuous new spawns!
           this.slotRespawnTimers.set(victimSlot.slotId, TacticalRoundManager.ENDLESS_HOSTILE_RESPAWN_SEC);
         }
         return;
@@ -1414,11 +1444,49 @@ export class TacticalRoundManager {
     if (this.phase === 'sandbox' || this.phase === 'match_victory') return;
 
     if (this.mode === 'endless' && this.phase === 'action_phase') {
-      // Endless counts UP survival duration forever until player dies or ends the run!
+      // Endless counts UP survival duration and spawns brand-new hostiles continuously with NO LIMIT!
       this.endlessElapsedSec += dt;
       this.phaseTimer = this.endlessElapsedSec;
       this.defuser.isPlanting = false;
       this.defuser.plantProgressSec = 0;
+
+      if (!this.networkClientAuthority) {
+        this.endlessSpawnCooldownSec -= dt;
+        const allHostileOps: OperatorId[] = [...DEFENDER_IDS, ...ATTACKER_IDS];
+        while (this.endlessSpawnCooldownSec <= 0) {
+          const seq = this.endlessNextSpawnSeq++;
+          const slotId = `endless_def_${seq}`;
+          const opId = allHostileOps[seq % allHostileOps.length];
+          const op = OPERATORS[opId];
+          const st = this.getOrCreateStat(slotId);
+          const newSlot: RosterSlot = {
+            slotId,
+            squadMemberName: `HOSTILE-${seq + 1}`,
+            team: 'defender',
+            operatorId: opId,
+            callsign: op.callsign,
+            isLocalPlayer: false,
+            alive: true,
+            hp: 100,
+            maxHp: 100,
+            kills: st.kills,
+            deaths: st.deaths,
+            assists: st.assists,
+            gunGameTier: 0,
+          };
+          this.roster.push(newSlot);
+          this.endlessTotalSpawned += 1;
+          this.callbacks.onEndlessSpawnReinforcement?.(newSlot);
+          const nextInterval = Math.max(
+            TacticalRoundManager.ENDLESS_SPAWN_INTERVAL_MIN_SEC,
+            TacticalRoundManager.ENDLESS_SPAWN_INTERVAL_BASE_SEC - this.endlessSurvivedCount * 0.04,
+          );
+          this.endlessSpawnCooldownSec += nextInterval;
+        }
+        const liveNow = this.roster.filter((r) => r.team === 'defender' && r.alive).length;
+        this.hostilesRemaining = liveNow;
+        this.phaseBanner = `ENDLESS · SURVIVED ${this.endlessSurvivedCount} · ${liveNow} ACTIVE`;
+      }
       return;
     }
 
@@ -1917,7 +1985,7 @@ export class TacticalRoundManager {
               : this.mode === 'tdm'
                 ? `TEAM DEATHMATCH · FIRST TO ${this.tdmTargetKills}`
                 : this.mode === 'endless'
-                  ? `ENDLESS WAVE ${String(this.endlessWave).padStart(2, '0')} · SURVIVE`
+                  ? `ENDLESS · SURVIVED ${this.endlessSurvivedCount} · ${this.hostilesRemaining} ACTIVE`
                   : this.mode === 'training_grounds'
                     ? `TRAINING GROUNDS · ${this.hostilesRemaining} HOSTILES`
                     : this.localPlayerTeam === 'attacker'
@@ -1969,6 +2037,10 @@ export class TacticalRoundManager {
       const d = Math.hypot(playerFootPos.x - p[0], playerFootPos.y - p[1], playerFootPos.z - p[2]);
       canDisarmNow = d <= 2.6;
     }
+    const endlessActiveHostiles =
+      this.mode === 'endless'
+        ? this.roster.filter((r) => r.team === 'defender' && r.alive).length
+        : 0;
     return {
       mode: this.mode,
       phase: this.phase,
@@ -2007,6 +2079,9 @@ export class TacticalRoundManager {
       localGunGameWeaponId,
       localGunGameNextWeaponId,
       endlessWave: this.endlessWave,
+      endlessSurvivedCount: this.endlessSurvivedCount,
+      endlessActiveHostiles,
+      endlessTotalSpawned: this.endlessTotalSpawned,
       endlessElapsedSec: Number(this.endlessElapsedSec.toFixed(1)),
       endlessRunEnded: this.endlessRunEnded,
       localStreak: this.localStreak,

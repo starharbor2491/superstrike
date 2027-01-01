@@ -1,3 +1,5 @@
+import { COOKIE_NAMES, getCookie, setCookie } from '../storage/cookieStorage';
+
 export type GraphicsPreset = 'laptop_performance' | 'macbook_air_balanced' | 'high_fidelity';
 
 export type KeybindAction =
@@ -54,7 +56,7 @@ export const KEYBIND_LABELS: Record<KeybindAction, string> = {
   drone: 'Deploy / View Drone',
   cameras: 'CCTV Observation',
   operators: 'Operator Roster',
-  p2pLobby: 'Custom P2P Lobby',
+  p2pLobby: 'LAN Multiplayer',
 };
 
 export const V2_ACTIVE_KEYBIND_ACTIONS: readonly KeybindAction[] = [
@@ -184,14 +186,20 @@ export function cloneDefaultSettings(): PlayerSettings {
 
 export function loadPlayerSettings(): PlayerSettings {
   try {
-    const rawV21 = window.localStorage.getItem(STORAGE_KEY);
+    const rawCookie = getCookie(COOKIE_NAMES.settings);
+    const cookieParsed = rawCookie ? (JSON.parse(rawCookie) as Partial<PlayerSettings>) : null;
+    const rawV21 = !cookieParsed ? window.localStorage.getItem(STORAGE_KEY) : null;
     const rawLegacy =
-      rawV21 === null
+      !cookieParsed && rawV21 === null
         ? window.localStorage.getItem(LEGACY_V2_STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY)
         : null;
     const raw = rawV21 ?? rawLegacy;
-    if (!raw) return cloneDefaultSettings();
-    const parsed = JSON.parse(raw) as Partial<PlayerSettings>;
+    const parsed: Partial<PlayerSettings> | null = cookieParsed
+      ? cookieParsed
+      : raw
+        ? (JSON.parse(raw) as Partial<PlayerSettings>)
+        : null;
+    if (!parsed) return cloneDefaultSettings();
     const mergedKeybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
     if (parsed.keybinds && typeof parsed.keybinds === 'object') {
       for (const action of Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]) {
@@ -210,9 +218,9 @@ export function loadPlayerSettings(): PlayerSettings {
         : parsed.graphicsPreset === 'laptop_performance'
           ? 'laptop_performance'
           : 'macbook_air_balanced';
-    // Migrate older v1/v2 profiles cleanly to the new Hold-to-Lean default unless saved in v2.1+
-    const toggleLean = rawV21 !== null ? Boolean(parsed.toggleLean ?? false) : false;
-    return {
+    // Migrate older v1/v2 profiles cleanly to the new Hold-to-Lean default unless saved in v2.1+ or cookie
+    const toggleLean = cookieParsed || rawV21 !== null ? Boolean(parsed.toggleLean ?? false) : false;
+    const resolved: PlayerSettings = {
       ...DEFAULT_PLAYER_SETTINGS,
       ...parsed,
       toggleLean,
@@ -231,14 +239,21 @@ export function loadPlayerSettings(): PlayerSettings {
       showPerformanceOverlay: Boolean(parsed.showPerformanceOverlay ?? false),
       keybinds: mergedKeybinds,
     };
+    // Auto-migrate legacy localStorage profile into persistent browser cookie when cookies are available
+    if (!cookieParsed) {
+      setCookie(COOKIE_NAMES.settings, JSON.stringify(resolved));
+    }
+    return resolved;
   } catch {
     return cloneDefaultSettings();
   }
 }
 
 export function savePlayerSettings(settings: PlayerSettings): void {
+  const serialized = JSON.stringify(settings);
+  setCookie(COOKIE_NAMES.settings, serialized);
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    window.localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
     // Ignore private-browsing storage quota exceptions
   }

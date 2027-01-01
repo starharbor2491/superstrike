@@ -61,7 +61,7 @@ describe('Gun Game — 16-Tier Weapon Ladder & Progression Rules', () => {
     expect(getGunGameWeaponForTier(99, 'knife_bayonet')).toBe('knife_bayonet');
   });
 
-  it('initializes a 10-player FFA Gun Game match at Tier 0 with 10:00 timer and instant action phase', () => {
+  it('initializes a 17-player FFA Gun Game match at Tier 0 with 10:00 timer and instant action phase', () => {
     const rm = new TacticalRoundManager({});
     rm.startMatch('gun_game');
     const snap = rm.getSnapshot();
@@ -69,7 +69,7 @@ describe('Gun Game — 16-Tier Weapon Ladder & Progression Rules', () => {
     expect(snap.mode).toBe('gun_game');
     expect(snap.phase).toBe('action_phase');
     expect(snap.phaseTimeRemainingSec).toBe(600);
-    expect(snap.roster).toHaveLength(10);
+    expect(snap.roster).toHaveLength(17);
     expect(snap.roster.filter((r) => r.isLocalPlayer)).toHaveLength(1);
     expect(snap.roster.every((r) => r.maxHp === 100 && r.hp === 100 && r.gunGameTier === 0)).toBe(true);
     expect(snap.gunGameTotalTiers).toBe(16);

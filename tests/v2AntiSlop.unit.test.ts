@@ -106,7 +106,7 @@ describe('SUPERSTRIKE V2 — Deterministic Anti-Slop & Mechanical Invariants', (
     expect(startSnap.mode).toBe('ffa');
     expect(startSnap.phase).toBe('action_phase');
     expect(startSnap.phaseTimeRemainingSec).toBeCloseTo(600, 0);
-    expect(startSnap.roster.length).toBe(10);
+    expect(startSnap.roster.length).toBe(17);
     expect(startSnap.roster.filter((r) => r.isLocalPlayer).length).toBe(1);
 
     // Player takes 70% LESS incoming combat damage (40 raw damage -> 12 effective damage -> 88 HP)

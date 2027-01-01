@@ -11,10 +11,11 @@ import * as RecastGenerators from '@recast-navigation/generators';
 import type { SoftWallPanel } from '../destruction/softWall';
 import type { DoorBarricade } from '../destruction/barricade';
 import type { CeilingHatch } from '../destruction/verticalFloor';
+import type { ShatterableGlassPane } from '../destruction/worldPhysics';
 
 export interface DynamicObstacleBinding {
   id: string;
-  kind: 'soft_wall' | 'barricade';
+  kind: 'soft_wall' | 'barricade' | 'glass';
   position: Vector3;
   halfExtents: Vector3;
   yawRad: number;
@@ -80,6 +81,7 @@ export class TacticalNavMeshManager {
   private readonly bindings = new Map<string, DynamicObstacleBinding>();
   private softWalls: SoftWallPanel[] = [];
   private barricades: DoorBarricade[] = [];
+  private glassPanes: ShatterableGlassPane[] = [];
   private hatches: CeilingHatch[] = [];
   private tileCacheDirty = false;
   private disposed = false;
@@ -142,6 +144,7 @@ export class TacticalNavMeshManager {
       mapCacheKey?: string;
       softWalls?: SoftWallPanel[];
       barricades?: DoorBarricade[];
+      glassPanes?: ShatterableGlassPane[];
       hatches?: CeilingHatch[];
       doNotReverseIndices?: boolean;
       cs?: number;
@@ -173,6 +176,7 @@ export class TacticalNavMeshManager {
 
         this.softWalls = options?.softWalls ?? [];
         this.barricades = options?.barricades ?? [];
+        this.glassPanes = options?.glassPanes ?? [];
         this.hatches = options?.hatches ?? [];
         const flushed = this.registerInitialDestructibleObstacles();
         if (!flushed && cached.dirtyAfterClear) {
@@ -222,8 +226,8 @@ export class TacticalNavMeshManager {
       walkableSlopeAngle: 46,
       walkableHeight: Math.ceil(1.8 / ch),
       walkableClimb: Math.ceil(0.42 / ch),
-      // 1-voxel agent radius (0.22m) leaves ~0.62m open Recast corridor through every 1.28m tactical doorway
-      walkableRadius: Math.max(1, Math.floor(0.28 / cs)),
+      // 2-voxel agent radius (~0.44m) keeps bot shoulders strictly clear of walls while clearing all doorways & stairs
+      walkableRadius: Math.max(2, Math.round(0.42 / cs)),
       maxEdgeLen: Math.ceil(12 / cs),
       maxSimplificationError: 1.3,
       minRegionArea: 6,
@@ -276,6 +280,7 @@ export class TacticalNavMeshManager {
 
     this.softWalls = options?.softWalls ?? [];
     this.barricades = options?.barricades ?? [];
+    this.glassPanes = options?.glassPanes ?? [];
     this.hatches = options?.hatches ?? [];
     this.registerInitialDestructibleObstacles();
 
@@ -290,7 +295,7 @@ export class TacticalNavMeshManager {
 
     const toAdd: Array<{
       id: string;
-      kind: 'soft_wall' | 'barricade';
+      kind: 'soft_wall' | 'barricade' | 'glass';
       center: Vector3;
       halfExtents: Vector3;
       yawRad: number;
@@ -301,9 +306,9 @@ export class TacticalNavMeshManager {
       const pos = sw.root.position.clone();
       const center = new Vector3(pos.x, pos.y + sw.height * 0.5, pos.z);
       const halfExtents = new Vector3(
-        sw.width * 0.5 + 0.08,
+        sw.width * 0.5 + 0.12,
         sw.height * 0.5,
-        sw.thickness * 0.5 + 0.22,
+        sw.thickness * 0.5 + 0.28,
       );
       toAdd.push({
         id: sw.id,
@@ -319,9 +324,9 @@ export class TacticalNavMeshManager {
       const pos = bar.root.position.clone();
       const center = new Vector3(pos.x, pos.y + bar.height * 0.5, pos.z);
       const halfExtents = new Vector3(
-        bar.width * 0.5 + 0.08,
+        bar.width * 0.5 + 0.10,
         bar.height * 0.5,
-        0.24,
+        0.28,
       );
       toAdd.push({
         id: bar.id,
@@ -330,6 +335,26 @@ export class TacticalNavMeshManager {
         halfExtents,
         yawRad: bar.yawRad,
         shouldBlock: !bar.isVaultable() && !bar.isCollapsed(),
+      });
+    }
+
+    for (const pane of this.glassPanes) {
+      // Only register walkable floor-level full-height glass partitions (skip elevated window sills)
+      const gBot = pane.mesh.position.y - pane.height * 0.5;
+      if (pane.height < 1.5 || gBot > pane.floorY + 0.65) continue;
+      const center = pane.mesh.position.clone();
+      const halfExtents = new Vector3(
+        pane.width * 0.5 + 0.10,
+        pane.height * 0.5,
+        0.28,
+      );
+      toAdd.push({
+        id: `glass_${pane.id}`,
+        kind: 'glass',
+        center,
+        halfExtents,
+        yawRad: pane.yawRad,
+        shouldBlock: !pane.isShattered(),
       });
     }
 
@@ -355,7 +380,7 @@ export class TacticalNavMeshManager {
     return lastBlockingIdx >= 0;
   }
 
-  /** Zero-cost O(N) check for whether any soft wall/barricade transitioned or incremental TileCache tiles remain. */
+  /** Zero-cost O(N) check for whether any soft wall/barricade/glass transitioned or incremental TileCache tiles remain. */
   public hasPendingDestructibleSync(): boolean {
     if (!this.plugin || !this.ready) return false;
     if (this.tileCacheDirty) return true;
@@ -366,6 +391,10 @@ export class TacticalNavMeshManager {
     for (const bar of this.barricades) {
       const b = this.bindings.get(bar.id);
       if (b && (!bar.isVaultable() && !bar.isCollapsed()) !== b.blocked) return true;
+    }
+    for (const pane of this.glassPanes) {
+      const b = this.bindings.get(`glass_${pane.id}`);
+      if (b && !pane.isShattered() !== b.blocked) return true;
     }
     return false;
   }
@@ -419,6 +448,26 @@ export class TacticalNavMeshManager {
         }
       }
     }
+    for (const pane of this.glassPanes) {
+      const b = this.bindings.get(`glass_${pane.id}`);
+      if (!b) continue;
+      const shouldBlock = !pane.isShattered();
+      if (shouldBlock !== b.blocked) {
+        if (!shouldBlock && b.obstacle) {
+          this.plugin.removeObstacle(b.obstacle, true);
+          this.trackRemovedObstacle(b.obstacle);
+          b.obstacle = null;
+          b.blocked = false;
+          changed += 1;
+        } else if (shouldBlock && !b.obstacle) {
+          const obs = this.plugin.addBoxObstacle(b.position, b.halfExtents, b.yawRad, true);
+          this.trackAddedObstacle(obs);
+          b.obstacle = obs;
+          b.blocked = obs !== null;
+          changed += 1;
+        }
+      }
+    }
 
     if (changed > 0) {
       this.tileCacheDirty = true;
@@ -431,7 +480,7 @@ export class TacticalNavMeshManager {
   }
 
   /**
-   * Synchronizes dynamic TileCache box obstacles with live soft-wall breaches & barricade breaks
+   * Synchronizes dynamic TileCache box obstacles with live soft-wall breaches, barricade breaks & glass shatters
    * and flushes the TileCache completely (for round resets, deterministic path queries, and tests).
    */
   public syncDestructibles(): number {
@@ -450,6 +499,14 @@ export class TacticalNavMeshManager {
       const b = this.bindings.get(bar.id);
       if (!b) continue;
       const shouldBlock = !bar.isVaultable() && !bar.isCollapsed();
+      if (shouldBlock !== b.blocked) {
+        ops.push({ binding: b, shouldBlock });
+      }
+    }
+    for (const pane of this.glassPanes) {
+      const b = this.bindings.get(`glass_${pane.id}`);
+      if (!b) continue;
+      const shouldBlock = !pane.isShattered();
       if (shouldBlock !== b.blocked) {
         ops.push({ binding: b, shouldBlock });
       }
@@ -530,6 +587,60 @@ export class TacticalNavMeshManager {
       halfExtents: { x: 2.5, y: 3.0, z: 2.5 },
     });
     return closest;
+  }
+
+  /**
+   * Moves strictly along connected Recast NavMesh polygons from `from` toward `to`, stopping cleanly at
+   * wall/ledge polygon boundaries instead of teleporting across walls like `getClosestPoint`.
+   */
+  public moveAlongSurface(
+    from: Vector3,
+    to: Vector3,
+    out?: Vector3,
+  ): { pos: Vector3; hitBoundary: boolean; ok: boolean } {
+    const targetOut = out ?? new Vector3();
+    if (!this.plugin || !this.ready) {
+      targetOut.copyFrom(to);
+      return { pos: targetOut, hitBoundary: false, ok: false };
+    }
+    const vx = to.x - from.x;
+    const vy = to.y - from.y;
+    const vz = to.z - from.z;
+    try {
+      const moved = this.plugin.moveAlongWithVelocity(
+        from,
+        { x: vx, y: vy, z: vz },
+        { halfExtents: { x: 0.75, y: 1.4, z: 0.75 } },
+      );
+      if (
+        moved &&
+        moved.polyRef &&
+        Number.isFinite(moved.position.x) &&
+        Number.isFinite(moved.position.y) &&
+        Number.isFinite(moved.position.z)
+      ) {
+        let finalY = moved.position.y;
+        // Sample exact end-polygon elevation (e.g., on stairs/ramps transitioning across polys) strictly within 0.16m XZ
+        const endSnap = this.plugin.getClosestPoint(
+          new Vector3(moved.position.x, moved.position.y, moved.position.z),
+          { halfExtents: { x: 0.25, y: 1.1, z: 0.25 } },
+        );
+        if (
+          Number.isFinite(endSnap.y) &&
+          Math.hypot(endSnap.x - moved.position.x, endSnap.z - moved.position.z) <= 0.18 &&
+          Math.abs(endSnap.y - from.y) <= 1.05
+        ) {
+          finalY = endSnap.y;
+        }
+        targetOut.set(moved.position.x, finalY, moved.position.z);
+        const remErr = Math.hypot(to.x - targetOut.x, to.z - targetOut.z);
+        return { pos: targetOut, hitBoundary: remErr > 0.04, ok: true };
+      }
+    } catch {
+      // Fallback safely to caller's physical wall resolver
+    }
+    targetOut.copyFrom(from);
+    return { pos: targetOut, hitBoundary: true, ok: false };
   }
 
   public computePath(start: Vector3, end: Vector3): Vector3[] {

@@ -54,6 +54,11 @@ import type {
   P2pSessionSnapshot,
   P2pTransportMode,
 } from '../net/p2pSession';
+import {
+  detectClientOs,
+  type ClientOsId,
+  type LanDiscoverySnapshot,
+} from '../net/lanDiscovery';
 import type { GunsmithFocusSlot, GunsmithProjectedNode } from '../weapons/gunsmithShowcase';
 
 export type SettingsTabId = 'controls' | 'display' | 'keybinds';
@@ -79,6 +84,7 @@ export interface RangeHudCallbacks {
   onChangeSettings: (settings: PlayerSettings) => void;
   onChangeDummyArmor: (hp: 100 | 110 | 125) => void;
   onDrawerToggle: (open: boolean) => void;
+  onShellTabChanged?: (tab: ShellTabId, open: boolean) => void;
   onGunsmithStateChanged?: (open: boolean, focusSlot: GunsmithFocusSlot) => void;
   onRequestInstantRespawn?: () => void;
   onSelectOperator?: (
@@ -95,16 +101,21 @@ export interface RangeHudCallbacks {
   onStartGameMode?: (mode: GameMode) => void;
   onMainMenuPlay?: (mode: GameMode, mapId: MapId, side: TeamSide) => void;
   onSelectLobbyMap?: (mapId: MapId) => void;
+  onSelectLobbyMode?: (mode: 'ffa' | 'tdm' | 'gun_game' | 'endless') => void;
   onSkipPrepPhase?: () => void;
   onReturnToSandbox?: () => void;
   onSelectCameraId?: (camId: string) => void;
   onSelectMap?: (mapId: MapId, sitePairIndex?: number) => void;
-  onP2pCreateRoom?: (transport: P2pTransportMode, mapId?: MapId) => void;
+  onP2pCreateRoom?: (transport: P2pTransportMode, mapId?: MapId, mode?: GameMode) => void;
   onP2pJoinRoom?: (roomCode: string, transport: P2pTransportMode) => void;
   onP2pLeaveRoom?: () => void;
   onP2pToggleTeam?: () => void;
   onP2pUpdateConfig?: (patch: Partial<P2pLobbyConfig>) => void;
   onP2pLaunchMatch?: () => void;
+  onLanConfirmUsername?: (username: string) => boolean;
+  onLanChangeUsername?: () => void;
+  onLanSetGroupCode?: (groupCode: string) => void;
+  onSkipFinalKillcam?: () => void;
 }
 
 export interface FriendlyIffMarker {
@@ -832,6 +843,11 @@ export class RangeHud {
       : 'nostr';
   private p2pSnap: P2pSessionSnapshot | null = null;
   private p2pJoinCodeInput = '';
+  private lanSnap: LanDiscoverySnapshot | null = null;
+  private lanHostMode: 'ffa' | 'tdm' = 'ffa';
+  private lanUsernameDraft = '';
+  private lanUsernameError = '';
+  private lanGroupDraft = '';
   private latestMatchSnap: MatchHudSnapshot | null = null;
   private lastHoverSoundMs = 0;
 
@@ -917,6 +933,7 @@ export class RangeHud {
   private readonly gsCalloutPins = new Map<'optic' | 'barrel' | 'grip' | 'camo', HTMLButtonElement>();
 
   /* Timers & Diffing Caches (zero DOM thrashing per frame) */
+  private finalKillcamActive = false;
   private hitmarkerTimer = 0;
   private phaseToastTimer = 0;
   private lastPhaseBannerText = '';
@@ -1293,7 +1310,7 @@ export class RangeHud {
             id: 'pause-end-endless',
             icon: 'endrun',
             title: 'END RUN & STATS',
-            subtitle: 'CONCLUDE WAVE SURVIVAL',
+            subtitle: 'CONCLUDE ENDLESS RUN',
             danger: true,
             compact: true,
             hidden: true,
@@ -1428,6 +1445,7 @@ export class RangeHud {
     this.hudLayerEl.style.display = 'none';
     this.renderShell();
     this.callbacks.onDrawerToggle(true);
+    this.callbacks.onShellTabChanged?.(this.shellTab, true);
     const isGunsmith = tab === 'gunsmith';
     if (isGunsmith || wasGunsmith) {
       this.callbacks.onGunsmithStateChanged?.(
@@ -1472,6 +1490,7 @@ export class RangeHud {
       this.hudLayerEl.style.display = this.pauseMenuOpen ? 'none' : 'block';
       this.callbacks.onGunsmithStateChanged?.(false, 'overview');
       this.callbacks.onDrawerToggle(false);
+      this.callbacks.onShellTabChanged?.(this.shellTab, false);
       this.callbacks.onRequestLock();
     } else {
       this.openShellTab('play');
@@ -1492,7 +1511,7 @@ export class RangeHud {
         : [
             { id: 'play', label: 'PLAY' },
             { id: 'gunsmith', label: 'GUNSMITH' },
-            { id: 'lobby', label: 'CUSTOM LOBBY' },
+            { id: 'lobby', label: 'LAN' },
             { id: 'settings', label: 'SETTINGS' },
           ];
 
@@ -1586,7 +1605,7 @@ export class RangeHud {
         : this.selectedMode === 'endless'
           ? 'ENDLESS'
           : this.selectedMode === 'tdm'
-            ? 'TDM 5V5'
+            ? 'TDM 10V10'
             : 'FFA SOLO';
     rightEl.innerHTML = `
       <div class="fps-status-tab">
@@ -1682,7 +1701,7 @@ export class RangeHud {
                 extraClass: 'lobby-mode-card',
                 icon: 'crosshair',
                 title: 'FREE-FOR-ALL',
-                badgeText: 'SOLO',
+                badgeText: '17P',
                 badgeTone: 'ffa',
                 subtitle: 'FIRST TO 50',
                 active: this.selectedMode === 'ffa',
@@ -1692,7 +1711,7 @@ export class RangeHud {
                 extraClass: 'lobby-mode-card',
                 icon: 'squad',
                 title: 'TEAM DEATHMATCH',
-                badgeText: '5V5',
+                badgeText: '10V10',
                 badgeTone: 'tdm',
                 subtitle: 'FIRST TO 85',
                 active: this.selectedMode === 'tdm',
@@ -1704,7 +1723,7 @@ export class RangeHud {
                 title: 'GUN GAME',
                 badgeText: '16 TIERS',
                 badgeTone: 'gun_game',
-                subtitle: 'WEAPON LADDER',
+                subtitle: '17P WEAPON LADDER',
                 active: this.selectedMode === 'gun_game',
               })}
               ${renderHexPlateCard({
@@ -1714,7 +1733,7 @@ export class RangeHud {
                 title: 'ENDLESS',
                 badgeText: 'SURVIVAL',
                 badgeTone: 'endless',
-                subtitle: 'WAVES · 200 HP',
+                subtitle: 'NO LIMIT · 200 HP',
                 active: this.selectedMode === 'endless',
               })}
             </div>
@@ -1722,10 +1741,10 @@ export class RangeHud {
               attrs: 'data-open-custom="1"',
               extraClass: 'lobby-custom-card',
               icon: 'custom',
-              title: 'CUSTOM LOBBY',
-              badgeText: 'P2P',
+              title: 'LAN',
+              badgeText: 'WI-FI',
               badgeTone: 'custom',
-              subtitle: 'ROOM CODE',
+              subtitle: 'SAME WI-FI FRIENDS',
               compact: true,
             })}
           </div>
@@ -1810,6 +1829,7 @@ export class RangeHud {
                 ? 'endless'
                 : 'ffa';
         this.playUiSound('click');
+        this.callbacks.onSelectLobbyMode?.(this.selectedMode);
         this.renderPlayLobby();
         this.triggerPop(pane.querySelector(`[data-mode="${this.selectedMode}"]`));
       });
@@ -2536,22 +2556,125 @@ export class RangeHud {
   }
 
   /* =========================================================================
-   * CUSTOM P2P LOBBY (FFA / TDM)
+   * SAME-WI-FI LAN MULTIPLAYER (USERNAME GATE -> WI-FI RADAR -> LAN ROOM)
    * ========================================================================= */
+
+  private renderOsBadgeHtml(osId: ClientOsId, osLabel: string): string {
+    const iconSvg =
+      osId === 'macos' || osId === 'ios' || osId === 'ipados'
+        ? `<svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.6 8.3c0-1.9 1.6-2.9 1.7-3-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-.9 1.6-.2 4.1.7 5.4.5.7 1.1 1.5 1.9 1.5.7 0 1-.5 1.9-.5s1.1.5 1.9.5c.8 0 1.3-.7 1.8-1.4.6-.8.8-1.6.8-1.7-.1 0-1.9-.7-1.9-2.2zM9.7 2.8c.4-.5.7-1.2.6-1.9-.6 0-1.4.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>`
+        : osId === 'windows'
+          ? `<svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 2.7l6-.8v5.8H1V2.7zm6.8-.9L15 1v6.7H7.8V1.8zM1 8.4h6v5.7l-6-.8V8.4zm6.8 0H15V15l-7.2-.9V8.4z"/></svg>`
+          : osId === 'android'
+            ? `<svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.4 5.2l-1-1.7.7-.4 1 1.7a5.4 5.4 0 0 1 5.8 0l1-1.7.7.4-1 1.7A4.7 4.7 0 0 1 13.4 9H2.6a4.7 4.7 0 0 1 1.8-3.8zM6 7.4a.6.6 0 1 0 0-1.2.6.6 0 0 0 0 1.2zm4 0a.6.6 0 1 0 0-1.2.6.6 0 0 0 0 1.2zM3 9.8h10V13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13V9.8z"/></svg>`
+            : `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1"/><path d="M5 14h6M8 11.5V14"/></svg>`;
+    return `<span class="lan-os-pill os-${escapeHtml(osId)}">${iconSvg}<span>${escapeHtml(osLabel)}</span></span>`;
+  }
+
+  private renderLanFriendsListHtml(): string {
+    const peers = this.lanSnap?.peers ?? [];
+    if (peers.length === 0) {
+      return `
+        <div class="lan-friends-empty" id="lan-friends-empty">
+          NO OTHER DEVICES DETECTED YET · HAVE FRIENDS OPEN SUPERSTRIKE &rarr; LAN ON THE SAME WI-FI TO SEE THEIR USERNAME &amp; OS HERE
+        </div>
+      `;
+    }
+    return `
+      <table class="p2p-member-table" id="lan-friends-table">
+        <thead>
+          <tr>
+            <th>USERNAME</th>
+            <th>OPERATING SYSTEM</th>
+            <th>STATUS</th>
+            <th>ACTION</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${peers
+            .map((p) => {
+              const mapLabel = p.mapId && MAP_CATALOG[p.mapId] ? MAP_CATALOG[p.mapId].name : 'ARENA';
+              const modeLabel = p.mode === 'tdm' ? 'TDM' : 'FFA';
+              const statusText =
+                p.status === 'hosting'
+                  ? `HOSTING ${escapeHtml(mapLabel)} · ${modeLabel} (${p.playerCount}/${p.maxPlayers})`
+                  : p.status === 'in_match'
+                    ? `IN MATCH · ${escapeHtml(mapLabel)}`
+                    : 'ONLINE · SAME WI-FI';
+              const actionHtml =
+                p.status === 'hosting' && p.roomCode
+                  ? `<button type="button" class="deploy-cta-btn lan-mini-btn" data-lan-join-code="${escapeHtml(p.roomCode)}" data-lan-join-tr="${escapeHtml(p.transport)}">JOIN MATCH</button>`
+                  : `<span class="lan-count-badge">${p.status === 'in_match' ? 'IN GAME' : 'READY'}</span>`;
+              return `
+                <tr data-lan-peer-id="${escapeHtml(p.peerId)}">
+                  <td>
+                    <strong>${escapeHtml(p.username)}</strong>
+                    ${p.sameDevice ? '<span class="lan-count-badge" style="margin-left:6px;opacity:0.75;">THIS DEVICE</span>' : ''}
+                  </td>
+                  <td>${this.renderOsBadgeHtml(p.osId, p.osLabel)}</td>
+                  <td><span class="lan-peer-status ${escapeHtml(p.status)}">${statusText}</span></td>
+                  <td>${actionHtml}</td>
+                </tr>`;
+            })
+            .join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  private bindLanJoinButtons(root: ParentNode): void {
+    root.querySelectorAll<HTMLButtonElement>('[data-lan-join-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.lanJoinCode;
+        const tr = (btn.dataset.lanJoinTr as P2pTransportMode | undefined) ?? this.p2pTransport;
+        if (!code) return;
+        this.playUiSound('confirm');
+        this.callbacks.onP2pJoinRoom?.(code, tr);
+      });
+    });
+  }
+
+  private patchLanFriendsInPlace(): boolean {
+    const pane = this.paneElByTab.lobby;
+    const section = pane.querySelector<HTMLElement>('#lan-friends-section');
+    if (!section || !this.lanSnap?.usernameConfirmed) return false;
+    const badge = pane.querySelector<HTMLElement>('#lan-wifi-badge');
+    if (badge) {
+      badge.innerHTML = `<span class="lan-radar-dot"></span><span>${escapeHtml(this.lanSnap.networkBadge)}</span>`;
+    }
+    const countEl = pane.querySelector<HTMLElement>('#lan-friends-count');
+    if (countEl) {
+      const n = this.lanSnap.peers.length;
+      countEl.textContent = `${n} ${n === 1 ? 'FRIEND' : 'FRIENDS'} ON WI-FI`;
+    }
+    section.innerHTML = this.renderLanFriendsListHtml();
+    this.bindLanJoinButtons(section);
+    return true;
+  }
 
   private renderCustomLobbyView(): void {
     const pane = this.paneElByTab.lobby;
     this.dirtyTabs.lobby = false;
     const snap = this.p2pSnap;
+    const lan = this.lanSnap;
+    const localOs = lan?.localOs ?? detectClientOs();
+    const usernameConfirmed = Boolean(lan?.usernameConfirmed);
     const connected = Boolean(snap?.connected);
     const isHost = Boolean(snap?.isHost);
-    const mode = snap?.config.mode === 'tdm' ? 'tdm' : 'ffa';
+    const mode = snap?.config.mode === 'tdm' ? 'tdm' : this.lanHostMode;
     const activeMapId: MapId =
       connected && snap?.config.mapId && MAP_CATALOG[snap.config.mapId]
         ? snap.config.mapId
         : this.currentMapId;
     const activeMapName = MAP_CATALOG[activeMapId]?.name ?? 'KILLBOX';
     const canPickMap = !connected || isHost;
+
+    if (!this.lanUsernameDraft && lan?.username) {
+      this.lanUsernameDraft = lan.username;
+    }
+    if (!this.lanGroupDraft && lan?.customGroupCode) {
+      this.lanGroupDraft = lan.customGroupCode;
+    }
 
     const p2pMapTilesHtml = TACTICAL_MAP_IDS.map((mid) => {
       const pres = getLobbyMapPresentation(mid);
@@ -2575,34 +2698,132 @@ export class RangeHud {
     const mapPickerHtml = `
       <div class="p2p-map-block">
         <div class="p2p-map-label">ARENA MAP ${connected && !isHost ? '· HOST SELECTED' : '· 4 CONTINUOUS-LOOP ARENAS'}</div>
-        <div class="p2p-map-strip" id="p2p-map-strip" role="group" aria-label="Custom Lobby Map Selector">
+        <div class="p2p-map-strip" id="p2p-map-strip" role="group" aria-label="LAN Map Selector">
           ${p2pMapTilesHtml}
         </div>
       </div>
     `;
 
     let bodyHtml = '';
-    if (!connected) {
+    if (!usernameConfirmed && !connected) {
+      // STEP 1: Username Setup Gate (required before entering Same-Wi-Fi Friends Radar)
+      const recentNames = lan?.recentUsernames ?? [];
+      const recentRowHtml =
+        recentNames.length > 0
+          ? `<div class="lan-recent-row">
+              <span class="lan-recent-label">SAVED</span>
+              ${recentNames
+                .map(
+                  (name) =>
+                    `<button type="button" class="fps-toggle-btn lan-mini-btn" data-lan-recent="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
+                )
+                .join('')}
+            </div>`
+          : '';
       bodyHtml = `
-        ${mapPickerHtml}
-        <div class="p2p-row">
-          <button type="button" class="deploy-cta-btn" id="p2p-create" style="font-size:17px;padding:10px 26px;">CREATE ROOM</button>
-          <input type="text" class="fps-input" id="p2p-code-input" placeholder="ROOM CODE" value="${escapeHtml(this.p2pJoinCodeInput)}" maxlength="12" />
-          <button type="button" class="pause-btn" id="p2p-join" style="padding:10px 22px;font-size:15px;">JOIN ROOM</button>
+        <div class="lan-gate-card" id="lan-username-gate">
+          <div class="lan-gate-kicker">SAME WI-FI MULTIPLAYER</div>
+          <div class="lan-gate-title">PICK YOUR USERNAME</div>
+          <div class="lan-gate-device-row">
+            <span class="lan-gate-device-label">DETECTED OPERATING SYSTEM</span>
+            ${this.renderOsBadgeHtml(localOs.id, localOs.label)}
+          </div>
+          <form class="lan-gate-form" id="lan-username-form">
+            <input
+              type="text"
+              class="fps-input lan-username-input"
+              id="lan-username-input"
+              placeholder="ENTER USERNAME..."
+              value="${escapeHtml(this.lanUsernameDraft)}"
+              maxlength="18"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="submit" class="deploy-cta-btn" id="lan-confirm-username" style="font-size:15px;padding:10px 24px;">
+              SCAN WI-FI
+            </button>
+          </form>
+          ${recentRowHtml}
+          <div class="lan-gate-error" id="lan-username-error">${escapeHtml(this.lanUsernameError)}</div>
         </div>
-        <div class="p2p-row">
-          <span class="setting-label" style="font-size:13px;color:var(--fps-muted);">TRANSPORT:</span>
-          <button type="button" class="fps-toggle-btn ${this.p2pTransport === 'nostr' ? 'on' : ''}" data-tr="nostr">NOSTR P2P</button>
-          <button type="button" class="fps-toggle-btn ${this.p2pTransport === 'local_webrtc' ? 'on' : ''}" data-tr="local_webrtc">LOCAL WEBRTC</button>
+      `;
+    } else if (!connected) {
+      // STEP 2: Live Same-Wi-Fi Friends Radar + 1-Click Host LAN Match
+      const friendCount = lan?.peers.length ?? 0;
+      bodyHtml = `
+        <div class="lan-identity-bar">
+          <div class="lan-identity-left">
+            <span class="lan-me-name">${escapeHtml(lan?.username || 'OPERATOR')}</span>
+            ${this.renderOsBadgeHtml(localOs.id, localOs.label)}
+            <button type="button" class="fps-toggle-btn lan-mini-btn" id="lan-change-name">CHANGE NAME</button>
+          </div>
+          <div class="lan-identity-right">
+            <span class="lan-wifi-pill" id="lan-wifi-badge">
+              <span class="lan-radar-dot"></span>
+              <span>${escapeHtml(lan?.networkBadge ?? 'SCANNING WI-FI...')}</span>
+            </span>
+            <div class="lan-group-row">
+              <input
+                type="text"
+                class="fps-input lan-group-input"
+                id="lan-group-input"
+                placeholder="WI-FI GROUP"
+                value="${escapeHtml(this.lanGroupDraft)}"
+                maxlength="14"
+                title="Optional shared group code if your school or office Wi-Fi splits subnets"
+              />
+              <button type="button" class="fps-toggle-btn lan-mini-btn" id="lan-group-apply">SET</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lan-section-head">
+          <div class="lan-section-title">FRIENDS ON YOUR WI-FI</div>
+          <div class="lan-count-badge" id="lan-friends-count">${friendCount} ${friendCount === 1 ? 'FRIEND' : 'FRIENDS'} ON WI-FI</div>
+        </div>
+        <div id="lan-friends-section">
+          ${this.renderLanFriendsListHtml()}
+        </div>
+
+        ${mapPickerHtml}
+        <div class="p2p-row" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div class="p2p-row" style="margin:0;">
+            <button type="button" class="fps-toggle-btn ${this.lanHostMode === 'ffa' ? 'on' : ''}" data-lan-host-mode="ffa">FREE-FOR-ALL</button>
+            <button type="button" class="fps-toggle-btn ${this.lanHostMode === 'tdm' ? 'on' : ''}" data-lan-host-mode="tdm">TEAM DEATHMATCH</button>
+            <button type="button" class="deploy-cta-btn" id="p2p-create" style="font-size:16px;padding:10px 24px;">HOST LAN MATCH</button>
+          </div>
+          <div class="p2p-row" style="margin:0;">
+            <input type="text" class="fps-input" id="p2p-code-input" placeholder="ROOM CODE" value="${escapeHtml(this.p2pJoinCodeInput)}" maxlength="12" style="width:152px;" />
+            <button type="button" class="pause-btn" id="p2p-join" style="padding:9px 18px;font-size:14px;">JOIN CODE</button>
+          </div>
         </div>
       `;
     } else {
+      // STEP 3: Active Connected LAN Match Room
       const members = snap!.members;
+      const peerOsByName = new Map<string, { osId: ClientOsId; osLabel: string }>();
+      for (const p of lan?.peers ?? []) {
+        peerOsByName.set(p.username.toUpperCase(), { osId: p.osId, osLabel: p.osLabel });
+      }
       bodyHtml = `
+        <div class="lan-identity-bar">
+          <div class="lan-identity-left">
+            <span class="lan-me-name">${escapeHtml(lan?.username || 'OPERATOR')}</span>
+            ${this.renderOsBadgeHtml(localOs.id, localOs.label)}
+          </div>
+          <div class="lan-identity-right">
+            <span class="lan-wifi-pill" id="lan-wifi-badge">
+              <span class="lan-radar-dot"></span>
+              <span>${escapeHtml(lan?.networkBadge ?? 'LAN ROOM')}</span>
+            </span>
+            <span class="lan-count-badge" id="lan-friends-count">${lan?.peers.length ?? 0} ON WI-FI</span>
+          </div>
+        </div>
+
         ${mapPickerHtml}
-        <div class="p2p-row" style="justify-content:space-between;">
+        <div class="p2p-row" style="justify-content:space-between;flex-wrap:wrap;">
           <div>
-            <div class="gs-weapon-class">ROOM CODE · ${isHost ? 'HOST' : 'CLIENT'}</div>
+            <div class="gs-weapon-class">LAN ROOM · ${isHost ? 'HOST' : 'CLIENT'}</div>
             <div class="gs-weapon-name">${escapeHtml(snap!.roomCode ?? '')}</div>
           </div>
           <div class="p2p-row" style="margin:0;">
@@ -2611,7 +2832,7 @@ export class RangeHud {
                 ? `<button type="button" class="fps-toggle-btn ${mode === 'ffa' ? 'on' : ''}" data-p2p-mode="ffa">FREE-FOR-ALL</button>
                    <button type="button" class="fps-toggle-btn ${mode === 'tdm' ? 'on' : ''}" data-p2p-mode="tdm">TEAM DEATHMATCH</button>
                    <button type="button" class="fps-toggle-btn ${snap!.config.fillWithBots ? 'on' : ''}" id="p2p-fill-bots">BOTS: ${snap!.config.fillWithBots ? 'ON' : 'OFF'}</button>
-                   <button type="button" class="deploy-cta-btn" id="p2p-launch" style="font-size:17px;padding:10px 26px;">LAUNCH MATCH</button>`
+                   <button type="button" class="deploy-cta-btn" id="p2p-launch" style="font-size:16px;padding:10px 24px;">LAUNCH MATCH</button>`
                 : ''
             }
             ${mode === 'tdm' ? `<button type="button" class="fps-toggle-btn" id="p2p-swap-team">SWAP SQUAD</button>` : ''}
@@ -2620,19 +2841,24 @@ export class RangeHud {
         </div>
         <table class="p2p-member-table">
           <thead>
-            <tr><th>CALLSIGN</th><th>ROLE</th><th>SQUAD</th><th>PING</th></tr>
+            <tr><th>USERNAME</th><th>OS</th><th>ROLE</th><th>SQUAD</th><th>PING</th></tr>
           </thead>
           <tbody>
             ${members
-              .map(
-                (m) => `
+              .map((m) => {
+                const isMe = m.peerId === snap!.localPeerId;
+                const osMeta = isMe
+                  ? { osId: localOs.id, osLabel: localOs.label }
+                  : (peerOsByName.get(m.callsign.toUpperCase()) ?? { osId: 'unknown' as ClientOsId, osLabel: 'LAN' });
+                return `
               <tr>
-                <td>${escapeHtml(m.callsign)}${m.peerId === snap!.localPeerId ? ' (YOU)' : ''}</td>
+                <td>${escapeHtml(m.callsign)}${isMe ? ' (YOU)' : ''}</td>
+                <td>${this.renderOsBadgeHtml(osMeta.osId, osMeta.osLabel)}</td>
                 <td>${m.isHost ? 'HOST' : 'PEER'}</td>
                 <td>${mode === 'ffa' ? 'FREE-FOR-ALL' : m.team === 'attacker' ? 'BLUE' : 'RED'}</td>
                 <td>${Math.round(m.rttMs)} ms</td>
-              </tr>`,
-              )
+              </tr>`;
+              })
               .join('')}
           </tbody>
         </table>
@@ -2643,8 +2869,8 @@ export class RangeHud {
       <div class="fps-modal-panel">
         <div class="sb-header">
           <div>
-            <div class="sb-title">CUSTOM P2P LOBBY</div>
-            <div class="sb-subtitle" id="p2p-map-subtitle">${escapeHtml(activeMapName)} · SERVERLESS WEBRTC</div>
+            <div class="sb-title">LAN MULTIPLAYER</div>
+            <div class="sb-subtitle" id="p2p-map-subtitle">${escapeHtml(activeMapName)} · SAME WI-FI FRIENDS</div>
           </div>
           ${!this.gunsmithOpenedMidMatch ? `<button type="button" class="fps-toggle-btn" id="btn-panel-back-lobby">&larr; BACK TO LOBBY</button>` : ''}
         </div>
@@ -2652,14 +2878,71 @@ export class RangeHud {
       </div>
     `;
 
-    this.bindHoverSound(
-      pane,
-      'button',
-    );
+    this.bindHoverSound(pane, 'button');
 
     pane.querySelector('#btn-panel-back-lobby')?.addEventListener('click', () => {
       this.playUiSound('click');
       this.openShellTab('play');
+    });
+
+    // Step 1: Username Gate events
+    const usernameInput = pane.querySelector<HTMLInputElement>('#lan-username-input');
+    const usernameForm = pane.querySelector<HTMLFormElement>('#lan-username-form');
+    usernameInput?.addEventListener('input', () => {
+      this.lanUsernameDraft = usernameInput.value;
+      if (this.lanUsernameError) {
+        this.lanUsernameError = '';
+        const errEl = pane.querySelector<HTMLElement>('#lan-username-error');
+        if (errEl) errEl.textContent = '';
+      }
+    });
+    usernameForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = usernameInput?.value ?? this.lanUsernameDraft;
+      const ok = this.callbacks.onLanConfirmUsername?.(raw) ?? false;
+      if (ok) {
+        this.lanUsernameError = '';
+        this.playUiSound('confirm');
+      } else {
+        this.lanUsernameError = 'ENTER 2 TO 18 LETTERS OR NUMBERS';
+        const errEl = pane.querySelector<HTMLElement>('#lan-username-error');
+        if (errEl) errEl.textContent = this.lanUsernameError;
+        this.playUiSound('click');
+      }
+    });
+    pane.querySelectorAll<HTMLButtonElement>('[data-lan-recent]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const picked = btn.dataset.lanRecent ?? '';
+        if (!picked) return;
+        this.lanUsernameDraft = picked;
+        if (usernameInput) usernameInput.value = picked;
+        const ok = this.callbacks.onLanConfirmUsername?.(picked) ?? false;
+        this.playUiSound(ok ? 'confirm' : 'click');
+      });
+    });
+
+    // Step 2: Change Username + Optional Wi-Fi Group + Friends Join Buttons
+    pane.querySelector('#lan-change-name')?.addEventListener('click', () => {
+      this.playUiSound('click');
+      this.lanUsernameError = '';
+      this.callbacks.onLanChangeUsername?.();
+    });
+    const groupInput = pane.querySelector<HTMLInputElement>('#lan-group-input');
+    groupInput?.addEventListener('input', () => {
+      this.lanGroupDraft = groupInput.value.toUpperCase();
+    });
+    pane.querySelector('#lan-group-apply')?.addEventListener('click', () => {
+      this.playUiSound('click');
+      this.callbacks.onLanSetGroupCode?.(groupInput?.value ?? this.lanGroupDraft);
+    });
+    this.bindLanJoinButtons(pane);
+
+    pane.querySelectorAll<HTMLButtonElement>('[data-lan-host-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.playUiSound('click');
+        this.lanHostMode = btn.dataset.lanHostMode === 'tdm' ? 'tdm' : 'ffa';
+        this.renderCustomLobbyView();
+      });
     });
 
     pane.querySelectorAll<HTMLButtonElement>('#p2p-map-strip [data-p2p-map-id]').forEach((btn) => {
@@ -2692,21 +2975,16 @@ export class RangeHud {
     });
     pane.querySelector('#p2p-create')?.addEventListener('click', () => {
       this.playUiSound('confirm');
-      this.callbacks.onP2pCreateRoom?.(this.p2pTransport, this.currentMapId);
+      const transport = this.lanSnap?.preferredTransport ?? this.p2pTransport;
+      this.callbacks.onP2pCreateRoom?.(transport, this.currentMapId, this.lanHostMode);
     });
     pane.querySelector('#p2p-join')?.addEventListener('click', () => {
       const code = this.p2pJoinCodeInput.trim();
       if (code) {
         this.playUiSound('confirm');
-        this.callbacks.onP2pJoinRoom?.(code, this.p2pTransport);
+        const transport = this.lanSnap?.preferredTransport ?? this.p2pTransport;
+        this.callbacks.onP2pJoinRoom?.(code, transport);
       }
-    });
-    pane.querySelectorAll<HTMLButtonElement>('[data-tr]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.playUiSound('click');
-        this.p2pTransport = btn.dataset.tr as P2pTransportMode;
-        this.renderCustomLobbyView();
-      });
     });
     pane.querySelectorAll<HTMLButtonElement>('[data-p2p-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2733,6 +3011,11 @@ export class RangeHud {
       this.playUiSound('click');
       this.callbacks.onP2pLeaveRoom?.();
     });
+
+    if (usernameInput && this.shellOpen && this.shellTab === 'lobby') {
+      usernameInput.focus();
+      usernameInput.select();
+    }
   }
 
   /* =========================================================================
@@ -3024,6 +3307,15 @@ export class RangeHud {
     const activeTag = (document.activeElement?.tagName ?? '').toLowerCase();
     if (activeTag === 'input' || activeTag === 'textarea') return;
 
+    if (this.finalKillcamActive) {
+      if (!e.repeat && (e.code === 'Space' || e.code === 'Escape' || e.code === 'Enter')) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.callbacks.onSkipFinalKillcam?.();
+      }
+      return;
+    }
+
     const scoreboardKey = this.settings.keybinds.scoreboard;
     if (e.code === scoreboardKey && !this.shellOpen && !this.pauseMenuOpen) {
       e.preventDefault();
@@ -3202,6 +3494,23 @@ export class RangeHud {
     }
   }
 
+  public syncLanSnapshot(snap: LanDiscoverySnapshot): void {
+    const prevConfirmed = Boolean(this.lanSnap?.usernameConfirmed);
+    this.lanSnap = snap;
+    if (!this.lanUsernameDraft && snap.username) {
+      this.lanUsernameDraft = snap.username;
+    }
+    this.dirtyTabs.lobby = true;
+    if (this.shellOpen && this.shellTab === 'lobby') {
+      const confirmedChanged = prevConfirmed !== snap.usernameConfirmed;
+      if (!confirmedChanged && !this.p2pSnap?.connected && this.patchLanFriendsInPlace()) {
+        this.dirtyTabs.lobby = false;
+        return;
+      }
+      this.renderCustomLobbyView();
+    }
+  }
+
   public syncMapSelection(mapId: MapId, _sitePairIndex = 0): void {
     this.currentMapId = mapId;
     if (this.loadingLobbyMapId === mapId) {
@@ -3223,6 +3532,16 @@ export class RangeHud {
       }
     } else {
       this.dirtyTabs.play = true;
+    }
+  }
+
+  public syncSelectedMode(mode: 'ffa' | 'tdm' | 'gun_game' | 'endless'): void {
+    if (this.selectedMode === mode) return;
+    this.selectedMode = mode;
+    this.dirtyTabs.play = true;
+    this.renderTopbarRightSlot();
+    if (this.shellOpen && this.shellTab === 'play') {
+      this.renderPlayLobby();
     }
   }
 
@@ -3266,6 +3585,7 @@ export class RangeHud {
         this.callbacks.onGunsmithStateChanged?.(false, 'overview');
       }
       this.callbacks.onDrawerToggle(false);
+      this.callbacks.onShellTabChanged?.(this.shellTab, false);
     }
   }
 
@@ -3315,6 +3635,7 @@ export class RangeHud {
       this.callbacks.onGunsmithStateChanged?.(false, 'overview');
     }
     this.callbacks.onDrawerToggle(false);
+    this.callbacks.onShellTabChanged?.(this.shellTab, false);
   }
 
   public syncMatchSnapshot(snap: MatchHudSnapshot): void {
@@ -3392,6 +3713,19 @@ export class RangeHud {
 
   public isVictoryOverlayOpen(): boolean {
     return this.victoryEl.classList.contains('open');
+  }
+
+  public setFinalKillcamActive(active: boolean): void {
+    this.finalKillcamActive = active;
+    if (active) {
+      this.pauseMenuOpen = false;
+      this.scoreboardOpen = false;
+      this.pauseEl.classList.remove('open');
+      this.scoreboardEl.classList.remove('open');
+      this.hudLayerEl.classList.remove('is-scoreboard-open');
+      this.victoryEl.classList.remove('open');
+      this.hudLayerEl.style.display = 'none';
+    }
   }
 
   public isScoreboardOpen(): boolean {
@@ -3508,11 +3842,11 @@ export class RangeHud {
     const match = m4?.match ?? null;
     this.latestMatchSnap = match;
 
-    // Hide live HUD completely when main shell or Gunsmith is open
-    const showLiveHud = !this.shellOpen && match?.phase !== 'match_victory';
+    // Hide live HUD completely when main shell, Gunsmith, or Final Kill Bullet-Cam cutscene is active
+    const showLiveHud = !this.shellOpen && !this.finalKillcamActive && match?.phase !== 'match_victory';
     this.hudLayerEl.style.display = showLiveHud ? 'block' : 'none';
 
-    if (match?.phase === 'match_victory' && !this.shellOpen) {
+    if (match?.phase === 'match_victory' && !this.shellOpen && !this.finalKillcamActive) {
       this.renderVictoryOverlay(match, m4?.matchStats);
     } else if (this.victoryEl.classList.contains('open')) {
       this.victoryEl.classList.remove('open');
@@ -3819,22 +4153,22 @@ export class RangeHud {
       `;
     } else if (match.mode === 'endless') {
       const local = match.roster.find((r) => r.isLocalPlayer);
-      const wave = Math.max(1, match.endlessWave);
-      const kills = local?.kills ?? match.attackerScore;
-      const waveKills = kills % 10;
-      const wavePct = (waveKills / 10) * 100;
+      const survived = match.endlessSurvivedCount ?? local?.kills ?? match.attackerScore;
+      const activeHostiles = match.endlessActiveHostiles ?? match.hostilesRemaining;
+      const totalSpawned = Math.max(activeHostiles, match.endlessTotalSpawned ?? activeHostiles);
       const elapsedSecInt = Math.floor(match.endlessElapsedSec);
-      hash = `endless:${wave}:${kills}:${elapsedSecInt}`;
+      const ratioPct = Math.min(100, (survived / Math.max(1, totalSpawned)) * 100);
+      hash = `endless:${survived}:${activeHostiles}:${totalSpawned}:${elapsedSecInt}`;
       if (hash === this.lastScoreHash) return;
       this.lastScoreHash = hash;
       html = `
         <div class="hud-score-row">
-          <span class="hud-score-tag gold">WAVE ${String(wave).padStart(2, '0')}</span>
-          <div class="hud-score-track"><div class="hud-score-fill gold" style="width:${wavePct.toFixed(1)}%"></div></div>
-          <span class="hud-score-val">${kills} K</span>
+          <span class="hud-score-tag gold">SURVIVED ${survived}</span>
+          <div class="hud-score-track"><div class="hud-score-fill gold" style="width:${ratioPct.toFixed(1)}%"></div></div>
+          <span class="hud-score-val">${activeHostiles} ACTIVE</span>
         </div>
         <div class="hud-endless-badge-row">
-          <span class="hud-endless-buffs">2× REGEN · 2× RELOAD</span>
+          <span class="hud-endless-buffs">NO LIMIT · 2× REGEN · 2× RELOAD</span>
           <span class="hud-endless-clock">${formatClock(match.endlessElapsedSec)}</span>
         </div>
       `;
@@ -4218,24 +4552,25 @@ export class RangeHud {
     } else if (match.mode === 'endless') {
       const local = match.roster.find((r) => r.isLocalPlayer);
       const hostiles = match.roster.filter((r) => !r.isLocalPlayer);
-      const wave = Math.max(1, match.endlessWave);
-      const kills = local?.kills ?? match.attackerScore;
+      const survived = match.endlessSurvivedCount ?? local?.kills ?? match.attackerScore;
+      const activeHostiles = match.endlessActiveHostiles ?? hostiles.filter((h) => h.alive).length;
+      const totalSpawned = Math.max(hostiles.length, match.endlessTotalSpawned ?? hostiles.length);
       this.scoreboardInnerEl.innerHTML = `
         <div class="sb-header">
           <div class="sb-title-group">
             ${renderModeBadgePill('ENDLESS', 'endless')}
             <div class="sb-title">ENDLESS SURVIVAL</div>
           </div>
-          <div class="sb-subtitle">WAVE ${String(wave).padStart(2, '0')} · 2× REGEN · 2× RELOAD · 200 HP</div>
+          <div class="sb-subtitle">NO LIMIT · ${totalSpawned} SPAWNED · 2× REGEN · 2× RELOAD · 200 HP</div>
         </div>
         <div class="sb-endless-kpi">
           <div class="sb-endless-tile">
-            <span class="sb-endless-val">WAVE ${String(wave).padStart(2, '0')}</span>
-            <span class="sb-endless-lbl">CURRENT WAVE</span>
+            <span class="sb-endless-val">${survived}</span>
+            <span class="sb-endless-lbl">HOSTILES SURVIVED</span>
           </div>
           <div class="sb-endless-tile">
-            <span class="sb-endless-val">${kills}</span>
-            <span class="sb-endless-lbl">ELIMINATIONS</span>
+            <span class="sb-endless-val">${activeHostiles}</span>
+            <span class="sb-endless-lbl">ACTIVE HOSTILES</span>
           </div>
           <div class="sb-endless-tile">
             <span class="sb-endless-val">${match.localBestStreak}</span>
@@ -4641,7 +4976,8 @@ export class RangeHud {
       match.ffaWinnerCallsign,
       match.attackerScore,
       match.defenderScore,
-      match.endlessWave,
+      match.endlessSurvivedCount,
+      match.endlessTotalSpawned,
       match.localGunGameTier,
       Math.floor(match.endlessElapsedSec),
       matchStats?.kills ?? -1,
@@ -4658,6 +4994,8 @@ export class RangeHud {
     const local = match.roster.find((r) => r.isLocalPlayer);
     const isEndless = match.mode === 'endless';
     const isGunGame = match.mode === 'gun_game';
+    const endlessSurvived = match.endlessSurvivedCount ?? stats.kills;
+    const endlessSpawned = Math.max(endlessSurvived, match.endlessTotalSpawned ?? Math.max(0, match.roster.length - 1));
     const ggWinner = match.winnerLabel ?? match.ffaWinnerCallsign;
     const ggTotalTiers = Math.max(1, match.gunGameTotalTiers || 16);
     const ggTierReached = Math.min(ggTotalTiers, Math.max(1, stats.gunGameTierReached || (match.localGunGameTier + 1)));
@@ -4688,7 +5026,7 @@ export class RangeHud {
     const kicker = isGunGame
       ? `WINNER: ${ggWinner ?? 'YOU'} · TIER ${String(ggTierReached).padStart(2, '0')} / ${ggTotalTiers}`
       : isEndless
-        ? `WAVE ${String(stats.waveReached).padStart(2, '0')} · ${stats.kills} ELIMINATIONS`
+        ? `SURVIVED ${endlessSurvived} HOSTILES · ${endlessSpawned} SPAWNED`
         : match.mode === 'ffa'
           ? `WINNER: ${match.ffaWinnerCallsign ?? 'YOU'}`
           : `FINAL SCORE · ${match.attackerScore} - ${match.defenderScore}`;
@@ -4697,7 +5035,7 @@ export class RangeHud {
     const ringFillPct = isGunGame
       ? Math.min(1, Math.max(0.15, ggTierReached / ggTotalTiers))
       : isEndless
-        ? Math.min(1, Math.max(0.22, (stats.kills % 10 || (stats.kills > 0 ? 10 : 3)) / 10))
+        ? Math.min(1, Math.max(0.18, endlessSurvived / Math.max(1, endlessSpawned)))
         : Math.min(1, Math.max(0.28, stats.elapsedSec / 600));
     const ringDash = `${(ringFillPct * ringC).toFixed(1)} ${ringC.toFixed(1)}`;
     const ringStroke = isGunGame ? '#f5b83d' : '#8bfcf6';
@@ -4705,14 +5043,14 @@ export class RangeHud {
     const sixthTileVal = isGunGame
       ? `T${ggTierReached}`
       : isEndless
-        ? `W${String(stats.waveReached).padStart(2, '0')}`
+        ? String(endlessSurvived)
         : String(stats.damageDealt);
-    const sixthTileLbl = isGunGame ? 'TIER REACHED' : isEndless ? 'WAVE REACHED' : 'DAMAGE DEALT';
+    const sixthTileLbl = isGunGame ? 'TIER REACHED' : isEndless ? 'SURVIVED' : 'DAMAGE DEALT';
     const sixthTileIcon: HexIconKind = isGunGame ? 'gun_game' : 'endrun';
     const ringBottomLbl = isGunGame
       ? `T${ggTierReached}`
       : isEndless
-        ? `W${String(stats.waveReached).padStart(2, '0')}`
+        ? `${endlessSurvived} SURV`
         : 'TIME';
 
     this.victoryInnerEl.innerHTML = `

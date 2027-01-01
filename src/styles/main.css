@@ -4111,3 +4111,471 @@ body {
   color: var(--fps-ice-soft);
   text-transform: uppercase;
 }
+
+/* ============================================================================
+ * FINAL KILL BULLET-CAM SLOW-MOTION CUTSCENE OVERLAY
+ * ============================================================================ */
+
+.fkc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 46;
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: auto;
+  user-select: none;
+  background: radial-gradient(ellipse 78% 72% at 50% 50%, rgba(0, 0, 0, 0) 56%, rgba(4, 8, 14, 0.56) 100%);
+  animation: fkc-fade-in 240ms var(--ease-ui) both;
+}
+
+@keyframes fkc-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.fkc-bar {
+  width: 100%;
+  box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(6, 10, 16, 0.94) 0%, rgba(6, 10, 16, 0.88) 100%);
+  padding: 16px 34px;
+}
+
+.fkc-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid rgba(126, 248, 242, 0.22);
+}
+
+.fkc-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.fkc-pill {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 4px 16px;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+}
+
+.fkc-pill.win {
+  background: linear-gradient(112deg, rgba(92, 242, 234, 0.34) 0%, rgba(34, 152, 180, 0.28) 100%);
+  border: 1px solid rgba(126, 248, 242, 0.86);
+  color: #e6fffe;
+  box-shadow: 0 0 18px rgba(92, 242, 234, 0.32);
+}
+
+.fkc-pill.loss {
+  background: linear-gradient(112deg, rgba(239, 68, 68, 0.38) 0%, rgba(153, 27, 27, 0.28) 100%);
+  border: 1px solid rgba(252, 129, 129, 0.86);
+  color: #fff1f2;
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.32);
+}
+
+.fkc-tag {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: rgba(218, 234, 248, 0.86);
+  text-transform: uppercase;
+}
+
+.fkc-skip-btn {
+  appearance: none;
+  border: 1px solid rgba(214, 232, 248, 0.34);
+  background: linear-gradient(112deg, rgba(28, 38, 52, 0.72) 0%, rgba(12, 18, 28, 0.82) 100%);
+  color: #e8f4ff;
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  padding: 7px 16px;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.fkc-skip-btn:hover {
+  border-color: rgba(126, 248, 242, 0.85);
+  background: rgba(92, 242, 234, 0.22);
+  color: #ffffff;
+}
+
+.fkc-bar-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 -1px 0 rgba(126, 248, 242, 0.16);
+}
+
+.fkc-kill-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.fkc-shooter {
+  color: #7ef8f2;
+}
+
+.fkc-arrow {
+  color: rgba(214, 232, 248, 0.60);
+  font-size: 17px;
+}
+
+.fkc-victim {
+  color: #fca5a5;
+}
+
+.fkc-hs-tag,
+.fkc-wb-tag {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  padding: 2px 8px;
+  border-radius: 2px;
+}
+
+.fkc-hs-tag {
+  background: rgba(239, 68, 68, 0.28);
+  border: 1px solid rgba(248, 113, 113, 0.78);
+  color: #fee2e2;
+}
+
+.fkc-wb-tag {
+  background: rgba(245, 158, 11, 0.26);
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  color: #fef3c7;
+}
+
+.fkc-meta-line {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: rgba(196, 218, 238, 0.80);
+  text-transform: uppercase;
+}
+
+.fkc-progress-track {
+  margin-top: 4px;
+  height: 4px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.fkc-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #5cf2ea 0%, #f59e0b 65%, #ef4444 100%);
+  box-shadow: 0 0 10px rgba(92, 242, 234, 0.65);
+}
+
+/* ============================================================================
+ * SAME-WI-FI LAN DISCOVERY & FRIENDS RADAR UI
+ * ============================================================================ */
+
+.lan-gate-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 520px;
+  margin: 18px auto 8px auto;
+  padding: 24px 26px;
+  background: linear-gradient(135deg, rgba(16, 26, 38, 0.88) 0%, rgba(9, 15, 24, 0.94) 100%);
+  border: 1px solid rgba(126, 248, 242, 0.34);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+
+.lan-gate-kicker {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--fps-cyan-bright);
+  text-transform: uppercase;
+}
+
+.lan-gate-title {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  text-transform: uppercase;
+  margin: -4px 0 0 0;
+}
+
+.lan-gate-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 13px;
+  background: rgba(8, 14, 22, 0.72);
+  border: 1px solid rgba(214, 232, 248, 0.16);
+}
+
+.lan-gate-device-label {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(206, 224, 242, 0.80);
+  text-transform: uppercase;
+}
+
+.lan-gate-form {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.lan-username-input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 14px;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+}
+
+.lan-gate-error {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  color: #fca5a5;
+  text-transform: uppercase;
+  min-height: 15px;
+}
+
+.lan-identity-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  background: rgba(10, 18, 28, 0.76);
+  border: 1px solid rgba(126, 248, 242, 0.24);
+}
+
+.lan-identity-left,
+.lan-identity-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.lan-me-name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  text-transform: uppercase;
+}
+
+.lan-wifi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  background: rgba(92, 242, 234, 0.14);
+  border: 1px solid rgba(126, 248, 242, 0.50);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #d6fffe;
+  text-transform: uppercase;
+}
+
+.lan-radar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5cf2ea;
+  box-shadow: 0 0 8px rgba(92, 242, 234, 0.9);
+  animation: lan-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes lan-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.78); }
+}
+
+.lan-os-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid rgba(214, 232, 248, 0.28);
+  background: rgba(24, 36, 52, 0.72);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  color: #e6f2ff;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.lan-os-pill.os-macos,
+.lan-os-pill.os-ios,
+.lan-os-pill.os-ipados {
+  border-color: rgba(226, 238, 255, 0.52);
+  background: rgba(42, 54, 72, 0.76);
+  color: #ffffff;
+}
+
+.lan-os-pill.os-windows {
+  border-color: rgba(96, 186, 255, 0.55);
+  background: rgba(18, 52, 86, 0.65);
+  color: #d6eeff;
+}
+
+.lan-os-pill.os-linux {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(68, 46, 14, 0.60);
+  color: #fef3c7;
+}
+
+.lan-os-pill.os-android {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(18, 60, 36, 0.62);
+  color: #dcfce7;
+}
+
+.lan-os-pill.os-chromeos {
+  border-color: rgba(126, 248, 242, 0.52);
+  background: rgba(16, 52, 62, 0.64);
+  color: #d6fffe;
+}
+
+.lan-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.lan-section-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--fps-cyan-bright);
+  text-transform: uppercase;
+}
+
+.lan-count-badge {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(218, 234, 248, 0.85);
+  text-transform: uppercase;
+}
+
+.lan-friends-empty {
+  padding: 18px 16px;
+  text-align: center;
+  background: rgba(8, 14, 22, 0.58);
+  border: 1px dashed rgba(126, 248, 242, 0.24);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.10em;
+  color: rgba(196, 218, 238, 0.78);
+  text-transform: uppercase;
+}
+
+.lan-peer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+}
+
+.lan-peer-status.hosting {
+  color: #7ef8f2;
+}
+
+.lan-peer-status.online {
+  color: #a7f3d0;
+}
+
+.lan-peer-status.in_match {
+  color: #fcd34d;
+}
+
+.lan-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lan-group-input {
+  width: 122px;
+  padding: 5px 9px;
+  font-size: 11px;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+}
+
+.lan-mini-btn {
+  padding: 5px 11px;
+  font-size: 11px;
+}
+
+.lan-recent-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.lan-recent-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(154, 186, 208, 0.72);
+  text-transform: uppercase;
+  margin-right: 2px;
+}
+
+
+

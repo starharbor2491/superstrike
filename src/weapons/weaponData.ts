@@ -510,23 +510,82 @@ export const GRIPS: Record<GripId, GripSpec> = {
   },
 };
 
-const AFG2_WEAPON_OFFSETS: Partial<Record<WeaponId, { y: number; z: number }>> = {
-  scar_h: { y: 0.015, z: 0.082 },
-  hk417_dmr: { y: 0.015, z: 0.072 },
-  m4_cqb: { y: 0.015, z: 0.062 },
-  m249_saw: { y: 0.014, z: 0.052 },
-  mp7_sd: { y: 0.014, z: 0.048 },
-  barrett_50: { y: 0.014, z: 0.048 },
-  ak_tac: { y: 0.014, z: 0.044 },
-  sasg_auto: { y: 0.014, z: 0.044 },
-  awm_338: { y: 0.014, z: 0.042 },
-  mp5_k: { y: 0.014, z: 0.036 },
-  vector_45: { y: 0.014, z: 0.030 },
+/** Weapons whose GLB already includes a native molded foregrip or pump slide (mount side PEQ instead of a duplicate grip). */
+export const NATIVE_FOREGRIP_WEAPONS: ReadonlySet<WeaponId> = new Set([
+  'vector_45',
+  'mp7_sd',
+  'm870_breach',
+  'super_shorty',
+  'sasg_auto',
+  'awm_338',
+  'barrett_50',
+]);
+
+/**
+ * Exact per-weapon local (Y, Z) corrections for `optic_rail_socket` in weapon GLB meters so EVERY optic GLB
+ * (whose base sits at local Y=0) seats flush on the actual receiver/slide top rail with zero sinking and zero air gap.
+ */
+const OPTIC_MOUNT_OFFSETS: Partial<Record<WeaponId, { y: number; z: number }>> = {
+  m4_cqb: { y: 0.0015, z: -0.012 },
+  ak_tac: { y: 0.0065, z: 0.0 },
+  scar_h: { y: 0.0055, z: 0.0 },
+  mp7_sd: { y: 0.0022, z: -0.006 },
+  vector_45: { y: 0.0015, z: -0.004 },
+  mp5_k: { y: 0.0020, z: 0.014 },
+  hk417_dmr: { y: 0.0061, z: -0.036 },
+  awm_338: { y: 0.0015, z: -0.010 },
+  barrett_50: { y: 0.0015, z: 0.0 },
+  m249_saw: { y: 0.0018, z: -0.005 },
+  m870_breach: { y: 0.0020, z: -0.004 },
+  sasg_auto: { y: 0.0015, z: 0.0 },
+  p226_tac: { y: 0.0045, z: -0.006 },
+  deagle_50: { y: 0.0128, z: -0.015 },
+  smg11_sec: { y: 0.0015, z: 0.012 },
+  super_shorty: { y: 0.0015, z: 0.0 },
 };
 
-/** Returns per-weapon local (Y, Z) rail seat offset for `optics/grip_angled.glb` (zero forward overhang). */
+/** Returns per-weapon local (Y, Z) correction applied to `optic_rail_socket` in both 1P viewmodel and Gunsmith. */
+export function getOpticMountOffset(weaponId: WeaponId): { y: number; z: number } {
+  return OPTIC_MOUNT_OFFSETS[weaponId] ?? { y: 0.0015, z: 0.0 };
+}
+
+/**
+ * Exact per-weapon local (Y, Z) shift from `underbarrel_socket` to the actual handguard lower Picatinny rail
+ * bottom surface, verified visually via 16-firearm metric grid inspection.
+ */
+const UNDERBARREL_RAIL_OFFSETS: Partial<Record<WeaponId, { y: number; z: number }>> = {
+  m4_cqb: { y: 0.0178, z: 0.050 },
+  ak_tac: { y: -0.0010, z: 0.046 },
+  scar_h: { y: 0.0096, z: 0.072 },
+  hk417_dmr: { y: 0.0050, z: 0.055 },
+  mp5_k: { y: 0.0105, z: -0.046 },
+  m249_saw: { y: 0.0050, z: 0.023 },
+  sasg_auto: { y: 0.0, z: 0.0 },
+  smg11_sec: { y: 0.0060, z: -0.060 },
+  mp7_sd: { y: 0.0, z: 0.0 },
+  vector_45: { y: 0.0, z: 0.0 },
+  awm_338: { y: 0.0, z: 0.0 },
+  barrett_50: { y: 0.0, z: 0.0 },
+};
+
+/** Returns per-weapon local (Y, Z) anchor for vertical foregrips (clamp top meets handguard bottom flush). */
+export function getVerticalGripMountOffset(weaponId: WeaponId): { y: number; z: number } {
+  return UNDERBARREL_RAIL_OFFSETS[weaponId] ?? { y: 0.0, z: 0.0 };
+}
+
+/** Returns per-weapon local (Y, Z) rail seat offset for `optics/grip_angled.glb` (zero floating gap or overhang). */
 export function getAfg2MountOffset(weaponId: WeaponId): { y: number; z: number } {
-  return AFG2_WEAPON_OFFSETS[weaponId] ?? { y: 0.014, z: 0.046 };
+  const base = UNDERBARREL_RAIL_OFFSETS[weaponId] ?? { y: 0.0, z: 0.0 };
+  // Lift +2.5mm so grip_angled.glb Picatinny clamp cheeks lock flush around the lower rail with zero daylight seam.
+  return { y: base.y + 0.0025, z: base.z };
+}
+
+/** Returns per-weapon local (X, Y, Z) mount position for side-rail PEQ laser stabilizer on native-grip weapons. */
+export function getSidePeqMountOffset(weaponId: WeaponId): { x: number; y: number; z: number } {
+  if (weaponId === 'vector_45') return { x: 0.025, y: 0.032, z: -0.012 };
+  if (weaponId === 'mp7_sd') return { x: 0.024, y: 0.044, z: -0.010 };
+  if (weaponId === 'sasg_auto') return { x: 0.038, y: 0.034, z: -0.065 };
+  return { x: 0.024, y: 0.032, z: -0.012 };
 }
 
 /**
@@ -538,11 +597,17 @@ export function getAfg2MountOffset(weaponId: WeaponId): { y: number; z: number }
 const MUZZLE_MOUNT_OFFSETS: Partial<Record<WeaponId, { y: number; z: number }>> = {
   ak_tac: { y: -0.0084, z: 0.0072 },
   scar_h: { y: 0.0024, z: 0.0072 },
-  m4_cqb: { y: 0.0, z: 0.0068 },
+  m4_cqb: { y: 0.0055, z: 0.0072 },
   mp5_k: { y: -0.0133, z: 0.0068 },
+  mp7_sd: { y: -0.0008, z: 0.0068 },
+  vector_45: { y: 0.0, z: 0.0068 },
+  hk417_dmr: { y: 0.0, z: 0.0072 },
+  awm_338: { y: 0.0, z: 0.0072 },
+  barrett_50: { y: 0.0, z: 0.0072 },
   sasg_auto: { y: -0.0065, z: 0.0068 },
   deagle_50: { y: 0.0055, z: 0.0068 },
   p226_tac: { y: 0.0035, z: 0.0068 },
+  smg11_sec: { y: -0.0040, z: 0.0068 },
   m249_saw: { y: -0.0030, z: 0.0068 },
 };
 

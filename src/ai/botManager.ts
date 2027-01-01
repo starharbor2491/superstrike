@@ -221,6 +221,26 @@ export class TacticalBotManager {
   private staticAabbBounds = new Float32Array(0);
   private staticAabbMeshes: AbstractMesh[] = [];
   private complexOccluders: AbstractMesh[] = [];
+  // Dedicated zero-GC physical bot wall-collision structures (includes walls, pillars, containers, vehicles & intact cover)
+  private botWallAabbBounds = new Float32Array(0);
+  private botWallAabbMeshes: AbstractMesh[] = [];
+  private botWallObbs: Array<{
+    mesh: AbstractMesh;
+    cx: number;
+    cz: number;
+    minY: number;
+    maxY: number;
+    hx: number;
+    hz: number;
+    ux: number;
+    uz: number;
+    vx: number;
+    vz: number;
+  }> = [];
+  private readonly scratchPrevFoot = new Vector3();
+  private readonly scratchResolvedPos = new Vector3();
+  private readonly scratchNavPos = new Vector3();
+  private readonly scratchFinalPos = new Vector3();
   private lastLocalPlayerX = Number.NaN;
   private lastLocalPlayerZ = Number.NaN;
   private localPlayerSpeedHoriz = 0;
@@ -441,31 +461,78 @@ export class TacticalBotManager {
   private refreshOccluderCache(): void {
     const aabbMeshes: AbstractMesh[] = [];
     const complex: AbstractMesh[] = [];
+    const wallAabbMeshes: AbstractMesh[] = [];
+    const wallObbs: typeof this.botWallObbs = [];
     const meshes = this.scene.meshes;
     for (let i = 0; i < meshes.length; i++) {
       const m = meshes[i];
-      if (
-        m.metadata?.isWorldCollider === true &&
-        m.metadata?.isViewmodel !== true &&
-        m.metadata?.surfaceMaterial !== 'glass'
-      ) {
-        m.computeWorldMatrix(true);
-        const wm = m.getWorldMatrix().m;
-        const isOrtho =
-          Math.abs(wm[1]) < 1e-3 &&
-          Math.abs(wm[4]) < 1e-3 &&
-          Math.abs(wm[6]) < 1e-3 &&
-          Math.abs(wm[9]) < 1e-3 &&
-          (Math.abs(wm[0]) < 1e-3 || Math.abs(wm[2]) < 1e-3);
-        const isPureAxisBox =
-          isOrtho &&
-          m.getTotalVertices() === 24 &&
-          !m.metadata?.softWall &&
-          !m.metadata?.verticalFloor;
+      if (m.metadata?.isWorldCollider !== true || m.metadata?.isViewmodel === true) {
+        continue;
+      }
+      m.computeWorldMatrix(true);
+      const wm = m.getWorldMatrix().m;
+      const isGlass = m.metadata?.surfaceMaterial === 'glass';
+      const isDynamicDestructible = Boolean(
+        m.metadata?.softWall ||
+          m.metadata?.barricade ||
+          m.metadata?.glassPane ||
+          m.metadata?.verticalFloor ||
+          m.metadata?.destructibleConcrete,
+      );
+      const isLevelHorizontal =
+        Math.abs(wm[1]) < 0.025 &&
+        Math.abs(wm[4]) < 0.025 &&
+        Math.abs(wm[6]) < 0.025 &&
+        Math.abs(wm[9]) < 0.025;
+      const isOrtho =
+        isLevelHorizontal &&
+        (Math.abs(wm[0]) < 1e-3 || Math.abs(wm[2]) < 1e-3);
+      const isPureAxisBox =
+        isOrtho &&
+        m.getTotalVertices() === 24 &&
+        !m.metadata?.softWall &&
+        !m.metadata?.verticalFloor;
+
+      // 1. Line-of-sight occluders (glass is transparent for sight)
+      if (!isGlass) {
         if (isPureAxisBox) {
           aabbMeshes.push(m);
         } else {
           complex.push(m);
+        }
+      }
+
+      // 2. Physical bot movement wall/obstacle colliders (skip tilted walkable ramps & dynamic destructibles checked live)
+      if (!isDynamicDestructible && isLevelHorizontal && m.getTotalVertices() >= 8) {
+        const bb = m.getBoundingInfo().boundingBox;
+        const bMin = bb.minimumWorld;
+        const bMax = bb.maximumWorld;
+        const h = bMax.y - bMin.y;
+        // Skip razor-thin floor/trim plates <= 0.34m tall (step-overable curbs/thresholds)
+        if (h > 0.34) {
+          if (isOrtho) {
+            wallAabbMeshes.push(m);
+          } else {
+            // Yaw-rotated OBB (e.g., angled shipping container, BearCat, tilted vault door): extract exact world basis
+            const lenX = Math.hypot(wm[0], wm[2]);
+            const lenZ = Math.hypot(wm[8], wm[10]);
+            if (lenX > 1e-4 && lenZ > 1e-4) {
+              const ext = bb.extendSize;
+              wallObbs.push({
+                mesh: m,
+                cx: bb.centerWorld.x,
+                cz: bb.centerWorld.z,
+                minY: bMin.y,
+                maxY: bMax.y,
+                hx: Math.max(0.05, ext.x * lenX),
+                hz: Math.max(0.05, ext.z * lenZ),
+                ux: wm[0] / lenX,
+                uz: wm[2] / lenX,
+                vx: wm[8] / lenZ,
+                vz: wm[10] / lenZ,
+              });
+            }
+          }
         }
       }
     }
@@ -482,9 +549,25 @@ export class TacticalBotManager {
       bounds[off + 4] = bMax.y;
       bounds[off + 5] = bMax.z;
     }
+    const wallBounds = new Float32Array(wallAabbMeshes.length * 6);
+    for (let i = 0; i < wallAabbMeshes.length; i++) {
+      const bb = wallAabbMeshes[i].getBoundingInfo().boundingBox;
+      const bMin = bb.minimumWorld;
+      const bMax = bb.maximumWorld;
+      const off = i * 6;
+      wallBounds[off] = bMin.x;
+      wallBounds[off + 1] = bMin.y;
+      wallBounds[off + 2] = bMin.z;
+      wallBounds[off + 3] = bMax.x;
+      wallBounds[off + 4] = bMax.y;
+      wallBounds[off + 5] = bMax.z;
+    }
     this.staticAabbMeshes = aabbMeshes;
     this.staticAabbBounds = bounds;
     this.complexOccluders = complex;
+    this.botWallAabbMeshes = wallAabbMeshes;
+    this.botWallAabbBounds = wallBounds;
+    this.botWallObbs = wallObbs;
   }
 
   public setWorldContext(mapWorld: TacticalMapWorld, navMesh: TacticalNavMeshManager): void {
@@ -559,7 +642,7 @@ export class TacticalBotManager {
   }
 
   /** Pre-allocates pooled AI operator rigs (hidden) and thin-instanced weapon batches so Deploy has zero spawn stall. */
-  public prewarmBotRigs(attackerCount = 5, defenderCount = 9): void {
+  public prewarmBotRigs(attackerCount = 10, defenderCount = 16): void {
     let activeAtk = 0;
     let activeDef = 0;
     for (let i = 0; i < this.bots.length; i++) {
@@ -718,15 +801,21 @@ export class TacticalBotManager {
             ? 1 + Math.floor(((idx * (allSpawns.length - 1)) / Math.max(1, ffaSlots.length)) % (allSpawns.length - 1))
             : 0;
         const sp = allSpawns[spIdx];
-        const pos = sp ? sp.position.clone() : this.mapWorld.spawnFootPos.clone();
+        const fallback = sp ? sp.position.clone() : this.mapWorld.spawnFootPos.clone();
+        const pos = fallback.clone();
         const yaw = sp ? sp.yawRad : this.mapWorld.spawnYawRad;
         if (this.navMesh.isReady()) {
           const snapped = this.navMesh.getClosestPoint(pos);
-          if (Vector3.Distance(snapped, pos) < 2.2 && Math.abs(snapped.y - pos.y) <= 0.45) {
+          if (
+            Vector3.Distance(snapped, pos) < 2.2 &&
+            Math.abs(snapped.y - pos.y) <= 0.45 &&
+            !this.isPointInsideBotWalls(snapped.x, snapped.y, snapped.z, 0.42)
+          ) {
             pos.copyFrom(snapped);
           }
         }
-        this.spawnSingleBot(slot.slotId, slot.team, slot.operatorId, 'roamer_1', pos, yaw);
+        const clearPos = this.ensureClearBotSpawnPos(pos, fallback);
+        this.spawnSingleBot(slot.slotId, slot.team, slot.operatorId, 'roamer_1', clearPos, yaw);
         const spawned = this.botBySlotId.get(slot.slotId);
         if (spawned) {
           spawned.maxHp = 100;
@@ -749,15 +838,21 @@ export class TacticalBotManager {
       const hostileSlots = roster.filter((s) => !humanSlotIds.has(s.slotId) && s.team === 'defender');
       hostileSlots.forEach((slot, idx) => {
         const sp = farSpawns[idx % Math.max(1, farSpawns.length)];
-        const pos = sp ? sp.position.clone() : this.mapWorld.spawnFootPos.clone();
+        const fallback = sp ? sp.position.clone() : this.mapWorld.spawnFootPos.clone();
+        const pos = fallback.clone();
         const yaw = sp ? sp.yawRad : this.mapWorld.spawnYawRad;
         if (this.navMesh.isReady()) {
           const snapped = this.navMesh.getClosestPoint(pos);
-          if (Vector3.Distance(snapped, pos) < 2.2 && Math.abs(snapped.y - pos.y) <= 0.45) {
+          if (
+            Vector3.Distance(snapped, pos) < 2.2 &&
+            Math.abs(snapped.y - pos.y) <= 0.45 &&
+            !this.isPointInsideBotWalls(snapped.x, snapped.y, snapped.z, 0.42)
+          ) {
             pos.copyFrom(snapped);
           }
         }
-        this.spawnSingleBot(slot.slotId, 'defender', slot.operatorId, 'roamer_1', pos, yaw);
+        const clearPos = this.ensureClearBotSpawnPos(pos, fallback);
+        this.spawnSingleBot(slot.slotId, 'defender', slot.operatorId, 'roamer_1', clearPos, yaw);
         const spawned = this.botBySlotId.get(slot.slotId);
         if (spawned) {
           spawned.maxHp = 100;
@@ -769,18 +864,22 @@ export class TacticalBotManager {
     }
 
     if (mode === 'training_grounds') {
-      // Solo / Co-op Training Grounds: spawn 8 Defender bots fortified across all 3 stories!
-      const thCount = 8;
-      const defSlotIds: string[] = [];
-      for (let i = 0; i < thCount; i++) defSlotIds.push(`th_def_${i}`);
+      // Solo / Co-op Training Grounds: spawn all Defender bot slots defined by the match roster!
+      const defSlots = roster.filter((s) => s.team === 'defender' && !humanSlotIds.has(s.slotId));
+      const thCount = Math.max(8, defSlots.length);
+      const defSlotIds =
+        defSlots.length > 0
+          ? defSlots.map((s) => s.slotId)
+          : Array.from({ length: thCount }, (_, i) => `th_def_${i}`);
       const roleMap = assignTacticalRolesForTeam('defender', defSlotIds);
 
-      for (let i = 0; i < thCount; i++) {
+      for (let i = 0; i < defSlotIds.length; i++) {
         const slotId = defSlotIds[i];
-        const opId = DEFENDER_IDS[i % DEFENDER_IDS.length];
+        const opId = defSlots[i]?.operatorId ?? DEFENDER_IDS[i % DEFENDER_IDS.length];
         const sp = this.pickSpawnForIndex('defender', i, atkSpawns, defSpawns);
         this.spawnSingleBot(slotId, 'defender', opId, roleMap.get(slotId) ?? 'anchor_a', sp.pos, sp.yaw);
       }
+      this.flushThinInstanceBatches();
       return;
     }
 
@@ -932,11 +1031,77 @@ export class TacticalBotManager {
     const pos = bestSp.position.clone();
     if (this.navMesh.isReady()) {
       const snapped = this.navMesh.getClosestPoint(pos);
-      if (Vector3.Distance(snapped, pos) < 2.0 && Math.abs(snapped.y - pos.y) <= 0.45) {
+      if (
+        Vector3.Distance(snapped, pos) < 2.0 &&
+        Math.abs(snapped.y - pos.y) <= 0.45 &&
+        !this.isPointInsideBotWalls(snapped.x, snapped.y, snapped.z, 0.42)
+      ) {
         pos.copyFrom(snapped);
       }
     }
-    return { pos, yaw: bestSp.yawRad };
+    return { pos: this.ensureClearBotSpawnPos(pos, bestSp.position), yaw: bestSp.yawRad };
+  }
+
+  private ensureClearBotSpawnPos(candidate: Vector3, fallback: Vector3): Vector3 {
+    if (!this.isPointInsideBotWalls(candidate.x, candidate.y, candidate.z, 0.42)) {
+      return candidate;
+    }
+    if (!this.isPointInsideBotWalls(fallback.x, fallback.y, fallback.z, 0.42)) {
+      return fallback.clone();
+    }
+    // Probe concentric wall-free rings around fallback so bots NEVER spawn intersecting a wall or large container/pillar!
+    const radii = [0.55, 1.05, 1.6, 2.2, 2.9, 3.8, 4.8];
+    for (let ri = 0; ri < radii.length; ri++) {
+      const r = radii[ri];
+      for (let ai = 0; ai < 16; ai++) {
+        const ang = (ai / 16) * Math.PI * 2;
+        const cx = fallback.x + Math.cos(ang) * r;
+        const cz = fallback.z + Math.sin(ang) * r;
+        if (!this.isPointInsideBotWalls(cx, fallback.y, cz, 0.44)) {
+          return new Vector3(cx, fallback.y, cz);
+        }
+      }
+    }
+    // Final guarantee: pick the nearest verified wall-free spawn point or tactical waypoint on the same floor
+    let bestPos: Vector3 | null = null;
+    let bestDistSq = Infinity;
+    const consider = (p: Vector3): void => {
+      if (Math.abs(p.y - fallback.y) > 0.65) return;
+      if (this.isPointInsideBotWalls(p.x, p.y, p.z, 0.44)) return;
+      const dSq = Vector3.DistanceSquared(p, fallback);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestPos = p;
+      }
+    };
+    for (let i = 0; i < this.mapWorld.attackerSpawns.length; i++) {
+      consider(this.mapWorld.attackerSpawns[i].position);
+    }
+    for (let i = 0; i < this.mapWorld.defenderSpawns.length; i++) {
+      consider(this.mapWorld.defenderSpawns[i].position);
+    }
+    for (let i = 0; i < this.mapWorld.tacticalWaypoints.length; i++) {
+      consider(this.mapWorld.tacticalWaypoints[i].position);
+    }
+    return bestPos ? (bestPos as Vector3).clone() : fallback.clone();
+  }
+
+  /**
+   * Spawns a brand-new hostile reinforcement bot live mid-run in Endless Mode (NO CAP / NO LIMIT!).
+   * Uses thin-instanced shared weapons & smart farthest-from-player wall-clear placement.
+   */
+  public spawnEndlessReinforcement(slot: RosterSlot): boolean {
+    if (!this.enabled || this.activeMode !== 'endless') return false;
+    if (this.botBySlotId.has(slot.slotId)) return false;
+    const sp = this.pickBestDynamicSpawn('defender', slot.slotId);
+    this.spawnSingleBot(slot.slotId, 'defender', slot.operatorId, 'roamer_1', sp.pos, sp.yaw);
+    const spawned = this.botBySlotId.get(slot.slotId);
+    if (spawned) {
+      spawned.maxHp = 100;
+      spawned.hp = 100;
+    }
+    this.flushThinInstanceBatches();
+    return Boolean(spawned);
   }
 
   private pickSpawnForIndex(
@@ -949,7 +1114,7 @@ export class TacticalBotManager {
     if (list.length === 0) {
       const fallback = this.mapWorld.spawnFootPos.clone();
       fallback.x += ((idx % 3) - 1) * 1.4;
-      return { pos: fallback, yaw: this.mapWorld.spawnYawRad };
+      return { pos: this.ensureClearBotSpawnPos(fallback, this.mapWorld.spawnFootPos), yaw: this.mapWorld.spawnYawRad };
     }
     const spIdx =
       team === this.callbacks.getLocalPlayerState().team && list.length > 1
@@ -971,8 +1136,16 @@ export class TacticalBotManager {
       const rightZ = -Math.sin(sp.yawRad);
       const fwdX = -Math.sin(sp.yawRad);
       const fwdZ = -Math.cos(sp.yawRad);
-      pos.x += rightX * fan - fwdX * 1.35;
-      pos.z += rightZ * fan - fwdZ * 1.35;
+      const candX = pos.x + rightX * fan - fwdX * 1.35;
+      const candZ = pos.z + rightZ * fan - fwdZ * 1.35;
+      // Only fan laterally if the corridor is actually clear — never fan a bot inside an adjacent wall!
+      if (
+        !this.isPointInsideBotWalls(candX, pos.y, candZ, 0.44) &&
+        !this.isSegmentBlockedByBotWalls(pos.x, pos.z, candX, candZ, pos.y, 0.34)
+      ) {
+        pos.x = candX;
+        pos.z = candZ;
+      }
     }
     if (this.navMesh.isReady()) {
       const snapped = this.navMesh.getClosestPoint(pos);
@@ -983,12 +1156,13 @@ export class TacticalBotManager {
       if (
         !tooCloseToPlayerSpawn &&
         Vector3.Distance(snapped, pos) < 2.2 &&
-        Math.abs(snapped.y - pos.y) <= 0.45
+        Math.abs(snapped.y - pos.y) <= 0.45 &&
+        !this.isPointInsideBotWalls(snapped.x, snapped.y, snapped.z, 0.42)
       ) {
         pos.copyFrom(snapped);
       }
     }
-    return { pos, yaw: sp.yawRad };
+    return { pos: this.ensureClearBotSpawnPos(pos, sp.position), yaw: sp.yawRad };
   }
 
   private spawnSingleBot(
@@ -1647,41 +1821,90 @@ export class TacticalBotManager {
         );
       }
 
-      // Hard NavMesh walkability & elevation containment guard:
-      // 1) Grounds moving boots precisely onto Recast floors, porches & stair treads at full 60 Hz.
-      // 2) Rejects/clamps any off-NavMesh step (e.g., stepping off a 2F balcony into an open atrium void).
-      if (this.navMesh.isReady()) {
+      // Ironclad 2-Layer Wall Collision & NavMesh Containment Guard:
+      // 1) Physical swept circle-vs-AABB/OBB + live SoftWall/Barricade/Glass/Voxel wall slider (0% wall clipping, even pre-NavMesh).
+      // 2) Connected-polygon NavMesh `moveAlongSurface` (grounds boots on floors/ramps/stairs and NEVER teleports across walls!).
+      {
         const strictStrafe = bot.state === 'engage_combat';
         const movedSq =
           (bot.footPos.x - prevFootX) * (bot.footPos.x - prevFootX) +
           (bot.footPos.y - prevFootY) * (bot.footPos.y - prevFootY) +
           (bot.footPos.z - prevFootZ) * (bot.footPos.z - prevFootZ);
         if (movedSq > 1e-6 || bot.speedMps > 0.05) {
-          const surf = this.navMesh.getClosestPoint(bot.footPos);
-          const hErr = Math.hypot(surf.x - bot.footPos.x, surf.z - bot.footPos.z);
-          const yErr = Math.abs(surf.y - bot.footPos.y);
-          if (hErr <= (strictStrafe ? 0.30 : 0.45) && yErr <= (strictStrafe ? 0.65 : 1.05)) {
-            bot.footPos.y = surf.y;
-            bot.syncTransform();
-          } else if (!strictStrafe && hErr <= 1.35 && yErr <= 1.05) {
-            bot.footPos.copyFrom(surf);
-            bot.syncTransform();
-          } else {
-            // Attempted to step into cover/off a ledge: revert and flip combat strafe or force fresh NavMesh path
-            bot.footPos.set(prevFootX, prevFootY, prevFootZ);
+          this.scratchPrevFoot.set(prevFootX, prevFootY, prevFootZ);
+          const hitWallPhys = this.resolveBotWallMove(
+            prevFootX,
+            prevFootY,
+            prevFootZ,
+            bot.footPos.x,
+            bot.footPos.z,
+            this.scratchResolvedPos,
+          );
+          let finalX = this.scratchResolvedPos.x;
+          let finalY = bot.footPos.y;
+          let finalZ = this.scratchResolvedPos.z;
+          let hitBoundary = hitWallPhys;
+
+          if (this.navMesh.isReady()) {
+            this.scratchResolvedPos.y = finalY;
+            const navRes = this.navMesh.moveAlongSurface(
+              this.scratchPrevFoot,
+              this.scratchResolvedPos,
+              this.scratchNavPos,
+            );
+            if (navRes.ok && Math.abs(navRes.pos.y - prevFootY) <= 1.15) {
+              const postHit = this.resolveBotWallMove(
+                prevFootX,
+                prevFootY,
+                prevFootZ,
+                navRes.pos.x,
+                navRes.pos.z,
+                this.scratchFinalPos,
+              );
+              if (
+                !this.isSegmentBlockedByBotWalls(
+                  prevFootX,
+                  prevFootZ,
+                  this.scratchFinalPos.x,
+                  this.scratchFinalPos.z,
+                  prevFootY,
+                  0.04,
+                )
+              ) {
+                finalX = this.scratchFinalPos.x;
+                finalY = navRes.pos.y;
+                finalZ = this.scratchFinalPos.z;
+                hitBoundary = hitBoundary || navRes.hitBoundary || postHit;
+              } else {
+                finalX = prevFootX;
+                finalY = prevFootY;
+                finalZ = prevFootZ;
+                hitBoundary = true;
+              }
+            } else {
+              // NavMesh rejected step (ledge/void): stay strictly on last valid walkable floor
+              finalX = prevFootX;
+              finalY = prevFootY;
+              finalZ = prevFootZ;
+              hitBoundary = true;
+            }
+          }
+
+          bot.footPos.set(finalX, finalY, finalZ);
+          const actualMoved = Math.hypot(finalX - prevFootX, finalZ - prevFootZ);
+          if (hitBoundary && actualMoved < 0.012 && bot.speedMps > 0.35) {
             bot.speedMps = 0;
             if (strictStrafe) {
               bot.strafePhase += Math.PI * 0.85;
             } else {
-              bot.clearPath();
-              bot.repathCooldownSec = Math.min(bot.repathCooldownSec, 0.25);
+              bot.repathCooldownSec = Math.min(bot.repathCooldownSec, 0.2);
             }
-            bot.syncTransform();
           }
+          bot.syncTransform();
         }
       }
 
-      // Hard personal-space depenetration (0.95m shoulder clearance), aggregated to <=1 NavMesh check on staggered ticks
+      // Hard personal-space depenetration (0.95m shoulder clearance) gated by physical wall collision + NavMesh moveAlongSurface
       if (((this.aiTickSamples + i) & 1) === 0) {
         let depX = 0;
         let depZ = 0;
@@ -1705,33 +1928,555 @@ export class TacticalBotManager {
         if (depMagSq > 1e-4) {
           const depMag = Math.sqrt(depMagSq);
           const scale = depMag > 0.22 ? 0.22 / depMag : 1;
-          this.scratchPos.set(
-            bot.footPos.x + depX * scale,
-            bot.footPos.y,
-            bot.footPos.z + depZ * scale,
+          const curX = bot.footPos.x;
+          const curY = bot.footPos.y;
+          const curZ = bot.footPos.z;
+          this.resolveBotWallMove(
+            curX,
+            curY,
+            curZ,
+            curX + depX * scale,
+            curZ + depZ * scale,
+            this.scratchPos,
           );
           if (this.navMesh.isReady()) {
-            const snapped = this.navMesh.getClosestPoint(this.scratchPos);
+            this.scratchPrevFoot.set(curX, curY, curZ);
+            const navDep = this.navMesh.moveAlongSurface(
+              this.scratchPrevFoot,
+              this.scratchPos,
+              this.scratchNavPos,
+            );
             if (
-              Math.abs(snapped.y - bot.footPos.y) <= 0.45 &&
-              Math.hypot(snapped.x - this.scratchPos.x, snapped.z - this.scratchPos.z) <= 0.45
+              navDep.ok &&
+              Math.abs(navDep.pos.y - curY) <= 0.45 &&
+              !this.isSegmentBlockedByBotWalls(curX, curZ, navDep.pos.x, navDep.pos.z, curY, 0.04) &&
+              !this.isPointInsideBotWalls(navDep.pos.x, curY, navDep.pos.z, 0.34)
             ) {
-              bot.footPos.copyFrom(snapped);
+              bot.footPos.copyFrom(navDep.pos);
               bot.syncTransform();
             }
-          } else {
-            bot.footPos.copyFrom(this.scratchPos);
+          } else if (!this.isSegmentBlockedByBotWalls(curX, curZ, this.scratchPos.x, this.scratchPos.z, curY, 0.04)) {
+            bot.footPos.set(this.scratchPos.x, curY, this.scratchPos.z);
             bot.syncTransform();
           }
         }
       }
 
-      bot.updateRotationAndAnimation(dt);
+      if (this.bots.length > 16) {
+        const lp = this.callbacks.getLocalPlayerState().footPos;
+        const distSq = Vector3.DistanceSquared(bot.footPos, lp);
+        if (distSq > 28 * 28 && ((i + this.aiStepCounter) & 1) === 1) {
+          continue;
+        }
+        bot.updateRotationAndAnimation(distSq > 28 * 28 ? dt * 2 : dt);
+      } else {
+        bot.updateRotationAndAnimation(dt);
+      }
     }
 
     const elapsed = performance.now() - t0;
     this.aiTickMsAccum += elapsed;
     this.aiTickSamples += 1;
+  }
+
+  // =========================================================================
+  // PHYSICAL BOT WALL COLLISION & SMOOTH WALL-SLIDING (ZERO-GC HOT PATH)
+  // =========================================================================
+  private static segmentIntersectsAabb2D(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    minX: number,
+    minZ: number,
+    maxX: number,
+    maxZ: number,
+  ): boolean {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    let tmin = 0;
+    let tmax = 1;
+    if (Math.abs(dx) < 1e-8) {
+      if (x0 < minX || x0 > maxX) return false;
+    } else {
+      const inv = 1 / dx;
+      let t1 = (minX - x0) * inv;
+      let t2 = (maxX - x0) * inv;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
+    }
+    if (Math.abs(dz) < 1e-8) {
+      if (z0 < minZ || z0 > maxZ) return false;
+    } else {
+      const inv = 1 / dz;
+      let t1 = (minZ - z0) * inv;
+      let t2 = (maxZ - z0) * inv;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
+    }
+    return tmax >= 0 && tmin <= 1;
+  }
+
+  private static segmentIntersectsObb2D(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    cx: number,
+    cz: number,
+    hx: number,
+    hz: number,
+    ux: number,
+    uz: number,
+    vx: number,
+    vz: number,
+    pad: number,
+  ): boolean {
+    const rx0 = x0 - cx;
+    const rz0 = z0 - cz;
+    const rx1 = x1 - cx;
+    const rz1 = z1 - cz;
+    const lx0 = rx0 * ux + rz0 * uz;
+    const lz0 = rx0 * vx + rz0 * vz;
+    const lx1 = rx1 * ux + rz1 * uz;
+    const lz1 = rx1 * vx + rz1 * vz;
+    return TacticalBotManager.segmentIntersectsAabb2D(
+      lx0,
+      lz0,
+      lx1,
+      lz1,
+      -(hx + pad),
+      -(hz + pad),
+      hx + pad,
+      hz + pad,
+    );
+  }
+
+  /**
+   * Returns true if the horizontal segment (x0,z0)->(x1,z1) at bot elevation `footY` crosses ANY solid static wall,
+   * rotated obstacle, intact soft wall, intact barricade, intact glass partition, or intact destructible voxel volume.
+   */
+  public isSegmentBlockedByBotWalls(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    footY: number,
+    padRadius = 0.06,
+  ): boolean {
+    const botMinY = footY + 0.44;
+    const botMaxY = footY + 1.65;
+    const segMinX = (x0 < x1 ? x0 : x1) - padRadius;
+    const segMaxX = (x0 > x1 ? x0 : x1) + padRadius;
+    const segMinZ = (z0 < z1 ? z0 : z1) - padRadius;
+    const segMaxZ = (z0 > z1 ? z0 : z1) + padRadius;
+
+    // 1. Axis-aligned static walls, pillars, crates, railings, counters & cover
+    const bounds = this.botWallAabbBounds;
+    const meshes = this.botWallAabbMeshes;
+    for (let i = 0, off = 0; i < meshes.length; i++, off += 6) {
+      const bMinY = bounds[off + 1];
+      const bMaxY = bounds[off + 4];
+      if (bMaxY <= botMinY || bMinY >= botMaxY) continue;
+      const bMinX = bounds[off];
+      const bMaxX = bounds[off + 3];
+      if (bMaxX < segMinX || bMinX > segMaxX) continue;
+      const bMinZ = bounds[off + 2];
+      const bMaxZ = bounds[off + 5];
+      if (bMaxZ < segMinZ || bMinZ > segMaxZ) continue;
+      const m = meshes[i];
+      if (!m.isEnabled() || !m.checkCollisions) continue;
+      if (
+        TacticalBotManager.segmentIntersectsAabb2D(
+          x0,
+          z0,
+          x1,
+          z1,
+          bMinX - padRadius,
+          bMinZ - padRadius,
+          bMaxX + padRadius,
+          bMaxZ + padRadius,
+        )
+      ) {
+        return true;
+      }
+    }
+
+    // 2. Yaw-rotated static OBB obstacles (angled containers, BearCat, tilted vault door)
+    for (let i = 0; i < this.botWallObbs.length; i++) {
+      const o = this.botWallObbs[i];
+      if (o.maxY <= botMinY || o.minY >= botMaxY) continue;
+      if (!o.mesh.isEnabled() || !o.mesh.checkCollisions) continue;
+      if (
+        TacticalBotManager.segmentIntersectsObb2D(
+          x0,
+          z0,
+          x1,
+          z1,
+          o.cx,
+          o.cz,
+          o.hx,
+          o.hz,
+          o.ux,
+          o.uz,
+          o.vx,
+          o.vz,
+          padRadius,
+        )
+      ) {
+        return true;
+      }
+    }
+
+    // 3. Live intact SoftWalls (automatically open the instant `hasWalkableBreach()` becomes true!)
+    const softWalls = this.mapWorld.killhouse.softWalls;
+    for (let i = 0; i < softWalls.length; i++) {
+      const sw = softWalls[i];
+      if (sw.hasWalkableBreach()) continue;
+      const p = sw.root.position;
+      if (p.y + sw.height <= botMinY || p.y >= botMaxY) continue;
+      const wm = sw.root.getWorldMatrix().m;
+      const lenX = Math.hypot(wm[0], wm[2]) || 1;
+      const lenZ = Math.hypot(wm[8], wm[10]) || 1;
+      if (
+        TacticalBotManager.segmentIntersectsObb2D(
+          x0,
+          z0,
+          x1,
+          z1,
+          p.x,
+          p.z,
+          sw.width * 0.5,
+          Math.max(0.14, sw.thickness * 0.5),
+          wm[0] / lenX,
+          wm[2] / lenX,
+          wm[8] / lenZ,
+          wm[10] / lenZ,
+          padRadius,
+        )
+      ) {
+        return true;
+      }
+    }
+
+    // 4. Live intact DoorBarricades
+    const barricades = this.mapWorld.killhouse.barricades;
+    for (let i = 0; i < barricades.length; i++) {
+      const bar = barricades[i];
+      if (bar.isCollapsed() || bar.isVaultable()) continue;
+      const p = bar.root.position;
+      if (p.y + bar.height <= botMinY || p.y >= botMaxY) continue;
+      const wm = bar.root.getWorldMatrix().m;
+      const lenX = Math.hypot(wm[0], wm[2]) || 1;
+      const lenZ = Math.hypot(wm[8], wm[10]) || 1;
+      if (
+        TacticalBotManager.segmentIntersectsObb2D(
+          x0,
+          z0,
+          x1,
+          z1,
+          p.x,
+          p.z,
+          bar.width * 0.5,
+          0.16,
+          wm[0] / lenX,
+          wm[2] / lenX,
+          wm[8] / lenZ,
+          wm[10] / lenZ,
+          padRadius,
+        )
+      ) {
+        return true;
+      }
+    }
+
+    // 5. Live intact ShatterableGlassPanes
+    const glassPanes = this.mapWorld.killhouse.glassPanes;
+    for (let i = 0; i < glassPanes.length; i++) {
+      const gp = glassPanes[i];
+      if (gp.isShattered()) continue;
+      const p = gp.mesh.position;
+      const minY = p.y - gp.height * 0.5;
+      const maxY = p.y + gp.height * 0.5;
+      if (maxY <= botMinY || minY >= botMaxY) continue;
+      const wm = gp.mesh.getWorldMatrix().m;
+      const lenX = Math.hypot(wm[0], wm[2]) || 1;
+      const lenZ = Math.hypot(wm[8], wm[10]) || 1;
+      if (
+        TacticalBotManager.segmentIntersectsObb2D(
+          x0,
+          z0,
+          x1,
+          z1,
+          p.x,
+          p.z,
+          gp.width * 0.5,
+          0.12,
+          wm[0] / lenX,
+          wm[2] / lenX,
+          wm[8] / lenZ,
+          wm[10] / lenZ,
+          padRadius,
+        )
+      ) {
+        return true;
+      }
+    }
+
+    // 6. Live intact DestructibleConcreteVolumes (voxel walls/pillars/barriers)
+    const voxels = this.mapWorld.killhouse.concreteVolumes ?? [];
+    for (let i = 0; i < voxels.length; i++) {
+      const vol = voxels[i];
+      if (vol.getIntactRatio() <= 0.12) continue;
+      const p = vol.root.position;
+      if (p.y + vol.height <= botMinY || p.y >= botMaxY) continue;
+      const hw = vol.width * 0.5;
+      const hd = vol.depth * 0.5;
+      if (
+        TacticalBotManager.segmentIntersectsAabb2D(
+          x0,
+          z0,
+          x1,
+          z1,
+          p.x - hw - padRadius,
+          p.z - hd - padRadius,
+          p.x + hw + padRadius,
+          p.z + hd + padRadius,
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Returns true if a bot body cylinder of radius `radius` at (x, footY, z) penetrates ANY solid/live wall. */
+  public isPointInsideBotWalls(x: number, footY: number, z: number, radius = 0.32): boolean {
+    return this.isSegmentBlockedByBotWalls(x, z, x, z, footY, radius);
+  }
+
+  /**
+   * Resolves a bot's horizontal move `(prevX, prevZ) -> (candX, candZ)` against ALL static & live wall colliders
+   * using anti-tunneling axis separation + 3-pass 2D circle-vs-box sliding (keeps bot radius >= 0.36m off walls!).
+   */
+  private resolveBotWallMove(
+    prevX: number,
+    prevY: number,
+    prevZ: number,
+    candX: number,
+    candZ: number,
+    outPos: Vector3,
+    radius = 0.36,
+  ): boolean {
+    let x = candX;
+    let z = candZ;
+    let hitWall = false;
+
+    // Step 1: Anti-tunneling guard (prevents thin walls/glass from ever being stepped straight through)
+    if (this.isSegmentBlockedByBotWalls(prevX, prevZ, x, z, prevY, 0.06)) {
+      hitWall = true;
+      const canX = !this.isSegmentBlockedByBotWalls(prevX, prevZ, candX, prevZ, prevY, 0.06);
+      const canZ = !this.isSegmentBlockedByBotWalls(prevX, prevZ, prevX, candZ, prevY, 0.06);
+      if (canX && !canZ) {
+        x = candX;
+        z = prevZ;
+      } else if (canZ && !canX) {
+        x = prevX;
+        z = candZ;
+      } else {
+        x = prevX;
+        z = prevZ;
+      }
+    }
+
+    const botMinY = prevY + 0.44;
+    const botMaxY = prevY + 1.65;
+    const rSq = radius * radius;
+    const bounds = this.botWallAabbBounds;
+    const meshes = this.botWallAabbMeshes;
+
+    const pushOutAabb = (minX: number, minZ: number, maxX: number, maxZ: number): void => {
+      if (x + radius <= minX || x - radius >= maxX || z + radius <= minZ || z - radius >= maxZ) return;
+      const cx = x < minX ? minX : x > maxX ? maxX : x;
+      const cz = z < minZ ? minZ : z > maxZ ? maxZ : z;
+      const dx = x - cx;
+      const dz = z - cz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq >= rSq) return;
+      hitWall = true;
+      if (dSq > 1e-8) {
+        const d = Math.sqrt(dSq);
+        const push = radius - d + 0.002;
+        x += (dx / d) * push;
+        z += (dz / d) * push;
+      } else {
+        // Center inside box: eject out the nearest face
+        const dLeft = Math.abs(x - minX);
+        const dRight = Math.abs(maxX - x);
+        const dBack = Math.abs(z - minZ);
+        const dFront = Math.abs(maxZ - z);
+        const m = Math.min(dLeft, dRight, dBack, dFront);
+        if (m === dLeft) x = minX - radius - 0.002;
+        else if (m === dRight) x = maxX + radius + 0.002;
+        else if (m === dBack) z = minZ - radius - 0.002;
+        else z = maxZ + radius + 0.002;
+      }
+    };
+
+    const pushOutObb = (
+      ocx: number,
+      ocz: number,
+      hx: number,
+      hz: number,
+      ux: number,
+      uz: number,
+      vx: number,
+      vz: number,
+    ): void => {
+      const rx = x - ocx;
+      const rz = z - ocz;
+      const lx = rx * ux + rz * uz;
+      const lz = rx * vx + rz * vz;
+      if (lx + radius <= -hx || lx - radius >= hx || lz + radius <= -hz || lz - radius >= hz) return;
+      const clx = lx < -hx ? -hx : lx > hx ? hx : lx;
+      const clz = lz < -hz ? -hz : lz > hz ? hz : lz;
+      const dlx = lx - clx;
+      const dlz = lz - clz;
+      const dSq = dlx * dlx + dlz * dlz;
+      if (dSq >= rSq) return;
+      hitWall = true;
+      let plx = 0;
+      let plz = 0;
+      if (dSq > 1e-8) {
+        const d = Math.sqrt(dSq);
+        const push = radius - d + 0.002;
+        plx = (dlx / d) * push;
+        plz = (dlz / d) * push;
+      } else {
+        const dL = Math.abs(lx + hx);
+        const dR = Math.abs(hx - lx);
+        const dB = Math.abs(lz + hz);
+        const dF = Math.abs(hz - lz);
+        const m = Math.min(dL, dR, dB, dF);
+        if (m === dL) plx = -(hx + radius + 0.002) - lx;
+        else if (m === dR) plx = hx + radius + 0.002 - lx;
+        else if (m === dB) plz = -(hz + radius + 0.002) - lz;
+        else plz = hz + radius + 0.002 - lz;
+      }
+      x += plx * ux + plz * vx;
+      z += plx * uz + plz * vz;
+    };
+
+    // Step 2: 3-pass iterative circle-vs-box wall slide
+    const softWalls = this.mapWorld.killhouse.softWalls;
+    const barricades = this.mapWorld.killhouse.barricades;
+    const glassPanes = this.mapWorld.killhouse.glassPanes;
+    const voxels = this.mapWorld.killhouse.concreteVolumes ?? [];
+
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0, off = 0; i < meshes.length; i++, off += 6) {
+        const bMinY = bounds[off + 1];
+        const bMaxY = bounds[off + 4];
+        if (bMaxY <= botMinY || bMinY >= botMaxY) continue;
+        const m = meshes[i];
+        if (!m.isEnabled() || !m.checkCollisions) continue;
+        pushOutAabb(bounds[off], bounds[off + 2], bounds[off + 3], bounds[off + 5]);
+      }
+      for (let i = 0; i < this.botWallObbs.length; i++) {
+        const o = this.botWallObbs[i];
+        if (o.maxY <= botMinY || o.minY >= botMaxY) continue;
+        if (!o.mesh.isEnabled() || !o.mesh.checkCollisions) continue;
+        pushOutObb(o.cx, o.cz, o.hx, o.hz, o.ux, o.uz, o.vx, o.vz);
+      }
+      for (let i = 0; i < softWalls.length; i++) {
+        const sw = softWalls[i];
+        if (sw.hasWalkableBreach()) continue;
+        const p = sw.root.position;
+        if (p.y + sw.height <= botMinY || p.y >= botMaxY) continue;
+        const wm = sw.root.getWorldMatrix().m;
+        const lenX = Math.hypot(wm[0], wm[2]) || 1;
+        const lenZ = Math.hypot(wm[8], wm[10]) || 1;
+        pushOutObb(
+          p.x,
+          p.z,
+          sw.width * 0.5,
+          Math.max(0.14, sw.thickness * 0.5),
+          wm[0] / lenX,
+          wm[2] / lenX,
+          wm[8] / lenZ,
+          wm[10] / lenZ,
+        );
+      }
+      for (let i = 0; i < barricades.length; i++) {
+        const bar = barricades[i];
+        if (bar.isCollapsed() || bar.isVaultable()) continue;
+        const p = bar.root.position;
+        if (p.y + bar.height <= botMinY || p.y >= botMaxY) continue;
+        const wm = bar.root.getWorldMatrix().m;
+        const lenX = Math.hypot(wm[0], wm[2]) || 1;
+        const lenZ = Math.hypot(wm[8], wm[10]) || 1;
+        pushOutObb(
+          p.x,
+          p.z,
+          bar.width * 0.5,
+          0.16,
+          wm[0] / lenX,
+          wm[2] / lenX,
+          wm[8] / lenZ,
+          wm[10] / lenZ,
+        );
+      }
+      for (let i = 0; i < glassPanes.length; i++) {
+        const gp = glassPanes[i];
+        if (gp.isShattered()) continue;
+        const p = gp.mesh.position;
+        if (p.y + gp.height * 0.5 <= botMinY || p.y - gp.height * 0.5 >= botMaxY) continue;
+        const wm = gp.mesh.getWorldMatrix().m;
+        const lenX = Math.hypot(wm[0], wm[2]) || 1;
+        const lenZ = Math.hypot(wm[8], wm[10]) || 1;
+        pushOutObb(
+          p.x,
+          p.z,
+          gp.width * 0.5,
+          0.12,
+          wm[0] / lenX,
+          wm[2] / lenX,
+          wm[8] / lenZ,
+          wm[10] / lenZ,
+        );
+      }
+      for (let i = 0; i < voxels.length; i++) {
+        const vol = voxels[i];
+        if (vol.getIntactRatio() <= 0.12) continue;
+        const p = vol.root.position;
+        if (p.y + vol.height <= botMinY || p.y >= botMaxY) continue;
+        const hw = vol.width * 0.5;
+        const hd = vol.depth * 0.5;
+        pushOutAabb(p.x - hw, p.z - hd, p.x + hw, p.z + hd);
+      }
+    }
+
+    // Step 3: Final anti-tunneling safety check — never permit a corner pushout to pop onto the opposite side of a wall!
+    if (this.isSegmentBlockedByBotWalls(prevX, prevZ, x, z, prevY, 0.04)) {
+      x = prevX;
+      z = prevZ;
+      hitWall = true;
+    }
+
+    outPos.set(x, prevY, z);
+    return hitWall;
   }
 
   private buildTargetList(dt = 1 / 60): void {
@@ -2791,7 +3536,15 @@ export class TacticalBotManager {
       repathBudget -= 1;
       bot.repathCooldownSec = 0.85 + Math.random() * 0.35;
       if (!this.navMesh.isReady()) {
-        bot.setPath([bot.footPos.clone(), goal.clone()], goal);
+        if (
+          Math.abs(goal.y - bot.footPos.y) <= 0.65 &&
+          !this.isSegmentBlockedByBotWalls(bot.footPos.x, bot.footPos.z, goal.x, goal.z, bot.footPos.y, 0.36)
+        ) {
+          bot.setPath([bot.footPos.clone(), goal.clone()], goal);
+        } else {
+          bot.clearPath();
+          bot.repathCooldownSec = 0.22;
+        }
       } else {
         const directPts = this.navMesh.computePath(bot.footPos, goal);
         const directReachesGoal =
@@ -2924,7 +3677,15 @@ export class TacticalBotManager {
   private requestBotPath(bot: TacticalBotController, goal: Vector3): void {
     bot.repathCooldownSec = 0.65 + Math.random() * 0.35;
     if (!this.navMesh.isReady()) {
-      bot.setPath([bot.footPos.clone(), goal.clone()], goal);
+      if (
+        Math.abs(goal.y - bot.footPos.y) <= 0.65 &&
+        !this.isSegmentBlockedByBotWalls(bot.footPos.x, bot.footPos.z, goal.x, goal.z, bot.footPos.y, 0.36)
+      ) {
+        bot.setPath([bot.footPos.clone(), goal.clone()], goal);
+      } else {
+        bot.clearPath();
+        bot.repathCooldownSec = 0.22;
+      }
       return;
     }
     const pts = this.navMesh.computePath(bot.footPos, goal);

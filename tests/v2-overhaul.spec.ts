@@ -71,7 +71,7 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     const lobbyText = await page.locator('#ui-root').innerText();
     expect(lobbyText).toContain('FREE-FOR-ALL');
     expect(lobbyText).toContain('TEAM DEATHMATCH');
-    expect(lobbyText).toContain('CUSTOM LOBBY');
+    expect(lobbyText).toContain('LAN');
     expect(lobbyText).toContain('GUNSMITH');
     expect(lobbyText).not.toMatch(/5V5 BOMB|TRAINING GROUNDS|FIRING RANGE|PREP PHASE/i);
 
@@ -301,7 +301,7 @@ test.describe('SUPERSTRIKE V2 — Full AAA Visual, Gunsmith, Concurrent Gunplay 
     });
     await page.waitForTimeout(300);
     const ffaBots = await page.evaluate(() => window.__SUPERSTRIKE__!.getBotTelemetry());
-    expect(ffaBots.totalBots).toBe(9);
+    expect(ffaBots.totalBots).toBe(16);
     await page.screenshot({ path: resolve(SHOTS_DIR, '07_ffa_live_combat_radar.png') });
 
     // ADS with 2.5x ACOG + Cyan Reticle looking down sunlit Atrium (verify valid radial-gradient vignette!)

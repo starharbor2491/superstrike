@@ -22,6 +22,10 @@ import {
   BARRELS,
   getAfg2MountOffset,
   getMuzzleMountOffset,
+  getOpticMountOffset,
+  getSidePeqMountOffset,
+  getVerticalGripMountOffset,
+  NATIVE_FOREGRIP_WEAPONS,
   OPTICS,
   WEAPON_CAMOS,
   WEAPONS,
@@ -72,15 +76,6 @@ interface GunsmithPreviewEntry {
 
 const MAX_PREVIEW_CACHE_ENTRIES = 16;
 
-const NATIVE_FOREGRIP_WEAPONS: ReadonlySet<WeaponId> = new Set([
-  'vector_45',
-  'mp7_sd',
-  'm870_breach',
-  'super_shorty',
-  'awm_338',
-  'barrett_50',
-]);
-
 /**
  * Dedicated 3D Tactical Armory Gunsmith Workshop Showcase.
  * Renders the player's actual edited GLB weapon + sculpted optic + muzzle + underbarrel + live camo
@@ -127,6 +122,7 @@ export class GunsmithShowcaseRig {
   private targetPitch = 0.11;
   private targetDist = 1.24;
   private dragging = false;
+  private spinLocked = false;
   private lastX = 0;
   private lastY = 0;
   private pulseTimer = 0;
@@ -1205,24 +1201,21 @@ export class GunsmithShowcaseRig {
         else if (lower.includes('underbarrel_socket')) gripSocket = n;
       }
 
-      if (loadout.weaponId === 'm4_cqb') {
-        const lowerCore = MeshBuilder.CreateBox('gs_m4_lower_core', { width: 0.026, height: 0.032, depth: 0.088 }, this.scene);
-        lowerCore.position.set(0, -0.011, -0.018);
-        addPart(lowerCore, glbRoot, activeCamoMat);
-        const bY = muzzleSocket ? muzzleSocket.position.y : 0.024;
-        const heavyBarrel = MeshBuilder.CreateCylinder('gs_m4_heavy_barrel', { diameter: 0.0155, height: 0.19, tessellation: 16 }, this.scene);
-        heavyBarrel.rotation.x = Math.PI * 0.5;
-        heavyBarrel.position.set(0, bY, -0.39);
-        addPart(heavyBarrel, glbRoot, attMat);
-        const gasBlock = MeshBuilder.CreateBox('gs_m4_gas_block', { width: 0.018, height: 0.020, depth: 0.022 }, this.scene);
-        gasBlock.position.set(0, bY - 0.002, -0.335);
-        addPart(gasBlock, glbRoot, polymerMat);
-      }
-
       if (!isMelee && muzzleSocket) {
         const mOff = getMuzzleMountOffset(loadout.weaponId);
         muzzleSocket.position.y += mOff.y;
         muzzleSocket.position.z += mOff.z;
+      }
+      if (!isMelee && opticSocket) {
+        const oOff = getOpticMountOffset(loadout.weaponId);
+        opticSocket.position.y += oOff.y;
+        opticSocket.position.z += oOff.z;
+      }
+
+      if (loadout.weaponId === 'm4_cqb') {
+        const lowerCore = MeshBuilder.CreateBox('gs_m4_lower_core', { width: 0.026, height: 0.032, depth: 0.088 }, this.scene);
+        lowerCore.position.set(0, -0.011, -0.018);
+        addPart(lowerCore, glbRoot, activeCamoMat);
       }
     } else {
       const body = MeshBuilder.CreateBox('gs_fallback_body', { width: 0.06, height: 0.11, depth: spec.modelDimensions.receiverLen }, this.scene);
@@ -1344,12 +1337,13 @@ export class GunsmithShowcaseRig {
     if (gripSocket && safeGripId !== 'none') {
       if (hasNativeGrip) {
         // Side-rail tactical PEQ/laser stabilizer box (gives crisp 3D hardware feedback without duplicate grip!)
+        const peqOff = getSidePeqMountOffset(loadout.weaponId);
         const peq = MeshBuilder.CreateBox('gs_side_peq', { width: 0.016, height: 0.020, depth: 0.064 }, this.scene);
-        peq.position.set(0.024, 0.032, -0.012);
+        peq.position.set(peqOff.x, peqOff.y, peqOff.z);
         addPart(peq, gripSocket, polymerMat);
         const peqCap = MeshBuilder.CreateCylinder('gs_side_peq_lens', { diameter: 0.008, height: 0.006, tessellation: 12 }, this.scene);
         peqCap.rotation.x = Math.PI * 0.5;
-        peqCap.position.set(0.024, 0.034, -0.045);
+        peqCap.position.set(peqOff.x, peqOff.y + 0.002, peqOff.z - 0.033);
         addPart(peqCap, gripSocket, attMat);
       } else if (safeGripId === 'angled_grip') {
         const agGlbInst =
@@ -1382,34 +1376,37 @@ export class GunsmithShowcaseRig {
             }
           }
         } else {
+          const vgOff = getVerticalGripMountOffset(loadout.weaponId);
           const angled = MeshBuilder.CreateBox('gs_agrip_body', { width: 0.022, height: 0.018, depth: 0.092 }, this.scene);
           angled.rotation.x = 0.24;
-          angled.position.set(0, 0.001, 0);
+          angled.position.set(0, vgOff.y - 0.010, vgOff.z);
           addPart(angled, gripSocket, polymerMat);
         }
-      } else {
+      } else if (safeGripId === 'vertical_grip') {
+        // Unified vertical grip geometry: rail clamp top sits +2mm into lower handguard rail (ZERO air gap!)
+        const vgOff = getVerticalGripMountOffset(loadout.weaponId);
+        const railY = vgOff.y;
+        const railZ = vgOff.z;
         const clamp = MeshBuilder.CreateBox('gs_grip_clamp', { width: 0.022, height: 0.012, depth: 0.044 }, this.scene);
-        clamp.position.set(0, 0.014, 0);
+        clamp.position.set(0, railY - 0.004, railZ);
         addPart(clamp, gripSocket, attMat);
         const bolt = MeshBuilder.CreateCylinder('gs_grip_bolt', { diameter: 0.006, height: 0.026, tessellation: 10 }, this.scene);
         bolt.rotation.z = Math.PI * 0.5;
-        bolt.position.set(0, 0.014, 0);
+        bolt.position.set(0, railY - 0.004, railZ);
         addPart(bolt, gripSocket, polymerMat);
 
-        if (safeGripId === 'vertical_grip') {
-          const shaft = MeshBuilder.CreateCylinder('gs_vgrip_shaft', { diameterTop: 0.022, diameterBottom: 0.019, height: 0.068, tessellation: 16 }, this.scene);
-          shaft.position.set(0, -0.022, 0);
-          addPart(shaft, gripSocket, polymerMat);
-          // Tactile grip ribs + knurled bottom cap
-          for (const ry of [-0.008, -0.022, -0.036]) {
-            const rib = MeshBuilder.CreateCylinder(`gs_vgrip_rib_${ry}`, { diameter: 0.0232, height: 0.004, tessellation: 16 }, this.scene);
-            rib.position.set(0, ry, 0);
-            addPart(rib, gripSocket, attMat);
-          }
-          const cap = MeshBuilder.CreateCylinder('gs_vgrip_cap', { diameterTop: 0.020, diameterBottom: 0.017, height: 0.008, tessellation: 16 }, this.scene);
-          cap.position.set(0, -0.056, 0);
-          addPart(cap, gripSocket, attMat);
+        const shaft = MeshBuilder.CreateCylinder('gs_vgrip_shaft', { diameterTop: 0.022, diameterBottom: 0.019, height: 0.064, tessellation: 16 }, this.scene);
+        shaft.position.set(0, railY - 0.040, railZ);
+        addPart(shaft, gripSocket, polymerMat);
+        // Tactile grip ribs + knurled bottom cap
+        for (const ry of [-0.024, -0.039, -0.054]) {
+          const rib = MeshBuilder.CreateCylinder(`gs_vgrip_rib_${ry}`, { diameter: 0.0232, height: 0.004, tessellation: 16 }, this.scene);
+          rib.position.set(0, railY + ry, railZ);
+          addPart(rib, gripSocket, attMat);
         }
+        const cap = MeshBuilder.CreateCylinder('gs_vgrip_cap', { diameterTop: 0.020, diameterBottom: 0.017, height: 0.008, tessellation: 16 }, this.scene);
+        cap.position.set(0, railY - 0.074, railZ);
+        addPart(cap, gripSocket, attMat);
       }
     }
 
@@ -1592,9 +1589,23 @@ export class GunsmithShowcaseRig {
     return tex;
   }
 
+  public setInspectionCamera(yaw: number, pitch: number, dist: number, lockSpin = true): void {
+    this.spinLocked = lockSpin;
+    this.orbitYaw = yaw;
+    this.targetYaw = yaw;
+    this.orbitPitch = pitch;
+    this.targetPitch = pitch;
+    this.orbitDist = dist;
+    this.targetDist = dist;
+    this.pulseTimer = 0;
+    this.weaponMount.scaling.set(1, 1, 1);
+    this.weaponMount.position.y = 0;
+    this.updateCamera();
+  }
+
   public update(dt: number): void {
     if (!this.active) return;
-    if (!this.dragging) {
+    if (!this.dragging && !this.spinLocked) {
       this.targetYaw += dt * 0.12;
     }
     const k = Math.min(1, dt * 8.5);
@@ -1602,14 +1613,14 @@ export class GunsmithShowcaseRig {
     this.orbitPitch += (this.targetPitch - this.orbitPitch) * k;
     this.orbitDist += (this.targetDist - this.orbitDist) * k;
 
-    if (this.pulseTimer > 0) {
+    if (this.pulseTimer > 0 && !this.spinLocked) {
       this.pulseTimer = Math.max(0, this.pulseTimer - dt);
       const bump = 1 + Math.sin((this.pulseTimer / 0.35) * Math.PI) * 0.04;
       this.weaponMount.scaling.set(bump, bump, bump);
     } else {
       this.weaponMount.scaling.set(1, 1, 1);
     }
-    this.weaponMount.position.y = Math.sin(performance.now() * 0.0018) * 0.006;
+    this.weaponMount.position.y = this.spinLocked ? 0 : Math.sin(performance.now() * 0.0018) * 0.006;
     this.updateCamera();
   }
 

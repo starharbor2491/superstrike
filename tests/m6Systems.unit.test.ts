@@ -242,18 +242,18 @@ describe('Milestone 6 — Host-Authoritative Lag Compensation, Prediction & Inte
 
 import { TacticalRoundManager } from '../src/match/roundManager';
 
-describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination State Machine', () => {
-  it('builds exact 1v8 Training Grounds roster (th_def_0..7), tracks K/D, and ends cleanly on operator death', () => {
+describe('Milestone 6 — Training Grounds 1v14 Roster & P2P 1v1 Elimination State Machine', () => {
+  it('builds exact 1v14 Training Grounds roster (th_def_0..13), tracks K/D, and ends cleanly on operator death', () => {
     const rm = new TacticalRoundManager();
     rm.startMatch('training_grounds', { localTeam: 'attacker' });
     const startSnap = rm.getSnapshot();
     expect(startSnap.mode).toBe('training_grounds');
     expect(startSnap.phase).toBe('action_phase');
-    expect(startSnap.hostilesRemaining).toBe(8);
+    expect(startSnap.hostilesRemaining).toBe(14);
     expect(startSnap.roster.filter((r) => r.team === 'attacker').length).toBe(1);
-    expect(startSnap.roster.filter((r) => r.team === 'defender').length).toBe(8);
+    expect(startSnap.roster.filter((r) => r.team === 'defender').length).toBe(14);
     expect(startSnap.roster.some((r) => r.slotId === 'th_def_0')).toBe(true);
-    expect(startSnap.roster.some((r) => r.slotId === 'th_def_7')).toBe(true);
+    expect(startSnap.roster.some((r) => r.slotId === 'th_def_13')).toBe(true);
 
     rm.recordElimination({
       killerCallsign: 'VULCAN',
@@ -268,7 +268,7 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
     });
 
     const midSnap = rm.getSnapshot();
-    expect(midSnap.hostilesRemaining).toBe(7);
+    expect(midSnap.hostilesRemaining).toBe(13);
     expect(midSnap.attackerScore).toBe(1);
     expect(midSnap.roster.find((r) => r.isLocalPlayer)?.kills).toBe(1);
     expect(midSnap.roster.find((r) => r.slotId === 'th_def_0')?.deaths).toBe(1);
@@ -283,7 +283,7 @@ describe('Milestone 6 — Training Grounds 1v8 Roster & P2P 1v1 Elimination Stat
     const endSnap = rm.getSnapshot();
     expect(endSnap.phase).toBe('match_victory');
     expect(endSnap.matchWinner).toBe('defender');
-    expect(endSnap.hostilesRemaining).toBe(7);
+    expect(endSnap.hostilesRemaining).toBe(13);
     expect(endSnap.lastLocalKillerCallsign).toBe('VOLT');
   });
 

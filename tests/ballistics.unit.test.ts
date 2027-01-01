@@ -223,16 +223,21 @@ describe('SUPERSTRIKE Ballistics & Gunplay Math (M1 Gate 4)', () => {
 describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
   const origin = new Vector3(0, 0, 0);
 
-  it('spawns 1 local player (200 HP attacker) + 9 hostile NPCs (100 HP defenders) with ZERO friendly bots', () => {
-    const rm = new TacticalRoundManager({});
+  it('spawns 1 local player (200 HP attacker) + 14 starting hostile NPCs (100 HP defenders) with ZERO friendly bots and keeps spawning with NO limit', () => {
+    const spawnedReinforcements: string[] = [];
+    const rm = new TacticalRoundManager({
+      onEndlessSpawnReinforcement: (slot) => {
+        spawnedReinforcements.push(slot.slotId);
+      },
+    });
     rm.startMatch('endless');
     const snap = rm.getSnapshot();
 
     expect(snap.mode).toBe('endless');
     expect(snap.phase).toBe('action_phase');
-    expect(snap.endlessWave).toBe(1);
+    expect(snap.endlessSurvivedCount).toBe(0);
     expect(snap.endlessRunEnded).toBe(false);
-    expect(snap.roster.length).toBe(10);
+    expect(snap.roster.length).toBe(15);
 
     const locals = snap.roster.filter((r) => r.isLocalPlayer);
     expect(locals.length).toBe(1);
@@ -245,13 +250,22 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
     expect(friendlyBots.length).toBe(0);
 
     const hostiles = snap.roster.filter((r) => r.team === 'defender');
-    expect(hostiles.length).toBe(9);
+    expect(hostiles.length).toBe(14);
     for (const hostile of hostiles) {
       expect(hostile.isLocalPlayer).toBe(false);
       expect(hostile.maxHp).toBe(100);
       expect(hostile.hp).toBe(100);
       expect(hostile.alive).toBe(true);
     }
+
+    // Advance 25s without killing anyone: enemies keep spawning continuously with NO limit!
+    for (let i = 0; i < 25; i++) {
+      rm.update(1.0, origin, false);
+    }
+    const afterSnap = rm.getSnapshot();
+    expect(spawnedReinforcements.length).toBeGreaterThanOrEqual(6);
+    expect(afterSnap.endlessActiveHostiles).toBe(14 + spawnedReinforcements.length);
+    expect(afterSnap.endlessTotalSpawned).toBe(14 + spawnedReinforcements.length);
   });
 
   it('regenerates local player health after 1.75s delay at +44 HP/s (2x standard +22 HP/s after 3.5s) up to 200 HP', () => {
@@ -316,7 +330,7 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
     expect(rmFfa.getLocalSlot()!.hp - ffaAt35).toBeCloseTo(22, 3);
   });
 
-  it('increments attackerScore, respawns killed hostiles after 1.5s, and advances endlessWave every 10 kills', () => {
+  it('increments endlessSurvivedCount on every kill, respawns killed hostiles after 1.5s, and uses SURVIVED banners with zero WAVE wording', () => {
     const respawnedSlots: string[] = [];
     const rm = new TacticalRoundManager({
       onRemoteSlotRespawned: (slotId) => {
@@ -341,7 +355,9 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
 
     let snap = rm.getSnapshot();
     expect(snap.attackerScore).toBe(1);
-    expect(snap.endlessWave).toBe(1);
+    expect(snap.endlessSurvivedCount).toBe(1);
+    expect(snap.phaseBanner).toContain('SURVIVED 1');
+    expect(snap.phaseBanner).not.toContain('WAVE');
     expect(snap.roster.find((r) => r.slotId === 'endless_def_0')?.alive).toBe(false);
 
     // At 1.4s hostile is still dead; at 1.55s hostile respawns cleanly with 100 HP
@@ -356,9 +372,9 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
     expect(respawnedSlots).toContain('endless_def_0');
     expect(rm.getSnapshot().endlessElapsedSec).toBeCloseTo(1.6, 1);
 
-    // Score 8 more kills (total 9 -> still Wave 1), then 10th kill -> Wave 2!
+    // Score 9 more kills (total 10 survived!)
     for (let k = 2; k <= 10; k++) {
-      const slotIdx = (k - 1) % 9;
+      const slotIdx = (k - 1) % 14;
       const targetSlot = rm.getSnapshot().roster.find((r) => r.slotId === `endless_def_${slotIdx}`)!;
       rm.recordElimination({
         killerSlotId: 'endless_0',
@@ -372,15 +388,12 @@ describe('Endless Wave Survival Mode (TacticalRoundManager)', () => {
         wallbang: false,
         distanceM: 11,
       });
-      if (k === 9) {
-        expect(rm.getSnapshot().attackerScore).toBe(9);
-        expect(rm.getSnapshot().endlessWave).toBe(1);
-      }
     }
 
     snap = rm.getSnapshot();
     expect(snap.attackerScore).toBe(10);
-    expect(snap.endlessWave).toBe(2);
+    expect(snap.endlessSurvivedCount).toBe(10);
+    expect(snap.phaseBanner).toContain('SURVIVED 10');
   });
 
   it('enforces strict permadeath on lethal damage and forbids instant or timed respawn in Endless mode', () => {

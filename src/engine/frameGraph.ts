@@ -49,6 +49,9 @@ export interface TacticalFrameGraphHandle {
   setQualityTier: (preset: GraphicsPreset) => void;
   getShadowGenerator: () => ShadowGenerator | null;
   refreshObjectLists: () => void;
+  refreshViewmodelList: () => void;
+  refreshAvatarHudList: () => void;
+  refreshWorldListOnly: () => void;
   rebuildAsync: () => Promise<void>;
   dispose: () => void;
 }
@@ -491,15 +494,27 @@ export async function createTacticalFrameGraph(
     });
   });
 
-  const refreshObjectLists = () => {
-    worldList.meshes = filterAlive(getWorldMeshes ? getWorldMeshes() : scene.meshes);
-    worldList.particleSystems = getParticleSystems ? getParticleSystems() : scene.particleSystems;
+  const refreshViewmodelList = () => {
     if (getViewmodelMeshes) {
       viewmodelList.meshes = currentViewmodelCamera ? filterAlive(getViewmodelMeshes()) : [];
     }
+  };
+
+  const refreshAvatarHudList = () => {
     if (getAvatarHudMeshes) {
       avatarHudList.meshes = filterAlive(getAvatarHudMeshes());
     }
+  };
+
+  const refreshWorldListOnly = () => {
+    worldList.meshes = filterAlive(getWorldMeshes ? getWorldMeshes() : scene.meshes);
+  };
+
+  const refreshObjectLists = () => {
+    worldList.meshes = filterAlive(getWorldMeshes ? getWorldMeshes() : scene.meshes);
+    worldList.particleSystems = getParticleSystems ? getParticleSystems() : scene.particleSystems;
+    refreshViewmodelList();
+    refreshAvatarHudList();
     if (getShadowCasters) {
       shadowList.meshes = filterAlive(getShadowCasters());
       const sm = state.shadowTask?.shadowGenerator?.getShadowMap();
@@ -578,6 +593,9 @@ export async function createTacticalFrameGraph(
     },
     getShadowGenerator: () => state.shadowTask?.shadowGenerator ?? null,
     refreshObjectLists,
+    refreshViewmodelList,
+    refreshAvatarHudList,
+    refreshWorldListOnly,
     rebuildAsync,
     dispose: () => {
       disposed = true;

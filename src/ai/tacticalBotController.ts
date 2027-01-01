@@ -337,7 +337,7 @@ export class TacticalBotController {
     const dx = wp.x - this.footPos.x;
     const dz = wp.z - this.footPos.z;
     const horizDist = Math.hypot(dx, dz);
-    const advanceRadius = Math.max(0.55, desiredSpeed * dt * 1.4);
+    const advanceRadius = Math.max(0.28, desiredSpeed * dt * 1.25);
 
     if (horizDist <= advanceRadius) {
       this.footPos.y = wp.y;

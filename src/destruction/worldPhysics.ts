@@ -27,13 +27,16 @@ import { mountEditedPropVisual, type PropLodVisualHandle } from './propAssetHelp
 export class ShatterableGlassPane {
   public readonly id: string;
   public readonly mesh: Mesh;
+  public readonly width: number;
+  public readonly height: number;
+  public readonly yawRad: number;
   private readonly scene: Scene;
   private aggregate: PhysicsAggregate | null = null;
   private shattered = false;
   private readonly mat: PBRMaterial;
   private readonly glassTex: DynamicTexture;
   private readonly debris: DestructionDebrisPool;
-  private readonly floorY: number;
+  public readonly floorY: number;
 
   constructor(
     scene: Scene,
@@ -50,6 +53,9 @@ export class ShatterableGlassPane {
   ) {
     this.scene = scene;
     this.id = opts.id;
+    this.width = opts.width;
+    this.height = opts.height;
+    this.yawRad = opts.yawRad ?? 0;
     this.debris = debris;
     this.floorY = opts.floorY ?? 0.02;
 

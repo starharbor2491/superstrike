@@ -640,6 +640,96 @@ export class TacticalAudio {
     buzz.stop(now + 0.34);
   }
 
+  /** Deep slow-motion cinematic bass drop + supersonic crack when the Final Kill Bullet-Cam fires. */
+  public playBulletCamLaunch(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // 1. Sub-bass time-dilation dive (145 Hz -> 34 Hz)
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(145, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.95);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.32, now + 0.04);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+    sub.connect(subGain);
+    subGain.connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 1.2);
+
+    // 2. Band-passed air rush / supersonic whoosh sweep
+    if (this.noiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 2.4;
+      bp.frequency.setValueAtTime(2200, now);
+      bp.frequency.exponentialRampToValueAtTime(320, now + 0.75);
+      bp.frequency.exponentialRampToValueAtTime(880, now + 1.65);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.18, now + 0.03);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 1.7);
+      noise.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.sfxGain);
+      noise.start(now);
+      noise.stop(now + 1.75);
+    }
+
+    // 3. Sharp mechanical muzzle transient
+    const crack = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    crack.type = 'sawtooth';
+    crack.frequency.setValueAtTime(520, now);
+    crack.frequency.exponentialRampToValueAtTime(92, now + 0.16);
+    cg.gain.setValueAtTime(0.19, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    crack.connect(cg);
+    cg.connect(this.sfxGain);
+    crack.start(now);
+    crack.stop(now + 0.2);
+  }
+
+  /** Heavy slow-motion terminal bullet impact thump + resonant metallic ring. */
+  public playBulletCamImpact(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const thump = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(118, now);
+    thump.frequency.exponentialRampToValueAtTime(28, now + 0.42);
+    tg.gain.setValueAtTime(0.36, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    thump.connect(tg);
+    tg.connect(this.sfxGain);
+    thump.start(now);
+    thump.stop(now + 0.48);
+
+    const ring = this.ctx.createOscillator();
+    const rg = this.ctx.createGain();
+    ring.type = 'sine';
+    ring.frequency.setValueAtTime(1046.5, now);
+    ring.frequency.exponentialRampToValueAtTime(784, now + 0.55);
+    rg.gain.setValueAtTime(0.09, now);
+    rg.gain.exponentialRampToValueAtTime(0.0008, now + 0.62);
+    ring.connect(rg);
+    rg.connect(this.sfxGain);
+    if (this.reverbNode) {
+      const send = this.ctx.createGain();
+      send.gain.value = 0.35;
+      rg.connect(send);
+      send.connect(this.reverbNode);
+    }
+    ring.start(now);
+    ring.stop(now + 0.65);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

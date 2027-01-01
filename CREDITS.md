@@ -47,6 +47,7 @@ All third-party 3D assets below were sourced via the Sketchfab Data API v3 under
 | `prop_pallet_crates` | prop | Wooden Box - Pallet. Game Asset | SergeyLubivui | https://sketchfab.com/3d-models/wooden-box-pallet-game-asset-2a4411c6956f4adeb7877f03436bb742 | CC Attribution | Isolated intact pallet & composed grounded 3-crate supply stack (1.25x0.95x1.15m, minY=0, 3498 tris, 1 mat), Meshopt+WebP (216 KB) |
 | `prop_sandbags` | prop | Sandbag Barrier (Ready for Unreal Engine) | G4AGamingLabs | https://sketchfab.com/3d-models/sandbag-barrier-ready-for-unreal-engine-593800671c8e45eca93b8b7c765c0f77 | CC Attribution | Sealed draped burlap end-caps & cropped to 2.10x1.02x0.72m vaultable cover (minY=0, 6016 tris, 1 mat), matte burlap ORM, Meshopt+WebP (170 KB) |
 | `prop_security_terminal` | prop | Sci-Fi Computer Desk Console | Inditrion Dradnon | https://sketchfab.com/3d-models/sci-fi-computer-desk-console-28c67457f2ef4973a0bbc8b667bb183f | CC Attribution | Extended pedestal legs cleanly to 1.35x1.30x0.85m standing height (minY=0, 2612 tris, 3 mats), preserved dual cyan HUD screens, Meshopt+WebP (219 KB) |
+| `bullet_hd` | hero_projectile | Sniper Bullet | AndreOrla | https://sketchfab.com/3d-models/sniper-bullet-daf6f63d08eb4c9b9e16d1ff7f2dc71a | CC Attribution | Isolated fired copper-jacketed spitzer projectile (stripped unfired brass casing), Catmull-Clark smoothed ogive (6855 tris), engraved 6-groove helical rifling & serrated cannelure band, sealed boat-tail manifold with outward normals, normalized to 0.068m (-Z forward), preserved 1024px copper PBR maps & Meshopt+WebP (148 KB) |
 
 ## In-House Authored 3D & Animation Assets
 
@@ -61,4 +62,4 @@ All third-party 3D assets below were sourced via the Sketchfab Data API v3 under
 | `public/assets/props/prop_tactical_sofa.glb` | hero interior prop | SUPERSTRIKE Engineering (`scripts/assets/blender_hero_props.py`) | Project Original (MIT / In-House) | Mid-century executive 3-seater sofa sculpted in Blender 4.0 (1,290 polys, beveled plump cushions, splayed walnut legs with brass ferrules, cognac leather throw pillows, 1024px woven-herringbone+walnut+leather PBR atlas, Meshopt + WebP). |
 
 ---
-*Last verified: 2026-12-24 — 42 CC-BY Sketchfab assets surgically edited + 7 in-house Blender 4.0 assets (49 total), self-hosted.*
+*Last verified: 2026-12-31 — 43 CC-BY Sketchfab assets surgically edited + 7 in-house Blender 4.0 assets (50 total), self-hosted.*

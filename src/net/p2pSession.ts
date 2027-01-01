@@ -487,7 +487,9 @@ export class P2pSessionManager {
         m.slotId = `${nextTeam === 'attacker' ? 'atk' : 'def'}_${idx}`;
       }
       m.operatorId = nextTeam === 'attacker' ? 'vulcan' : 'volt';
-      m.callsign = nextTeam === 'attacker' ? 'VULCAN' : 'VOLT';
+      if (m.callsign === 'VULCAN' || m.callsign === 'VOLT') {
+        m.callsign = nextTeam === 'attacker' ? 'VULCAN' : 'VOLT';
+      }
     }
     if (this.isHost) {
       this.broadcastLobbyState();
@@ -1038,7 +1040,9 @@ export class P2pSessionManager {
           if (hostMember && hostMember.team === incoming.team) {
             incoming.team = hostMember.team === 'attacker' ? 'defender' : 'attacker';
             incoming.operatorId = incoming.team === 'attacker' ? 'vulcan' : 'volt';
-            incoming.callsign = incoming.team === 'attacker' ? 'VULCAN' : 'VOLT';
+            if (incoming.callsign === 'VULCAN' || incoming.callsign === 'VOLT') {
+              incoming.callsign = incoming.team === 'attacker' ? 'VULCAN' : 'VOLT';
+            }
           }
         }
         if (!incoming.slotId && existing?.slotId) {
